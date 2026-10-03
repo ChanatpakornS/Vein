@@ -50,79 +50,110 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-// ErrRoleBypassesRLS reports a connection whose role row-level security does
-// not restrict: a superuser, a role with BYPASSRLS, or a role with the
-// privileges of a table's owner.
+// ErrRoleBypassesRLS reports a connection whose session can act as a role
+// row-level security does not restrict: a superuser, a role with BYPASSRLS,
+// or the owner of a table with row-level security.
 var ErrRoleBypassesRLS = errors.New("database role bypasses row-level security")
+
+// ErrNotMigrated reports a database where no table has row-level security
+// yet, so OpenApp cannot check its role.
+var ErrNotMigrated = errors.New("no table has row-level security yet; run Migrate first")
 
 // OpenApp connects like Open, for the application's tenant queries, and
 // refuses with ErrRoleBypassesRLS a connection that row-level security would
 // not restrict, because tenant isolation rests on it. Use Open only for the
 // schema owner, to migrate.
 //
-// The check covers what pgx adds to url, such as a user taken from PGUSER,
-// and both the session's login role and its current role, since RESET ROLE
-// returns to the login role.
+// Call OpenApp after Migrate. Before the migrations have run, no table has
+// row-level security, so OpenApp cannot tell whether the role owns a tenant
+// table, and it refuses with ErrNotMigrated.
+//
+// The check covers what pgx adds to url, such as a user taken from PGUSER;
+// both the session's login role and its current role, since RESET ROLE
+// returns to the login role; and every role either is a member of, with or
+// without inheritance, since the session can SET ROLE to any of them.
 func OpenApp(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	pool, err := Open(ctx, url)
 	if err != nil {
 		return nil, err
 	}
-	reason, err := rlsBypass(ctx, pool)
-	if err != nil {
+	if err := checkAppRole(ctx, pool); err != nil {
 		pool.Close()
-		return nil, fmt.Errorf("open app database: check role: %w", err)
-	}
-	if reason != "" {
-		pool.Close()
-		return nil, fmt.Errorf("open app database: %s: %w", reason, ErrRoleBypassesRLS)
+		return nil, fmt.Errorf("open app database: %w", err)
 	}
 	return pool, nil
 }
 
-// rlsBypass returns why row-level security would not restrict pool's
-// sessions, or "" if it would. Every connection in a pool uses the same
-// settings, so one connection answers for all.
-func rlsBypass(ctx context.Context, pool *pgxpool.Pool) (string, error) {
-	// The owner of a table skips its policies unless the table forces row
-	// security, and so does any role with the owner's privileges.
+// checkAppRole returns an error wrapping ErrRoleBypassesRLS if pool's
+// sessions can act as a role row-level security does not restrict, one
+// wrapping ErrNotMigrated if that cannot be told yet, and nil otherwise.
+// Every connection in a pool uses the same settings, so one connection
+// answers for all.
+func checkAppRole(ctx context.Context, pool *pgxpool.Pool) error {
+	// A session can SET ROLE to every role its login role is a member of,
+	// and takes on that role's SUPERUSER and BYPASSRLS attributes, which are
+	// never inherited, and its ownership. The owner of a table skips its
+	// policies unless the table forces row-level security. pg_has_role with
+	// MEMBER counts every membership, including NOINHERIT ones and the role
+	// itself; a superuser is a member of every role.
 	rows, err := pool.Query(ctx, `
-		SELECT r.rolname, r.rolsuper, r.rolbypassrls,
+		SELECT s.rolname, m.rolname, m.rolsuper, m.rolbypassrls,
 		       EXISTS (SELECT 1 FROM pg_class c
-		               WHERE c.relrowsecurity AND NOT c.relforcerowsecurity
-		                 AND pg_has_role(r.oid, c.relowner, 'USAGE'))
-		FROM pg_roles r
-		WHERE r.rolname IN (current_user, session_user)
-		ORDER BY r.rolname`)
+		               WHERE c.relowner = m.oid AND c.relrowsecurity AND NOT c.relforcerowsecurity)
+		FROM pg_roles s
+		JOIN pg_roles m ON pg_has_role(s.oid, m.oid, 'MEMBER')
+		WHERE s.rolname IN (current_user, session_user)
+		ORDER BY s.oid = m.oid DESC, s.rolname, m.rolname`)
 	if err != nil {
-		return "", err
+		return fmt.Errorf("check role: %w", err)
 	}
 	type role struct {
-		name                   string
-		super, bypass, isOwner bool
+		session, member              string
+		super, bypass, ownsRLSTables bool
 	}
 	roles, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (role, error) {
 		var r role
-		err := row.Scan(&r.name, &r.super, &r.bypass, &r.isOwner)
+		err := row.Scan(&r.session, &r.member, &r.super, &r.bypass, &r.ownsRLSTables)
 		return r, err
 	})
 	if err != nil {
-		return "", err
+		return fmt.Errorf("check role: %w", err)
 	}
 	if len(roles) == 0 {
-		return "", errors.New("session role not found in pg_roles")
+		return errors.New("check role: session role not found in pg_roles")
+	}
+	// describe names the role, and the role the session can become if that
+	// is another one.
+	describe := func(r role, what string) error {
+		if r.session == r.member {
+			return fmt.Errorf("role %q %s: %w", r.session, what, ErrRoleBypassesRLS)
+		}
+		return fmt.Errorf("role %q can SET ROLE to %q, which %s: %w", r.session, r.member, what, ErrRoleBypassesRLS)
 	}
 	for _, r := range roles {
-		switch {
-		case r.super:
-			return fmt.Sprintf("role %q is a superuser", r.name), nil
-		case r.bypass:
-			return fmt.Sprintf("role %q has BYPASSRLS", r.name), nil
-		case r.isOwner:
-			return fmt.Sprintf("role %q has the privileges of the owner of a table with row-level security", r.name), nil
+		if r.super {
+			return describe(r, "is a superuser")
 		}
 	}
-	return "", nil
+	for _, r := range roles {
+		if r.bypass {
+			return describe(r, "has BYPASSRLS")
+		}
+	}
+
+	var anyRLSTable bool
+	if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_class WHERE relrowsecurity)").Scan(&anyRLSTable); err != nil {
+		return fmt.Errorf("check role: %w", err)
+	}
+	if !anyRLSTable {
+		return fmt.Errorf("cannot check whether the role owns a tenant table: %w", ErrNotMigrated)
+	}
+	for _, r := range roles {
+		if r.ownsRLSTables {
+			return describe(r, "owns a table with row-level security")
+		}
+	}
+	return nil
 }
 
 // InOrg runs fn in a transaction scoped to one organisation. Row-level

@@ -33,6 +33,8 @@ var (
 // VEIN_TEST_ADMIN_URL and VEIN_TEST_APP_URL.
 func New(t *testing.T) *pgxpool.Pool {
 	t.Helper()
+	// db.OpenApp refuses a database that has not been migrated, since only
+	// then can it check the role against the tenant tables' owners.
 	migrated(t)
 	return open(t, db.OpenApp, env("VEIN_TEST_APP_URL", defaultAppURL))
 }
