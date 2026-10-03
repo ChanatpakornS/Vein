@@ -1,12 +1,4 @@
-# CLAUDE.md
-
-Claude Code reads this file. The rules for every agent in this repository live
-in `AGENTS.md`, and the import below loads them. Do not restate them here —
-one copy, no drift.
-
-@AGENTS.md
-
-## Claude Code specifics
+You're running in MacOS
 
 - `.claude/settings.json` registers a `PreToolUse` hook on `Edit` and `Write`.
   `.claude/hooks/enforce_ai_skills.py` reads the capabilities table in
@@ -23,3 +15,4 @@ one copy, no drift.
   frontmatter `name`, so `go-standards` is invocable with the `Skill` tool. You
   rarely need to invoke it — the hook already injects it on the first `.go`
   edit of a session.
+- `docs` lives as knowledge wiki, memory and library
