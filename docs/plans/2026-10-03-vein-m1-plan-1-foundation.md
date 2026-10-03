@@ -997,7 +997,8 @@ services:
       POSTGRES_PASSWORD: vein
       POSTGRES_DB: vein
     ports:
-      - "55432:5432"
+      # Loopback only: the superuser's password is public.
+      - "127.0.0.1:55432:5432"
     volumes:
       - ./dev/initdb:/docker-entrypoint-initdb.d:ro
       - pgdata:/var/lib/postgresql/data
