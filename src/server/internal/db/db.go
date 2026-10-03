@@ -113,8 +113,13 @@ func validOrgID(id string) bool {
 	return nonZero
 }
 
-// ConstraintViolated reports whether err was raised by the named constraint or unique index.
+// ConstraintViolated reports whether err was raised by the named constraint or
+// unique index. An empty name matches nothing, because many errors, such as a
+// row-level security refusal, name no constraint.
 func ConstraintViolated(err error, constraint string) bool {
+	if constraint == "" {
+		return false
+	}
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.ConstraintName == constraint
 }

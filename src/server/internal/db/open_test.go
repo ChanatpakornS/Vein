@@ -62,6 +62,8 @@ func TestOpenRejectsAnEmptyURL(t *testing.T) {
 func TestConstraintViolated(t *testing.T) {
 	violation := fmt.Errorf("insert unit: %w",
 		&pgconn.PgError{Code: "23505", ConstraintName: "units_sibling_name_unique"})
+	// A row-level security refusal, like many errors, names no constraint.
+	unnamed := fmt.Errorf("insert unit: %w", &pgconn.PgError{Code: "42501"})
 	tests := []struct {
 		name       string
 		err        error
@@ -72,6 +74,8 @@ func TestConstraintViolated(t *testing.T) {
 		{"violation of another constraint", violation, "units_one_root", false},
 		{"error from elsewhere", errors.New("boom"), "units_sibling_name_unique", false},
 		{"no error", nil, "units_sibling_name_unique", false},
+		{"empty name against an error that names no constraint", unnamed, "", false},
+		{"empty name against a constraint violation", violation, "", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
