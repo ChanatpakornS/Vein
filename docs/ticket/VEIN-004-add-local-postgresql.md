@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 4)
 acs: []
 deferred: []
 depends_on: [VEIN-001]
-status: todo
+status: feedback
 ---
 
 # VEIN-004 — Add local PostgreSQL
@@ -25,12 +25,37 @@ Enabler for VEIN-005. No Go code. The verify step is a host `psql` query that wo
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `59b05a2` VEIN-004 chore(server): add local PostgreSQL with owner and app roles
+- **Files:** `src/server/compose.yaml`, `src/server/dev/initdb/01-roles.sql`
+- **Checks:** `docker compose config -q` exit 1 before the file, exit 0 after; Step 4 query on the shared server returns `vein vein_app vein vein_test`; on a fresh throwaway cluster (port 55433, password auth): query fails before setup, the plan's two without-Docker Step 3 commands succeed as written, query passes after, a second run of `01-roles.sql` fails with `role "vein_app" already exists` (expected); `go vet` and `go test -race ./...` exit 0
+- **Plan deviations:** none. The plan's without-Docker commands are now verified on PostgreSQL 16.14; the plan's "unverified" note for them is out of date. The first command connects as `postgres` over TCP, which needs a password; on Debian/Ubuntu use `sudo -u postgres psql -p 55432 ...`, and on Homebrew the superuser is the login user.
+- **Not done:** `docker compose up`, the health check and PostgreSQL 17 (no Docker daemon).
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `docker compose config -q` exit 0; on the shared server, role and owner queries: `vein_app` is not superuser and has no BYPASSRLS, CREATEROLE, CREATEDB or REPLICATION; `vein` owns both databases; `vein_app` logs in (`row_security=on`); a wrong password is refused. On a rebuilt throwaway cluster, the plan's without-Docker commands run as written, and a row-level-security probe shows `vein_app` sees 0, 2 and 1 rows for no org, org 1 and org 2, with five bypass attempts refused. `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0, 238 results, none skipped; coverage script exit 0.
+- **Tests added:** none (no Go test helper for the database exists until VEIN-005).
+
+| Goal behaviour | Evidence | Result |
+|---|---|---|
+| `vein` is superuser and owns the databases | catalog queries on 55432 and a rebuilt 55433 | pass |
+| `vein_app` logs in, is not superuser, has no BYPASSRLS | catalog query and login | pass |
+| Row-level security applies to `vein_app` and cannot be bypassed | probe table on 55433 | pass |
+| Works without Docker | plan Step 3 on a clean server | pass |
+| Compose file valid | `docker compose config -q` | pass |
+| Works with Docker | no daemon | not run |
+
+- **Coverage check:** PASS (enabler).
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-03
+
+- **Blocking:**
+  1. `compose.yaml`: `"55432:5432"` publishes the superuser `vein` (password `vein`) on every host interface. Bind it to loopback: `"127.0.0.1:55432:5432"`. (security; QA raised the same point)
+- **Non-blocking:**
+  - The review asked whether `vein_app` gets table privileges; it does, through `0001_tenancy.sql`'s `GRANT USAGE ON SCHEMA` and `ALTER DEFAULT PRIVILEGES`, which `Migrate` applies in every database it migrates (VEIN-005). No change.
