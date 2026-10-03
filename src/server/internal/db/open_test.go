@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
 )
 
 func TestOpenKeepsTheConnectionStringOutOfErrors(t *testing.T) {
@@ -43,19 +45,37 @@ func TestOpenKeepsTheConnectionStringOutOfErrors(t *testing.T) {
 }
 
 // An empty URL would make pgx fall back to the PG* environment variables,
-// which may name a superuser that row-level security does not apply to.
+// which may name a superuser that row-level security does not apply to. The
+// variables name the test database's schema owner, so Open("") would connect
+// without its check, and the test asserts the check's own message.
 func TestOpenRejectsAnEmptyURL(t *testing.T) {
-	t.Setenv("PGHOST", "localhost")
-	t.Setenv("PGPORT", "55432")
-	t.Setenv("PGUSER", "vein")
-	t.Setenv("PGPASSWORD", "vein")
-	t.Setenv("PGDATABASE", "vein_test")
-	t.Setenv("PGSSLMODE", "disable")
+	ctx := context.Background()
+	cfg := testdb.Admin(t).Config().ConnConfig
+	sslmode := "disable"
+	if cfg.TLSConfig != nil {
+		sslmode = "require"
+	}
+	t.Setenv("PGHOST", cfg.Host)
+	t.Setenv("PGPORT", strconv.Itoa(int(cfg.Port)))
+	t.Setenv("PGUSER", cfg.User)
+	t.Setenv("PGPASSWORD", cfg.Password)
+	t.Setenv("PGDATABASE", cfg.Database)
+	t.Setenv("PGSSLMODE", sslmode)
 
-	pool, err := db.Open(context.Background(), "")
+	// The premise: a URL that names nothing connects through the variables.
+	pool, err := db.Open(ctx, "postgres://")
+	if err != nil {
+		t.Fatalf("precondition: Open(\"postgres://\") did not connect through the PG* variables: %v", err)
+	}
+	pool.Close()
+
+	pool, err = db.Open(ctx, "")
 	if err == nil {
 		pool.Close()
 		t.Fatal("Open(\"\") connected through the PG* environment, want an error")
+	}
+	if !strings.Contains(err.Error(), "empty connection string") {
+		t.Errorf("Open(\"\") error = %v, want the empty connection string refusal", err)
 	}
 }
 

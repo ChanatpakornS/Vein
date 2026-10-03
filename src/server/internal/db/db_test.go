@@ -83,8 +83,10 @@ func TestAC58InOrgRejectsRowsForAnotherOrganisation(t *testing.T) {
 		_, err := tx.Exec(ctx, "INSERT INTO orgs (id, name) VALUES (gen_random_uuid(), 'Other')")
 		return err
 	})
+	// 42501 also means a missing privilege, so the message must name
+	// row-level security too.
 	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+	if !errors.As(err, &pgErr) || pgErr.Code != "42501" || !strings.Contains(pgErr.Message, "row-level security") {
 		t.Errorf("insert for another org: error = %v, want row-level security violation (42501)", err)
 	}
 }
