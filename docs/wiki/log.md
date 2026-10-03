@@ -37,3 +37,25 @@ Format defined in [`../schema/AGENTS.md`](../schema/AGENTS.md).
 - Wrote `README.md` describing the template under the name `docs-template`.
 - Wiki pages: none created or changed.
 - Index: no change — no wiki pages added.
+
+## 2026-10-03 — Vein M1 requirements session
+
+- Ingested: `docs/raw/2026-10-03-vein-m1-requirements-session.md` (BA
+  session Q&A, Q1–Q30 plus applied leans), `docs/raw/2026-10-03-shift-trade-rules-research.md`
+  (ขายเวร practice, Thai and international working-time rules, scheduling
+  product benchmark), and `docs/raw/2026-10-03-m1-journey-sketch.png`.
+- Created wiki pages: `vein.md`, `thai-shift-trading.md`, `org-tree.md`,
+  `tracks-and-ranks.md`, `shift.md`, `eligibility.md`, `rbac.md`,
+  `rule-engine.md`, `platform.md`, `trade-lifecycle.md`,
+  `roster-lifecycle.md`, `staff-journey.md`, `m1-scope.md`,
+  `on-top-amount.md`.
+- Index: added all 14 pages under Concepts, Components, Decisions and
+  Processes.
+
+## 2026-10-03 — M1 design approved
+
+- Ingested: no new raw material. Design sections 1–4 were approved and
+  written as the story spec `docs/specs/2026-10-03-vein-m1-design.md`
+  (template `.claude/schema/docs/01_story.md`).
+- Changed wiki page: `m1-scope.md` status now points to the spec.
+- Index: no change.
