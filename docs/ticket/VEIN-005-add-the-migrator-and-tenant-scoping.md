@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 5)
 acs: [AC-58]
 deferred: [AC-58]
 depends_on: [VEIN-001, VEIN-004]
-status: feedback
+status: blocked
 ---
 
 # VEIN-005 — Add the migrator and tenant scoping
@@ -47,6 +47,12 @@ pgx v5.11. `vein_app` gets data access only, through default privileges. Review 
 - **Plan deviations:** `0001_tenancy.sql` amended in place (nothing released) and `vein_test` recreated once; `OpenApp` also refuses a privileged `session_user` and a role with the privileges of an RLS table's owner; the migrator also compares transaction IDs, so `COMMIT; BEGIN;` is caught; the guard flags stale allowlist entries; name check written `name ~ '[^[:space:]]'`
 - **Not done:** a second permissive policy is not flagged; the guard checks only schema public; non-ASCII spaces pass the name check
 
+### Round 3
+
+- **Commits:** `8320477` guard tenant policy expressions, other permissive policies and unrestricted privileges; `7f1fb79` refuse an app role that can SET ROLE to a privileged role, and an unmigrated database; `e528df3` refuse org names of only Unicode spaces; `b9406f5` pin the row-level security message and the empty-URL refusal in tests
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (db 87.3%); `go test -race -count=3 ./internal/db/ ./internal/testdb/` exit 0 with no scratch objects left; coverage script PASS, AC-58 160 passing tests; `vein_test` recreated once after the 0001 change. Mutation checks: removing the policy-command check, using `'USAGE'` instead of `'MEMBER'`, and removing the empty-URL guard each fail their tests.
+- **Plan deviations:** the guard compares policy expressions with the session's own deparse of `(org_id = current_org_id())`; allowlists keyed by `schema.name`; new `db.ErrNotMigrated`; the name check strips 23 Unicode space characters, proven under the C locale.
+
 ## QA
 
 ### Round 1 — PASS
@@ -75,6 +81,19 @@ pgx v5.11. `vein_app` gets data access only, through default privileges. Review 
 - **Blocking:** with a correct `tenant_isolation` plus `CREATE POLICY x ON t USING (true)` (or `FOR SELECT TO vein_app USING (true)`), `vein_app` in organisation A reads organisation B's row, and the guard reports no leak, because it reads only the `tenant_isolation` policy.
 - **Notes:** `tenant_isolation USING (true) WITH CHECK (true)` passes the guard; `OpenApp` accepts a NOINHERIT member of `vein`, which can `SET ROLE vein`; names of only U+00A0, U+0085, U+202F or U+2007 pass the name check.
 - **Line coverage:** db 85.6%, eligibility 96.1%, httpapi 100.0%, org 98.8%, testdb 64.3%.
+
+### Round 3 — FAIL
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0; `-count=3` repeat exit 0; leftover check identical to the baseline; coverage script exit 0 (AC-58 `partial`, 160 tests). QA's earlier test files are unchanged and `TestAC58TenantGuardFlagsASecondPermissivePolicy` passes.
+- **Probes as `vein_app` in organisation A** (ON CONFLICT, MERGE, UPDATE … FROM, DELETE … RETURNING, SELECT … FOR UPDATE, COPY TO) all stayed within A; COPY FROM refused.
+- **Tests added:** none (findings come from probes in rolled-back transactions; QA stopped probing after a safety classifier interrupted one response).
+- **Blocking** (each needs a future migration to add the object; none exists in the current schema):
+  1. The guard ignores rewrite rules; a rule's action runs as the table owner, so a rule reading the table returned B's row to A.
+  2. The guard checks privileges with `has_table_privilege` (inheritance only); TRUNCATE granted to a role `vein_app` can only `SET ROLE` to passes both the guard and `OpenApp`.
+  3. `OpenApp`'s owner check skips FORCE row-level security tables, but an owner can still disable RLS; an app-owned FORCE table let `vein_app` read B's row.
+  4. The guard never checks `current_org_id()` itself; redefined as IMMUTABLE, a cached plan returned A's row to B while the policy text still matched.
+- **Notes:** a foreign key between tenant tables without `org_id` lets A point at B's row and learn whether an ID exists; a WITH HOLD cursor declared in A's `InOrg` survives on a pooled connection into B's; more invisible characters (U+200C, U+200D, U+00AD, U+034F, U+115F, U+1160, U+3164, U+2800, U+2061, U+FFA0) pass the name check.
+- **Line coverage:** db 87.3%, eligibility 96.1%, httpapi 100.0%, org 98.8%, testdb 64.3%.
 
 ## Feedback
 
@@ -106,3 +125,9 @@ pgx v5.11. `vein_app` gets data access only, through default privileges. Review 
   - `open_test.go`: derive the `PG*` values from the admin pool and assert the empty-URL message, so the test cannot pass by failing to connect.
   - `orgs.name`: also refuse names of only non-breaking or zero-width spaces.
 - **Not applied:** making `InOrg` accept only a pool type that `OpenApp` returns (a typed `AppPool`). It changes the signature every later ticket and test helper uses; decide in Plan 2, when the server wires its pools.
+
+### Round 3 — 2026-10-03
+
+- **Review:** found no way for one organisation to read or write another's rows in the current code. Findings: the guard does not check unique, primary-key or foreign-key constraints that omit `org_id` (they run as the owner); `ErrNotMigrated` passes if any unrelated row-level security table exists (check for a `tenant_isolation` policy instead); the guard does not verify `current_org_id()`'s body, volatility or security; more invisible characters pass the name check; the real guard should run in one session (`rolledBack`).
+- **Blocking:** QA round 3 findings 1–4, and the review's `ErrNotMigrated` finding.
+- **Status:** `blocked` after three rounds. Escalated to the product owner on 2026-10-03.
