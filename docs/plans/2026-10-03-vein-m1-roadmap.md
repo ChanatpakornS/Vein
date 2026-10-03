@@ -96,13 +96,20 @@ it builds on real code instead of guesses.
 | 9 | Notifications, audit, export, PDPA | AC-47–51, AC-61 | LINE and in-app notifications, the daily digest, audit viewer, Excel export, and PDPA export and deletion; Stage 2 pilot | Not written |
 
 **Rules for every plan:**
-- Write it only after the previous plan has merged.
-- Start by re-reading its acceptance criteria in the spec and the current
+- Deliver it through the delivery workflow (`AGENTS.md`, `implement` skill):
+  system design, the human design gate, then one `VEIN-NNN` ticket per task.
+- Write it only after every ticket of the previous plan is done.
+- Start by re-reading its acceptance criteria in the story and the current
   code.
 - Verify its code before writing it into the plan.
 - Use test-driven steps that each end in a commit.
+- Name every test that proves an AC with the AC id, so
+  `.claude/scripts/ac_coverage.py` counts it.
+
+The human story gate comes once, after Plan 9, when the business analyst's
+review of the whole M1 story is ready.
 
 ## Sources
 
-- [Vein M1 story spec](../specs/2026-10-03-vein-m1-design.md)
+- [Vein M1 story](../stories/2026-10-03-vein-m1-design.md)
 - [Requirements session](../raw/2026-10-03-vein-m1-requirements-session.md)

@@ -9,8 +9,14 @@ You're running in MacOS
   bypasses it, so load the skill yourself when you do that.
 - Role definitions live in `.claude/agents/`, so they register as subagents.
   Dispatch them by name with the `Agent` tool: `code-onboarding`,
-  `code-improver`, `sql-tester`. Their refusals are part of the definition; do
-  not override them from the call site.
+  `code-improver`, `sql-tester`, and the workflow roles `system-designer`,
+  `developer`, `qa-tester`, `business-analyst`. Their refusals are part of the
+  definition; do not override them from the call site.
+- "Start implementing" means the `implement` skill
+  (`.claude/skills/implement/SKILL.md`). The main session orchestrates it,
+  because subagents cannot start subagents or ask the user anything, and it
+  stops at the design gate (once per plan) and the story gate (once per
+  story).
 - Skills live in `.claude/skills/<name>/SKILL.md` and register under their
   frontmatter `name`, so `go-standards` is invocable with the `Skill` tool. You
   rarely need to invoke it — the hook already injects it on the first `.go`

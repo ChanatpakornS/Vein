@@ -1,6 +1,6 @@
 # Vein M1 Plan 1 — Foundation: Tenancy, Org Tree, Tracks, People and Eligibility Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** implement this plan through the delivery workflow in `.claude/skills/implement/SKILL.md` (the `implement` skill in Claude Code). Each task below becomes one `VEIN-NNN` ticket in `docs/ticket/`. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A tested Go server module with:
 - PostgreSQL tenant isolation;
@@ -24,7 +24,7 @@
 the standard library's `net/http` and `testing`.
 
 **Read first:**
-- Spec: [`docs/specs/2026-10-03-vein-m1-design.md`](../specs/2026-10-03-vein-m1-design.md)
+- Story: [`docs/stories/2026-10-03-vein-m1-design.md`](../stories/2026-10-03-vein-m1-design.md)
   (AC-01–03, AC-05, AC-22–24, AC-58).
 - Roadmap: [`docs/plans/2026-10-03-vein-m1-roadmap.md`](2026-10-03-vein-m1-roadmap.md).
 - Go standards: `.claude/skills/go-standards/SKILL.md`. In Claude Code, the
@@ -34,12 +34,14 @@ the standard library's `net/http` and `testing`.
 - Run every command from `src/server/` unless a step says otherwise.
 - Tests that touch the database need `docker compose up -d --wait` (Task 4)
   to be running.
-- Commit after every task.
-- The `.claude/schema/docs/03_task.md` template is empty, so this plan uses
-  the writing-plans format.
+- Commit after every task. Each commit subject starts with the task's ticket
+  id, followed by the message the task gives.
+- The plan keeps the step-by-step plan format. Each task's ticket follows
+  `.claude/schema/docs/03_task.md`.
 
-**Branch:** before Task 1, create `feat/m1-plan-1-foundation` from the
-branch that holds this plan. Never commit to `main`.
+**Branch:** the M1 story branch: the branch the session assigns, or
+`feat/vein-m1` created from `main`. Every plan of the story lands on it.
+Never commit to `main`.
 
 ---
 
@@ -2985,7 +2987,7 @@ Create `src/server/README.md`:
 # Vein server
 
 The Vein API: a Go module backed by PostgreSQL. The design is in
-[`docs/specs/2026-10-03-vein-m1-design.md`](../../docs/specs/2026-10-03-vein-m1-design.md)
+[`docs/stories/2026-10-03-vein-m1-design.md`](../../docs/stories/2026-10-03-vein-m1-design.md)
 and the delivery sequence in
 [`docs/plans/2026-10-03-vein-m1-roadmap.md`](../../docs/plans/2026-10-03-vein-m1-roadmap.md).
 

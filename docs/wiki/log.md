@@ -1,7 +1,7 @@
 # Changelog
 
 Append-only. Newest entries at the bottom. Never edit or remove past entries.
-Format defined in [`../schema/AGENTS.md`](../schema/AGENTS.md).
+Format defined in [`../index.md`](../index.md).
 
 ## 2026-09-06 — Repository scaffold
 
@@ -69,3 +69,14 @@ Format defined in [`../schema/AGENTS.md`](../schema/AGENTS.md).
 - Wrote Plan 1 (foundation): `docs/plans/2026-10-03-vein-m1-plan-1-foundation.md`.
 - Changed wiki page: `m1-scope.md` status now links the roadmap.
 - Index: no change.
+
+## 2026-10-03 — Delivery workflow
+
+- Ingested: `docs/raw/2026-10-03-delivery-workflow-session.md` (workflow
+  decisions W1–W4, plus the open architecture questions A0–A6).
+- Moved the M1 story spec from `docs/specs/` to
+  `docs/stories/2026-10-03-vein-m1-design.md` and retired `docs/specs/`.
+  Links in the roadmap, Plan 1 and `m1-scope.md` now point to the new path.
+- Created wiki page: `delivery-workflow.md`. Changed: `m1-scope.md` (status
+  links the workflow; one story gate for M1).
+- Index: added `delivery-workflow.md` under Processes.

@@ -6,9 +6,17 @@ This protocol governs everything under `docs/`. Follow it exactly.
 
 | Directory     | Role                    | Mutability                          |
 |---------------|-------------------------|-------------------------------------|
+| `docs/index.md` | This protocol         | Change only by deliberate decision  |
 | `docs/raw/`   | Unprocessed source      | Add and read only; never edit files here |
 | `docs/wiki/`  | Synthesized knowledge   | Edit freely, keep consistent        |
-| `docs/schema/`| This protocol           | Change only by deliberate decision  |
+| `docs/stories/` | Approved stories and their reviews | Change a story only after recording the decision in `docs/raw/` |
+| `docs/plans/` | Roadmaps and implementation plans | Edit through the delivery workflow's design step |
+| `docs/ticket/` | One file per ticket, `VEIN-NNN-<slug>.md` | Written only by the delivery workflow |
+
+Stories, plans and tickets follow the delivery workflow in
+[`../AGENTS.md`](../AGENTS.md#delivery-workflow) and the templates in
+[`../.claude/schema/docs/`](../.claude/schema/docs/index.md). The rest of
+this protocol covers `docs/raw/` and `docs/wiki/`.
 
 ## 1. Raw specs (`docs/raw/`)
 

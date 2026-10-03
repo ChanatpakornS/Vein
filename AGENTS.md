@@ -26,9 +26,13 @@ paths below are the contract for all of them.
 | `.claude/schema/` | Templates for documents you write | change by decision only |
 | `.claude/hooks/` | Scripts that enforce this file | change by decision only |
 | `.claude/settings.json` | Which hook runs on which tool | change by decision only |
+| `.claude/scripts/` | Tools the workflow runs, such as the AC coverage report | add, edit |
+| `docs/index.md` | The documentation protocol | change by decision only |
 | `docs/raw/` | Unprocessed source material | add and read, never edit |
 | `docs/wiki/` | Synthesized knowledge | edit, keep consistent |
-| `docs/schema/` | The documentation protocol | change by decision only |
+| `docs/stories/` | Approved stories with acceptance criteria, and their reviews | change a story only through a recorded decision |
+| `docs/plans/` | Roadmaps and implementation plans | edit through the system-designer step |
+| `docs/ticket/` | One file per ticket, `VEIN-NNN-<slug>.md` | written by the workflow's orchestrator only |
 | `src/` | Project source code | add, edit |
 
 ## Capabilities layer
@@ -76,6 +80,10 @@ matches its purpose:
 | code-onboarding | Explaining what unfamiliar code does and why it exists | `.claude/agents/code-onboarding.md` |
 | code-improver | Reviewing code that works and proposing concrete improvements | `.claude/agents/code-improver.md` |
 | sql-tester | Writing SQL setup, fixture, verification, and teardown scripts | `.claude/agents/sql-tester.md` |
+| system-designer | Writing or re-checking a plan and proposing its tickets (workflow step 1) | `.claude/agents/system-designer.md` |
+| developer | Implementing one ticket test-first and committing it (workflow step 3) | `.claude/agents/developer.md` |
+| qa-tester | Proving one ticket against its ACs and returning PASS or FAIL (workflow step 4) | `.claude/agents/qa-tester.md` |
+| business-analyst | Drafting the story review for the human story gate (workflow step 6) | `.claude/agents/business-analyst.md` |
 
 Each definition states its input, procedure, output format, refusals, and stop
 condition. Follow all five. The refusals are the point — a role that reviews
@@ -91,16 +99,45 @@ above.
 
 ## Document templates
 
-`.claude/schema/docs/` holds the shape of the planning documents this project
-writes: story, feature, task, and review, numbered in the order they are
-produced. Read the matching template before writing one of those documents and
-follow its headings. A template that is still empty carries no requirements —
-write the document on general best practice and say which template was blank.
+`.claude/schema/docs/` holds the shape of the documents the delivery workflow
+writes, numbered in the order they are produced: story (`01_story.md`),
+system design (`02_feature.md`), ticket (`03_task.md`), and story review
+(`04_review.md`). Read the matching template before writing one of those
+documents and follow its headings. `.claude/schema/docs/index.md` says where
+each lands and defines the ticket fields.
+
+## Delivery workflow
+
+When the user says "start implementing", run the workflow in
+`.claude/skills/implement/SKILL.md`. In Claude Code it is the `implement`
+skill; any other agent reads that file and follows it. In short:
+
+1. **System design.** `system-designer` writes or re-checks the next plan of
+   the story and proposes one ticket per plan task, each mapped to the ACs it
+   delivers.
+2. **Design gate (human), once per plan.** No ticket is created and no code is
+   written before the human approves the ticket list.
+3. **Tickets.** The orchestrator writes `docs/ticket/VEIN-NNN-<slug>.md`.
+   `NNN` is a repository-wide running number from 001, never reused.
+4. **Per ticket:** `developer` implements test-first and commits; `qa-tester`
+   proves the ticket against its ACs; `code-improver` reviews the diff.
+   Blocking findings go back to the developer, for 3 rounds at most before
+   the human is asked.
+5. **Business analysis.** When every plan of the story is done,
+   `business-analyst` drafts the story review in `docs/stories/`.
+6. **Story gate (human), once per story.** The human accepts or rejects the
+   story.
+
+AC coverage is the test gate. A test proves an AC when its name carries the AC
+id (`t.Run("AC-24/...")` or `TestAC24...`).
+`python3 .claude/scripts/ac_coverage.py --story <story> --run --check` reports
+each AC as pass, partial, deferred, fail, skipped, missing or not started.
+Line coverage is reported, but it is not the gate.
 
 ## Documentation pipeline
 
 Everything under `docs/` follows the protocol in
-[`docs/schema/AGENTS.md`](docs/schema/AGENTS.md). Read it before touching
+[`docs/index.md`](docs/index.md). Read it before touching
 `docs/`. In short: `docs/raw/` is read-only source material, `docs/wiki/` is
 synthesized knowledge with one concept per page, `docs/wiki/index.md` is the
 entry point, and `docs/wiki/log.md` is an append-only changelog.
