@@ -1,0 +1,22 @@
+# Local PostgreSQL for development and tests. Start with: docker compose up -d --wait
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: vein
+      POSTGRES_PASSWORD: vein
+      POSTGRES_DB: vein
+    ports:
+      - "55432:5432"
+    volumes:
+      - ./dev/initdb:/docker-entrypoint-initdb.d:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # TCP, not the socket: the image's init-time server listens only on the socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U vein -d vein"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:
