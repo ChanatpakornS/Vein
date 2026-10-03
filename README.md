@@ -14,12 +14,17 @@ Target environment: Linux, macOS, or WSL.
 | `CLAUDE.md` | Claude Code entry point; imports `AGENTS.md`, adds Claude-only notes |
 | `.claude/skills/` | Language standards as registered skills, loaded on demand |
 | `.claude/agents/` | Role definitions, registered as subagents |
+| `.claude/skills/implement/` | The delivery workflow: design, gates, developer → QA → feedback per ticket |
 | `.claude/schema/docs/` | Templates for story, feature, task, and review documents |
 | `.claude/settings.json` | Wires the capabilities hook to `Edit` and `Write` |
 | `.claude/hooks/enforce_ai_skills.py` | Injects the matching standards file before an edit |
+| `.claude/scripts/ac_coverage.py` | Reports which acceptance criteria passing tests prove |
 | `docs/raw/` | Read-only source material — specs, notes, transcripts |
 | `docs/wiki/` | Synthesized knowledge, plus `index.md` and `log.md` |
-| `docs/schema/AGENTS.md` | The documentation protocol itself |
+| `docs/stories/` | Approved stories with acceptance criteria, and their reviews |
+| `docs/plans/` | Roadmaps and implementation plans |
+| `docs/ticket/` | One file per ticket, `VEIN-001` onward |
+| `docs/index.md` | The documentation protocol itself |
 | `src/` | Project source code |
 
 ## Capabilities layer
@@ -53,7 +58,7 @@ tests.
 
 ## Documentation pipeline
 
-`docs/schema/AGENTS.md` holds the full protocol. In short:
+`docs/index.md` holds the full protocol. In short:
 
 1. Source material lands in `docs/raw/`, named `YYYY-MM-DD-short-topic.md`.
    Those files are never edited or deleted — corrections arrive as new files.
@@ -67,7 +72,7 @@ tests.
 
 Mutability differs per directory: `docs/raw/` is add-and-read-only,
 `docs/wiki/` is edited freely but kept internally consistent, and
-`docs/schema/` changes only by deliberate decision.
+`docs/index.md` changes only by deliberate decision.
 
 ## Using this template
 

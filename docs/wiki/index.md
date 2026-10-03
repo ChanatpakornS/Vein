@@ -2,7 +2,7 @@
 
 Entry point to the synthesized knowledge base. Each page is one concept.
 Add pages here as raw material in `docs/raw/` is synthesized — see
-[`../schema/AGENTS.md`](../schema/AGENTS.md).
+[`../index.md`](../index.md).
 
 ## Concepts
 
@@ -29,3 +29,4 @@ Add pages here as raw material in `docs/raw/` is synthesized — see
 - [Trade lifecycle](trade-lifecycle.md) — release → requests → holder pick → checks → approval.
 - [Roster lifecycle](roster-lifecycle.md) — Excel import → draft → publish → export.
 - [Staff journey](staff-journey.md) — dashboard → calendar → vein list → vein detail → actions.
+- [Delivery workflow](delivery-workflow.md) — design gate per plan, developer → QA → feedback per ticket, story gate per story.
