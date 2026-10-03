@@ -4,6 +4,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"time"
 )
@@ -13,8 +14,13 @@ type Pinger interface {
 	Ping(ctx context.Context) error
 }
 
-// New returns the HTTP handler for the Vein API.
+// New returns the HTTP handler for the Vein API. It panics if db is nil,
+// because a missing dependency is a wiring bug that must surface at startup,
+// not on the first request.
 func New(db Pinger) http.Handler {
+	if db == nil {
+		panic("httpapi.New: nil Pinger")
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthz(db))
 	return mux
@@ -25,6 +31,8 @@ func healthz(db Pinger) http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		if err := db.Ping(ctx); err != nil {
+			// The cause goes to the log only; the body stays generic.
+			slog.ErrorContext(r.Context(), "healthz: ping database", "err", err)
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
 			return
 		}
