@@ -24,6 +24,9 @@ management, deferred rules.
 **Status:** design approved 2026-10-03 (all four sections). The full story
 with acceptance criteria is in
 [2026-10-03-vein-m1-design.md](../specs/2026-10-03-vein-m1-design.md).
+Delivery runs as nine plans: see the
+[roadmap](../plans/2026-10-03-vein-m1-roadmap.md). Plan 1 (foundation) is
+written.
 
 ## Sources
 

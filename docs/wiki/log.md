@@ -59,3 +59,13 @@ Format defined in [`../schema/AGENTS.md`](../schema/AGENTS.md).
   (template `.claude/schema/docs/01_story.md`).
 - Changed wiki page: `m1-scope.md` status now points to the spec.
 - Index: no change.
+
+## 2026-10-03 — M1 implementation roadmap and Plan 1
+
+- Ingested: no new raw material. Wrote the technical roadmap
+  `docs/plans/2026-10-03-vein-m1-roadmap.md` (template
+  `.claude/schema/docs/02_feature.md`). Stack: Go API, React SPA,
+  PostgreSQL with row-level security. Delivery: nine plans.
+- Wrote Plan 1 (foundation): `docs/plans/2026-10-03-vein-m1-plan-1-foundation.md`.
+- Changed wiki page: `m1-scope.md` status now links the roadmap.
+- Index: no change.
