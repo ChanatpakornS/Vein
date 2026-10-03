@@ -6,3 +6,6 @@ var MigrateFS = migrate
 
 // MigrateLockID is the advisory lock key the migrator holds while it runs.
 const MigrateLockID = migrateLockID
+
+// Migrations is the embedded migration files Migrate applies.
+var Migrations = migrations

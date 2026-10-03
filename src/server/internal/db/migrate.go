@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path"
@@ -99,8 +100,15 @@ func applyPending(ctx context.Context, conn *pgx.Conn, fsys fs.FS) error {
 			return fmt.Errorf("migrate: read %s: %w", name, err)
 		}
 		err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+			var xid string
+			if err := tx.QueryRow(ctx, "SELECT pg_current_xact_id()::text").Scan(&xid); err != nil {
+				return fmt.Errorf("read transaction ID: %w", err)
+			}
 			if _, err := tx.Exec(ctx, string(sql)); err != nil {
 				return err
+			}
+			if err := sameTransaction(ctx, tx, xid); err != nil {
+				return fmt.Errorf("%s %w; it may be partly applied, and is not recorded", name, err)
 			}
 			if _, err := tx.Exec(ctx, "INSERT INTO schema_migrations (version) VALUES ($1)", version); err != nil {
 				return fmt.Errorf("record version: %w", err)
@@ -110,6 +118,26 @@ func applyPending(ctx context.Context, conn *pgx.Conn, fsys fs.FS) error {
 		if err != nil {
 			return fmt.Errorf("migrate: apply %s: %w", version, err)
 		}
+	}
+	return nil
+}
+
+// sameTransaction returns an error unless tx is still open as the
+// transaction whose ID was xid. A migration file that runs COMMIT or ROLLBACK
+// ends it, and one that then runs BEGIN leaves another open in its place.
+func sameTransaction(ctx context.Context, tx pgx.Tx, xid string) error {
+	const msg = "ended the migration's transaction (a migration must not contain COMMIT, ROLLBACK, BEGIN or similar)"
+	// 'T' is PostgreSQL's ready-for-query status for an open transaction.
+	// Check it first: outside a transaction the query below would start one.
+	if tx.Conn().PgConn().TxStatus() != 'T' {
+		return errors.New(msg)
+	}
+	var now string
+	if err := tx.QueryRow(ctx, "SELECT pg_current_xact_id()::text").Scan(&now); err != nil {
+		return fmt.Errorf("left its transaction unreadable: %w", err)
+	}
+	if now != xid {
+		return errors.New(msg)
 	}
 	return nil
 }
