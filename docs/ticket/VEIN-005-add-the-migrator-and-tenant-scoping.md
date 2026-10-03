@@ -40,6 +40,13 @@ pgx v5.11. `vein_app` gets data access only, through default privileges. Review 
   5. Extra tests: `inorg_test.go`, `open_test.go`, `migrate_test.go` (lock released after success, a failed migration, cancellation, and a lock-wait timeout).
 - **Not done:** detecting a database migrated by a newer binary; nil-pool and nil-`fn` guards in `InOrg` (wiring bugs that panic).
 
+### Round 2
+
+- **Commits:** `04c8a98` ConstraintViolated empty name; `c789b4a` refuse an app pool row-level security does not restrict; `e522cbb` fail a migration that ends the migrator's transaction; `4bb9b7a` guard views, SECURITY DEFINER functions and policy shape; `e2e1fa1` revoke legacy privileges in 0001 and refuse blank org names; `2a7df89` pin toolchain go1.25.14
+- **Checks:** a failing test first for each change; `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (db 83.2%, testdb 64.3%); coverage script PASS, AC-58 105 passing tests
+- **Plan deviations:** `0001_tenancy.sql` amended in place (nothing released) and `vein_test` recreated once; `OpenApp` also refuses a privileged `session_user` and a role with the privileges of an RLS table's owner; the migrator also compares transaction IDs, so `COMMIT; BEGIN;` is caught; the guard flags stale allowlist entries; name check written `name ~ '[^[:space:]]'`
+- **Not done:** a second permissive policy is not flagged; the guard checks only schema public; non-ASCII spaces pass the name check
+
 ## QA
 
 ### Round 1 — PASS
@@ -54,6 +61,20 @@ pgx v5.11. `vein_app` gets data access only, through default privileges. Review 
 
 - **Coverage check:** PASS — AC-58 `partial` (HTTP 404 and permissions deferred to Plan 2). **Line coverage:** db 85.0%, eligibility 96.1%, httpapi 100.0%, org 98.8%.
 - **Notes:** a tab-only organisation name passes `btrim(name) <> ''`; the guard test checks only tables and only that a policy of that name exists; `ErrNotFound` is not yet used.
+
+### Round 2 — FAIL
+
+- **Commands:** `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 at `2a7df89`, exit 1 with QA's tests (only the second-permissive-policy test fails, in all of 5 repeated runs); coverage script exit 1
+- **Tests added:** `internal/db/tenancy_round2_acceptance_test.go`, commit `f763f42`: OpenApp refuses a superuser taken from `PG*` variables; guard flags further shapes (single-command policies, SECURITY DEFINER procedure, `schema_migrations` granted to PUBLIC, a reviewed view without `security_invoker`, a partition without a policy); the migrated database gives the app role no schema or history privileges; every way a migration can end its transaction; `ConstraintViolated("")` on real errors; whitespace-only names refused on update; and the failing `TestAC58TenantGuardFlagsASecondPermissivePolicy`.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-58, round 1 and round 2 fixes | all `TestAC58*` except the one below | pass (128) |
+| AC-58, second permissive policy | `TestAC58TenantGuardFlagsASecondPermissivePolicy/*` | **fail** (3) |
+
+- **Blocking:** with a correct `tenant_isolation` plus `CREATE POLICY x ON t USING (true)` (or `FOR SELECT TO vein_app USING (true)`), `vein_app` in organisation A reads organisation B's row, and the guard reports no leak, because it reads only the `tenant_isolation` policy.
+- **Notes:** `tenant_isolation USING (true) WITH CHECK (true)` passes the guard; `OpenApp` accepts a NOINHERIT member of `vein`, which can `SET ROLE vein`; names of only U+00A0, U+0085, U+202F or U+2007 pass the name check.
+- **Line coverage:** db 85.6%, eligibility 96.1%, httpapi 100.0%, org 98.8%, testdb 64.3%.
 
 ## Feedback
 
@@ -70,3 +91,18 @@ pgx v5.11. `vein_app` gets data access only, through default privileges. Review 
   - `orgs.name` must reject whitespace-only names (tabs, newlines), not only spaces; later tables copy this check.
   - Pin a Go 1.25 toolchain that ships `covdata`, so QA's `-cover` command exits 0.
 - **Not applied:** deleting the unused `ErrNotFound` (VEIN-006 uses it); `FORCE ROW LEVEL SECURITY` (would require `BYPASSRLS` for owner backfills).
+
+### Round 2 — 2026-10-03
+
+- **Blocking:**
+  1. Guard: it reads only the `tenant_isolation` policy's shape. A second permissive policy (ORed with it) or `tenant_isolation USING (true)` passes. Check both expressions compare `org_id` (or `orgs.id`) with `current_org_id()`, and flag any other permissive policy on a tenant table. Makes QA's failing test pass. (QA and review)
+  2. `OpenApp`: membership is tested with `pg_has_role(..., 'USAGE')` and superuser and BYPASSRLS are read off the login role only, so a role that can `SET ROLE` into a superuser, a BYPASSRLS role, or a NOINHERIT membership of the owner is accepted. Test with `'MEMBER'` across every role the session can become. (review and QA)
+  3. Guard: on tenant tables it never checks TRUNCATE, REFERENCES or TRIGGER for the app role; row-level security restricts none of them (TRUNCATE would wipe every organisation). Flag them, including column-level REFERENCES. (review)
+- **Non-blocking** (applied in round 3, since a round runs):
+  - `TestAC58InOrgRejectsRowsForAnotherOrganisation`: SQLSTATE 42501 also means "permission denied"; also require the row-level security message.
+  - Guard: scan every non-system schema, not only `public`.
+  - Guard: add a case with both clauses but the wrong command, so the command check is pinned.
+  - `OpenApp`: fail closed when no table has row-level security yet (Migrate has not run).
+  - `open_test.go`: derive the `PG*` values from the admin pool and assert the empty-URL message, so the test cannot pass by failing to connect.
+  - `orgs.name`: also refuse names of only non-breaking or zero-width spaces.
+- **Not applied:** making `InOrg` accept only a pool type that `OpenApp` returns (a typed `AppPool`). It changes the signature every later ticket and test helper uses; decide in Plan 2, when the server wires its pools.
