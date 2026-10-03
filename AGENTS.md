@@ -131,7 +131,8 @@ skill; any other agent reads that file and follows it. In short:
 AC coverage is the test gate. A test proves an AC when its name carries the AC
 id (`t.Run("AC-24/...")` or `TestAC24...`).
 `python3 .claude/scripts/ac_coverage.py --story <story> --run --check` reports
-each AC as pass, partial, deferred, fail, skipped, missing or not started.
+each AC as pass, partial, untracked, deferred, fail, skipped, missing or not
+started.
 Line coverage is reported, but it is not the gate.
 
 ## Documentation pipeline

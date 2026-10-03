@@ -27,9 +27,9 @@ repository-wide running number from 001, never reused. Status runs
 
 **AC coverage is the test gate.** A test proves an AC when its name carries
 the AC id. `.claude/scripts/ac_coverage.py` reports each AC of the story as
-pass, partial, deferred, fail, skipped, missing or not started. A ticket is
-done only when its ACs are proven or explicitly deferred. The story passes
-only when every AC is `pass`.
+pass, partial, untracked, deferred, fail, skipped, missing or not started.
+A ticket is done only when its ACs are proven or explicitly deferred. The
+story passes only when every AC is `pass`.
 
 **For M1.** M1 is one story ([M1 scope](m1-scope.md)), so its story gate
 comes once, after Plan 9. The design gate is the checkpoint for each of the
