@@ -22,9 +22,11 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 	ctx := context.Background()
 
 	// In setup, {s} is a scratch name and {app} the app role. A nil map
-	// means the guard's own allowlist.
+	// means the guard's own allowlist; allowlist keys are schema.name.
 	const tenantTable = `CREATE TABLE {s} (org_id uuid NOT NULL DEFAULT current_org_id());
 		ALTER TABLE {s} ENABLE ROW LEVEL SECURITY;`
+	const isolatedTable = tenantTable + `
+		CREATE POLICY tenant_isolation ON {s} USING (org_id = current_org_id()) WITH CHECK (org_id = current_org_id());`
 	tests := []struct {
 		name      string
 		setup     string
@@ -40,7 +42,11 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 			leakFrom: "{s}"},
 		{name: "AC-58/flags a reviewed view without security_invoker, which runs as its owner",
 			setup:    "CREATE VIEW {s} AS SELECT * FROM orgs",
-			reviewed: map[string]bool{"{s}": true},
+			reviewed: map[string]bool{"public.{s}": true},
+			leakFrom: "{s}"},
+		{name: "AC-58/flags a reviewed view with security_invoker = false",
+			setup:    "CREATE VIEW {s} WITH (security_invoker = false) AS SELECT * FROM orgs",
+			reviewed: map[string]bool{"public.{s}": true},
 			leakFrom: "{s}"},
 		{name: "AC-58/flags a materialized view over orgs",
 			setup:    "CREATE MATERIALIZED VIEW {s} AS SELECT * FROM orgs WITH NO DATA",
@@ -76,6 +82,91 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 			setup: tenantTable + `
 				CREATE POLICY tenant_isolation ON {s} WITH CHECK (org_id = current_org_id());`,
 			leakFrom: "{s}"},
+		{name: "AC-58/flags a tenant_isolation policy for UPDATE even with USING and WITH CHECK",
+			setup: tenantTable + `
+				CREATE POLICY tenant_isolation ON {s} FOR UPDATE
+					USING (org_id = current_org_id()) WITH CHECK (org_id = current_org_id());`,
+			leakFrom: "{s}"},
+
+		// The policy's expressions, not only its shape.
+		{name: "AC-58/flags a tenant_isolation policy USING (true) WITH CHECK (true)",
+			setup: tenantTable + `
+				CREATE POLICY tenant_isolation ON {s} USING (true) WITH CHECK (true);`,
+			leakFrom: "{s}"},
+		{name: "AC-58/flags a tenant_isolation policy whose USING matches every row",
+			setup: tenantTable + `
+				CREATE POLICY tenant_isolation ON {s} USING (true) WITH CHECK (org_id = current_org_id());`,
+			leakFrom: "{s}"},
+		{name: "AC-58/flags a tenant_isolation policy whose WITH CHECK accepts every row",
+			setup: tenantTable + `
+				CREATE POLICY tenant_isolation ON {s} USING (org_id = current_org_id()) WITH CHECK (true);`,
+			leakFrom: "{s}"},
+		{name: "AC-58/flags a tenant_isolation policy that ORs the organisation test with true",
+			setup: tenantTable + `
+				CREATE POLICY tenant_isolation ON {s}
+					USING (org_id = current_org_id() OR true) WITH CHECK (org_id = current_org_id() OR true);`,
+			leakFrom: "{s}"},
+		{name: "AC-58/flags a tenant_isolation policy that compares another column",
+			setup: `CREATE TABLE {s} (org_id uuid NOT NULL DEFAULT current_org_id(), owner_org uuid);
+				ALTER TABLE {s} ENABLE ROW LEVEL SECURITY;
+				CREATE POLICY tenant_isolation ON {s} USING (owner_org = current_org_id()) WITH CHECK (owner_org = current_org_id());`,
+			leakFrom: "{s}"},
+		{name: "AC-58/flags a tenant_isolation policy that compares id on a table other than orgs",
+			setup: `CREATE TABLE {s} (id uuid PRIMARY KEY, org_id uuid NOT NULL DEFAULT current_org_id());
+				ALTER TABLE {s} ENABLE ROW LEVEL SECURITY;
+				CREATE POLICY tenant_isolation ON {s} USING (id = current_org_id()) WITH CHECK (id = current_org_id());`,
+			leakFrom: "{s}"},
+		{name: "AC-58/flags a tenant_isolation policy that calls another schema's current_org_id",
+			setup: `CREATE SCHEMA {s}_fn;
+				CREATE FUNCTION {s}_fn.current_org_id() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT NULL::uuid $$;` + tenantTable + `
+				CREATE POLICY tenant_isolation ON {s}
+					USING (org_id = {s}_fn.current_org_id()) WITH CHECK (org_id = {s}_fn.current_org_id());`,
+			leakFrom: "{s}"},
+		{name: "AC-58/flags a restrictive tenant_isolation policy, which needs a permissive policy beside it",
+			setup: tenantTable + `
+				CREATE POLICY tenant_isolation ON {s} AS RESTRICTIVE
+					USING (org_id = current_org_id()) WITH CHECK (org_id = current_org_id());`,
+			leakFrom: "{s}"},
+		{name: "AC-58/flags a second permissive policy beside a correct tenant_isolation",
+			setup: isolatedTable + `
+				CREATE POLICY {s}_read ON {s} FOR SELECT USING (true);`,
+			leakFrom: "{s}"},
+		{name: "AC-58/flags a second permissive policy that repeats the organisation test",
+			setup: isolatedTable + `
+				CREATE POLICY {s}_also ON {s} USING (org_id = current_org_id()) WITH CHECK (org_id = current_org_id());`,
+			leakFrom: "{s}"},
+
+		// Privileges row-level security does not restrict.
+		{name: "AC-58/flags TRUNCATE on a tenant table for the app role",
+			setup:    isolatedTable + "GRANT TRUNCATE ON {s} TO {app};",
+			leakFrom: "{s}"},
+		{name: "AC-58/flags TRUNCATE on a tenant table granted to PUBLIC",
+			setup:    isolatedTable + "GRANT TRUNCATE ON {s} TO PUBLIC;",
+			leakFrom: "{s}"},
+		{name: "AC-58/flags REFERENCES on a tenant table for the app role",
+			setup:    isolatedTable + "GRANT REFERENCES ON {s} TO {app};",
+			leakFrom: "{s}"},
+		{name: "AC-58/flags REFERENCES on a column of a tenant table for the app role",
+			setup:    isolatedTable + "GRANT REFERENCES (org_id) ON {s} TO {app};",
+			leakFrom: "{s}"},
+		{name: "AC-58/flags TRIGGER on a tenant table for the app role",
+			setup:    isolatedTable + "GRANT TRIGGER ON {s} TO {app};",
+			leakFrom: "{s}"},
+
+		// Every schema but the system ones.
+		{name: "AC-58/flags a table without a policy in another schema",
+			setup:    "CREATE SCHEMA {s}; CREATE TABLE {s}.t (org_id uuid NOT NULL DEFAULT current_org_id());",
+			leakFrom: "{s}"},
+		{name: "AC-58/flags a view in another schema",
+			setup:    "CREATE SCHEMA {s}; CREATE VIEW {s}.v AS SELECT * FROM orgs;",
+			leakFrom: "{s}"},
+		{name: "AC-58/flags a SECURITY DEFINER function in another schema",
+			setup:    "CREATE SCHEMA {s}; CREATE FUNCTION {s}.f() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS $$ SELECT count(*) FROM orgs $$;",
+			leakFrom: "{s}"},
+		{name: "AC-58/flags a table named like an allowlisted one in another schema",
+			setup:    "CREATE SCHEMA {s}; CREATE TABLE {s}.schema_migrations (version text PRIMARY KEY);",
+			leakFrom: "{s}.schema_migrations"},
+
 		{name: "AC-58/flags schema_migrations readable by the app role",
 			setup:    "GRANT SELECT ON schema_migrations TO {app}",
 			leakFrom: "schema_migrations"},
@@ -84,19 +175,29 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 			leakFrom: "schema_migrations"},
 		{name: "AC-58/flags a non-tenant table on the allowlist that does not exist",
 			setup:     "SELECT 1",
-			nonTenant: map[string]bool{"schema_migrations": true, "{s}": true},
+			nonTenant: map[string]bool{"public.schema_migrations": true, "public.{s}": true},
 			leakFrom:  "{s}"},
 		{name: "AC-58/flags a reviewed relation on the allowlist that does not exist",
 			setup:    "SELECT 1",
-			reviewed: map[string]bool{"{s}": true},
+			reviewed: map[string]bool{"public.{s}": true},
 			leakFrom: "{s}"},
 
 		{name: "AC-58/passes a tenant table with row-level security and tenant_isolation for all commands with USING and WITH CHECK",
-			setup: tenantTable + `
-				CREATE POLICY tenant_isolation ON {s} USING (org_id = current_org_id()) WITH CHECK (org_id = current_org_id());`},
+			setup: isolatedTable},
+		{name: "AC-58/passes a correct tenant_isolation with a restrictive policy beside it",
+			setup: isolatedTable + `
+				CREATE POLICY {s}_narrow ON {s} AS RESTRICTIVE FOR SELECT USING (true);`},
+		{name: "AC-58/passes a tenant table with the policy in another schema",
+			setup: `CREATE SCHEMA {s};
+				CREATE TABLE {s}.t (org_id uuid NOT NULL DEFAULT current_org_id());
+				ALTER TABLE {s}.t ENABLE ROW LEVEL SECURITY;
+				CREATE POLICY tenant_isolation ON {s}.t USING (org_id = current_org_id()) WITH CHECK (org_id = current_org_id());`},
+		{name: "AC-58/passes an allowlisted non-tenant table in another schema",
+			setup:     "CREATE SCHEMA {s}; CREATE TABLE {s}.t (x int);",
+			nonTenant: map[string]bool{"public.schema_migrations": true, "{s}.t": true}},
 		{name: "AC-58/passes a reviewed view with security_invoker",
 			setup:    "CREATE VIEW {s} WITH (security_invoker) AS SELECT * FROM orgs",
-			reviewed: map[string]bool{"{s}": true}},
+			reviewed: map[string]bool{"public.{s}": true}},
 		{name: "AC-58/passes a SECURITY INVOKER function",
 			setup: "CREATE FUNCTION {s}() RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM orgs $$"},
 	}

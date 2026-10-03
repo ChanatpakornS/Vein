@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -89,11 +90,12 @@ func TestAC58InOrgRejectsRowsForAnotherOrganisation(t *testing.T) {
 }
 
 // nonTenantTables hold no organisation's data, so they need no tenant policy,
-// and the app role must hold no privilege on them. Review every entry.
-var nonTenantTables = map[string]bool{"schema_migrations": true}
+// and the app role must hold no privilege on them. Keys are schema.name.
+// Review every entry.
+var nonTenantTables = map[string]bool{"public.schema_migrations": true}
 
-// reviewedRelations are the views, materialized views and foreign tables in
-// schema public that a review has found to leak no organisation's rows. A
+// reviewedRelations are the views, materialized views and foreign tables that
+// a review has found to leak no organisation's rows, keyed schema.name. A
 // view must also have security_invoker, or it reads tables as its owner,
 // whom row-level security does not restrict. Empty: there are none yet.
 var reviewedRelations = map[string]bool{}
@@ -119,45 +121,87 @@ type catalog interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
-// tenantLeaks returns each way the objects in schema public could show one
-// organisation's rows to another, and the number of tenant tables it checked.
-// appRole is the role the server connects as; nonTenant and reviewed are the
-// allowlists above.
+// ownSchemas selects the schemas the database's own objects live in: every
+// schema except pg_catalog, information_schema and the other system schemas,
+// whose names start with pg_ (reserved: no user can create one), such as
+// pg_toast and each session's pg_temp_N.
+const ownSchemas = `n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_'`
+
+// policyCommands names the commands pg_policy.polcmd stands for.
+var policyCommands = map[string]string{"*": "ALL", "r": "SELECT", "a": "INSERT", "w": "UPDATE", "d": "DELETE"}
+
+// tenantLeaks returns each way the objects in the database's own schemas (see
+// ownSchemas) could show one organisation's rows to another, and the number
+// of tenant tables it checked. appRole is the role the server connects as;
+// nonTenant and reviewed are the allowlists above.
 //
-// A tenant table needs row-level security on and a tenant_isolation policy
-// for all commands with both USING and WITH CHECK. A view, materialized view
-// or foreign table is a leak unless reviewed, and a reviewed view needs
-// security_invoker. A SECURITY DEFINER function runs as its owner, whom
-// row-level security does not restrict, so none may exist.
+// A tenant table needs row-level security on and a permissive
+// tenant_isolation policy for all commands whose USING and WITH CHECK both
+// compare the tenant column (org_id; for orgs, id) with current_org_id().
+// Any other permissive policy is ORed with it, so none may exist; restrictive
+// ones are ANDed with it and may. The app role must not hold TRUNCATE,
+// REFERENCES or TRIGGER on a tenant table, because row-level security
+// restricts none of them. A view, materialized view or foreign table is a
+// leak unless reviewed, and a reviewed view needs security_invoker. A
+// SECURITY DEFINER function runs as its owner, whom row-level security does
+// not restrict, so none may exist.
 func tenantLeaks(t *testing.T, q catalog, appRole string, nonTenant, reviewed map[string]bool) (leaks []string, tenantTables int) {
 	t.Helper()
 	ctx := context.Background()
-	rows, err := q.Query(ctx, `
-		SELECT c.relname, c.relkind::text, c.relrowsecurity,
-		       p.oid IS NOT NULL, coalesce(p.polcmd::text, ''), p.polqual IS NOT NULL, p.polwithcheck IS NOT NULL,
+
+	// pg_get_expr writes current_org_id() without its schema only while
+	// search_path finds that very function, and the regprocedure output
+	// follows the same rule, so in one session the two agree exactly when a
+	// policy calls public.current_org_id().
+	rows, err := q.Query(ctx, "SELECT coalesce(to_regprocedure('public.current_org_id()')::text, '')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentOrgID, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if currentOrgID == "" {
+		leaks = append(leaks, "function public.current_org_id() does not exist, so no tenant policy can be correct")
+	}
+
+	rows, err = q.Query(ctx, `
+		SELECT n.nspname || '.' || c.relname, c.relkind::text, c.relrowsecurity,
+		       p.oid IS NOT NULL, coalesce(p.polcmd::text, ''), coalesce(p.polpermissive, false),
+		       coalesce(pg_get_expr(p.polqual, p.polrelid), ''), coalesce(pg_get_expr(p.polwithcheck, p.polrelid), ''),
+		       ARRAY(SELECT o.polname::text FROM pg_policy o
+		             WHERE o.polrelid = c.oid AND o.polpermissive AND o.polname <> 'tenant_isolation'
+		             ORDER BY 1),
 		       has_table_privilege($1::name, c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
 		         OR has_any_column_privilege($1::name, c.oid, 'SELECT, INSERT, UPDATE, REFERENCES'),
+		       ARRAY(SELECT priv FROM unnest(ARRAY['TRUNCATE', 'REFERENCES', 'TRIGGER']) AS priv
+		             WHERE CASE priv WHEN 'REFERENCES' THEN has_any_column_privilege($1::name, c.oid, priv)
+		                             ELSE has_table_privilege($1::name, c.oid, priv) END),
 		       coalesce((SELECT o.option_value::boolean FROM pg_options_to_table(c.reloptions) o
 		                 WHERE o.option_name = 'security_invoker'), false)
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		LEFT JOIN pg_policy p ON p.polrelid = c.oid AND p.polname = 'tenant_isolation'
-		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
-		ORDER BY c.relname`, appRole)
+		WHERE `+ownSchemas+` AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+		ORDER BY 1`, appRole)
 	if err != nil {
 		t.Fatal(err)
 	}
 	type relation struct {
-		name, kind                    string
-		rls, hasPolicy                bool
-		command                       string
-		hasUsing, hasCheck            bool
-		appHasAccess, securityInvoker bool
+		name, kind             string
+		rls, hasPolicy         bool
+		command                string
+		permissive             bool
+		using, check           string
+		otherPermissive        []string
+		appHasAccess           bool
+		unrestrictedPrivileges []string
+		securityInvoker        bool
 	}
 	relations, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (relation, error) {
 		var r relation
-		err := row.Scan(&r.name, &r.kind, &r.rls, &r.hasPolicy, &r.command, &r.hasUsing, &r.hasCheck,
-			&r.appHasAccess, &r.securityInvoker)
+		err := row.Scan(&r.name, &r.kind, &r.rls, &r.hasPolicy, &r.command, &r.permissive, &r.using, &r.check,
+			&r.otherPermissive, &r.appHasAccess, &r.unrestrictedPrivileges, &r.securityInvoker)
 		return r, err
 	})
 	if err != nil {
@@ -184,10 +228,33 @@ func tenantLeaks(t *testing.T, q catalog, appRole string, nonTenant, reviewed ma
 			}
 		default:
 			tenantTables++
-			if !r.rls || !r.hasPolicy || r.command != "*" || !r.hasUsing || !r.hasCheck {
-				leaks = append(leaks, fmt.Sprintf("table %s: row-level security = %v, tenant_isolation policy = %v, "+
-					"command = %q, USING = %v, WITH CHECK = %v; want true, true, \"*\" (ALL), true, true",
-					r.name, r.rls, r.hasPolicy, r.command, r.hasUsing, r.hasCheck))
+			column := "org_id"
+			if r.name == "public.orgs" {
+				column = "id"
+			}
+			want := fmt.Sprintf("(%s = %s)", column, currentOrgID)
+			if !r.rls {
+				leaks = append(leaks, fmt.Sprintf("table %s: row-level security is off; want it on", r.name))
+			}
+			if !r.hasPolicy {
+				leaks = append(leaks, fmt.Sprintf("table %s has no tenant_isolation policy", r.name))
+			}
+			if r.hasPolicy && (!r.permissive || r.command != "*" || r.using != want || r.check != want) {
+				kind := "PERMISSIVE"
+				if !r.permissive {
+					kind = "RESTRICTIVE"
+				}
+				leaks = append(leaks, fmt.Sprintf("table %s: policy tenant_isolation is AS %s FOR %s USING %q WITH CHECK %q; "+
+					"want AS PERMISSIVE FOR ALL USING %q WITH CHECK %q",
+					r.name, kind, policyCommands[r.command], r.using, r.check, want, want))
+			}
+			for _, policy := range r.otherPermissive {
+				leaks = append(leaks, fmt.Sprintf("table %s: permissive policy %s is ORed with tenant_isolation, so it may show "+
+					"other organisations' rows; drop it or make it AS RESTRICTIVE", r.name, policy))
+			}
+			if len(r.unrestrictedPrivileges) > 0 {
+				leaks = append(leaks, fmt.Sprintf("table %s: role %s holds %s, which row-level security does not restrict; want none",
+					r.name, appRole, strings.Join(r.unrestrictedPrivileges, ", ")))
 			}
 		}
 	}
@@ -197,7 +264,8 @@ func tenantLeaks(t *testing.T, q catalog, appRole string, nonTenant, reviewed ma
 	}{{"nonTenantTables", nonTenant}, {"reviewedRelations", reviewed}} {
 		for name := range allowlist.names {
 			if !seen[name] {
-				leaks = append(leaks, fmt.Sprintf("%s lists %s, which does not exist in schema public; remove it", allowlist.name, name))
+				leaks = append(leaks, fmt.Sprintf("%s lists %s, which does not exist (keys are schema.name); remove it",
+					allowlist.name, name))
 			}
 		}
 	}
@@ -205,7 +273,7 @@ func tenantLeaks(t *testing.T, q catalog, appRole string, nonTenant, reviewed ma
 	rows, err = q.Query(ctx, `
 		SELECT p.oid::regprocedure::text
 		FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-		WHERE n.nspname = 'public' AND p.prosecdef
+		WHERE `+ownSchemas+` AND p.prosecdef
 		ORDER BY 1`)
 	if err != nil {
 		t.Fatal(err)
