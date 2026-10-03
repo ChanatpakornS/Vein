@@ -28,12 +28,13 @@ var (
 )
 
 // New returns a pool connected as the application role to the test database,
-// migrating it first. Override the URLs with VEIN_TEST_ADMIN_URL and
-// VEIN_TEST_APP_URL.
+// migrating it first. It fails the test if row-level security would not
+// restrict that role (see db.OpenApp). Override the URLs with
+// VEIN_TEST_ADMIN_URL and VEIN_TEST_APP_URL.
 func New(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	migrated(t)
-	return open(t, env("VEIN_TEST_APP_URL", defaultAppURL))
+	return open(t, db.OpenApp, env("VEIN_TEST_APP_URL", defaultAppURL))
 }
 
 // Admin returns a pool connected as the schema owner, for tests of migrations.
@@ -41,7 +42,7 @@ func New(t *testing.T) *pgxpool.Pool {
 func Admin(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	migrated(t)
-	return open(t, env("VEIN_TEST_ADMIN_URL", defaultAdminURL))
+	return open(t, db.Open, env("VEIN_TEST_ADMIN_URL", defaultAdminURL))
 }
 
 // InOrg runs fn with db.InOrg and fails the test if it returns an error.
@@ -62,9 +63,10 @@ func migrated(t *testing.T) {
 	}
 }
 
-func open(t *testing.T, url string) *pgxpool.Pool {
+// open connects with openFn and closes the pool when the test ends.
+func open(t *testing.T, openFn func(context.Context, string) (*pgxpool.Pool, error), url string) *pgxpool.Pool {
 	t.Helper()
-	pool, err := db.Open(context.Background(), url)
+	pool, err := openFn(context.Background(), url)
 	if err != nil {
 		t.Fatalf("test database: %v", err)
 	}
