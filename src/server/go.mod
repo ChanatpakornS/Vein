@@ -2,6 +2,8 @@ module github.com/ChanatpakornS/Vein/src/server
 
 go 1.25.0
 
+toolchain go1.25.14
+
 require github.com/jackc/pgx/v5 v5.11.0
 
 require (
