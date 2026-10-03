@@ -1,9 +1,18 @@
 -- The application role is provisioned outside migrations
 -- (locally by dev/initdb/01-roles.sql). It gets data access to every table
 -- this owner creates, and cannot change the schema.
+--
+-- Before PostgreSQL 15 every role could create in schema public; take that
+-- away first, so the app role can only use the schema.
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO vein_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO vein_app;
+
+-- The migrator creates schema_migrations before this file runs, so the
+-- default privileges above do not reach it. Revoke anything granted another
+-- way: the app role has no business with the migration history.
+REVOKE ALL ON schema_migrations FROM vein_app;
 
 -- current_org_id is the organisation set by db.InOrg for the current
 -- transaction, or NULL outside one, which makes every tenant policy match
@@ -12,9 +21,12 @@ CREATE FUNCTION current_org_id() RETURNS uuid
     LANGUAGE sql STABLE
     AS $$ SELECT NULLIF(current_setting('app.org_id', true), '')::uuid $$;
 
+-- A name needs a visible character: one of only spaces, tabs or newlines
+-- shows as blank. The bracket expression has no backslash, so it means the
+-- same whatever standard_conforming_strings is.
 CREATE TABLE orgs (
     id         uuid PRIMARY KEY,
-    name       text NOT NULL CHECK (btrim(name) <> ''),
+    name       text NOT NULL CHECK (name ~ '[^[:space:]]'),
     time_zone  text NOT NULL DEFAULT 'Asia/Bangkok',
     created_at timestamptz NOT NULL DEFAULT now()
 );
