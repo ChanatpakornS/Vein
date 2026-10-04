@@ -31,6 +31,7 @@ From VEIN-005 rounds 2 and 3 (see that ticket's QA and Feedback sections):
 - Typed pool: `OpenApp` returns a type that `InOrg` alone accepts; update `testdb` and every caller.
 - Also: refuse the remaining invisible characters in `orgs.name`, `units.name`, `tracks.name`, `ranks.name` (and `names.Clean`) (U+200C, U+200D, U+00AD, U+034F, U+115F, U+1160, U+3164, U+2800, U+2061, U+FFA0, and the U+202A–U+202E and U+2061–U+2064 ranges) with a sweep test over U+2000–U+206F; consider closing WITH HOLD cursors when a pooled connection is released.
 - A migration change here is a new migration file (0001 is in use by later tickets by then).
+- Test support (from VEIN-009 round 3): `testdb.DescribeError`'s test must prove a second, different ID stays unmasked (for example a `PgError` whose `Detail` names two different org IDs), so a version masking every UUID cannot hide a leaked organisation ID from the AC-58 same-error comparisons.
 
 ## Implementation
 

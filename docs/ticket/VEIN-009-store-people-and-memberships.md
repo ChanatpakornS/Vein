@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 9)
 acs: [AC-03, AC-05, AC-58]
 deferred: [AC-03, AC-05, AC-58]
 depends_on: [VEIN-007, VEIN-008]
-status: feedback
+status: done
 ---
 
 # VEIN-009 — Store people and memberships
@@ -58,6 +58,13 @@ Apply alongside this ticket (VEIN-008 round 3 review, recorded there):
 - **Feedback addressed:** `CheckID` and `ValidOrgID` share a nil-UUID refusal; org's malformed-ID lists run on `testdb.NoDatabaseTx`; people's query-failure test fails `Create` and `AddSecondary` inside their savepoint (55P03, transaction still commits); `TestAC05ATemporaryTableCannotStandInForPersonsOrMemberships` (three committing cases) and more switch-off vectors; subtests use their own `t`; `persons_staff_id_one_word` refuses the format characters; `SQLState`, `Violated`, `RowLevelSecurityRefused`, `DescribeError`, `NoDatabaseError`, `NewDeadRollbackTx` in testdb
 - **Plan deviations:** org's old check had in fact accepted the nil UUID too (only `db.InOrg` refused it); `CheckID`'s error text is "malformed or nil ID"
 
+### Round 3
+
+- **Commits:** `668d322` VEIN-009 fix: fail track.Create inside its savepoint on a live lock timeout, render every PgError field, and accept only triggers that fire (test code and `testdb` only)
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (testdb 73.8%); `-count=3` exit 0; coverage script PASS (AC-03 324, AC-05 111, AC-58 401)
+- **Feedback addressed:** track's query-failure test replaces the ranks insert through `injectTx` with a `SELECT … FOR UPDATE` on a held row under `lock_timeout = '200ms'`, so `Create` fails with a live 55P03 inside its savepoint; it checks the error reads as no refusal, the transaction commits, and no Pharmacy row is left; the length test's write functions take the subtest's `t`; the people trigger check accepts only `tgenabled IN ('O','A')`; `DescribeError` renders the whole `PgError` with `%#v` and masks the ID in any letter case, and its test varies every field of the type
+- **Plan deviations:** the ranks insert cannot be blocked from the schema alone (fresh track ID; locking `ranks` would stall other packages sharing the test database), hence the injected statement; `DescribeError` no longer lower-cases the description
+
 ## QA
 
 ### Round 1 — PASS
@@ -90,6 +97,21 @@ Apply alongside this ticket (VEIN-008 round 3 review, recorded there):
 - **Coverage check:** PASS (all three `partial`). **Line coverage:** db 88.6%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 73.5%, track 95.2%.
 - **Notes:** `track/schema_test.go`'s length test still passes the parent's `t`; `DescribeError`'s test checks only `Detail`; names (not staff IDs) of only format characters pass (VEIN-013).
 
+### Round 3 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (2334 passed, 0 failed, 0 skipped); `-count=3` on people, org, track, db, testdb exit 0 (6633 passed); coverage script exit 0
+- **Tests added:** none; no production file changed in `4db7bc4..668d322`.
+- **Breaks caught (scratch copies):** the track query-failure test caught seven breaks of `Create` (write error read as or wrapped in a refusal, ignored, no savepoint, release instead of rollback, track row outside the savepoint, holder locking nothing), two of which the round 2 version missed; the length test now reports a fixture failure per subtest; the trigger check fails on `R` and `D` (throwaway database, dropped); `DescribeError`'s test caught all nine breaks tried. The six AC-58 same-error comparisons still pass under the stricter renderer.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-03 | 324 results | pass |
+| AC-05 | 111 results | pass |
+| AC-58 | 401 results | pass |
+
+- **Coverage check:** PASS (all three `partial`). **Line coverage:** db 88.6%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 73.8%, track 95.2%.
+- **Notes:** nothing checks that `DescribeError` quotes each string (`%v` would still pass); it describes the error's text, not what the error wraps, and `people/people_test.go:211` does not check `errUnused` for `db.ErrNotFound` separately.
+
 ## Feedback
 
 ### Round 1 — 2026-10-04
@@ -112,3 +134,12 @@ Apply alongside this ticket (VEIN-008 round 3 review, recorded there):
   2. `track/schema_test.go` `TestTrackAndRankNamesHaveAMaximumLength` passes the parent's `t` into fixture helpers inside subtests. (review; QA)
   3. `people/schema_test.go`'s static trigger check accepts `tgenabled <> 'D'`, which includes replica-only `'R'`; accept only `'O'` and `'A'`. (review)
   4. `testdb.DescribeError` omits eight `PgError` fields that the AC-58 same-error comparisons rely on; render the whole error, and make its test fail when any field differs. (review; QA)
+
+### Round 3 — 2026-10-04
+
+- **Blocking:** none. QA PASS; the review found no test passing for the wrong reason today.
+- **Non-blocking** (each a risk only after a later refactor):
+  - `track/track_test.go:578`: the "half-written track is gone" assertion has no premise; count the injected calls and read the Pharmacy row through the savepoint before the lock, then assert both.
+  - `testdb/assert_test.go:168`: nothing proves `DescribeError` leaves a second ID unmasked, so a version masking every UUID would pass and could hide a leaked org ID in `Detail`. Carried to VEIN-013 (AC-58).
+  - `track/track_test.go`: the seven refusal sentinels are listed three times (lines 531, 587, 652); share one `notARefusal` helper, as `people/isolation_test.go` does.
+- **Decision (gate waiver):** done in round 3 with the non-blocking items recorded for the story review.
