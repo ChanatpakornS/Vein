@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 1)
 acs: [AC-58]
 deferred: [AC-58]
 depends_on: [VEIN-005]
-status: feedback
+status: qa
 ---
 
 # VEIN-013 — Harden the tenant guard
@@ -59,6 +59,19 @@ From VEIN-005 rounds 2 and 3 (see that ticket's QA and Feedback sections):
   - Ride-alongs: `AppPool.Acquire` moved to `export_test.go` (QA's test calls it); a one-way check over U+0000–U+10FFFF minus surrogates (~0.5 s); "is a member of"; `CleanStaffID` revert caught by 12 subtests.
 - **Plan deviations:** the release check and `InOrg`'s cursor count use `pg_catalog.` names (a session can shadow `pg_cursors`/`pg_class` with temporary views ahead of `pg_catalog`; tested); `OpenAppConfig(nil)` returns an error; a caller's own `AfterRelease` still runs after the check, and `AppPool.Config()` returns the caller's hook; test-only `OpenAppConfigWithoutReleaseCheck`; `TestAC58InOrgRefusesAConnectionHoldingACursor` became `TestAC58InOrgRefusesAndClosesACursorHeldOnItsConnection`.
 - **Not done:** other session state still survives a pooled connection (other custom settings, `SET ROLE` to a checked member role, SQL `PREPARE`, advisory locks, `LISTEN`, temporary functions or types); per-connection hooks in a caller's config (`BeforeConnect`) could change later connections' role (documented, not enforced; an `AfterConnect` check would close it); older guard cases still build views over the real `orgs` (shared read lock only); exclusion constraints and U+FE00–FE0F-style characters unchanged.
+
+### Round 3
+
+- **Commits:** `99a4028` fix(db): check the role of every connection an AppPool opens, after the configuration's AfterConnect; `1a9461c` fix(db): run the configuration's AfterRelease before the release check; `66fca2d` test(db): the guard flags CREATE on an own schema or the database for the app role; `283ea30` fix(db): destroy a released connection left with temporary types or functions, a LISTEN, an advisory lock, a foreign prepared statement or another role; `2793895` docs(server): describe the per-connection role check, the release check's exact list, and the CREATE guard; `8bb5688` test(db): destroy a connection left with an SQL PREPARE under a pgx-like name; `cfbf73d` docs(db): say what the release check leaves on a connection, and what a caller's AfterConnect may leave (all prefixed `VEIN-013`)
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 1 only for QA's flaky `TestServeAnswersARequestInFlightBeforeItReturns` (db 89.2%); `go test -count=1 ./internal/...` exit 0 three times; `-race -count=3 ./internal/db/` exit 0; coverage script PASS (AC-58 532 pass). Flake rate `-count=30`: head 20/30 without `-race`, 23/30 with; base `689e3e8` 18/30 and 22/30 (unchanged by this round).
+- **Feedback addressed:**
+  2. `checkEachConnection` wraps `AfterConnect` (caller's hook first, then `checkAppRole`; pgxpool closes a connection whose hook errors); `Config()` returns the caller's own `AfterConnect`; `OpenAppConfig` refuses a nil `ConnConfig`. Tests: a `BeforeConnect` that switches to the owner after open makes the next statement and `InOrg` fail with `ErrRoleBypassesRLS` (`fn` never runs, no owner backend stays open); a tracer shows the check runs on each new connection after the caller's hook.
+  3. The caller's `AfterRelease` runs first; false destroys without the query; otherwise the check runs and can overrule.
+  4. New probes: temporary `pg_type`/`pg_proc`, `pg_listening_channels()`, the role against a per-connection baseline (recorded in pgconn's `CustomData`), this backend's advisory locks, prepared statements that are `from_sql` or not named as pgx names its own. Custom `app.*` settings other than `app.org_id` are left out: PostgreSQL 16 hides placeholder settings and `role` from `pg_settings` and `SHOW ALL`, so they cannot be listed (documented). Each carrier tested on a one-connection pool through both constructors (PID changes, state gone); the keep test shows an `InOrg` commit and cached pgx queries stay on one backend. Comments and README rule 7 list exactly what is and is not checked.
+  5. The own-hook subtest uses a one-connection pool, an atomic counter behind a barrier `Acquire` and the tracer; cases for an own hook overruled, an own hook returning false, and a clean connection kept. All failed on the old order.
+  - Ride-alongs: failed checks logged with `slog`, not dirty results; per-pool timeout settable for tests; the guard flags CREATE on or ownership of an own schema and CREATE on the database for the app role and its member roles; `sessionState` comment on operators; "most roles"; README hook constraint and `tx.Conn()` note.
+- **Plan deviations:** `checkAppRole` takes `*pgx.Conn` with schema-qualified catalogs; a refusal at open now reads `open app database: check new connection: …` (`errors.Is` unchanged); the release check costs ~0.4–0.8 ms per release.
+- **Not done:** custom session settings other than `app.org_id`; temporary operators, collations and text-search objects; QA's flaky test.
 
 ## QA
 
