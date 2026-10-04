@@ -248,8 +248,10 @@ func TestAC01UnitEditsWorkAtAnyDepth(t *testing.T) {
 }
 
 // AC-01: a rename to a name a sibling has is refused, however it is padded;
-// renaming to the unit's own name, or to a cousin's, is not. The root is a
-// unit too, and stays the root and a boundary when renamed.
+// renaming to the unit's own name, or to a cousin's, is not. Of two
+// concurrent renames of siblings to one name, the second is refused and its
+// transaction stays usable. The root is a unit too, and stays the root and a
+// boundary when renamed.
 func TestAC01RenamesAndSiblingNames(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
@@ -306,24 +308,25 @@ func TestAC01RenamesAndSiblingNames(t *testing.T) {
 		}
 	})
 	t.Run("AC-01/two concurrent renames of siblings to one name: the second is refused", func(t *testing.T) {
+		// Ward 8D is added and committed before the first rename: a
+		// transaction that has edited a unit holds the organisation's lock
+		// until it ends, so an edit in another transaction of the same
+		// organisation would wait for it.
+		var eightD org.Unit
+		testdb.InOrg(t, pool, o.ID, func(tx pgx.Tx) error {
+			eightD = addUnit(t, tx, surgery.ID, "Ward 8D")
+			return nil
+		})
 		first := beginInOrg(t, pool, o.ID, pgx.ReadCommitted)
 		if err := org.RenameUnit(ctx, first, sWard.ID, "Ward 7C"); err != nil {
 			t.Fatalf("first rename: %v", err)
 		}
-		testdb.InOrg(t, pool, o.ID, func(tx pgx.Tx) error {
-			_, err := org.AddUnit(ctx, tx, surgery.ID, "Ward 8D")
-			return err
-		})
 		second := beginInOrg(t, pool, o.ID, pgx.ReadCommitted)
 		pid := qaBackendPID(t, second)
-		var eightD string
-		if err := second.QueryRow(ctx, "SELECT id::text FROM units WHERE name = 'Ward 8D'").Scan(&eightD); err != nil {
-			t.Fatal(err)
-		}
 		secondCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		done := make(chan error, 1)
-		go func() { done <- org.RenameUnit(secondCtx, second, eightD, "Ward 7C") }()
+		go func() { done <- org.RenameUnit(secondCtx, second, eightD.ID, "Ward 7C") }()
 		qaWaitForLock(t, pool, pid, done)
 		if err := first.Commit(ctx); err != nil {
 			t.Fatal(err)
@@ -331,9 +334,20 @@ func TestAC01RenamesAndSiblingNames(t *testing.T) {
 		if err := <-done; !errors.Is(err, org.ErrDuplicateName) {
 			t.Errorf("second rename: error = %v, want ErrDuplicateName", err)
 		}
-		// Only ends the transaction, which may already be aborted; nothing in it is kept.
-		_ = second.Rollback(ctx)
-		qaLoadTree(t, pool, o.ID)
+		// The refusal leaves the second transaction usable, with Ward 8D
+		// unrenamed, and it commits.
+		if u, err := org.GetUnit(ctx, second, eightD.ID); err != nil || u.Name != "Ward 8D" {
+			t.Errorf("after the refusal, in the second transaction: unit = %+v, %v; want Ward 8D, the transaction usable", u, err)
+		}
+		if err := second.Commit(ctx); err != nil {
+			t.Errorf("commit the second transaction after the refusal: %v", err)
+		}
+		tree := qaLoadTree(t, pool, o.ID)
+		for id, want := range map[string]string{sWard.ID: "Ward 7C", eightD.ID: "Ward 8D"} {
+			if u, ok := tree.Unit(id); !ok || u.Name != want || u.ParentID != surgery.ID {
+				t.Errorf("stored unit %s = %+v (found %v), want %s under Surgery", id, u, ok, want)
+			}
+		}
 	})
 }
 
