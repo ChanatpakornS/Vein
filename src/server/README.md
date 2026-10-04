@@ -7,8 +7,8 @@ and the delivery sequence in
 
 ## Run it
 
-Requires Go 1.25 or newer and PostgreSQL 16 or newer on `127.0.0.1:55432`.
-From Go 1.21 on, the default `GOTOOLCHAIN=auto` downloads the toolchain
+Requires a machine only you use (see [Credentials](#credentials)), Go 1.25
+or newer, and PostgreSQL 16 or newer on `127.0.0.1:55432`. From Go 1.21 on, the default `GOTOOLCHAIN=auto` downloads the toolchain
 `go.mod` names if yours is older. Run every command from `src/server/`.
 
 Start PostgreSQL 17 with Docker, or see [Without Docker](#without-docker),
@@ -20,7 +20,9 @@ go test -race ./...
 ```
 
 Apply the migrations as the schema owner, then serve as the application
-role on `VEIN_ADDR`, which defaults to `:8080`:
+role on `VEIN_ADDR`, which defaults to `:8080`.
+
+**Warning:** these URLs carry public passwords; read [Credentials](#credentials) first.
 
 ```sh
 export VEIN_MIGRATE_URL='postgres://vein:vein@localhost:55432/vein?sslmode=disable'
@@ -52,12 +54,6 @@ Any PostgreSQL 16 or newer works if it has what `compose.yaml` and
 - the databases `vein` and `vein_test`, owned by `vein`, in the UTF8
   encoding the migrations' name checks need.
 
-These passwords are public. Use them only for local development, on a
-server that holds nothing else. On any other server, give `vein` and
-`vein_app` passwords of your own, and set `VEIN_MIGRATE_URL`,
-`VEIN_DATABASE_URL`, `VEIN_TEST_ADMIN_URL` and `VEIN_TEST_APP_URL` to
-match.
-
 To create such a server in a directory of your own, run these as yourself,
 not as root. They need only a POSIX shell and PostgreSQL's own programs,
 so they are the same on macOS and Linux. If your shell does not find
@@ -78,8 +74,9 @@ PGPASSWORD=vein psql -h 127.0.0.1 -p 55432 -U vein -d vein -v ON_ERROR_STOP=1 -f
 To stop that server, run `pg_ctl -D "$HOME/.vein-pg" stop`; to start it
 again, `pg_ctl -D "$HOME/.vein-pg" -l "$HOME/.vein-pg/server.log" start`.
 
-To use a server you already run on `127.0.0.1:55432` instead, run these as
-one of its superusers, then the last command above:
+To use a server you already run on `127.0.0.1:55432` instead, which must
+also hold nothing else, run these as one of its superusers, then the
+`psql … -f dev/initdb/01-roles.sql` command from the block above:
 
 ```sql
 CREATE ROLE vein SUPERUSER LOGIN PASSWORD 'vein';
@@ -88,6 +85,28 @@ CREATE DATABASE vein OWNER vein ENCODING 'UTF8' LOCALE_PROVIDER libc LOCALE 'C' 
 
 Like `01-roles.sql` for `vein_test`, this makes `vein` UTF8, with the C
 locale every platform has, whatever the server's defaults.
+
+### Credentials
+
+`vein` is a superuser with a public password, and the server takes
+connections on `127.0.0.1:55432`, so any account on the machine can log in
+as `vein` and run programs, through `COPY … TO PROGRAM`, as the account
+that runs PostgreSQL: yours, if you followed
+[Without Docker](#without-docker). Run that server only on a machine no
+one else uses, and keep nothing else on it. To shut out the machine's
+other accounts too, give both roles new passwords once the server is up:
+
+```sh
+PGPASSWORD=vein psql -h 127.0.0.1 -p 55432 -U vein -d vein -c '\password vein' -c '\password vein_app'
+```
+
+Each `\password` asks for the new password twice and sends the server
+only its hash. Then put the new passwords in `VEIN_MIGRATE_URL`,
+`VEIN_DATABASE_URL`, `VEIN_TEST_ADMIN_URL` and `VEIN_TEST_APP_URL`,
+percent-encoding any character but a letter, digit, `-`, `.`, `_` or `~`,
+and use the new `vein` password wherever a command here has
+`PGPASSWORD=vein`. A new server, such as one after `docker compose down -v`,
+has the public passwords again.
 
 ### Test database
 
@@ -98,7 +117,9 @@ migrates on first use. They connect as the schema owner through
 the application role through `VEIN_TEST_APP_URL`, which defaults to
 `postgres://vein_app:vein_app@localhost:55432/vein_test?sslmode=disable`.
 Both must be `postgres://` or `postgresql://` URLs with a user, and the
-owner must be a superuser.
+owner must be a superuser. Under Docker, `vein` keeps the image's default
+locale and only `vein_test` is C, so the tests check what depends on the
+locale, such as the order `track.List` returns, under C only.
 
 Some tests create databases and roles named `vein_scratch_…`, superuser
 and `BYPASSRLS` roles among them, and drop each when the test ends. A
@@ -167,8 +188,10 @@ rules; where the code departs from one, the rule names the exception.
    It is enabled, not forced, so the table's owner bypasses it. That is why
    the server connects as `vein_app` and `db.OpenApp` refuses the owner.
 5. `vein_app` holds `SELECT`, `INSERT`, `UPDATE` and `DELETE`, from the
-   default privileges in `0001_tenancy.sql`, and never `TRUNCATE`,
-   `REFERENCES` or `TRIGGER`, which row-level security does not restrict.
+   default privileges in `0001_tenancy.sql`, which reach only tables that
+   `vein`, the role that runs the migrations, creates in schema `public`.
+   It never holds `TRUNCATE`, `REFERENCES`, `TRIGGER` or, from PostgreSQL
+   17, `MAINTAIN`, which row-level security does not restrict.
 6. No function is `SECURITY DEFINER`, and every view has
    `security_invoker`; otherwise it reads tables as its owner. A trigger
    function names each table it reads, and `public.current_org_id()`, with
@@ -183,30 +206,35 @@ rules; where the code departs from one, the rule names the exception.
 
 `TestAC58EveryTableHasTheTenantPolicy`, in `internal/db/db_test.go`,
 checks every table, view, materialized view, foreign table and function
-outside PostgreSQL's own schemas. It fails on a table that lacks row-level
-security or the policy of rule 4, has another permissive policy, or on
-which `vein_app` holds `TRUNCATE`, `REFERENCES` or `TRIGGER`; on a
-`SECURITY DEFINER` function; on a view, materialized view or foreign table
-missing from `reviewedRelations`; and on a listed view without
-`security_invoker`. A materialized view or foreign table can carry neither
-`security_invoker` nor row-level security, so list one only if it holds no
-organisation's rows or `vein_app` cannot read it. A table that holds no
-organisation's data goes in `nonTenantTables` instead, and its migration
-runs `REVOKE ALL ON <table> FROM vein_app`, because the default privileges
-of rule 5 grant `vein_app` DML on every new table; the test fails if
-`vein_app` holds any privilege on it. Both lists are keyed
-`<schema>.<name>`, such as `public.schema_migrations`. The test does not
-check rules 1 to 3, that `vein_app` holds the privileges of rule 5, or
-rule 6's schema names and trigger conventions: review those, and every
-entry in either list.
+outside PostgreSQL's own schemas. It fails if `public.current_org_id()`
+does not exist; on a table that lacks row-level security or the policy of
+rule 4, has another permissive policy, or on which `vein_app` holds
+`TRUNCATE`, `REFERENCES` or `TRIGGER`; on a `SECURITY DEFINER` function;
+on a view, materialized view or foreign table missing from
+`reviewedRelations`; on a listed view without `security_invoker`; and on a
+list entry naming a relation that does not exist. A materialized view or
+foreign table can carry neither `security_invoker` nor row-level security,
+so list one only if it holds no organisation's rows or `vein_app` cannot
+read it. A table that holds no organisation's data goes in
+`nonTenantTables` instead, and its migration runs
+`REVOKE ALL ON <table> FROM vein_app`, because the default privileges of
+rule 5 grant `vein_app` DML on every table `vein` creates in `public`; the
+test fails if `vein_app` holds any privilege on it but `MAINTAIN`. Both
+lists are keyed `<schema>.<name>`, such as `public.schema_migrations`. The
+test does not check rules 1 to 3, that `vein_app` holds the privileges of
+rule 5 and not `MAINTAIN`, or rule 6's schema names and trigger
+conventions: review those, and every entry in either list.
 
 **Migrations** are forward-only. `db.Migrate` runs each file in
 `internal/db/migrations` that `schema_migrations` does not list, in name
 order, each in its own transaction, and records it there by its name
 without `.sql`, such as `0001_tenancy`. It never runs or checks an applied
-file again, so editing one changes nothing: a fix is always a new file,
-numbered after the last, such as `0005_<topic>.sql`. A file must not
-contain a top-level `BEGIN`, `START TRANSACTION`, `COMMIT`, `END`,
+file again, so an edit to one reaches only the databases that have not
+applied it, such as a fresh clone's or one rebuilt by
+`docker compose down -v` or the reset above, which then differ from the
+rest with no error. Never edit a file a database may have applied: a fix
+is a new file, numbered after the last, such as `0005_<topic>.sql`. A file
+must not contain a top-level `BEGIN`, `START TRANSACTION`, `COMMIT`, `END`,
 `ROLLBACK`, `ABORT` or `PREPARE TRANSACTION`, which
 `TestEmbeddedMigrationsHaveNoTransactionControl` fails on (`BEGIN … END`
 in a dollar-quoted body, such as a PL/pgSQL function's, is fine), nor a
@@ -231,13 +259,26 @@ statement that cannot run in a transaction block, such as
     transaction stays usable. Only `org.lockOrg` writes outside one, so
     that a refused write, which rolls back only its savepoint, does not
     release the organisation's lock; `CreateOrg` runs a transaction of its
-    own. Map every refusal a store expects to the package's own error with
+    own. A deferred constraint trigger (rule 6) runs at `COMMIT`, outside
+    every savepoint, so its refusal fails the whole transaction; `db.InOrg`
+    returns it wrapped, and `db.ConstraintViolated` still matches it. A
+    store whose write such a trigger checks leaves the rows passing it when
+    its statement ends, as `people.Create` does by writing a person and
+    their home membership in one statement, or documents that the commit
+    may be refused.
+
+    Map every refusal a store expects to the package's own error with
     `db.ConstraintViolated`, which matches the constraint's name, so name
     every constraint a store reads, and give a trigger's `RAISE` a
-    `CONSTRAINT`. `CreateOrg` is the exception: it maps none, and passes
-    its inserts' errors on, wrapped. An error a store passes on unmapped,
-    there or from the last arm of its mapper, may repeat the row's values:
-    log it, and never show it to a client. An unmapped refusal is a bug.
+    `CONSTRAINT`. An unmapped refusal is a bug, with two exceptions:
+    `CreateOrg` maps none, and passes its inserts' errors on, wrapped; and
+    a serialization failure (SQLSTATE 40001), such as `lockOrg` meets at
+    repeatable read or serializable once another transaction has committed
+    an edit to the organisation since the snapshot, is passed on, so that
+    the caller can retry the transaction, as `MoveUnit` documents. Every
+    error a store passes on unmapped, from `CreateOrg`, `lockOrg`, a read,
+    `db.InSavepoint` or a mapper's last arm, may carry the row's values:
+    log it, and never show it to a client.
 11. Clean every name with `names.Clean`. Each name column has the same
     rules: the visible-character check from `0001_tenancy.sql` and
     `char_length(name) <= 200` (`names.MaxLength`).
