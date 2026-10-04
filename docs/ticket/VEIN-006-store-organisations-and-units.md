@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 6)
 acs: [AC-01, AC-02, AC-58]
 deferred: [AC-01, AC-02, AC-58]
 depends_on: [VEIN-002, VEIN-005]
-status: todo
+status: feedback
 ---
 
 # VEIN-006 — Store organisations and units
@@ -29,12 +29,48 @@ status: todo
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `6b2b0ad` VEIN-006 feat(org): store organisations and units with a boundary root
+- **Files:** `internal/db/migrations/0002_units.sql`, `internal/org/store.go`, `internal/org/store_test.go`
+- **Checks:** failing build first (`undefined: org.Org`); `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (org 96.4%); `-count=3` exit 0; coverage script PASS; the tenant guard passes with `units`; twelve mutations of the Go code and the migration each caught by a test
+- **Plan deviations:**
+  1. Primary key `(org_id, id)` instead of `id` plus `UNIQUE (org_id, id)`: with a key on `id` alone, organisation A learns from a duplicate-key error that B has a unit ID (proven on the plan's schema).
+  2. `units.name` uses the same visible-character check as `orgs.name` (`units_name_check`), with a test that the two definitions are identical.
+  3. `CreateOrg` trims exactly the characters the database treats as blank, so an invisible-only name returns `ErrEmptyName`.
+  4. `GetUnit` answers a malformed ID with `db.ErrNotFound` without querying (a failed cast would abort the caller's transaction).
+  5. `LoadTree` with no units returns `db.ErrNotFound`.
+  6. `LoadTree` orders by `id`; errors quote IDs; IDs read as `id::text`.
+  7. `ErrDuplicateName` and `ErrRootBoundary` are left for VEIN-007, which returns them.
+  8. Extra tests: the database keeps the root a boundary; A cannot attach to, insert for, hand over, rename, move or delete B's units; reusing B's unit ID tells A nothing; no unit outside an organisation; malformed IDs; query failures; a stored cycle is reported.
+- **Not done:** the database alone does not keep the tree whole (root re-parent, root delete, cycles); no test proves `CreateOrg` is all-or-nothing; `isUUID` duplicates `db.validOrgID`.
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Inputs:** `sql-tester` case list for `0002_units.sql` (70 cases).
+- **Commands:** `gofmt -l internal/` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0; `-count=3` exit 0; 0 skipped; coverage script exit 0
+- **Tests added:** `internal/org/store_acceptance_test.go`, commit `74fe0bb`: `TestAC01TheDatabaseKeepsOneTree` (12), `TestAC02BoundaryFlagBelowTheRoot` (3), `TestAC58UnitsRevealNothingAcrossOrganisations` (4), `TestAC01UnitNamesInTheDatabase` (30).
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-01 | second root with the root's own name refused; own parent refused; duplicate ID; 100-level chain; sibling names; delete rules; names (NULL, 23 invisible code points alone and together, visible characters between invisible ones, Thai) — plus the developer's tests, 107 results | pass |
+| AC-02 | un-parenting a non-boundary unit refused by the CHECK; non-roots flip both ways; default false — plus the developer's tests, 34 results | pass |
+| AC-58 | a parent in another organisation and a parent that exists nowhere give identical errors (insert, move, `GetUnit`); B's unit ID is as free as an unused one and reads back as A's unit; nothing visible or insertable without a scope; a scope naming a missing organisation cannot create units — plus earlier tests, 175 results | pass |
+
+- **Coverage check:** PASS (AC-01, AC-02, AC-58 `partial`). **Line coverage:** db 87.3%, eligibility 96.1%, httpapi 100.0%, org 96.4%, testdb 64.3%.
+- **Gaps confirmed in psql as `vein_app`:** the root can be deleted once childless, and re-parented under a descendant (no root left, a cycle); a two-unit cycle is accepted (`TestLoadTreeReportsAStoredCycle` relies on this); names of only U+00AD or U+200C–U+200F pass.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-04
+
+- **Blocking:**
+  1. `0002_units.sql`: `units_one_root` allows at most one root, not exactly one; the root can be deleted or re-parented, leaving an organisation with no root while `Org.RootUnitID` still names it. Refuse delete and re-parent of a root row in the database. (review; confirmed by QA; AC-01)
+  2. `store.go` and `0002_units.sql`: names with a NUL byte or invalid UTF-8 reach PostgreSQL and come back as raw errors, and length is unbounded (the name is in a btree index, about 2.7 kB per row). Add `ErrInvalidName` checks in Go and a length CHECK on `units.name`, and the same cap on `orgs.name`, because the root reuses the organisation's name. (review; error handling)
+- **Non-blocking:**
+  - `GetUnit`'s malformed-ID error quotes caller text of any length; leave the ID out of that branch, as `db.InOrg` does. Applied in round 2.
+  - Tests for `units_not_own_parent`, `units_sibling_name_unique` and reading a shared ID back: added by QA in `74fe0bb`.
+  - Zero-width characters (U+00AD, U+200C–U+200F) in `units_name_check` and `trimName`: added to VEIN-013 with the same gap in `orgs.name`.
+  - Cycles below the root: guarded in Go by VEIN-007's `MoveUnit` under the organisation lock; a database trigger stays a follow-up decision.
