@@ -10,11 +10,19 @@ import (
 
 // AppPool is a connection pool that OpenApp has checked: row-level security
 // restricts every role its sessions can act as. InOrg takes only an AppPool,
-// so a tenant transaction can never run on the schema owner's pool. Only
-// OpenApp and OpenAppConfig make one; the zero AppPool has no pool and must
-// not be used.
+// so a tenant transaction can never run on the schema owner's pool. It
+// destroys each connection released with state that outlives a transaction:
+// a cursor declared WITH HOLD, a temporary table or other temporary relation,
+// or app.org_id set for the session. Only OpenApp and OpenAppConfig make one;
+// the zero AppPool has no pool and must not be used.
+//
+// It hands out no connection of its own, only transactions and statements,
+// so every connection it lends goes back through that check.
 type AppPool struct {
 	pool *pgxpool.Pool
+	// afterRelease is the AfterRelease hook of the configuration the pool was
+	// opened with, which runs after the check, or nil.
+	afterRelease func(*pgx.Conn) bool
 }
 
 // Begin starts a transaction that no organisation scopes; it sees no tenant
@@ -41,14 +49,18 @@ func (p *AppPool) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 	return p.pool.QueryRow(ctx, sql, args...)
 }
 
-// Acquire takes a connection from the pool; release it when done.
-func (p *AppPool) Acquire(ctx context.Context) (*pgxpool.Conn, error) { return p.pool.Acquire(ctx) }
-
 // Ping checks that the database answers.
 func (p *AppPool) Ping(ctx context.Context) error { return p.pool.Ping(ctx) }
 
-// Config returns a copy of the pool's settings.
-func (p *AppPool) Config() *pgxpool.Config { return p.pool.Config() }
+// Config returns a copy of the pool's settings, with the AfterRelease hook of
+// the configuration it was opened with in place of the release check, which
+// OpenAppConfig adds to every pool. A pool opened with the copy thus runs the
+// check once.
+func (p *AppPool) Config() *pgxpool.Config {
+	cfg := p.pool.Config()
+	cfg.AfterRelease = p.afterRelease
+	return cfg
+}
 
 // Close closes every connection, waiting for those in use to be released.
 func (p *AppPool) Close() { p.pool.Close() }

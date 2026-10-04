@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -22,7 +23,7 @@ var ErrNotFound = errors.New("not found")
 
 // ErrOpenCursor reports a connection that still holds a cursor declared WITH
 // HOLD in an earlier transaction, whose rows may be another organisation's.
-// InOrg refuses to scope a transaction on it.
+// InOrg refuses to scope a transaction on it, and closes the cursor.
 var ErrOpenCursor = errors.New("the connection holds a cursor from an earlier transaction")
 
 // ErrInvalidOrgID reports an organisation ID that is not a UUID in its
@@ -32,6 +33,15 @@ var ErrInvalidOrgID = errors.New("invalid organisation ID")
 // Open connects to PostgreSQL and checks the connection. Errors never quote
 // url, because it may carry a password.
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	cfg, err := parseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	return connect(ctx, cfg)
+}
+
+// parseConfig parses url for Open and OpenApp. Its errors never quote url.
+func parseConfig(url string) (*pgxpool.Config, error) {
 	// pgx reads an empty connection string as "use the PG* environment
 	// variables", which may name a superuser that row-level security does
 	// not apply to.
@@ -44,6 +54,11 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		// password only on a best-effort basis, so they are not passed on.
 		return nil, errors.New("open database: invalid connection string (not shown, because it may contain a password)")
 	}
+	return cfg, nil
+}
+
+// connect opens a pool on cfg and checks that the database answers.
+func connect(ctx context.Context, cfg *pgxpool.Config) (*pgxpool.Pool, error) {
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
@@ -82,16 +97,24 @@ var ErrNotMigrated = errors.New("no tenant_isolation policy exists yet; run Migr
 // since the session can SET ROLE to most of them and the check does not
 // tell which. It refuses the owner of any table with row-level security,
 // forced or not, since an owner can turn it off.
+//
+// The pool checks each connection released to it, within a short timeout,
+// and destroys one that still holds a cursor declared WITH HOLD, a temporary
+// table or other temporary relation, or app.org_id set for the session, or
+// that it cannot check, so that no state one transaction leaves reaches the
+// next caller.
 func OpenApp(ctx context.Context, url string) (*AppPool, error) {
-	pool, err := Open(ctx, url)
+	cfg, err := parseConfig(url)
 	if err != nil {
 		return nil, err
 	}
-	return checked(ctx, pool)
+	return openApp(ctx, cfg, true)
 }
 
 // OpenAppConfig is OpenApp for a pool configuration, such as one parsed from
-// a URL and then given a smaller MaxConns. It makes the same checks. The pool
+// a URL and then given a smaller MaxConns. It makes the same checks, and its
+// pool checks released connections as OpenApp's does; cfg's own AfterRelease
+// hook, if any, runs after that check, on connections it keeps. The pool
 // keeps a copy of cfg, so a change the caller makes to cfg afterwards, such
 // as another user, never reaches the connections the pool opens later.
 //
@@ -104,25 +127,65 @@ func OpenAppConfig(ctx context.Context, cfg *pgxpool.Config) (*AppPool, error) {
 	}
 	// pgxpool keeps the configuration it is given and reads it again for
 	// every connection it opens, so it gets a copy no caller holds.
-	pool, err := pgxpool.NewWithConfig(ctx, cfg.Copy())
-	if err != nil {
-		return nil, fmt.Errorf("open database: %w", err)
-	}
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("ping database: %w", err)
-	}
-	return checked(ctx, pool)
+	return openApp(ctx, cfg.Copy(), true)
 }
 
-// checked returns pool as an AppPool if checkAppRole accepts it, and
-// otherwise closes it and returns the refusal.
-func checked(ctx context.Context, pool *pgxpool.Pool) (*AppPool, error) {
+// openApp opens a pool on cfg, which no caller may hold, and returns it as an
+// AppPool if checkAppRole accepts it; otherwise it closes it and returns the
+// refusal. Unless releaseCheck is false, which only tests ask for, the pool
+// destroys each connection released with session state (see
+// keepIfNoSessionState), before cfg's own AfterRelease hook, if any, runs.
+func openApp(ctx context.Context, cfg *pgxpool.Config, releaseCheck bool) (*AppPool, error) {
+	own := cfg.AfterRelease
+	if releaseCheck {
+		cfg.AfterRelease = keepIfNoSessionState(own)
+	}
+	pool, err := connect(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
 	if err := checkAppRole(ctx, pool); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("open app database: %w", err)
 	}
-	return &AppPool{pool: pool}, nil
+	return &AppPool{pool: pool, afterRelease: own}, nil
+}
+
+// releaseCheckTimeout bounds the query that checks a released connection.
+const releaseCheckTimeout = 2 * time.Second
+
+// sessionState selects whether a connection holds state that outlives the
+// transaction that made it, through which the next caller on the connection,
+// scoped or not, could read an organisation's rows: a cursor declared WITH
+// HOLD (outside a transaction, only such a cursor is open), a relation in the
+// session's temporary schema, such as a temporary table created ON COMMIT
+// PRESERVE ROWS, or app.org_id set for the session, which row-level security
+// then applies outside InOrg. InOrg sets app.org_id for its transaction
+// only, which leaves it empty afterwards.
+//
+// Every name carries its schema: a session that puts pg_temp first on its
+// search_path finds a temporary view named pg_class before pg_catalog's.
+const sessionState = `
+	SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_cursors WHERE is_holdable)
+	    OR (pg_catalog.pg_my_temp_schema() <> 0
+	        AND EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE relnamespace = pg_catalog.pg_my_temp_schema()))
+	    OR coalesce(pg_catalog.current_setting('app.org_id', true), '') <> ''`
+
+// keepIfNoSessionState returns a pgxpool AfterRelease hook that destroys a
+// released connection holding session state (see sessionState), or one it
+// cannot check within releaseCheckTimeout, and otherwise returns what next,
+// the configuration's own hook, returns, or true if there is none. pgxpool
+// keeps the connection from every other caller until the hook returns.
+func keepIfNoSessionState(next func(*pgx.Conn) bool) func(*pgx.Conn) bool {
+	return func(conn *pgx.Conn) bool {
+		ctx, cancel := context.WithTimeout(context.Background(), releaseCheckTimeout)
+		defer cancel()
+		var dirty bool
+		if err := conn.QueryRow(ctx, sessionState).Scan(&dirty); err != nil || dirty {
+			return false
+		}
+		return next == nil || next(conn)
+	}
 }
 
 // checkAppRole returns an error wrapping ErrRoleBypassesRLS if pool's
@@ -210,11 +273,11 @@ func checkAppRole(ctx context.Context, pool *pgxpool.Pool) error {
 //
 // orgID must be a UUID in its canonical form other than the nil UUID (see
 // ValidOrgID); anything else returns ErrInvalidOrgID without starting a
-// transaction. If the connection the pool gives still holds a cursor declared
-// WITH HOLD in an earlier transaction, InOrg returns an error wrapping
-// ErrOpenCursor before fn runs. If fn returns an error, the
-// transaction is rolled back and that error is returned unchanged; otherwise
-// it is committed.
+// transaction. The pool destroys a connection released with a cursor
+// declared WITH HOLD; should the connection the pool gives still hold one,
+// InOrg closes every such cursor and returns an error wrapping ErrOpenCursor
+// before fn runs. If fn returns an error, the transaction is rolled back and
+// that error is returned unchanged; otherwise it is committed.
 func InOrg(ctx context.Context, pool *AppPool, orgID string, fn func(pgx.Tx) error) error {
 	// A missing or malformed ID would leave app.org_id empty or unparsable,
 	// so fn would run without an organisation instead of failing here. The
@@ -234,15 +297,23 @@ func InOrg(ctx context.Context, pool *AppPool, orgID string, fn func(pgx.Tx) err
 	}()
 	// A cursor declared WITH HOLD outlives the transaction that read its rows,
 	// so on a pooled connection it could hand one organisation's rows to the
-	// next. Only such a cursor is holdable, so the scoping statement counts
-	// them in the same round trip and refuses to go on if one is open.
+	// next. The pool's release check destroys such a connection; in case one
+	// gets here anyway, the scoping statement counts holdable cursors in the
+	// same round trip and refuses to go on if one is open. It names
+	// pg_cursors with its schema, as a session may have put a temporary view
+	// of that name ahead of pg_catalog on its search_path.
 	var holdable int
 	if err := tx.QueryRow(ctx,
-		"SELECT (SELECT count(*) FROM pg_cursors WHERE is_holdable)::int FROM set_config('app.org_id', $1, true)", orgID,
+		"SELECT (SELECT count(*) FROM pg_catalog.pg_cursors WHERE is_holdable)::int FROM pg_catalog.set_config('app.org_id', $1, true)", orgID,
 	).Scan(&holdable); err != nil {
 		return fmt.Errorf("organisation transaction: set organisation: %w", err)
 	}
 	if holdable > 0 {
+		// The rollback does not reopen a cursor closed here, so the
+		// connection goes back to the pool without it.
+		if _, err := tx.Exec(ctx, "CLOSE ALL"); err != nil {
+			return fmt.Errorf("organisation transaction: %w; close it: %w", ErrOpenCursor, err)
+		}
 		return fmt.Errorf("organisation transaction: %w", ErrOpenCursor)
 	}
 	if err := fn(tx); err != nil {

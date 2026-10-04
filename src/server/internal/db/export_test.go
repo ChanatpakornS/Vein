@@ -1,5 +1,11 @@
 package db
 
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
 // MigrateFS runs the migrator on the files under migrations/ in fsys instead
 // of the embedded migrations, so tests can make a migration fail.
 var MigrateFS = migrate
@@ -9,3 +15,15 @@ const MigrateLockID = migrateLockID
 
 // Migrations is the embedded migration files Migrate applies.
 var Migrations = migrations
+
+// Acquire takes a connection from the pool, for a test that must hold one;
+// release it when done. AppPool has no Acquire outside tests: a connection
+// taken out of the pool could be hijacked past the pool's release check.
+func (p *AppPool) Acquire(ctx context.Context) (*pgxpool.Conn, error) { return p.pool.Acquire(ctx) }
+
+// OpenAppConfigWithoutReleaseCheck is OpenAppConfig without the check that
+// destroys a connection released with session state, so that a test can show
+// the state would outlive the transaction, and reach InOrg's own defences.
+func OpenAppConfigWithoutReleaseCheck(ctx context.Context, cfg *pgxpool.Config) (*AppPool, error) {
+	return openApp(ctx, cfg.Copy(), false)
+}

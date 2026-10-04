@@ -275,9 +275,20 @@ statement that cannot run in a transaction block, such as
 7. Query tenant tables only inside `db.InOrg`, through the `pgx.Tx` it
    gives the store. `InOrg` takes only a `*db.AppPool`, which only
    `db.OpenApp` and `db.OpenAppConfig` make, so it never runs on the schema
-   owner's pool, and it refuses, with `db.ErrOpenCursor`, a connection that
-   still holds a cursor declared `WITH HOLD`, whose rows may be another
-   organisation's. Never declare one. Never set `org_id`, or compare it
+   owner's pool. A transaction can leave state on its connection that
+   outlives `COMMIT` and would show the next caller, scoped or not, the
+   organisation's rows: a cursor declared `WITH HOLD`, a temporary table
+   (`ON COMMIT PRESERVE ROWS`, the default) or other temporary relation, or
+   `app.org_id` set for the session, as `set_config('app.org_id', …, false)`
+   or `SET app.org_id` does. So an `AppPool` checks every connection
+   released to it, with a timeout of 2 seconds, and destroys one that holds
+   any of these, or that it cannot check, instead of lending it again;
+   `AppPool` lends no connection of its own, only transactions and
+   statements, so none goes back past the check. Should a connection with a
+   held cursor reach `InOrg` anyway, `InOrg` closes every such cursor and
+   returns `db.ErrOpenCursor`. Never declare a cursor `WITH HOLD`, create a
+   temporary table that outlives its transaction, or set `app.org_id`
+   yourself. Never set `org_id`, or compare it
    with an ID of your own: the default fills it and the policy filters
    it. The exception is `orgs.id`: `CreateOrg` sets it, and `org.lockOrg`
    writes it back unchanged to lock the organisation's row.
