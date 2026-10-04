@@ -414,7 +414,7 @@ func TestAC58UnitEditsTreatAnotherOrganisationsUnitAsMissing(t *testing.T) {
 		bWard = addUnit(t, tx, b.RootUnitID, "Ward 5A")
 		return nil
 	})
-	before := unitsOf(t, pool, b.ID)
+	aBefore, bBefore := unitsOf(t, pool, a.ID), unitsOf(t, pool, b.ID)
 
 	edits := []struct {
 		name string
@@ -444,8 +444,12 @@ func TestAC58UnitEditsTreatAnotherOrganisationsUnitAsMissing(t *testing.T) {
 		t.Run(e.name, func(t *testing.T) {
 			for _, other := range []string{b.RootUnitID, bWard.ID} {
 				nowhere := newOrgID(t, pool) // a fresh UUID no unit has
-				errOther := inOrgRolledBack(t, pool, a.ID, func(tx pgx.Tx) error { return e.run(tx, other) })
-				errNowhere := inOrgRolledBack(t, pool, a.ID, func(tx pgx.Tx) error { return e.run(tx, nowhere) })
+				// Org A commits after each refusal, so whatever an edit wrote
+				// before refusing would be stored and seen below.
+				errOther := commitAfter(t, beginInOrg(t, pool, a.ID, pgx.ReadCommitted),
+					func(tx pgx.Tx) error { return e.run(tx, other) })
+				errNowhere := commitAfter(t, beginInOrg(t, pool, a.ID, pgx.ReadCommitted),
+					func(tx pgx.Tx) error { return e.run(tx, nowhere) })
 				if !errors.Is(errOther, db.ErrNotFound) || !errors.Is(errNowhere, db.ErrNotFound) {
 					t.Errorf("errors = %v and %v, want ErrNotFound for both", errOther, errNowhere)
 				}
@@ -453,11 +457,13 @@ func TestAC58UnitEditsTreatAnotherOrganisationsUnitAsMissing(t *testing.T) {
 					t.Errorf("the errors differ beyond the ID\nunit of org B: %s\nunit nowhere:  %s", o, n)
 				}
 			}
+			if after := unitsOf(t, pool, a.ID); !slices.Equal(after, aBefore) {
+				t.Errorf("units of org A after the committed edits = %+v, want them unchanged: %+v", after, aBefore)
+			}
+			if after := unitsOf(t, pool, b.ID); !slices.Equal(after, bBefore) {
+				t.Errorf("units of org B after org A's committed edits = %+v, want them unchanged: %+v", after, bBefore)
+			}
 		})
-	}
-
-	if after := unitsOf(t, pool, b.ID); !slices.Equal(after, before) {
-		t.Errorf("units of org B after org A's edits = %+v, want them unchanged: %+v", after, before)
 	}
 }
 
@@ -475,18 +481,20 @@ func TestAC58UnitEditsOutsideAnOrganisationFindNoUnit(t *testing.T) {
 	before := unitsOf(t, pool, o.ID)
 	ghost := newOrgID(t, pool) // no organisation has this ID
 
-	scopes := map[string]func(fn func(tx pgx.Tx) error) error{
-		"outside any organisation": func(fn func(tx pgx.Tx) error) error {
+	// Each scope begins a transaction, which the test commits after the
+	// refusal, so whatever an edit wrote before refusing would be stored.
+	scopes := map[string]func(t *testing.T) pgx.Tx{
+		"outside any organisation": func(t *testing.T) pgx.Tx {
 			tx, err := pool.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Rollback only ends the transaction; nothing in it is kept.
-			defer func() { _ = tx.Rollback(ctx) }()
-			return fn(tx)
+			// After a commit this does nothing; nothing in the transaction is kept.
+			t.Cleanup(func() { _ = tx.Rollback(ctx) })
+			return tx
 		},
-		"in an organisation that does not exist": func(fn func(tx pgx.Tx) error) error {
-			return inOrgRolledBack(t, pool, ghost, fn)
+		"in an organisation that does not exist": func(t *testing.T) pgx.Tx {
+			return beginInOrg(t, pool, ghost, pgx.ReadCommitted)
 		},
 	}
 	edits := map[string]func(tx pgx.Tx) error{
@@ -498,18 +506,17 @@ func TestAC58UnitEditsOutsideAnOrganisationFindNoUnit(t *testing.T) {
 		"MoveUnit":    func(tx pgx.Tx) error { return org.MoveUnit(ctx, tx, ward.ID, o.RootUnitID) },
 		"SetBoundary": func(tx pgx.Tx) error { return org.SetBoundary(ctx, tx, ward.ID, true) },
 	}
-	for scope, in := range scopes {
+	for scope, begin := range scopes {
 		for name, edit := range edits {
 			t.Run(fmt.Sprintf("AC-58/%s %s finds no unit", name, scope), func(t *testing.T) {
-				if err := in(edit); !errors.Is(err, db.ErrNotFound) {
+				if err := commitAfter(t, begin(t), edit); !errors.Is(err, db.ErrNotFound) {
 					t.Errorf("error = %v, want ErrNotFound", err)
+				}
+				if after := unitsOf(t, pool, o.ID); !slices.Equal(after, before) {
+					t.Errorf("units after the committed edit = %+v, want them unchanged: %+v", after, before)
 				}
 			})
 		}
-	}
-
-	if after := unitsOf(t, pool, o.ID); !slices.Equal(after, before) {
-		t.Errorf("units after the edits = %+v, want them unchanged: %+v", after, before)
 	}
 }
 
@@ -545,7 +552,9 @@ func TestAC01MoveUnitKeepsOneTree(t *testing.T) {
 	}
 	for _, tc := range refusals {
 		t.Run(tc.name, func(t *testing.T) {
-			err := db.InOrg(ctx, pool, o.ID, func(tx pgx.Tx) error {
+			// Committed after the refusal, so whatever the move wrote before
+			// refusing would be stored and seen below.
+			err := commitAfter(t, beginInOrg(t, pool, o.ID, pgx.ReadCommitted), func(tx pgx.Tx) error {
 				return org.MoveUnit(ctx, tx, tc.unit, tc.parent)
 			})
 			if !errors.Is(err, tc.want) {
@@ -554,10 +563,10 @@ func TestAC01MoveUnitKeepsOneTree(t *testing.T) {
 			if err != nil && strings.Contains(err.Error(), "Ward 5A") {
 				t.Errorf("error %q quotes the unit's name", err)
 			}
+			if after := unitsOf(t, pool, o.ID); !slices.Equal(after, before) {
+				t.Errorf("units after the refused move, committed = %+v, want them unchanged: %+v", after, before)
+			}
 		})
-	}
-	if after := unitsOf(t, pool, o.ID); !slices.Equal(after, before) {
-		t.Errorf("units after the refused moves = %+v, want them unchanged: %+v", after, before)
 	}
 
 	moves := []struct {
@@ -705,32 +714,13 @@ func TestAC01ConcurrentMovesCannotFormACycle(t *testing.T) {
 		}
 
 		second := beginInOrg(t, pool, o.ID, pgx.ReadCommitted)
-		var pid int32
-		if err := second.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
-			t.Fatal(err)
-		}
+		pid := backendPID(t, second)
 		// The timeout ends the second move if it never gets the lock.
 		secondCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		done := make(chan error, 1)
 		go func() { done <- org.MoveUnit(secondCtx, second, medicine.ID, ward.ID) }()
-
-		for waiting := false; !waiting; {
-			select {
-			case err := <-done:
-				t.Fatalf("second move finished (error %v) while the first was still open; it did not wait for the organisation lock", err)
-			default:
-			}
-			if err := pool.QueryRow(ctx,
-				"SELECT coalesce(wait_event_type = 'Lock', false) FROM pg_stat_activity WHERE pid = $1", pid,
-			).Scan(&waiting); err != nil || secondCtx.Err() != nil {
-				cancel()
-				t.Fatalf("waiting for the second move to block: %v, %v (it ended with %v)", err, secondCtx.Err(), <-done)
-			}
-			if !waiting {
-				time.Sleep(5 * time.Millisecond)
-			}
-		}
+		waitUntilBlocked(t, pool, pid, done)
 		if err := first.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -779,6 +769,65 @@ func TestMoveUnitRefusesToWorkOnABrokenTree(t *testing.T) {
 	})
 	if !errors.Is(err, org.ErrInvalidTree) {
 		t.Errorf("MoveUnit in a tree with a cycle: error = %v, want ErrInvalidTree", err)
+	}
+}
+
+// AC-01, AC-02: a write the database refuses undoes only itself. The caller's
+// transaction stays usable: what it did before the refusal is kept, a further
+// edit runs, and it commits, as it does after every other refusal.
+func TestUnitWriteRefusalsLeaveTheTransactionUsable(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	o := createOrg(t, pool, "Hospital")
+	var surgery, medicine, medWard org.Unit
+	testdb.InOrg(t, pool, o.ID, func(tx pgx.Tx) error {
+		surgery = addUnit(t, tx, o.RootUnitID, "Surgery")
+		medicine = addUnit(t, tx, o.RootUnitID, "Medicine")
+		addUnit(t, tx, surgery.ID, "Ward 5A")
+		medWard = addUnit(t, tx, medicine.ID, "Ward 5A")
+		return nil
+	})
+
+	refusals := []struct {
+		name string
+		want error
+		edit func(tx pgx.Tx) error
+	}{
+		{"AC-01/AddUnit with a sibling's name", org.ErrDuplicateName, func(tx pgx.Tx) error {
+			_, err := org.AddUnit(ctx, tx, o.RootUnitID, "Surgery")
+			return err
+		}},
+		{"AC-01/RenameUnit to a sibling's name", org.ErrDuplicateName, func(tx pgx.Tx) error {
+			return org.RenameUnit(ctx, tx, medicine.ID, "Surgery")
+		}},
+		{"AC-01/MoveUnit under a parent that has a child of its name", org.ErrDuplicateName, func(tx pgx.Tx) error {
+			return org.MoveUnit(ctx, tx, medWard.ID, surgery.ID)
+		}},
+		{"AC-02/SetBoundary unmarking the root", org.ErrRootBoundary, func(tx pgx.Tx) error {
+			return org.SetBoundary(ctx, tx, o.RootUnitID, false)
+		}},
+	}
+	for i, r := range refusals {
+		t.Run(r.name+" leaves the transaction usable", func(t *testing.T) {
+			before := unitsOf(t, pool, o.ID)
+			tx := beginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+			kept := addUnit(t, tx, o.RootUnitID, fmt.Sprintf("Kept %d", i))
+			if err := r.edit(tx); !errors.Is(err, r.want) {
+				t.Fatalf("error = %v, want %v", err, r.want)
+			}
+			later, err := org.AddUnit(ctx, tx, kept.ID, "Added after the refusal")
+			if err != nil {
+				t.Fatalf("an edit after the refusal: %v", err)
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatalf("commit after the refusal: %v", err)
+			}
+			want := append(slices.Clone(before), kept, later)
+			slices.SortFunc(want, func(a, b org.Unit) int { return strings.Compare(a.ID, b.ID) })
+			if got := unitsOf(t, pool, o.ID); !slices.Equal(got, want) {
+				t.Errorf("stored units = %+v, want the units before with the two added: %+v", got, want)
+			}
+		})
 	}
 }
 
@@ -832,6 +881,56 @@ func unitsOf(t *testing.T, pool *pgxpool.Pool, orgID string) []org.Unit {
 		return err
 	})
 	return units
+}
+
+// backendPID returns the PostgreSQL backend process ID of tx's connection.
+func backendPID(t *testing.T, tx pgx.Tx) int32 {
+	t.Helper()
+	var pid int32
+	if err := tx.QueryRow(context.Background(), "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
+// waitUntilBlocked returns once backend pid waits for a lock. It fails the
+// test if done delivers first, as the call it waits on then took no lock that
+// another transaction held, or if pid has not waited within 30 seconds.
+func waitUntilBlocked(t *testing.T, pool *pgxpool.Pool, pid int32, done <-chan error) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		select {
+		case err := <-done:
+			t.Fatalf("the call finished (error %v) without waiting for a lock", err)
+		default:
+		}
+		var waiting bool
+		if err := pool.QueryRow(context.Background(),
+			"SELECT coalesce(wait_event_type = 'Lock', false) FROM pg_stat_activity WHERE pid = $1", pid,
+		).Scan(&waiting); err != nil {
+			t.Fatalf("pg_stat_activity: %v", err)
+		}
+		if waiting {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the call never waited for a lock")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// commitAfter runs edit in tx, then commits tx whatever edit returned, as a
+// caller that ignores the error would, and returns edit's error. No refusal
+// may leave tx unusable, so the test fails if the commit does.
+func commitAfter(t *testing.T, tx pgx.Tx, edit func(tx pgx.Tx) error) error {
+	t.Helper()
+	err := edit(tx)
+	if commitErr := tx.Commit(context.Background()); commitErr != nil {
+		t.Errorf("commit after the edit, which returned %v: %v", err, commitErr)
+	}
+	return err
 }
 
 // beginInOrg starts a transaction at the given isolation level, scoped to

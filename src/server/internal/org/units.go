@@ -20,8 +20,6 @@ var (
 	// ErrRootBoundary reports an attempt to unmark the root as a trading
 	// boundary.
 	ErrRootBoundary = errors.New("the root unit is always a trading boundary")
-	// ErrImmutableID reports an attempt to give a unit another ID.
-	ErrImmutableID = errors.New("a unit's ID cannot change")
 )
 
 // AddUnit creates a unit under parentID in the organisation tx is scoped to,
@@ -32,27 +30,35 @@ var (
 // nowhere or an ID that is not a UUID, returns an error wrapping
 // db.ErrNotFound, as does a transaction that no organisation scopes. A name
 // that a sibling already has returns an error wrapping ErrDuplicateName.
+// Every refusal leaves tx usable: nothing is added, and what tx did before
+// is kept.
 func AddUnit(ctx context.Context, tx pgx.Tx, parentID, name string) (Unit, error) {
 	name, err := cleanName(name)
 	if err != nil {
 		return Unit{}, fmt.Errorf("add unit: %w", err)
 	}
-	// PostgreSQL would fail to cast a malformed ID and abort tx. The error
-	// does not quote the ID, which may be any caller's text.
-	if !isUUID(parentID) {
-		return Unit{}, fmt.Errorf("add unit: parent unit: malformed ID: %w", db.ErrNotFound)
+	if err := checkUnitID(parentID); err != nil {
+		return Unit{}, fmt.Errorf("add unit: parent unit: %w", err)
 	}
 	// The parent is selected, so row-level security decides whether it
 	// exists: another organisation's unit, or any unit when no organisation
 	// scopes tx, selects no row, and nothing is inserted.
-	u, err := scanUnit(tx.QueryRow(ctx,
-		"INSERT INTO units (parent_id, name) SELECT id, $2 FROM units WHERE id = $1 RETURNING "+unitColumns,
-		parentID, name))
+	var u Unit
+	err = inSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		var err error
+		u, err = scanUnit(sp.QueryRow(ctx,
+			"INSERT INTO units (parent_id, name) SELECT id, $2 FROM units WHERE id = $1 RETURNING "+unitColumns,
+			parentID, name))
+		if err != nil {
+			return unitWriteError(err)
+		}
+		return nil
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Unit{}, fmt.Errorf("add unit: parent unit %q: %w", parentID, db.ErrNotFound)
 	}
 	if err != nil {
-		return Unit{}, fmt.Errorf("add unit: %w", unitWriteError(err))
+		return Unit{}, fmt.Errorf("add unit: %w", err)
 	}
 	return u, nil
 }
@@ -60,20 +66,21 @@ func AddUnit(ctx context.Context, tx pgx.Tx, parentID, name string) (Unit, error
 // RenameUnit changes the name of unit id in the organisation tx is scoped to
 // (AC-01). The name is cleaned and checked as AddUnit does. A unit that is not
 // this organisation's returns an error wrapping db.ErrNotFound, and a name
-// that a sibling already has, one wrapping ErrDuplicateName.
+// that a sibling already has, one wrapping ErrDuplicateName. Every refusal
+// leaves tx usable: the unit keeps its name, and what tx did before is kept.
 func RenameUnit(ctx context.Context, tx pgx.Tx, id, name string) error {
 	name, err := cleanName(name)
 	if err != nil {
 		return fmt.Errorf("rename unit: %w", err)
 	}
-	if !isUUID(id) {
-		return fmt.Errorf("rename unit: malformed ID: %w", db.ErrNotFound)
+	if err := checkUnitID(id); err != nil {
+		return fmt.Errorf("rename unit: %w", err)
 	}
-	tag, err := tx.Exec(ctx, "UPDATE units SET name = $2 WHERE id = $1", id, name)
+	n, err := execUnitWrite(ctx, tx, "UPDATE units SET name = $2 WHERE id = $1", id, name)
 	if err != nil {
-		return fmt.Errorf("rename unit %q: %w", id, unitWriteError(err))
+		return fmt.Errorf("rename unit %q: %w", id, err)
 	}
-	if tag.RowsAffected() == 0 {
+	if n == 0 {
 		return fmt.Errorf("rename unit %q: %w", id, db.ErrNotFound)
 	}
 	return nil
@@ -85,7 +92,8 @@ func RenameUnit(ctx context.Context, tx pgx.Tx, id, name string) error {
 // root, one wrapping ErrMoveRoot; for a move under the unit itself or one of
 // its descendants, one wrapping ErrCycle; and if a child of the new parent has
 // the unit's name, one wrapping ErrDuplicateName. A move under the unit's
-// current parent changes nothing.
+// current parent changes nothing. Every refusal leaves tx usable: the unit
+// stays where it was, and what tx did before is kept.
 //
 // The database refuses to move the root, but not a cycle below it, so
 // MoveUnit is what keeps the tree whole. It locks the organisation until tx
@@ -95,11 +103,11 @@ func RenameUnit(ctx context.Context, tx pgx.Tx, id, name string) error {
 // predates another, committed move fails with a serialization error (SQLSTATE
 // 40001), to be retried, instead of being checked against a stale tree.
 func MoveUnit(ctx context.Context, tx pgx.Tx, id, newParentID string) error {
-	switch {
-	case !isUUID(id):
-		return fmt.Errorf("move unit: malformed unit ID: %w", db.ErrNotFound)
-	case !isUUID(newParentID):
-		return fmt.Errorf("move unit: malformed parent ID: %w", db.ErrNotFound)
+	if err := checkUnitID(id); err != nil {
+		return fmt.Errorf("move unit: %w", err)
+	}
+	if err := checkUnitID(newParentID); err != nil {
+		return fmt.Errorf("move unit: new parent: %w", err)
 	}
 	// The tree holds IDs as PostgreSQL writes them, in lower case.
 	id, newParentID = strings.ToLower(id), strings.ToLower(newParentID)
@@ -130,11 +138,11 @@ func MoveUnit(ctx context.Context, tx pgx.Tx, id, newParentID string) error {
 	} else if err != nil {
 		return fmt.Errorf("move unit: %w", err)
 	}
-	tag, err = tx.Exec(ctx, "UPDATE units SET parent_id = $2 WHERE id = $1", id, newParentID)
+	n, err := execUnitWrite(ctx, tx, "UPDATE units SET parent_id = $2 WHERE id = $1", id, newParentID)
 	if err != nil {
-		return fmt.Errorf("move unit %q: %w", id, unitWriteError(err))
+		return fmt.Errorf("move unit %q: %w", id, err)
 	}
-	if tag.RowsAffected() == 0 {
+	if n == 0 {
 		return fmt.Errorf("move unit %q: %w", id, db.ErrNotFound)
 	}
 	return nil
@@ -143,19 +151,60 @@ func MoveUnit(ctx context.Context, tx pgx.Tx, id, newParentID string) error {
 // SetBoundary marks unit id as a trading boundary, or unmarks it, in the
 // organisation tx is scoped to (AC-02). Unmarking the root returns an error
 // wrapping ErrRootBoundary, because the root is always a boundary. A unit that
-// is not this organisation's returns an error wrapping db.ErrNotFound.
+// is not this organisation's returns an error wrapping db.ErrNotFound. Every
+// refusal leaves tx usable: the unit keeps its mark, and what tx did before is
+// kept.
 func SetBoundary(ctx context.Context, tx pgx.Tx, id string, boundary bool) error {
-	if !isUUID(id) {
-		return fmt.Errorf("set boundary: malformed unit ID: %w", db.ErrNotFound)
+	if err := checkUnitID(id); err != nil {
+		return fmt.Errorf("set boundary: %w", err)
 	}
-	tag, err := tx.Exec(ctx, "UPDATE units SET is_trading_boundary = $2 WHERE id = $1", id, boundary)
+	n, err := execUnitWrite(ctx, tx, "UPDATE units SET is_trading_boundary = $2 WHERE id = $1", id, boundary)
 	if err != nil {
-		return fmt.Errorf("set boundary on unit %q: %w", id, unitWriteError(err))
+		return fmt.Errorf("set boundary on unit %q: %w", id, err)
 	}
-	if tag.RowsAffected() == 0 {
+	if n == 0 {
 		return fmt.Errorf("set boundary on unit %q: %w", id, db.ErrNotFound)
 	}
 	return nil
+}
+
+// inSavepoint runs write in a savepoint of tx. It releases the savepoint if
+// write succeeds and rolls it back if write fails, so that a statement the
+// database refuses undoes only itself: tx stays usable, with everything done
+// in it before, and write's error is returned. If the savepoint cannot be
+// taken, released or rolled back, the error says so, as tx may then be
+// unusable.
+func inSavepoint(ctx context.Context, tx pgx.Tx, write func(sp pgx.Tx) error) error {
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("savepoint: %w", err)
+	}
+	if err := write(sp); err != nil {
+		if rbErr := sp.Rollback(ctx); rbErr != nil {
+			return errors.Join(err, fmt.Errorf("roll back to savepoint: %w", rbErr))
+		}
+		return err
+	}
+	if err := sp.Commit(ctx); err != nil {
+		return fmt.Errorf("release savepoint: %w", err)
+	}
+	return nil
+}
+
+// execUnitWrite runs one statement that writes units in a savepoint of tx (see
+// inSavepoint) and returns the number of rows it wrote, or the error
+// unitWriteError makes of its failure.
+func execUnitWrite(ctx context.Context, tx pgx.Tx, sql string, args ...any) (int64, error) {
+	var n int64
+	err := inSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		tag, err := sp.Exec(ctx, sql, args...)
+		if err != nil {
+			return unitWriteError(err)
+		}
+		n = tag.RowsAffected()
+		return nil
+	})
+	return n, err
 }
 
 // unitWriteError returns the package's error for a write to units that one of
@@ -174,8 +223,6 @@ func unitWriteError(err error) error {
 		return ErrMoveRoot
 	case db.ConstraintViolated(err, "units_not_own_parent"):
 		return ErrCycle
-	case db.ConstraintViolated(err, "units_id_immutable"):
-		return ErrImmutableID
 	case db.ConstraintViolated(err, "units_parent_fk"):
 		return db.ErrNotFound
 	case db.ConstraintViolated(err, "units_name_check"):
