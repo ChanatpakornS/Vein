@@ -108,10 +108,9 @@ var ErrNotMigrated = errors.New("no tenant_isolation policy exists yet; run Migr
 // lock; a statement prepared with SQL PREPARE, or under a name pgx does not
 // give the statements it prepares itself; a current or login role other
 // than the ones the connection started with; or app.org_id set for the
-// session. It does not see other custom settings set for the session, such
-// as SET app.note = …, which PostgreSQL does not list, nor what a statement
-// writes to a table. So, of what one transaction can leave on a connection,
-// only those reach the next caller.
+// session. It does not see another custom setting set for the session, such
+// as SET app.note = …, which PostgreSQL does not list, so that reaches the
+// next caller on the connection.
 func OpenApp(ctx context.Context, url string) (*AppPool, error) {
 	cfg, err := parseConfig(url)
 	if err != nil {
@@ -133,7 +132,10 @@ func OpenApp(ctx context.Context, url string) (*AppPool, error) {
 // row-level security would not restrict, but not another server or database,
 // nor another role it would restrict, so cfg's hooks, such as BeforeConnect
 // and AfterConnect, and its DialFunc and fallbacks, must still not change the
-// role or the server a connection reaches.
+// role or the server a connection reaches. The release check takes the roles
+// a connection has once cfg's AfterConnect has run as the ones it started
+// with; any other session state that hook leaves, such as a LISTEN, gets the
+// connection destroyed at its first release.
 func OpenAppConfig(ctx context.Context, cfg *pgxpool.Config) (*AppPool, error) {
 	if cfg == nil {
 		return nil, errors.New("open database: no pool configuration")
