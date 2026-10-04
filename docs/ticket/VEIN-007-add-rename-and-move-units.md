@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 7)
 acs: [AC-01, AC-02, AC-58]
 deferred: [AC-01, AC-02, AC-58]
 depends_on: [VEIN-006]
-status: feedback
+status: done
 ---
 
 # VEIN-007 — Add, rename and move units
@@ -49,6 +49,12 @@ status: feedback
 - **Plan deviations:** `MoveUnit` locks and reads outside the savepoint, writes inside it; a failed savepoint rollback is reported with the write's error
 - **Not done:** a deadlock victim keeps its earlier locks until the caller ends the transaction; cycles below the root by plain SQL; root rename vs `orgs.name`
 
+### Round 3
+
+- **Commits:** `624be95` VEIN-007 fix: report a failed savepoint rollback as itself and fail only the write in the query-failure test
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (org 97.9%); `-count=3` exit 0; coverage script PASS; all 28 reachable messages of the four edits identical before and after the refactor; the new query-failure test fails on four broken variants that the old test passed
+- **Plan deviations:** `lockOrg` returns `db.ErrNotFound` itself but callers keep their two messages; `AddUnit` keeps its own no-rows mapping (its insert is `QueryRow … RETURNING`)
+
 ## QA
 
 ### Round 1 — PASS
@@ -80,6 +86,20 @@ status: feedback
 - **Coverage check:** PASS (all `partial`). **Line coverage:** db 87.3%, eligibility 96.1%, httpapi 100.0%, org 97.6%, testdb 64.3%.
 - **Note:** `MoveUnit`'s doc says edits "never deadlock"; that holds only while each transaction stays in one organisation (a transaction re-scoped with `set_config` can deadlock; `db.InOrg` never re-scopes).
 
+### Round 3 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (1432 pass, 0 skip); `-count=3 -timeout 600s` exit 0 (3063 pass); coverage script exit 0
+- **Tests added:** `internal/org/units_round3_acceptance_test.go`, commit `5d88dbf`: a really failed savepoint rollback (closed connection) is not read as a duplicate name, the root-boundary refusal or not found; a write that fails for another reason (55P03) undoes only itself (4 edits × 3 isolation levels); an edit cancelled while its write waits is not a refusal. Seven mutants of `units.go` each caught; messages identical between `9003108` and `624be95` apart from the intended failed-rollback path.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-01 | 671 results | pass |
+| AC-02 | 75 results | pass |
+| AC-58 | 263 results | pass |
+
+- **Coverage check:** PASS (all `partial`). **Line coverage:** db 87.3%, eligibility 96.1%, httpapi 100.0%, org 97.9%, testdb 64.3%.
+- **Notes:** an edit cancelled while it waits no longer matches `context.Canceled`; `db.InOrg` does not stop a caller's function from switching organisation (the doc's next sentence covers it); a failure taking the organisation lock itself aborts the transaction (taken outside the savepoint).
+
 ## Feedback
 
 ### Round 1 — 2026-10-04
@@ -102,3 +122,9 @@ status: feedback
   - "root's boundary cannot be unset" subtest checks after a rollback; use `commitAfter`.
   - Fold the zero-rows-means-not-found rule into `execUnitWrite` (and `lockOrg`) instead of repeating it at four sites.
   - Narrow `MoveUnit`'s "never deadlock" sentence to transactions that stay in one organisation.
+
+### Round 3 — 2026-10-04
+
+- **Review:** one finding — after a failed savepoint rollback caused by a cancelled or expired context, the error no longer matches `context.Canceled` or `context.DeadlineExceeded` (pgx closes the connection), so a future HTTP layer cannot tell a client disconnect from a server error. Fix: `errors.Join(rbErr, ctx.Err())` in the rollback-failure error, with a test. QA raised the same point.
+- **Decision** (orchestrator, under the M1 gate waiver): non-blocking for this ticket — no current caller branches on context errors, and joining only `ctx.Err()` keeps the round 2 rule. Carried to Plan 2 with VEIN-013, before the HTTP layer maps errors.
+- **Status:** done after three rounds.

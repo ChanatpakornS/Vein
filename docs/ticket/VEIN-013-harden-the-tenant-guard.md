@@ -30,6 +30,7 @@ From VEIN-005 rounds 2 and 3 (see that ticket's QA and Feedback sections):
 - `OpenApp`: drop the `NOT relforcerowsecurity` exemption from the owner check; detect migration by the `tenant_isolation` policy.
 - Typed pool: `OpenApp` returns a type that `InOrg` alone accepts; update `testdb` and every caller.
 - Also: refuse the remaining invisible characters in `orgs.name` and `units.name` (and `org.trimName`) (U+200C, U+200D, U+00AD, U+034F, U+115F, U+1160, U+3164, U+2800, U+2061, U+FFA0, and the U+202A–U+202E and U+2061–U+2064 ranges) with a sweep test over U+2000–U+206F; consider closing WITH HOLD cursors when a pooled connection is released.
+- `org.inSavepoint`: keep `ctx.Err()` matchable in the rollback-failure error (`errors.Join(rbErr, ctx.Err())`), with a test, so Plan 2's HTTP layer can map a cancelled or expired request (from VEIN-007 round 3).
 - A migration change here is a new migration file (0001 is in use by later tickets by then).
 
 ## Implementation
