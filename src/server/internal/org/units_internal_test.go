@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -108,12 +109,13 @@ func TestInSavepoint(t *testing.T) {
 		writeErr                          error
 		wantCalls                         []string
 		wantErrs                          []error // each must be wrapped by the error
+		notErrs                           []error // none may be wrapped by the error
 	}{
 		{name: "a write that succeeds is released", wantCalls: []string{"savepoint", "write", "release"}},
 		{name: "a write that fails is rolled back", writeErr: errWrite,
 			wantCalls: []string{"savepoint", "write", "rollback"}, wantErrs: []error{errWrite}},
-		{name: "a failed rollback is reported with the write's error", writeErr: errWrite, rollbackErr: errRollback,
-			wantCalls: []string{"savepoint", "write", "rollback"}, wantErrs: []error{errWrite, errRollback}},
+		{name: "a failed rollback is reported as itself, not as the write's error", writeErr: errWrite, rollbackErr: errRollback,
+			wantCalls: []string{"savepoint", "write", "rollback"}, wantErrs: []error{errRollback}, notErrs: []error{errWrite}},
 		{name: "no write runs without the savepoint", beginErr: errBegin,
 			wantCalls: []string{"savepoint"}, wantErrs: []error{errBegin}},
 		{name: "a failed release is reported", releaseErr: errRelease,
@@ -141,6 +143,43 @@ func TestInSavepoint(t *testing.T) {
 					t.Errorf("error = %v, want it to wrap %v", err, want)
 				}
 			}
+			for _, not := range tt.notErrs {
+				if errors.Is(err, not) {
+					t.Errorf("error = %v, want it not to wrap %v", err, not)
+				}
+			}
 		})
 	}
+
+	// When the savepoint cannot be rolled back, the transaction may be dead,
+	// so no error the edits branch on may still match: a caller would read a
+	// failed transaction as a clean refusal or a missing unit. The write's
+	// error stays in the message, as text.
+	t.Run("after a failed rollback no error of the write's is matchable", func(t *testing.T) {
+		pgErr := &pgconn.PgError{Severity: "ERROR", Code: "23505", ConstraintName: "units_sibling_name_unique", Message: "duplicate key"}
+		writeErrs := []error{
+			ErrDuplicateName, ErrRootBoundary, ErrMoveRoot, ErrCycle, ErrEmptyName, ErrInvalidName,
+			db.ErrNotFound, pgx.ErrNoRows, pgErr,
+		}
+		for _, writeErr := range writeErrs {
+			var calls []string
+			tx := &savepointTx{rollbackErr: errRollback, calls: &calls}
+			err := inSavepoint(context.Background(), tx, func(pgx.Tx) error {
+				return fmt.Errorf("write: %w", writeErr)
+			})
+			if !errors.Is(err, errRollback) {
+				t.Errorf("write error %v: error = %v, want it to wrap the rollback's error", writeErr, err)
+			}
+			if errors.Is(err, writeErr) {
+				t.Errorf("write error %v: error = %v, want the write's error not matchable", writeErr, err)
+			}
+			var leaked *pgconn.PgError
+			if errors.As(err, &leaked) {
+				t.Errorf("write error %v: error = %v passes a database error on: %v", writeErr, err, leaked)
+			}
+			if err != nil && !strings.Contains(err.Error(), writeErr.Error()) {
+				t.Errorf("write error %v: error = %q, want the write's error in its text", writeErr, err)
+			}
+		}
+	})
 }

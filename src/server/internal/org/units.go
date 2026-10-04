@@ -41,10 +41,10 @@ func AddUnit(ctx context.Context, tx pgx.Tx, parentID, name string) (Unit, error
 	if err := checkUnitID(parentID); err != nil {
 		return Unit{}, fmt.Errorf("add unit: parent unit: %w", err)
 	}
-	if ok, err := lockOrg(ctx, tx); err != nil {
+	if err := lockOrg(ctx, tx); errors.Is(err, db.ErrNotFound) {
+		return Unit{}, fmt.Errorf("add unit: parent unit %q: %w", parentID, err)
+	} else if err != nil {
 		return Unit{}, fmt.Errorf("add unit: %w", err)
-	} else if !ok {
-		return Unit{}, fmt.Errorf("add unit: parent unit %q: %w", parentID, db.ErrNotFound)
 	}
 	// The parent is selected, so row-level security decides whether it
 	// exists: another organisation's unit selects no row, and nothing is
@@ -84,17 +84,13 @@ func RenameUnit(ctx context.Context, tx pgx.Tx, id, name string) error {
 	if err := checkUnitID(id); err != nil {
 		return fmt.Errorf("rename unit: %w", err)
 	}
-	if ok, err := lockOrg(ctx, tx); err != nil {
-		return fmt.Errorf("rename unit: %w", err)
-	} else if !ok {
-		return fmt.Errorf("rename unit %q: %w", id, db.ErrNotFound)
-	}
-	n, err := execUnitWrite(ctx, tx, "UPDATE units SET name = $2 WHERE id = $1", id, name)
-	if err != nil {
+	if err := lockOrg(ctx, tx); errors.Is(err, db.ErrNotFound) {
 		return fmt.Errorf("rename unit %q: %w", id, err)
+	} else if err != nil {
+		return fmt.Errorf("rename unit: %w", err)
 	}
-	if n == 0 {
-		return fmt.Errorf("rename unit %q: %w", id, db.ErrNotFound)
+	if err := execUnitWrite(ctx, tx, "UPDATE units SET name = $2 WHERE id = $1", id, name); err != nil {
+		return fmt.Errorf("rename unit %q: %w", id, err)
 	}
 	return nil
 }
@@ -115,8 +111,11 @@ func RenameUnit(ctx context.Context, tx pgx.Tx, id, name string) error {
 // Every unit edit (AddUnit, RenameUnit, MoveUnit, SetBoundary) takes that
 // lock before it reads or writes a unit, and holds it until tx ends. The
 // edits of one organisation thus take turns, each taking the lock first, so
-// two transactions that edit units only through them never deadlock (SQLSTATE
-// 40P01); edits in different organisations do not wait for each other. At
+// two transactions that each stay in one organisation, as every transaction
+// db.InOrg runs does, and edit units only through them never deadlock
+// (SQLSTATE 40P01). A transaction re-scoped to another organisation part-way
+// may: it holds the first organisation's lock while it waits for the
+// second's. Edits in different organisations do not wait for each other. At
 // read committed, an edit waits for a concurrent transaction that has edited
 // the same organisation to end, then goes ahead against the tree as that
 // transaction left it, and never fails with a serialization error. At
@@ -136,10 +135,10 @@ func MoveUnit(ctx context.Context, tx pgx.Tx, id, newParentID string) error {
 
 	// Two moves each checked against a tree without the other could together
 	// form a cycle, so the check needs the lock.
-	if ok, err := lockOrg(ctx, tx); err != nil {
+	if err := lockOrg(ctx, tx); errors.Is(err, db.ErrNotFound) {
+		return fmt.Errorf("move unit %q: %w", id, err)
+	} else if err != nil {
 		return fmt.Errorf("move unit: %w", err)
-	} else if !ok {
-		return fmt.Errorf("move unit %q: %w", id, db.ErrNotFound)
 	}
 	tree, err := LoadTree(ctx, tx)
 	if err != nil {
@@ -152,12 +151,8 @@ func MoveUnit(ctx context.Context, tx pgx.Tx, id, newParentID string) error {
 	} else if err != nil {
 		return fmt.Errorf("move unit: %w", err)
 	}
-	n, err := execUnitWrite(ctx, tx, "UPDATE units SET parent_id = $2 WHERE id = $1", id, newParentID)
-	if err != nil {
+	if err := execUnitWrite(ctx, tx, "UPDATE units SET parent_id = $2 WHERE id = $1", id, newParentID); err != nil {
 		return fmt.Errorf("move unit %q: %w", id, err)
-	}
-	if n == 0 {
-		return fmt.Errorf("move unit %q: %w", id, db.ErrNotFound)
 	}
 	return nil
 }
@@ -173,17 +168,13 @@ func SetBoundary(ctx context.Context, tx pgx.Tx, id string, boundary bool) error
 	if err := checkUnitID(id); err != nil {
 		return fmt.Errorf("set boundary: %w", err)
 	}
-	if ok, err := lockOrg(ctx, tx); err != nil {
-		return fmt.Errorf("set boundary: %w", err)
-	} else if !ok {
-		return fmt.Errorf("set boundary on unit %q: %w", id, db.ErrNotFound)
-	}
-	n, err := execUnitWrite(ctx, tx, "UPDATE units SET is_trading_boundary = $2 WHERE id = $1", id, boundary)
-	if err != nil {
+	if err := lockOrg(ctx, tx); errors.Is(err, db.ErrNotFound) {
 		return fmt.Errorf("set boundary on unit %q: %w", id, err)
+	} else if err != nil {
+		return fmt.Errorf("set boundary: %w", err)
 	}
-	if n == 0 {
-		return fmt.Errorf("set boundary on unit %q: %w", id, db.ErrNotFound)
+	if err := execUnitWrite(ctx, tx, "UPDATE units SET is_trading_boundary = $2 WHERE id = $1", id, boundary); err != nil {
+		return fmt.Errorf("set boundary on unit %q: %w", id, err)
 	}
 	return nil
 }
@@ -193,18 +184,22 @@ func SetBoundary(ctx context.Context, tx pgx.Tx, id string, boundary bool) error
 // tx ends. A write, not SELECT ... FOR UPDATE: under repeatable read and
 // serializable, a row lock lets through a transaction whose snapshot predates
 // an edit committed since, while writing a row that another transaction
-// wrote since the snapshot fails with a serialization error. lockOrg reports
-// false if no organisation scopes tx, or tx names one that does not exist;
-// tx then sees no unit.
+// wrote since the snapshot fails with a serialization error. lockOrg returns
+// db.ErrNotFound itself if no organisation scopes tx, or tx names one that
+// does not exist: tx then sees no unit, so the unit an edit names is not
+// found. Any other error says the lock failed.
 //
 // The edits take the lock outside the savepoint their write runs in, so a
 // refused write, which rolls back only that savepoint, does not release it.
-func lockOrg(ctx context.Context, tx pgx.Tx) (bool, error) {
+func lockOrg(ctx context.Context, tx pgx.Tx) error {
 	tag, err := tx.Exec(ctx, "UPDATE orgs SET id = id WHERE id = current_org_id()")
 	if err != nil {
-		return false, fmt.Errorf("lock organisation: %w", err)
+		return fmt.Errorf("lock organisation: %w", err)
 	}
-	return tag.RowsAffected() > 0, nil
+	if tag.RowsAffected() == 0 {
+		return db.ErrNotFound
+	}
+	return nil
 }
 
 // inSavepoint runs write in a savepoint of tx. It releases the savepoint if
@@ -212,7 +207,10 @@ func lockOrg(ctx context.Context, tx pgx.Tx) (bool, error) {
 // database refuses undoes only itself: tx stays usable, with everything done
 // in it before, and write's error is returned. If the savepoint cannot be
 // taken, released or rolled back, the error says so, as tx may then be
-// unusable.
+// unusable. A failed rollback is returned as itself, with write's error in
+// its text only, so that no error of write's, such as ErrDuplicateName,
+// db.ErrNotFound or pgx.ErrNoRows, still matches and makes a transaction that
+// may be dead read as a clean refusal.
 func inSavepoint(ctx context.Context, tx pgx.Tx, write func(sp pgx.Tx) error) error {
 	sp, err := tx.Begin(ctx)
 	if err != nil {
@@ -220,7 +218,7 @@ func inSavepoint(ctx context.Context, tx pgx.Tx, write func(sp pgx.Tx) error) er
 	}
 	if err := write(sp); err != nil {
 		if rbErr := sp.Rollback(ctx); rbErr != nil {
-			return errors.Join(err, fmt.Errorf("roll back to savepoint: %w", rbErr))
+			return fmt.Errorf("roll back to savepoint after %v: %w", err, rbErr)
 		}
 		return err
 	}
@@ -231,19 +229,20 @@ func inSavepoint(ctx context.Context, tx pgx.Tx, write func(sp pgx.Tx) error) er
 }
 
 // execUnitWrite runs one statement that writes units in a savepoint of tx (see
-// inSavepoint) and returns the number of rows it wrote, or the error
-// unitWriteError makes of its failure.
-func execUnitWrite(ctx context.Context, tx pgx.Tx, sql string, args ...any) (int64, error) {
-	var n int64
-	err := inSavepoint(ctx, tx, func(sp pgx.Tx) error {
+// inSavepoint). It returns db.ErrNotFound itself if the statement wrote no
+// row, as when the unit it names is not one of the organisation's, and the
+// error unitWriteError makes of a failure.
+func execUnitWrite(ctx context.Context, tx pgx.Tx, sql string, args ...any) error {
+	return inSavepoint(ctx, tx, func(sp pgx.Tx) error {
 		tag, err := sp.Exec(ctx, sql, args...)
 		if err != nil {
 			return unitWriteError(err)
 		}
-		n = tag.RowsAffected()
+		if tag.RowsAffected() == 0 {
+			return db.ErrNotFound
+		}
 		return nil
 	})
-	return n, err
 }
 
 // unitWriteError returns the package's error for a write to units that one of

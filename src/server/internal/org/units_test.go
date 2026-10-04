@@ -653,7 +653,9 @@ func TestAC02MarkAndUnmarkBoundaries(t *testing.T) {
 	})
 
 	t.Run("AC-02/the root's boundary cannot be unset", func(t *testing.T) {
-		err := db.InOrg(ctx, pool, o.ID, func(tx pgx.Tx) error {
+		// Committed after the refusal, so whatever the edit wrote before
+		// refusing would be stored and seen below.
+		err := commitAfter(t, beginInOrg(t, pool, o.ID, pgx.ReadCommitted), func(tx pgx.Tx) error {
 			return org.SetBoundary(ctx, tx, o.RootUnitID, false)
 		})
 		if !errors.Is(err, org.ErrRootBoundary) {
@@ -949,32 +951,58 @@ func TestUnitWriteRefusalsLeaveTheTransactionUsable(t *testing.T) {
 	}
 }
 
-// Only a missing unit is ErrNotFound; any other failure is reported as itself.
+// Only a missing unit is ErrNotFound; a write that fails for any other reason
+// is reported as itself and, like a refusal, undoes only itself. Here only the
+// write fails: another transaction holds the unit's row lock, which the write
+// needs (AddUnit's foreign-key check locks the parent's key), and the edit's
+// transaction waits at most 100ms for a lock, so the write fails with SQLSTATE
+// 55P03. That transaction holds no organisation's lock, so the edit takes it
+// at once and keeps it.
 func TestUnitEditsReportQueryFailuresAsThemselves(t *testing.T) {
 	pool := testdb.New(t)
+	ctx := context.Background()
 	o := createOrg(t, pool, "Hospital")
-	var ward org.Unit
+	var ward, medicine org.Unit
 	testdb.InOrg(t, pool, o.ID, func(tx pgx.Tx) error {
 		ward = addUnit(t, tx, o.RootUnitID, "Ward 5A")
+		medicine = addUnit(t, tx, o.RootUnitID, "Medicine")
 		return nil
 	})
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
 
-	calls := map[string]func(tx pgx.Tx) error{
-		"AddUnit": func(tx pgx.Tx) error {
-			_, err := org.AddUnit(cancelled, tx, o.RootUnitID, "Bay 1")
+	// Each edit writes, or for AddUnit locks the key of, Ward 5A's row.
+	edits := map[string]func(tx pgx.Tx) error{
+		"AddUnit under the locked unit": func(tx pgx.Tx) error {
+			_, err := org.AddUnit(ctx, tx, ward.ID, "Bay 1")
 			return err
 		},
-		"RenameUnit":  func(tx pgx.Tx) error { return org.RenameUnit(cancelled, tx, ward.ID, "Ward 5B") },
-		"MoveUnit":    func(tx pgx.Tx) error { return org.MoveUnit(cancelled, tx, ward.ID, o.RootUnitID) },
-		"SetBoundary": func(tx pgx.Tx) error { return org.SetBoundary(cancelled, tx, ward.ID, true) },
+		"RenameUnit":  func(tx pgx.Tx) error { return org.RenameUnit(ctx, tx, ward.ID, "Ward 5B") },
+		"MoveUnit":    func(tx pgx.Tx) error { return org.MoveUnit(ctx, tx, ward.ID, medicine.ID) },
+		"SetBoundary": func(tx pgx.Tx) error { return org.SetBoundary(ctx, tx, ward.ID, true) },
 	}
-	for name, call := range calls {
+	for name, edit := range edits {
 		t.Run(name, func(t *testing.T) {
-			err := db.InOrg(context.Background(), pool, o.ID, call)
-			if !errors.Is(err, context.Canceled) || errors.Is(err, db.ErrNotFound) {
-				t.Errorf("%s with a cancelled context: error = %v, want context.Canceled and not ErrNotFound", name, err)
+			holder := beginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+			if _, err := holder.Exec(ctx, "SELECT 1 FROM units WHERE id = $1 FOR UPDATE", ward.ID); err != nil {
+				t.Fatalf("lock the unit's row: %v", err)
+			}
+			tx := beginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+			if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '100ms'"); err != nil {
+				t.Fatal(err)
+			}
+
+			err := edit(tx)
+			if !sqlState(err, "55P03") || errors.Is(err, db.ErrNotFound) {
+				t.Errorf("error = %v, want the lock timeout (55P03) and not ErrNotFound", err)
+			}
+			// The lock was taken before the savepoint and the write failed
+			// inside it, so the transaction is usable and still holds the
+			// organisation's lock.
+			if got, err := org.GetUnit(ctx, tx, ward.ID); err != nil || got != ward {
+				t.Errorf("after the failed write: GetUnit = %+v, %v; want %+v", got, err, ward)
+			}
+			probe := beginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+			if _, err := probe.Exec(ctx, "SELECT 1 FROM orgs WHERE id = current_org_id() FOR UPDATE NOWAIT"); !sqlState(err, "55P03") {
+				t.Errorf("another transaction locking the organisation: error = %v, want 55P03, as the edit's transaction holds the lock", err)
 			}
 		})
 	}
