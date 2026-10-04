@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 11)
 acs: []
 deferred: []
 depends_on: [VEIN-001, VEIN-005]
-status: feedback
+status: qa
 ---
 
 # VEIN-011 — Add the vein-api command
@@ -41,6 +41,20 @@ None — enabler for VEIN-012.
   6. A private `ready func(addr string)` seam reports the bound address to tests (`run` passes nil).
   7. `main_test.go` exists (the plan said none) and uses `TestMain` to re-run the test binary as a child for the real-signal test.
 - **Not done:** no test for Serve failing on its own or for the shutdown timeout running out (each needs another seam); `main()` is proved only by the smoke test.
+
+### Round 2
+
+- **Commits:** `4ec7c25` VEIN-011 fix: test the shutdown timeout through serveOn, bound the serve tests, and wait for serve in cleanup
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (cmd/vein-api 100.0%); `-race -count=10 ./cmd/vein-api/` exit 0; coverage script PASS (no ACs); no `vein_scratch_%` database left
+- **Feedback addressed:**
+  1. `serveOn(ctx, ln, h, timeout)` holds the server/select/Shutdown/Close half of `serve`. `TestServeOnAnswersARequestInFlightBeforeItReturns` blocks a handler across the cancel and gets 200. `TestServeOnClosesARequestThatOutlastsTheTimeout` uses a 50ms timeout and returns an error wrapping `context.DeadlineExceeded` with the connection closed. Mutants caught: `Close` instead of `Shutdown`, no timeout, the const instead of the parameter, no `Close` after the timeout.
+  2. Serve calls of `run` that must return on their own go through `runBounded` (15s).
+  3. `listenAddr(getenv)` with `defaultAddr = ":8080"`, tested directly; the test binding the real 8080 is deleted.
+  4. `startServe` and `startServeOn` cleanups cancel, then wait up to 30s for a `finished` channel; they never drain the result.
+  5. `notifyContext` owns a buffered signal channel; `stop` calls `signal.Stop` before `cancel`, runs on the first signal or when the context ends, and is safe to repeat. The second-signal test sends exactly one second signal; it failed against round 1's code.
+  6. Scratch databases are named `vein_scratch_<unix>_<hex>`, and those over an hour old are dropped at creation by a pure, tested filter that never selects `vein`, `vein_test` or `internal/db`'s scratch names.
+- **Plan deviations:** `TestServeOnReturnsWhenItsListenerFails` covers Serve failing on its own (round 1 "not done").
+- **Not done:** `serve` using raw `VEIN_ADDR` instead of `listenAddr` is no longer caught (only `listenAddr` is tested); "cancel before `signal.Stop`" is caught only probabilistically (a race window); the deferred argument-echo item is untouched.
 
 ## QA
 
