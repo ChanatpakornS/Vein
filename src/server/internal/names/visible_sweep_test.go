@@ -5,10 +5,47 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"unicode"
+	"unicode/utf16"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/names"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
 )
+
+// Every name of one character that names.Clean accepts, from any code point
+// but a surrogate, which is no character, name_has_visible_char accepts too.
+// A name Clean accepts has a character it accepts alone, which the check
+// then keeps as visible too, so the database stores every name Clean
+// returns. The converse need not hold: Clean refuses more. One query checks
+// every code point Clean accepts.
+func TestEveryCharacterCleanAcceptsTheDatabaseAccepts(t *testing.T) {
+	app := testdb.New(t)
+	ctx := context.Background()
+	var accepted []int32
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if utf16.IsSurrogate(r) {
+			continue
+		}
+		if _, err := names.Clean(string(r)); err == nil {
+			accepted = append(accepted, r)
+		}
+	}
+	// The premise: Clean accepts the letters, marks, numbers, punctuation
+	// and symbols of every script, well over 100,000 code points.
+	if len(accepted) < 100_000 {
+		t.Fatalf("premise: names.Clean accepts %d single code points, want well over 100,000", len(accepted))
+	}
+	var refused []int32
+	if err := app.QueryRow(ctx, `
+		SELECT coalesce(array_agg(c ORDER BY c), '{}')
+		FROM unnest($1::int4[]) AS c
+		WHERE NOT public.name_has_visible_char(chr(c))`, accepted).Scan(&refused); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range refused {
+		t.Errorf("U+%04X: names.Clean accepts it alone, but name_has_visible_char refuses it", r)
+	}
+}
 
 // The names Clean accepts must be names the database stores, and over the
 // General Punctuation block, where most invisible characters live, the two
