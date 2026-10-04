@@ -168,6 +168,39 @@ func TestAC58ThePoolChecksEveryConnectionItOpens(t *testing.T) {
 		}
 	})
 
+	// The check finds the role that logged a connection in through its own
+	// backend's row in pg_stat_activity, and refuses a connection whose row
+	// it cannot find; the app role must therefore see its login role there,
+	// whichever role it runs the check as.
+	t.Run("AC-58/the app role reads its own backend's login role in pg_stat_activity, also while it acts as a member role", func(t *testing.T) {
+		memberRole := scratchRole(t, admin, "NOLOGIN")
+		if _, err := admin.Exec(ctx, "GRANT "+memberRole+" TO "+pgx.Identifier{appRole}.Sanitize()); err != nil {
+			t.Fatal(err)
+		}
+		const login = `SELECT current_user::text, (SELECT r.rolname::text FROM pg_catalog.pg_roles r WHERE r.oid = a.usesysid)
+			FROM pg_catalog.pg_stat_activity a WHERE a.pid = pg_catalog.pg_backend_pid()`
+		for _, role := range []string{"", memberRole} {
+			err := pgx.BeginFunc(ctx, app, func(tx pgx.Tx) error {
+				if role != "" {
+					if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+role); err != nil {
+						return err
+					}
+				}
+				var current, loggedIn string
+				if err := tx.QueryRow(ctx, login).Scan(&current, &loggedIn); err != nil {
+					return err
+				}
+				if loggedIn != appRole {
+					t.Errorf("acting as %q, the app role read its backend's login role as %q, want %q", current, loggedIn, appRole)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+
 	t.Run("AC-58/Config returns the configuration's own AfterConnect, not the check", func(t *testing.T) {
 		own := func(context.Context, *pgx.Conn) error { return nil }
 		cfg := app.Config()

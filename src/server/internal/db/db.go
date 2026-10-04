@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -92,21 +93,23 @@ var ErrNotMigrated = errors.New("no tenant_isolation policy exists yet; run Migr
 // row-level security alone, such as another application's, does not count.
 //
 // The check covers what pgx adds to url, such as a user taken from PGUSER;
-// both the session's login role and its current role, since RESET ROLE
-// returns to the login role; and every role either is a member of in any
-// way, a membership granted WITH INHERIT FALSE or WITH SET FALSE included,
-// since the session can SET ROLE to most of them and the check does not
-// tell which. It refuses the owner of any table with row-level security,
-// forced or not, since an owner can turn it off. The pool runs the check on
-// every connection it opens, not only the first, and closes one it refuses,
-// which fails the call that needed the connection with the refusal.
+// the role that logged the session in, which SET SESSION AUTHORIZATION
+// leaves in place and RESET SESSION AUTHORIZATION returns to; the session
+// role, which RESET ROLE returns to; the current role; and every role any of
+// these is a member of in any way, a membership granted WITH INHERIT FALSE
+// or WITH SET FALSE included, since the session can SET ROLE to most of them
+// and the check does not tell which. It refuses the owner of any table with
+// row-level security, forced or not, since an owner can turn it off. The
+// pool runs the check on every connection it opens, not only the first, and
+// closes one it refuses, which fails the call that needed the connection
+// with the refusal.
 //
 // The pool checks each connection released to it, within 2 seconds, and
 // destroys one that it cannot check, logging why, or that still holds any
 // of these: a cursor declared WITH HOLD; a temporary table or other
 // temporary relation, type or function; a LISTEN; a session-level advisory
 // lock; a statement prepared with SQL PREPARE, or under a name pgx does not
-// give the statements it prepares itself; a current or login role other
+// give the statements it prepares itself; a current or session role other
 // than the ones the connection started with; or app.org_id set for the
 // session. It does not see another custom setting set for the session, such
 // as SET app.note = …, which PostgreSQL does not list, so that reaches the
@@ -192,7 +195,7 @@ func checkEachConnection(own func(context.Context, *pgx.Conn) error) func(contex
 		}
 		// The release check compares the connection's roles with these, the
 		// ones checkAppRole accepted: a configuration may start the session
-		// on a role other than its login role.
+		// with a current role other than its session role.
 		var roles sessionRoles
 		if err := conn.QueryRow(ctx, "SELECT current_user::text, session_user::text").Scan(&roles.current, &roles.session); err != nil {
 			return fmt.Errorf("check new connection: read its roles: %w", err)
@@ -202,7 +205,7 @@ func checkEachConnection(own func(context.Context, *pgx.Conn) error) func(contex
 	}
 }
 
-// sessionRoles are a connection's current role and login role.
+// sessionRoles are a connection's current role and session role.
 type sessionRoles struct{ current, session string }
 
 // sessionRolesKey is where checkEachConnection keeps a connection's
@@ -215,7 +218,7 @@ const releaseCheckTimeout = 2 * time.Second
 
 // sessionState selects whether a connection holds any of these, which
 // outlive the transaction that made them, given the current role ($1) and
-// login role ($2) the connection started with:
+// session role ($2) the connection started with:
 //   - a cursor declared WITH HOLD (outside a transaction, only such a cursor
 //     is open), which hands out the rows it read;
 //   - a relation, type or function in the session's temporary schema, such
@@ -229,7 +232,7 @@ const releaseCheckTimeout = 2 * time.Second
 //     (stmtcache_ or stmt_ and 48 hex digits), such as one made through a
 //     transaction's Conn under a name of the caller's; either may return a
 //     value taken from rows;
-//   - a current role or login role other than those it started with, as
+//   - a current role or session role other than those it started with, as
 //     SET ROLE leaves one, under which the next caller would run;
 //   - app.org_id set for the session, which row-level security then applies
 //     outside InOrg. InOrg sets it for its transaction only, which leaves it
@@ -298,16 +301,24 @@ func hasSessionState(conn *pgx.Conn, timeout time.Duration) (bool, error) {
 	return dirty, nil
 }
 
-// appRoleCheck selects every role the session's login role and current role
-// are members of, each with whether it is a superuser, has BYPASSRLS or owns
-// a table with row-level security. Its names carry their schema, as the
-// configuration's own AfterConnect hook runs on the connection first.
+// appRoleCheck selects every role that the role which logged the session in,
+// the session role and the current role are members of, each with whether
+// it is a superuser, has BYPASSRLS or owns a table with row-level security,
+// and whether the role it is selected for logged the session in. The login
+// role is the backend's in pg_stat_activity, which every role can read for
+// its own backend and which SET SESSION AUTHORIZATION does not change. Its
+// names carry their schema, as the configuration's own AfterConnect hook
+// runs on the connection first.
 const appRoleCheck = `
+	WITH login AS (
+	    SELECT a.usesysid FROM pg_catalog.pg_stat_activity a WHERE a.pid = pg_catalog.pg_backend_pid()
+	)
 	SELECT s.rolname, m.rolname, m.rolsuper, m.rolbypassrls,
-	       EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE c.relowner = m.oid AND c.relrowsecurity)
+	       EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE c.relowner = m.oid AND c.relrowsecurity),
+	       s.oid IN (SELECT usesysid FROM login)
 	FROM pg_catalog.pg_roles s
 	JOIN pg_catalog.pg_roles m ON pg_catalog.pg_has_role(s.oid, m.oid, 'MEMBER')
-	WHERE s.rolname IN (current_user, session_user)
+	WHERE s.rolname IN (current_user, session_user) OR s.oid IN (SELECT usesysid FROM login)
 	ORDER BY s.oid = m.oid DESC, s.rolname, m.rolname`
 
 // checkAppRole returns an error wrapping ErrRoleBypassesRLS if conn's
@@ -324,7 +335,10 @@ func checkAppRole(ctx context.Context, conn *pgx.Conn) error {
 	// any table with row-level security is refused, forced or not.
 	// pg_has_role with MEMBER counts every membership, including NOINHERIT
 	// and WITH SET FALSE ones and the role itself; a superuser is a member of
-	// every role.
+	// every role. A session whose login role is a superuser can SET SESSION
+	// AUTHORIZATION to any role, so that current_user and session_user both
+	// name it, and RESET SESSION AUTHORIZATION returns to the login role at
+	// any time; so the login role is checked too.
 	rows, err := conn.Query(ctx, appRoleCheck)
 	if err != nil {
 		return fmt.Errorf("check role: %w", err)
@@ -332,10 +346,11 @@ func checkAppRole(ctx context.Context, conn *pgx.Conn) error {
 	type role struct {
 		session, member              string
 		super, bypass, ownsRLSTables bool
+		login                        bool
 	}
 	roles, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (role, error) {
 		var r role
-		err := row.Scan(&r.session, &r.member, &r.super, &r.bypass, &r.ownsRLSTables)
+		err := row.Scan(&r.session, &r.member, &r.super, &r.bypass, &r.ownsRLSTables, &r.login)
 		return r, err
 	})
 	if err != nil {
@@ -343,6 +358,11 @@ func checkAppRole(ctx context.Context, conn *pgx.Conn) error {
 	}
 	if len(roles) == 0 {
 		return errors.New("check role: session role not found in pg_roles")
+	}
+	// Without its login role the check would pass a session it cannot see
+	// all of, so it refuses one whose login role it did not find.
+	if !slices.ContainsFunc(roles, func(r role) bool { return r.login }) {
+		return errors.New("check role: the session's login role not found in pg_stat_activity")
 	}
 	// describe names the role, and the role it is a member of if that is
 	// another one. It does not say the session can become that role: a

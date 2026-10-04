@@ -42,7 +42,11 @@ refuses any other argument. Serving never migrates. It connects through
 restrict: a superuser, a role with `BYPASSRLS`, the owner of any table
 with row-level security, forced or not, or a role that is a member of one
 of these in any way, a membership granted `WITH INHERIT FALSE` or
-`WITH SET FALSE` included. It also refuses a database with no
+`WITH SET FALSE` included. It checks the connection's current role, its
+session role, which `RESET ROLE` returns to, and the role that logged it
+in, which `SET SESSION AUTHORIZATION` leaves in place and
+`RESET SESSION AUTHORIZATION` returns to, as `pg_stat_activity` shows it
+for the connection's own backend. It also refuses a database with no
 `tenant_isolation` policy yet, which only a migrated one has. `OpenApp`
 cannot tell whether every migration has run, so run `migrate` first. Its
 pool makes the same check on every connection it opens, not only the
@@ -302,7 +306,7 @@ statement that cannot run in a transaction block, such as
    - a statement prepared with SQL `PREPARE`, or one prepared under a name
      pgx does not give the statements it caches (`stmtcache_` or `stmt_`
      and 48 hex digits); pgx's own cache is kept;
-   - a current or login role other than the ones the connection started
+   - a current or session role other than the ones the connection started
      with, as a session-level `SET ROLE` leaves;
    - `app.org_id` set for the session, as `set_config('app.org_id', …, false)`
      or `SET app.org_id` does.
