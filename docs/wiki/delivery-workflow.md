@@ -33,8 +33,10 @@ story passes only when every AC is `pass`.
 
 **For M1.** M1 is one story ([M1 scope](m1-scope.md)), so its story gate
 comes once, after Plan 9. The design gate is the checkpoint for each of the
-nine plans.
+nine plans. On 2026-10-04 the product owner waived the design gates and the
+three-round escalation for the rest of M1 only; later stories use every gate.
 
 ## Sources
 
 - [2026-10-03-delivery-workflow-session.md](../raw/2026-10-03-delivery-workflow-session.md)
+- [2026-10-04-m1-gate-waiver.md](../raw/2026-10-04-m1-gate-waiver.md)

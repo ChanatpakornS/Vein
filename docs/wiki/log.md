@@ -80,3 +80,10 @@ Format defined in [`../index.md`](../index.md).
 - Created wiki page: `delivery-workflow.md`. Changed: `m1-scope.md` (status
   links the workflow; one story gate for M1).
 - Index: added `delivery-workflow.md` under Processes.
+
+## 2026-10-04 — M1 gate waiver
+
+- Ingested: `docs/raw/2026-10-04-m1-gate-waiver.md` (VEIN-005 decision and
+  the waiver of human gates for the rest of the M1 story).
+- Changed wiki page: `delivery-workflow.md` (M1 gate waiver).
+- Index: no change.

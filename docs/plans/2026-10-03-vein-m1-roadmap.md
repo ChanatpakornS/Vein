@@ -106,6 +106,13 @@ it builds on real code instead of guesses.
 - Name every test that proves an AC with the AC id, so
   `.claude/scripts/ac_coverage.py` counts it.
 
+**Gate waiver (2026-10-04):** for the rest of the M1 story the product
+owner waived the human gates: each remaining plan's design gate and the
+escalation after three feedback rounds. The orchestrator proceeds on the
+designer's recommended answers and records each decision. Plan 2 starts
+with VEIN-013 (tenant guard hardening carried over from VEIN-005). Source:
+[2026-10-04-m1-gate-waiver.md](../raw/2026-10-04-m1-gate-waiver.md).
+
 The human story gate comes once, after Plan 9, when the business analyst's
 review of the whole M1 story is ready.
 

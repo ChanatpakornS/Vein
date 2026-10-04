@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 5)
 acs: [AC-58]
 deferred: [AC-58]
 depends_on: [VEIN-001, VEIN-004]
-status: blocked
+status: done
 ---
 
 # VEIN-005 — Add the migrator and tenant scoping
@@ -131,3 +131,9 @@ pgx v5.11. `vein_app` gets data access only, through default privileges. Review 
 - **Review:** found no way for one organisation to read or write another's rows in the current code. Findings: the guard does not check unique, primary-key or foreign-key constraints that omit `org_id` (they run as the owner); `ErrNotMigrated` passes if any unrelated row-level security table exists (check for a `tenant_isolation` policy instead); the guard does not verify `current_org_id()`'s body, volatility or security; more invisible characters pass the name check; the real guard should run in one session (`rolledBack`).
 - **Blocking:** QA round 3 findings 1–4, and the review's `ErrNotMigrated` finding.
 - **Status:** `blocked` after three rounds. Escalated to the product owner on 2026-10-03.
+
+### Decision — 2026-10-04
+
+- The product owner chose option (a): VEIN-005 is done with AC-58's database part proven (160 tests) and no known cross-organisation path in the current schema.
+- The remaining guard hardening (QA round 3 findings 1–4, the review's round 3 findings, and the typed pool for `InOrg`) moves to VEIN-013, the first ticket of Plan 2.
+- Source: [2026-10-04-m1-gate-waiver.md](../raw/2026-10-04-m1-gate-waiver.md).

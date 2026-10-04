@@ -1,0 +1,43 @@
+---
+id: VEIN-013
+title: Harden the tenant guard
+story: docs/stories/2026-10-03-vein-m1-design.md
+plan: Plan 2 (first task; to be written by the system designer)
+acs: [AC-58]
+deferred: [AC-58]
+depends_on: [VEIN-005]
+status: todo
+---
+
+# VEIN-013 — Harden the tenant guard
+
+## Goal
+
+The tenant guard test and `db.OpenApp` refuse every remaining way, found in VEIN-005's QA and review, that a future migration or pool could leave one organisation able to read or change another's rows, and `db.InOrg` accepts only a pool `OpenApp` has checked.
+
+## Acceptance criteria in scope
+
+| AC | What this ticket must prove | Deferred to |
+|---|---|---|
+| AC-58 | The guard flags: rewrite rules on tenant tables; privileges (including TRUNCATE, REFERENCES, TRIGGER) reachable through any role the app role can become, not only by inheritance; a `current_org_id()` whose body, volatility, owner or security differs from migration 0001; unique, primary-key and foreign-key constraints on tenant tables that omit `org_id` unless reviewed. `OpenApp` refuses a role that owns or can become the owner of any tenant table, FORCE or not, and treats a database as migrated only when a `tenant_isolation` policy exists. `InOrg` takes only the checked pool type. | Plan 2 (HTTP 404 and server permissions, the rest of AC-58) |
+
+## Design notes
+
+From VEIN-005 rounds 2 and 3 (see that ticket's QA and Feedback sections):
+- Guard: read `pg_rewrite` for tenant tables; test privileges with membership across every role the app role can `SET ROLE` to; compare `current_org_id()`'s `prosrc`, `provolatile`, `prosecdef` and owner with 0001; check `pg_index` (unique) and `pg_constraint` (foreign keys) for `org_id`, with a `reviewedKeys` allowlist for keys already tied to one organisation by a composite foreign key (for example ranks' `UNIQUE (track_id, level)`); run the real guard in one session (`rolledBack`).
+- `OpenApp`: drop the `NOT relforcerowsecurity` exemption from the owner check; detect migration by the `tenant_isolation` policy.
+- Typed pool: `OpenApp` returns a type that `InOrg` alone accepts; update `testdb` and every caller.
+- Also: refuse the remaining invisible characters in `orgs.name` (U+200C, U+200D, U+00AD, U+034F, U+115F, U+1160, U+3164, U+2800, U+2061, U+FFA0, and the U+202A–U+202E and U+2061–U+2064 ranges) with a sweep test over U+2000–U+206F; consider closing WITH HOLD cursors when a pooled connection is released.
+- A migration change here is a new migration file (0001 is in use by later tickets by then).
+
+## Implementation
+
+Pending.
+
+## QA
+
+Pending.
+
+## Feedback
+
+None yet.
