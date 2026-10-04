@@ -55,7 +55,9 @@ first, and closes one it refuses, so the call that needed it fails. With
 `AfterConnect`; it refuses only a role that row-level security does not
 restrict, not another server, database or role, so the configuration's
 hooks (`BeforeConnect`, `AfterConnect`), its `DialFunc` and its fallbacks
-must not change the role or the server a connection reaches. On
+must not change the role or the server a connection reaches. It refuses a
+configuration that sets `PrepareConn` or `BeforeAcquire`, which pgxpool
+runs each time it lends a connection, after the release check (rule 7). On
 SIGINT or SIGTERM the server stops accepting connections and waits up to 10
 seconds for requests in flight; a second signal ends it at once.
 

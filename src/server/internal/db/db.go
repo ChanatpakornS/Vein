@@ -130,6 +130,9 @@ func OpenApp(ctx context.Context, url string) (*AppPool, error) {
 // and one it would keep is still checked, as the hook left it. The pool
 // keeps a copy of cfg, so a change the caller makes to cfg afterwards, such
 // as another user, never reaches the connections the pool opens later.
+// OpenAppConfig refuses a cfg that sets PrepareConn or BeforeAcquire, which
+// pgxpool runs on a connection each time it lends it, after the release
+// check.
 //
 // The pool checks the role of every connection it opens, after cfg's own
 // AfterConnect hook, if any, has run on it. The check refuses a role that
@@ -161,6 +164,15 @@ func OpenAppConfig(ctx context.Context, cfg *pgxpool.Config) (*AppPool, error) {
 // it within releaseTimeout (see keepIfNoSessionState); a zero releaseTimeout,
 // which only tests ask for, leaves that check out.
 func openApp(ctx context.Context, cfg *pgxpool.Config, releaseTimeout time.Duration) (*AppPool, error) {
+	// pgxpool runs these on a connection each time it is acquired, after the
+	// release check and before the caller's statement, so session state they
+	// leave would reach the caller unchecked.
+	if cfg.PrepareConn != nil {
+		return nil, errors.New("open database: the configuration sets PrepareConn, which would run after the release check")
+	}
+	if cfg.BeforeAcquire != nil {
+		return nil, errors.New("open database: the configuration sets BeforeAcquire, which would run after the release check")
+	}
 	app := &AppPool{afterConnect: cfg.AfterConnect, afterRelease: cfg.AfterRelease}
 	cfg.AfterConnect = checkEachConnection(app.afterConnect)
 	if releaseTimeout > 0 {
