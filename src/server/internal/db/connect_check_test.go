@@ -46,8 +46,38 @@ func TestAC58ThePoolChecksEveryConnectionItOpens(t *testing.T) {
 			return nil
 		}
 
+		// ownerBackends counts the pool's backends that are the owner's.
+		ownerBackends := func() int {
+			t.Helper()
+			var n int
+			if err := admin.QueryRow(ctx,
+				"SELECT count(*)::int FROM pg_catalog.pg_stat_activity WHERE application_name = $1 AND usename = $2", tag, owner.User,
+			).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		// waitForNoOwnerBackend fails the test unless no backend of the pool
+		// is the owner's within 10 seconds; the server ends a backend shortly
+		// after its client closes it.
+		waitForNoOwnerBackend := func(after string) {
+			t.Helper()
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				n := ownerBackends()
+				if n == 0 {
+					return
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("%d of the pool's backends are still the owner's 10s after %s; want them closed", n, after)
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+
 		// The premise: the hook does put a pool's connections on the owner,
-		// a superuser.
+		// a superuser, and the count above sees such a backend while it is
+		// open, and none once it is closed.
 		toOwner.Store(true)
 		plain, err := pgxpool.NewWithConfig(ctx, cfg.Copy())
 		if err != nil {
@@ -56,10 +86,16 @@ func TestAC58ThePoolChecksEveryConnectionItOpens(t *testing.T) {
 		var role string
 		var super bool
 		err = plain.QueryRow(ctx, "SELECT current_user::text, rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user").Scan(&role, &super)
-		plain.Close()
 		if err != nil || role != owner.User || !super {
+			plain.Close()
 			t.Fatalf("premise: a plain pool with the hook connects as %q (superuser %v, error %v), want the owner %q, a superuser", role, super, err, owner.User)
 		}
+		if n := ownerBackends(); n < 1 {
+			plain.Close()
+			t.Fatalf("premise: while a plain pool with the hook is open, %d of its backends are the owner's in pg_stat_activity, want at least one", n)
+		}
+		plain.Close()
+		waitForNoOwnerBackend("the plain pool closed")
 		toOwner.Store(false)
 
 		pool, err := db.OpenAppConfig(ctx, cfg)
@@ -97,22 +133,7 @@ func TestAC58ThePoolChecksEveryConnectionItOpens(t *testing.T) {
 
 		// The refused connections are closed, not kept: no backend of the
 		// pool is the owner's for long.
-		deadline := time.Now().Add(10 * time.Second)
-		for {
-			var n int
-			if err := admin.QueryRow(ctx,
-				"SELECT count(*)::int FROM pg_catalog.pg_stat_activity WHERE application_name = $1 AND usename = $2", tag, owner.User,
-			).Scan(&n); err != nil {
-				t.Fatal(err)
-			}
-			if n == 0 {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%d of the pool's backends are still the owner's 10s after the check refused them; want them closed", n)
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
+		waitForNoOwnerBackend("the check refused them")
 
 		// Once the hook stops, the pool connects as the app role again.
 		toOwner.Store(false)
