@@ -127,6 +127,7 @@ func TestAC58OpenAppRefusesARoleThatBypassesRowLevelSecurity(t *testing.T) {
 		if _, err := scratchAdmin.Exec(ctx, `
 			CREATE TABLE tenant_scratch (org_id uuid NOT NULL);
 			ALTER TABLE tenant_scratch ENABLE ROW LEVEL SECURITY;
+			CREATE POLICY tenant_isolation ON tenant_scratch USING (true);
 			ALTER TABLE tenant_scratch OWNER TO `+tableOwner); err != nil {
 			t.Fatal(err)
 		}
@@ -145,8 +146,9 @@ func TestAC58OpenAppRefusesARoleThatBypassesRowLevelSecurity(t *testing.T) {
 		expectRefused(t, roleURL, "which owns a table with row-level security")
 	})
 
-	// Until Migrate has run, no table has row-level security, so OpenApp
-	// cannot tell whether the role owns a tenant table.
+	// Until Migrate has run, no table has row-level security and no
+	// tenant_isolation policy exists, so OpenApp cannot tell whether the role
+	// owns a tenant table.
 	t.Run("AC-58/refuses a database where no table has row-level security yet", func(t *testing.T) {
 		_, scratchURL := scratchDatabase(t, admin, adminURL)
 		appURL := parseURL(t, app.Config().ConnString())

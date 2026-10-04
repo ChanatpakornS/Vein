@@ -20,6 +20,11 @@ import (
 // ErrNotFound reports a row that does not exist or belongs to another organisation.
 var ErrNotFound = errors.New("not found")
 
+// ErrOpenCursor reports a connection that still holds a cursor declared WITH
+// HOLD in an earlier transaction, whose rows may be another organisation's.
+// InOrg refuses to scope a transaction on it.
+var ErrOpenCursor = errors.New("the connection holds a cursor from an earlier transaction")
+
 // ErrInvalidOrgID reports an organisation ID that is not a UUID in its
 // canonical 36-character form, or is the nil UUID.
 var ErrInvalidOrgID = errors.New("invalid organisation ID")
@@ -52,12 +57,12 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 
 // ErrRoleBypassesRLS reports a connection whose session can act as a role
 // row-level security does not restrict: a superuser, a role with BYPASSRLS,
-// or the owner of a table with row-level security.
+// or the owner of a table with row-level security, forced or not.
 var ErrRoleBypassesRLS = errors.New("database role bypasses row-level security")
 
-// ErrNotMigrated reports a database where no table has row-level security
-// yet, so OpenApp cannot check its role.
-var ErrNotMigrated = errors.New("no table has row-level security yet; run Migrate first")
+// ErrNotMigrated reports a database with no tenant_isolation policy yet, so
+// OpenApp cannot check its role against the tenant tables.
+var ErrNotMigrated = errors.New("no tenant_isolation policy exists yet; run Migrate first")
 
 // OpenApp connects like Open, for the application's tenant queries, and
 // refuses with ErrRoleBypassesRLS a connection that row-level security would
@@ -65,14 +70,18 @@ var ErrNotMigrated = errors.New("no table has row-level security yet; run Migrat
 // an AppPool, the only pool InOrg takes. Use Open only for the schema owner,
 // to migrate.
 //
-// Call OpenApp after Migrate. Before the migrations have run, no table has
-// row-level security, so OpenApp cannot tell whether the role owns a tenant
-// table, and it refuses with ErrNotMigrated.
+// Call OpenApp after Migrate. Before migration 0001 has run, no
+// tenant_isolation policy exists, so OpenApp cannot tell whether the role
+// owns a tenant table, and it refuses with ErrNotMigrated. A table with
+// row-level security alone, such as another application's, does not count.
 //
 // The check covers what pgx adds to url, such as a user taken from PGUSER;
 // both the session's login role and its current role, since RESET ROLE
-// returns to the login role; and every role either is a member of, with or
-// without inheritance, since the session can SET ROLE to any of them.
+// returns to the login role; and every role either is a member of in any
+// way, a membership granted WITH INHERIT FALSE or WITH SET FALSE included,
+// since the session can SET ROLE to most of them and the check does not
+// tell which. It refuses the owner of any table with row-level security,
+// forced or not, since an owner can turn it off.
 func OpenApp(ctx context.Context, url string) (*AppPool, error) {
 	pool, err := Open(ctx, url)
 	if err != nil {
@@ -114,13 +123,14 @@ func checkAppRole(ctx context.Context, pool *pgxpool.Pool) error {
 	// A session can SET ROLE to every role its login role is a member of,
 	// and takes on that role's SUPERUSER and BYPASSRLS attributes, which are
 	// never inherited, and its ownership. The owner of a table skips its
-	// policies unless the table forces row-level security. pg_has_role with
-	// MEMBER counts every membership, including NOINHERIT ones and the role
-	// itself; a superuser is a member of every role.
+	// policies unless the table forces row-level security, and even then can
+	// turn it off, so owning any table with row-level security is refused,
+	// forced or not. pg_has_role with MEMBER counts every membership,
+	// including NOINHERIT and WITH SET FALSE ones and the role itself; a
+	// superuser is a member of every role.
 	rows, err := pool.Query(ctx, `
 		SELECT s.rolname, m.rolname, m.rolsuper, m.rolbypassrls,
-		       EXISTS (SELECT 1 FROM pg_class c
-		               WHERE c.relowner = m.oid AND c.relrowsecurity AND NOT c.relforcerowsecurity)
+		       EXISTS (SELECT 1 FROM pg_class c WHERE c.relowner = m.oid AND c.relrowsecurity)
 		FROM pg_roles s
 		JOIN pg_roles m ON pg_has_role(s.oid, m.oid, 'MEMBER')
 		WHERE s.rolname IN (current_user, session_user)
@@ -162,11 +172,14 @@ func checkAppRole(ctx context.Context, pool *pgxpool.Pool) error {
 		}
 	}
 
-	var anyRLSTable bool
-	if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_class WHERE relrowsecurity)").Scan(&anyRLSTable); err != nil {
+	// Migration 0001 creates the first tenant_isolation policy; a table with
+	// row-level security alone, such as another application's, does not make
+	// the database Vein's.
+	var migrated bool
+	if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_policy WHERE polname = 'tenant_isolation')").Scan(&migrated); err != nil {
 		return fmt.Errorf("check role: %w", err)
 	}
-	if !anyRLSTable {
+	if !migrated {
 		return fmt.Errorf("cannot check whether the role owns a tenant table: %w", ErrNotMigrated)
 	}
 	for _, r := range roles {
@@ -183,7 +196,9 @@ func checkAppRole(ctx context.Context, pool *pgxpool.Pool) error {
 //
 // orgID must be a UUID in its canonical form other than the nil UUID (see
 // ValidOrgID); anything else returns ErrInvalidOrgID without starting a
-// transaction. If fn returns an error, the
+// transaction. If the connection the pool gives still holds a cursor declared
+// WITH HOLD in an earlier transaction, InOrg returns an error wrapping
+// ErrOpenCursor before fn runs. If fn returns an error, the
 // transaction is rolled back and that error is returned unchanged; otherwise
 // it is committed.
 func InOrg(ctx context.Context, pool *AppPool, orgID string, fn func(pgx.Tx) error) error {
@@ -203,8 +218,18 @@ func InOrg(ctx context.Context, pool *AppPool, orgID string, fn func(pgx.Tx) err
 		// pgx closes the connection, which ends the transaction on the server.
 		_ = tx.Rollback(ctx)
 	}()
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.org_id', $1, true)", orgID); err != nil {
+	// A cursor declared WITH HOLD outlives the transaction that read its rows,
+	// so on a pooled connection it could hand one organisation's rows to the
+	// next. Only such a cursor is holdable, so the scoping statement counts
+	// them in the same round trip and refuses to go on if one is open.
+	var holdable int
+	if err := tx.QueryRow(ctx,
+		"SELECT (SELECT count(*) FROM pg_cursors WHERE is_holdable)::int FROM set_config('app.org_id', $1, true)", orgID,
+	).Scan(&holdable); err != nil {
 		return fmt.Errorf("organisation transaction: set organisation: %w", err)
+	}
+	if holdable > 0 {
+		return fmt.Errorf("organisation transaction: %w", ErrOpenCursor)
 	}
 	if err := fn(tx); err != nil {
 		return err
