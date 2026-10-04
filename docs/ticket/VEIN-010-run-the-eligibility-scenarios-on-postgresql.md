@@ -44,6 +44,13 @@ Test code only (`acceptance_test.go`), including the step that flips expectation
   7. Own `assertResult`, `levelFailure` and `boundaryFailure` helpers, independent of QA's `eligibility_acceptance_test.go`.
 - **Not done:** none.
 
+### Round 2
+
+- **Commits:** `a5818b9` VEIN-010 fix: guard the AC-24 fixture size instead of counting subtests, and name the failing fixture in setup errors
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (testdb 74.5%); `-run 'TestAC24AgainstPostgres/AC-24/Ann_books_surgery'` exit 0 (failed with "ran 1 AC-24 scenarios" before the fix); `-race -count=3` on eligibility exit 0; coverage script PASS (AC-23 22 tests, AC-24 27 tests, all 8 `AC-24/…` subtests counted); scratch mutations (row dropped, blank name, wrong parent key, blank staff ID, duplicate secondary, short or reordered ladder) each fail with a message naming the fixture
+- **Feedback addressed:** the `ran` counter is replaced by a `len(ac24Cases) == 8` check at the top of the test; every setup error wraps with `%w` and names the unit, person or key; `storeAC24Org` fails unless the ladder is exactly PN, RN at `rnLevel`, Senior RN; the self-comparing `len(stored)` guard is removed; AC-24 subtests are named `AC-24/<person> books <unit>`
+- **Plan deviations:** the reviewer's old `-run` pattern now matches nothing, so the proof uses the prefixed name; the `CreateOrg`, read-back and `load` errors are wrapped too; secondaries are added in the given key order (the expected record is still sorted by ID, as `people.Get` returns it); the ladder guard compares with its own literal names
+
 ## QA
 
 ### Round 1 — PASS
