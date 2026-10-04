@@ -234,6 +234,16 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 				CREATE POLICY tenant_isolation ON {s}_copy USING (org_id = current_org_id()) WITH CHECK (org_id = current_org_id());
 				CREATE RULE {s}_rule AS ON INSERT TO {s} DO ALSO INSERT INTO {s}_copy SELECT org_id FROM {s};`,
 			leakFrom: "{s} rule {s}_rule"},
+		// A view's own SELECT rule is how it reads; any other rule on it runs
+		// its actions as the view's owner, even with security_invoker.
+		{name: "AC-58/flags an INSERT rule on a reviewed view with security_invoker",
+			setup: isolatedTable + `CREATE VIEW {s}_view WITH (security_invoker) AS SELECT org_id FROM {s};
+				CREATE RULE {s}_rule AS ON INSERT TO {s}_view DO INSTEAD INSERT INTO {s} (org_id) VALUES (NEW.org_id);`,
+			reviewed: map[string]bool{"public.{s}_view": true},
+			leakFrom: "{s}_view rule {s}_rule"},
+		{name: "AC-58/passes a reviewed view with security_invoker over a tenant table, which has only its SELECT rule",
+			setup:    isolatedTable + `CREATE VIEW {s}_view WITH (security_invoker) AS SELECT org_id FROM {s};`,
+			reviewed: map[string]bool{"public.{s}_view": true}},
 
 		// VEIN-013: current_org_id() is pinned to migration 0001's definition.
 		{name: "AC-58/flags a current_org_id() redefined as IMMUTABLE",

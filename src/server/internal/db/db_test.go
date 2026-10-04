@@ -198,9 +198,10 @@ func tenantLeaks(t *testing.T, q catalog, appRole string, nonTenant, reviewed ma
 // security restricts none of them, or any privilege on a non-tenant table.
 // Every unique index and primary key of a tenant table leads with the tenant
 // column, and every foreign key pairs it with the tenant column of the table
-// it references, unless reviewed. No table has a rewrite rule, whose actions
-// run as the table's owner. A view, materialized view or foreign table is a
-// leak unless reviewed, and a reviewed view needs security_invoker.
+// it references, unless reviewed. No relation of any kind has a rewrite rule
+// other than a view's own SELECT rule, because a rule's actions run as the
+// relation's owner. A view, materialized view or foreign table is a leak
+// unless reviewed, and a reviewed view needs security_invoker.
 // public.current_org_id() must be the function migration 0001 made. A
 // SECURITY DEFINER function runs as its owner, whom row-level security does
 // not restrict, so none may exist, and every trigger function pins its
@@ -389,14 +390,18 @@ func guardLeaks(t *testing.T, q catalog, appRole string, lists guardLists) (leak
 		}
 	}
 
+	// A view's own rule is its ON SELECT rule (ev_type 1), which the view
+	// checks above cover. Every other rule, on a relation of any kind, runs
+	// its actions as the relation's owner: on a view, even one with
+	// security_invoker, which only governs the view's own query.
 	for _, rule := range collect(`
 		SELECT n.nspname || '.' || c.relname || ' rule ' || r.rulename
 		FROM pg_rewrite r
 		JOIN pg_class c ON c.oid = r.ev_class
 		JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE ` + ownSchemas + ` AND c.relkind IN ('r', 'p')
+		WHERE ` + ownSchemas + ` AND r.ev_type <> '1'
 		ORDER BY 1`) {
-		leaks = append(leaks, fmt.Sprintf("table %s: a rewrite rule's actions run as the table's owner, bypassing row-level security", rule))
+		leaks = append(leaks, fmt.Sprintf("relation %s: a rewrite rule's actions run as the relation's owner, bypassing row-level security", rule))
 	}
 
 	for _, allowlist := range []struct {

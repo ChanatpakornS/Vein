@@ -229,7 +229,9 @@ another permissive policy; on a table on which `vein_app`, or any role it
 is a member of, holds `TRUNCATE`, `REFERENCES` or `TRIGGER`; on a unique
 index, primary key or foreign key of a tenant table that does not lead
 with, or carry, `org_id` (rules 2 and 3), unless listed in `reviewedKeys`;
-on a rewrite rule on any table; on a `SECURITY DEFINER` function; on a
+on a rewrite rule on any table, view or other relation, other than a
+view's own `SELECT` rule, since a rule's actions run as the relation's
+owner, even on a view with `security_invoker`; on a `SECURITY DEFINER` function; on a
 trigger function that does not set `search_path = pg_catalog, pg_temp`; on
 a view, materialized view or foreign table missing from
 `reviewedRelations`; on a listed view without `security_invoker`; and on a
