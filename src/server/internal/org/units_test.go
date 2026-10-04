@@ -149,7 +149,7 @@ func TestAC01MoveUnit(t *testing.T) {
 	}{
 		{"root", o.RootUnitID, surgery.ID, org.ErrMoveRoot},
 		{"under its own descendant", medicine.ID, ward.ID, org.ErrCycle},
-		{"unknown parent", ward.ID, "00000000-0000-0000-0000-000000000000", db.ErrNotFound},
+		{"unknown parent", ward.ID, testdb.NewID(t, pool), db.ErrNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -309,9 +309,12 @@ func TestAC01UnitEditsApplyTheNameRules(t *testing.T) {
 	}
 }
 
-// A malformed ID names no unit. Every unit edit must say so without sending it
-// to PostgreSQL, whose cast error would abort the caller's transaction, and
-// without quoting it, since it may be any caller's text, of any length.
+// A malformed ID names no unit, nor does the nil UUID, which marks an ID that
+// was never set. Every unit edit must say so without sending it to
+// PostgreSQL, whose cast error would abort the caller's transaction, and
+// without taking the organisation's lock, and without quoting it, since it
+// may be any caller's text, of any length. Each edit runs on
+// testdb.NoDatabaseTx, which fails the test if the edit reaches the database.
 func TestUnitEditsAnswerAMalformedIDAsNotFound(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
@@ -322,6 +325,7 @@ func TestUnitEditsAnswerAMalformedIDAsNotFound(t *testing.T) {
 		return nil
 	})
 	ids := []string{
+		"00000000-0000-0000-0000-000000000000",
 		"",
 		"not-a-uuid",
 		strings.Repeat("x", 10_000),
@@ -344,24 +348,16 @@ func TestUnitEditsAnswerAMalformedIDAsNotFound(t *testing.T) {
 	}
 	for name, edit := range edits {
 		t.Run(name, func(t *testing.T) {
-			err := inOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error {
-				for _, id := range ids {
-					err := edit(tx, id)
-					if !errors.Is(err, db.ErrNotFound) {
-						t.Errorf("%.40q: error = %v, want ErrNotFound", id, err)
-						continue
-					}
-					quoted := strconv.Quote(id)
-					if msg := err.Error(); id != "" && (strings.Contains(msg, id) || strings.Contains(msg, quoted[1:len(quoted)-1])) {
-						t.Errorf("%.40q: error %.80q quotes the ID", id, msg)
-					}
+			for _, id := range ids {
+				err := edit(testdb.NoDatabaseTx(t), id)
+				if !errors.Is(err, db.ErrNotFound) {
+					t.Errorf("%.40q: error = %v, want ErrNotFound", id, err)
+					continue
 				}
-				// No statement failed, so the transaction is still usable.
-				_, err := org.GetUnit(ctx, tx, ward.ID)
-				return err
-			})
-			if err != nil {
-				t.Errorf("after the malformed IDs: %v", err)
+				quoted := strconv.Quote(id)
+				if msg := err.Error(); id != "" && (strings.Contains(msg, id) || strings.Contains(msg, quoted[1:len(quoted)-1])) {
+					t.Errorf("%.40q: error %.80q quotes the ID", id, msg)
+				}
 			}
 		})
 	}

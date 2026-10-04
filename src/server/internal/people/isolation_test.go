@@ -265,11 +265,11 @@ func TestAC58PeopleOfAnotherOrganisationCannotBeReachedOrProbed(t *testing.T) {
 	// sameRefusal runs write with B's ID and with an ID that names nothing,
 	// and fails the test unless both are refused with the same SQLSTATE, by
 	// one of the constraints named, with errors that differ only in the ID.
-	sameRefusal := func(t *testing.T, code, others string, write func(tx pgx.Tx, id string) error, constraints ...string) {
+	sameRefusal := func(t *testing.T, code, others string, write func(t *testing.T, tx pgx.Tx, id string) error, constraints ...string) {
 		t.Helper()
 		unused := testdb.NewID(t, pool)
-		errOther := inA(func(tx pgx.Tx) error { return write(tx, others) })
-		errNone := inA(func(tx pgx.Tx) error { return write(tx, unused) })
+		errOther := inA(func(tx pgx.Tx) error { return write(t, tx, others) })
+		errNone := inA(func(tx pgx.Tx) error { return write(t, tx, unused) })
 		for _, err := range []error{errOther, errNone} {
 			if !slices.ContainsFunc(constraints, func(c string) bool { return violated(err, code, c) }) {
 				t.Errorf("error = %v, want %s by one of %v", err, code, constraints)
@@ -282,52 +282,52 @@ func TestAC58PeopleOfAnotherOrganisationCannotBeReachedOrProbed(t *testing.T) {
 
 	refusedAsUnused := []struct {
 		name, code, others string
-		write              func(tx pgx.Tx, id string) error
+		write              func(t *testing.T, tx pgx.Tx, id string) error
 		constraints        []string
 	}{
 		// Both keys refuse a track of B's with its rank; which reports it
 		// depends on the order PostgreSQL checks them in, the same for both
 		// IDs.
 		{"AC-58/a person cannot be added with another organisation's track", "23503", b.nursing.ID,
-			func(tx pgx.Tx, id string) error {
+			func(t *testing.T, tx pgx.Tx, id string) error {
 				n++
 				_, err := tx.Exec(ctx, insertPersonSQL, fmt.Sprintf("A%03d", n), "Nurse", id, bRN, a.ward5A.ID)
 				return err
 			}, []string{"persons_track_fk", "persons_rank_in_track"}},
 		{"AC-58/a person cannot be added with another organisation's rank", "23503", bRN,
-			func(tx pgx.Tx, id string) error {
+			func(t *testing.T, tx pgx.Tx, id string) error {
 				n++
 				_, err := tx.Exec(ctx, insertPersonSQL, fmt.Sprintf("A%03d", n), "Nurse", a.nursing.ID, id, a.ward5A.ID)
 				return err
 			}, []string{"persons_rank_in_track"}},
 		{"AC-58/a person's rank cannot become another organisation's", "23503", bRN,
-			func(tx pgx.Tx, id string) error {
+			func(t *testing.T, tx pgx.Tx, id string) error {
 				_, err := tx.Exec(ctx, "UPDATE persons SET rank_id = $2 WHERE id = $1", aPerson(t, tx), id)
 				return err
 			}, []string{"persons_rank_in_track"}},
 		{"AC-58/a person's track cannot become another organisation's", "23503", b.nursing.ID,
-			func(tx pgx.Tx, id string) error {
+			func(t *testing.T, tx pgx.Tx, id string) error {
 				_, err := tx.Exec(ctx, "UPDATE persons SET track_id = $2, rank_id = $3 WHERE id = $1", aPerson(t, tx), id, bRN)
 				return err
 			}, []string{"persons_track_fk", "persons_rank_in_track"}},
 		{"AC-58/a person's home cannot be another organisation's unit", "23503", b.ward5A.ID,
-			func(tx pgx.Tx, id string) error {
+			func(t *testing.T, tx pgx.Tx, id string) error {
 				n++
 				_, err := tx.Exec(ctx, insertPersonSQL, fmt.Sprintf("A%03d", n), "Nurse", a.nursing.ID, aRN, id)
 				return err
 			}, []string{"memberships_unit_fk"}},
 		{"AC-58/a membership cannot move to another organisation's unit", "23503", b.ward5B.ID,
-			func(tx pgx.Tx, id string) error {
+			func(t *testing.T, tx pgx.Tx, id string) error {
 				_, err := tx.Exec(ctx, "UPDATE memberships SET unit_id = $2 WHERE person_id = $1", aPerson(t, tx), id)
 				return err
 			}, []string{"memberships_unit_fk"}},
 		{"AC-58/another organisation's person cannot be given a membership", "23503", bNurse.ID,
-			func(tx pgx.Tx, id string) error {
+			func(t *testing.T, tx pgx.Tx, id string) error {
 				_, err := tx.Exec(ctx, "INSERT INTO memberships (person_id, unit_id, is_home) VALUES ($1, $2, false)", id, a.ward5B.ID)
 				return err
 			}, []string{"memberships_person_fk"}},
 		{"AC-58/a membership cannot pass to another organisation's person", "23503", bNurse.ID,
-			func(tx pgx.Tx, id string) error {
+			func(t *testing.T, tx pgx.Tx, id string) error {
 				p := aPerson(t, tx)
 				if _, err := tx.Exec(ctx, "INSERT INTO memberships (person_id, unit_id, is_home) VALUES ($1, $2, false)", p, a.ward5B.ID); err != nil {
 					return err
@@ -336,7 +336,7 @@ func TestAC58PeopleOfAnotherOrganisationCannotBeReachedOrProbed(t *testing.T) {
 				return err
 			}, []string{"memberships_person_fk"}},
 		{"AC-58/a person's ID cannot become another organisation's person's", "23514", bNurse.ID,
-			func(tx pgx.Tx, id string) error {
+			func(t *testing.T, tx pgx.Tx, id string) error {
 				_, err := tx.Exec(ctx, "UPDATE persons SET id = $2 WHERE id = $1", aPerson(t, tx), id)
 				return err
 			}, []string{"persons_id_immutable"}},

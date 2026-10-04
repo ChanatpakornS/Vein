@@ -99,8 +99,8 @@ var errEmptyName = fmt.Errorf("%w: %w", ErrMissingField, ErrEmptyName)
 // unassigned code point. No error quotes the staff ID.
 //
 // Every staff ID CleanStaffID returns passes the checks of migration 0004,
-// which refuse fewer: they do not know format characters other than the
-// zero-width ones, or which code points are unassigned.
+// which refuse fewer: they know only the format characters they list, such
+// as U+200C and U+202E, and not which code points are unassigned.
 func CleanStaffID(staffID string) (string, error) {
 	switch {
 	case !utf8.ValidString(staffID):

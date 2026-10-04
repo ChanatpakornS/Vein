@@ -2,27 +2,38 @@ package db
 
 import "fmt"
 
-// CheckID returns nil if id is a UUID in canonical text form, 8-4-4-4-12 hex
-// digits in either case, and otherwise an error wrapping ErrNotFound, because
-// such an ID names no row. Stores check every ID they are given this way
-// before they send it to PostgreSQL, whose failure to cast it would abort the
-// caller's transaction. The error does not quote the ID, which may be any
-// caller's text, of any length.
+// nilUUID is the zero value of a UUID. It marks an ID that was never set, so
+// it names no row and no organisation.
+const nilUUID = "00000000-0000-0000-0000-000000000000"
+
+// CheckID returns nil if id can name a row: a UUID in canonical text form,
+// 8-4-4-4-12 hex digits in either case, other than the nil UUID. Otherwise it
+// returns an error wrapping ErrNotFound, because such an ID names no row.
+// Stores check every ID they are given this way before they send it to
+// PostgreSQL, whose failure to cast it would abort the caller's transaction,
+// and before they take a lock or run a query for an ID that can name nothing.
+// The error does not quote the ID, which may be any caller's text, of any
+// length.
 //
-// The nil UUID passes: it is a UUID, and nothing stops a row from having it.
+// CheckID makes the check ValidOrgID makes.
 func CheckID(id string) error {
-	if !isUUID(id) {
-		return fmt.Errorf("malformed ID: %w", ErrNotFound)
+	if !validID(id) {
+		return fmt.Errorf("malformed or nil ID: %w", ErrNotFound)
 	}
 	return nil
 }
 
 // ValidOrgID reports whether id can name the organisation InOrg scopes a
 // transaction to: a UUID in canonical text form, in either case, other than
-// the nil UUID. The nil UUID is the zero value of a UUID: it marks an ID that
-// was never set, not an organisation.
+// the nil UUID. It is the check CheckID makes.
 func ValidOrgID(id string) bool {
-	return isUUID(id) && id != "00000000-0000-0000-0000-000000000000"
+	return validID(id)
+}
+
+// validID reports whether id is a UUID in canonical text form other than the
+// nil UUID.
+func validID(id string) bool {
+	return isUUID(id) && id != nilUUID
 }
 
 // isUUID reports whether s is a UUID in canonical text form: 8-4-4-4-12 hex

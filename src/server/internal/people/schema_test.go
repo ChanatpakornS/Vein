@@ -55,8 +55,8 @@ func TestPersonNamesAndStaffIDsHaveAMaximumLength(t *testing.T) {
 		{"staff_id", "persons_staff_id_length", people.MaxStaffIDLength},
 	}
 	for _, col := range columns {
-		writes := map[string]func(tx pgx.Tx, value string) error{
-			"add a person": func(tx pgx.Tx, value string) error {
+		writes := map[string]func(t *testing.T, tx pgx.Tx, value string) error{
+			"add a person": func(_ *testing.T, tx pgx.Tx, value string) error {
 				staffID, name := "N001", "Nurse Ann"
 				if col.column == "name" {
 					name = value
@@ -66,7 +66,7 @@ func TestPersonNamesAndStaffIDsHaveAMaximumLength(t *testing.T) {
 				_, err := tx.Exec(ctx, insertPersonSQL, staffID, name, f.nursing.ID, f.nursing.Ranks[0].ID, f.ward5A.ID)
 				return err
 			},
-			"change a person": func(tx pgx.Tx, value string) error {
+			"change a person": func(t *testing.T, tx pgx.Tx, value string) error {
 				id := insertPerson(t, tx, "N001", f.nursing.ID, f.nursing.Ranks[0].ID, f.ward5A.ID)
 				_, err := tx.Exec(ctx, fmt.Sprintf("UPDATE persons SET %s = $2 WHERE id = $1", col.column), id, value)
 				return err
@@ -76,11 +76,11 @@ func TestPersonNamesAndStaffIDsHaveAMaximumLength(t *testing.T) {
 			longest := strings.Repeat(letter, col.max)
 			for what, write := range writes {
 				t.Run(fmt.Sprintf("%s: %s with %+q", col.column, what, letter), func(t *testing.T) {
-					err := testdb.InOrgRolledBack(t, pool, f.org.ID, func(tx pgx.Tx) error { return write(tx, longest) })
+					err := testdb.InOrgRolledBack(t, pool, f.org.ID, func(tx pgx.Tx) error { return write(t, tx, longest) })
 					if err != nil {
 						t.Errorf("%d characters: error = %v, want none", col.max, err)
 					}
-					err = testdb.InOrgRolledBack(t, pool, f.org.ID, func(tx pgx.Tx) error { return write(tx, longest+letter) })
+					err = testdb.InOrgRolledBack(t, pool, f.org.ID, func(tx pgx.Tx) error { return write(t, tx, longest+letter) })
 					if !violated(err, "23514", col.constraint) {
 						t.Errorf("%d characters: error = %v, want 23514 %s", col.max+1, err, col.constraint)
 					}
@@ -91,11 +91,12 @@ func TestPersonNamesAndStaffIDsHaveAMaximumLength(t *testing.T) {
 }
 
 // The staff ID checks of migration 0004 refuse, anywhere in a staff ID, the
-// control characters and the characters the name checks treat as blank, and
-// nothing else, whatever the locale. Every staff ID they refuse,
-// CleanStaffID refuses too, so Create refuses it itself, before the database
-// is reached. The checks are evaluated, as the table evaluates them, on a
-// staff ID of each code point between two letters.
+// control characters, the characters the name checks treat as blank, and the
+// invisible format characters the migration lists, and nothing else, whatever
+// the locale. Every staff ID they refuse, CleanStaffID refuses too, so Create
+// refuses it itself, before the database is reached. The checks are
+// evaluated, as the table evaluates them, on a staff ID of each code point
+// between two letters.
 func TestEveryCodePointTheStaffIDChecksRefuseIsRefusedByCleanStaffID(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
@@ -118,10 +119,13 @@ func TestEveryCodePointTheStaffIDChecksRefuseIsRefusedByCleanStaffID(t *testing.
 	}
 
 	// What the migration says it refuses: U+0001 to U+0020, U+007F to U+00A0,
-	// and the other characters the name checks treat as blank.
+	// the other characters the name checks treat as blank (U+1680, U+180E,
+	// U+2000 to U+200B, U+2028, U+2029, U+202F, U+205F, U+2060, U+3000 and
+	// U+FEFF), and the format characters U+00AD, U+200C to U+200F, U+202A to
+	// U+202E, U+2061 to U+2064 and U+2066 to U+206F.
 	var want []int32
-	for _, r := range [][2]int32{{1, 32}, {127, 160}, {5760, 5760}, {6158, 6158}, {8192, 8203},
-		{8232, 8233}, {8239, 8239}, {8287, 8288}, {12288, 12288}, {65279, 65279}} {
+	for _, r := range [][2]int32{{1, 32}, {127, 160}, {173, 173}, {5760, 5760}, {6158, 6158}, {8192, 8207},
+		{8232, 8239}, {8287, 8292}, {8294, 8303}, {12288, 12288}, {65279, 65279}} {
 		for c := r[0]; c <= r[1]; c++ {
 			want = append(want, c)
 		}
@@ -581,25 +585,138 @@ func TestTheApplicationRoleCannotSwitchThePeopleTriggersOff(t *testing.T) {
 		}
 	}
 
+	var owner string
+	if err := pool.QueryRow(ctx, "SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'persons'").Scan(&owner); err != nil {
+		t.Fatalf("read the owner of persons: %v", err)
+	}
+	becomeOwner := pgx.Identifier{owner}.Sanitize()
+
 	var stmts []string
 	for _, trig := range triggers {
 		stmts = append(stmts,
 			fmt.Sprintf("ALTER TABLE %s DISABLE TRIGGER %s", trig.table, trig.name),
+			// A replica trigger fires only when session_replication_role is
+			// replica, so never in the application's sessions.
+			fmt.Sprintf("ALTER TABLE %s ENABLE REPLICA TRIGGER %s", trig.table, trig.name),
 			fmt.Sprintf("DROP TRIGGER %s ON %s", trig.name, trig.table),
 			fmt.Sprintf("DROP FUNCTION %s() CASCADE", trig.function),
 			fmt.Sprintf("ALTER FUNCTION %s() OWNER TO CURRENT_USER", trig.function),
+			// A search path that puts the session's temporary tables first.
+			fmt.Sprintf("ALTER FUNCTION %s() SET search_path = pg_temp, public", trig.function),
 			fmt.Sprintf("CREATE OR REPLACE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$", trig.function),
 		)
 	}
-	stmts = append(stmts, "SET LOCAL session_replication_role = replica")
+	for _, table := range []string{"persons", "memberships"} {
+		// Rows written to a child table are read through the parent, but fire
+		// none of the parent's triggers.
+		stmts = append(stmts, fmt.Sprintf("CREATE TEMP TABLE %s_child () INHERITS (%s)", table, table))
+	}
+	stmts = append(stmts,
+		"SET LOCAL session_replication_role = replica",
+		"SET ROLE "+becomeOwner,
+		"SET LOCAL ROLE "+becomeOwner,
+	)
 	for _, stmt := range stmts {
 		err := testdb.InOrgRolledBack(t, pool, f.org.ID, func(tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, stmt)
 			return err
 		})
-		if !sqlState(err, "42501") {
+		if !sqlState(err, "42501") || rowLevelSecurityRefused(err) {
 			t.Errorf("%s: error = %v, want insufficient privilege (42501)", stmt, err)
 		}
+	}
+}
+
+// AC-05: persons_home_required names its tables with their schema, so a
+// temporary table of the session, which an unqualified name would find
+// first, cannot stand in for persons or memberships when it looks for a
+// person's home. The check is deferred, so each case commits; a temporary
+// table made ON COMMIT DROP is still there when the check runs at commit.
+// Each case first proves that its temporary table is what an unqualified name
+// finds.
+func TestAC05ATemporaryTableCannotStandInForPersonsOrMemberships(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	f := newFixture(t, pool)
+	rn := f.nursing.Ranks[1].ID
+	var homed string // a committed person with their home in Ward 5A
+	testdb.InOrg(t, pool, f.org.ID, func(tx pgx.Tx) error {
+		homed = insertPerson(t, tx, "H001", f.nursing.ID, rn, f.ward5A.ID)
+		return nil
+	})
+	const (
+		fakeMemberships = "CREATE TEMP TABLE memberships (org_id uuid, person_id uuid, unit_id uuid, is_home boolean) ON COMMIT DROP"
+		fakeHome        = "INSERT INTO pg_temp.memberships VALUES (current_org_id(), $1, $2, true)"
+		fakePersons     = "CREATE TEMP TABLE persons (org_id uuid, id uuid) ON COMMIT DROP"
+	)
+	// homesFound counts the home memberships of person id that an
+	// unqualified name finds.
+	homesFound := func(tx pgx.Tx, id string) (n int, err error) {
+		err = tx.QueryRow(ctx, "SELECT count(*) FROM memberships WHERE person_id = $1 AND is_home", id).Scan(&n)
+		return n, err
+	}
+
+	cases := []struct {
+		name string
+		run  func(t *testing.T, tx pgx.Tx) error
+	}{
+		{"AC-05/a person whose only home is in a temporary memberships", func(t *testing.T, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, fakeMemberships); err != nil {
+				return err
+			}
+			id := insertBarePerson(t, tx, "T001", f.nursing.ID, rn)
+			if _, err := tx.Exec(ctx, fakeHome, id, f.ward5A.ID); err != nil {
+				return err
+			}
+			if n, err := homesFound(tx, id); err != nil || n != 1 {
+				t.Errorf("premise: memberships finds %d homes of the person (error %v), want the 1 in the temporary table", n, err)
+			}
+			return nil
+		}},
+		{"AC-05/a home deleted, with a stand-in in a temporary memberships", func(t *testing.T, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, "DELETE FROM memberships WHERE person_id = $1", homed); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, fakeMemberships); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, fakeHome, homed, f.ward5A.ID); err != nil {
+				return err
+			}
+			if n, err := homesFound(tx, homed); err != nil || n != 1 {
+				t.Errorf("premise: memberships finds %d homes of the person (error %v), want the 1 in the temporary table", n, err)
+			}
+			return nil
+		}},
+		{"AC-05/a person without a home, hidden by an empty temporary persons", func(t *testing.T, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, fakePersons); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "INSERT INTO public.persons (staff_id, name, track_id, rank_id) VALUES ('T003', 'Nurse T003', $1, $2)",
+				f.nursing.ID, rn); err != nil {
+				return err
+			}
+			var n int
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM persons").Scan(&n); err != nil || n != 0 {
+				t.Errorf("premise: persons finds %d people (error %v), want none: the empty temporary table", n, err)
+			}
+			return nil
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := db.InOrg(ctx, pool, f.org.ID, func(tx pgx.Tx) error { return c.run(t, tx) })
+			if !violated(err, "23514", "persons_home_required") {
+				t.Errorf("error = %v, want the commit refused: 23514 persons_home_required", err)
+			}
+		})
+	}
+
+	if got := staffIDsOf(t, pool, f.org.ID); !slices.Equal(got, []string{"H001"}) {
+		t.Errorf("stored staff IDs = %v, want only H001", got)
+	}
+	if got := get(t, pool, f.org.ID, homed); got.HomeUnitID != f.ward5A.ID {
+		t.Errorf("H001 = %+v, want their home in Ward 5A kept", got)
 	}
 }
 

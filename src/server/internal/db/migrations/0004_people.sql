@@ -22,11 +22,17 @@
 -- name's visible-character check, holds at most 64 characters
 -- (people.MaxStaffIDLength in Go), and is one word: persons_staff_id_one_word
 -- refuses, anywhere in it, a control character (U+0001 to U+001F, U+007F to
--- U+009F) and every character name's check treats as blank. people.Create
--- applies a stricter rule in Go: once trimmed as a name is, every character
--- must be a letter, mark, number, punctuation or symbol, so it also refuses
--- the other format characters, such as U+200C, and unassigned code points,
--- which a check here could not tell apart without depending on the locale.
+-- U+009F), every character name's check treats as blank, and the invisible
+-- format characters that can hide in a word or reorder it: the soft hyphen
+-- (U+00AD), the joiners and direction marks (U+200C to U+200F), the
+-- direction embeddings and overrides (U+202A to U+202E), the invisible
+-- operators (U+2061 to U+2064) and the direction isolates and deprecated
+-- format characters (U+2066 to U+206F). people.Create applies a stricter rule
+-- in Go: once trimmed as a name is, every character must be a letter, mark,
+-- number, punctuation or symbol, so it also refuses the other format
+-- characters, such as U+061C or the tag characters, and unassigned code
+-- points, which a check here could not tell apart without depending on the
+-- locale.
 --
 -- The organisation keys are named here, not left to PostgreSQL, because the
 -- people store reads a refusal by either, which comes when the organisation is
@@ -63,10 +69,10 @@ CREATE TABLE persons (
     -- pattern is built with chr, as the checks above are, so that it has no
     -- backslash and means the same whatever standard_conforming_strings is.
     CONSTRAINT persons_staff_id_one_word CHECK (staff_id !~ ('['
-        || chr(1) || '-' || chr(32) || chr(127) || '-' || chr(160)
-        || chr(5760) || chr(6158) || chr(8192) || '-' || chr(8203)
-        || chr(8232) || chr(8233) || chr(8239) || chr(8287) || chr(8288)
-        || chr(12288) || chr(65279) || ']'))
+        || chr(1) || '-' || chr(32) || chr(127) || '-' || chr(160) || chr(173)
+        || chr(5760) || chr(6158) || chr(8192) || '-' || chr(8207)
+        || chr(8232) || '-' || chr(8239) || chr(8287) || '-' || chr(8292)
+        || chr(8294) || '-' || chr(8303) || chr(12288) || chr(65279) || ']'))
 );
 
 -- The people of a rank: what persons_rank_in_track and persons_track_fk look

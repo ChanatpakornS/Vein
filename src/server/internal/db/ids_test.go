@@ -11,8 +11,10 @@ import (
 
 const sampleID = "0f8fad5b-d9cb-469f-a165-70867728950e"
 
-// malformedIDs are texts that are not a UUID in canonical form.
+// malformedIDs are texts that name no row: those that are not a UUID in
+// canonical form, and the nil UUID, which marks an ID that was never set.
 var malformedIDs = map[string]string{
+	"the nil UUID":        "00000000-0000-0000-0000-000000000000",
 	"empty":               "",
 	"blank":               "   ",
 	"not a UUID":          "not-a-uuid",
@@ -50,28 +52,30 @@ func TestCheckIDAnswersAMalformedIDAsNotFound(t *testing.T) {
 	}
 }
 
-// Any UUID in canonical form may name a row, whatever the case of its digits;
-// the nil UUID too, since nothing stops a row from having it.
+// validIDs are UUIDs in canonical form other than the nil UUID, whatever the
+// case of their digits.
+var validIDs = []string{sampleID, strings.ToUpper(sampleID), "00000000-0000-0000-0000-000000000001"}
+
+// Any UUID in canonical form but the nil UUID may name a row, whatever the
+// case of its digits.
 func TestCheckIDAcceptsAUUIDInEitherCase(t *testing.T) {
-	for _, id := range []string{sampleID, strings.ToUpper(sampleID), "00000000-0000-0000-0000-000000000000"} {
+	for _, id := range validIDs {
 		if err := db.CheckID(id); err != nil {
 			t.Errorf("CheckID(%q) = %v, want nil", id, err)
 		}
 	}
 }
 
-// ValidOrgID is the check InOrg makes: a UUID in canonical form, in either
-// case, other than the nil UUID, which marks an ID that was never set.
+// ValidOrgID is the check InOrg makes, and the check CheckID makes: a UUID in
+// canonical form, in either case, other than the nil UUID, which marks an ID
+// that was never set.
 func TestValidOrgIDIsTheCheckInOrgMakes(t *testing.T) {
 	for what, id := range malformedIDs {
 		if db.ValidOrgID(id) {
 			t.Errorf("%s: ValidOrgID(%.40q) = true, want false", what, id)
 		}
 	}
-	if db.ValidOrgID("00000000-0000-0000-0000-000000000000") {
-		t.Error("ValidOrgID(the nil UUID) = true, want false")
-	}
-	for _, id := range []string{sampleID, strings.ToUpper(sampleID), "00000000-0000-0000-0000-000000000001"} {
+	for _, id := range validIDs {
 		if !db.ValidOrgID(id) {
 			t.Errorf("ValidOrgID(%q) = false, want true", id)
 		}

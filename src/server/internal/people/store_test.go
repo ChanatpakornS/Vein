@@ -292,38 +292,94 @@ func TestRefusalsLeaveTheTransactionUsable(t *testing.T) {
 
 // Only a refusal is a refusal: a failure of the query itself is reported as
 // itself, never as not found or a duplicate.
+//
+// Create and AddSecondary fail inside their savepoint, on a live connection:
+// another transaction holds, uncommitted, the row the write would conflict
+// with, and the call's transaction gives up waiting for it at its
+// lock_timeout (SQLSTATE 55P03). The savepoint is rolled back, so the
+// transaction still commits, with what it did before the call and nothing of
+// the call. Get writes nothing, and fails on a cancelled context.
 func TestStoreReportsQueryFailuresAsThemselves(t *testing.T) {
 	pool := testdb.New(t)
+	ctx := context.Background()
 	f := newFixture(t, pool)
 	var p people.Person
 	testdb.InOrg(t, pool, f.org.ID, func(tx pgx.Tx) error {
 		var err error
-		p, err = people.Create(context.Background(), tx, f.rn("N001", f.ward5A.ID))
+		p, err = people.Create(ctx, tx, f.rn("N001", f.ward5A.ID))
 		return err
 	})
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
 
-	calls := map[string]func(tx pgx.Tx) error{
-		"Create": func(tx pgx.Tx) error {
-			_, err := people.Create(cancelled, tx, f.rn("N002", f.ward5A.ID))
+	writes := []struct {
+		name string
+		// hold makes holder hold, uncommitted, the row call then waits for.
+		hold func(holder pgx.Tx) error
+		call func(tx pgx.Tx) error
+	}{
+		{"Create of a staff ID another transaction is adding", func(holder pgx.Tx) error {
+			_, err := people.Create(ctx, holder, f.rn("N002", f.ward5A.ID))
 			return err
-		},
-		"AddSecondary": func(tx pgx.Tx) error { return people.AddSecondary(cancelled, tx, p.ID, f.ward5B.ID) },
-		"Get": func(tx pgx.Tx) error {
-			_, err := people.Get(cancelled, tx, p.ID)
+		}, func(tx pgx.Tx) error {
+			_, err := people.Create(ctx, tx, f.rn("N002", f.ward5B.ID))
 			return err
-		},
+		}},
+		{"AddSecondary of a membership another transaction is adding", func(holder pgx.Tx) error {
+			return people.AddSecondary(ctx, holder, p.ID, f.ward5B.ID)
+		}, func(tx pgx.Tx) error {
+			return people.AddSecondary(ctx, tx, p.ID, f.ward5B.ID)
+		}},
 	}
-	for name, call := range calls {
-		t.Run(name, func(t *testing.T) {
-			err := db.InOrg(context.Background(), pool, f.org.ID, call)
-			if !errors.Is(err, context.Canceled) {
-				t.Errorf("%s with a cancelled context: error = %v, want context.Canceled", name, err)
+	for i, w := range writes {
+		t.Run(w.name, func(t *testing.T) {
+			holder := testdb.BeginInOrg(t, pool, f.org.ID, pgx.ReadCommitted)
+			if err := w.hold(holder); err != nil {
+				t.Fatalf("the holder: %v", err)
+			}
+			tx := testdb.BeginInOrg(t, pool, f.org.ID, pgx.ReadCommitted)
+			if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '200ms'"); err != nil {
+				t.Fatal(err)
+			}
+			kept := fmt.Sprintf("K%03d", i) // what tx does before the call
+			if _, err := people.Create(ctx, tx, f.rn(kept, f.ward5A.ID)); err != nil {
+				t.Fatalf("Create before the call: %v", err)
+			}
+
+			err := w.call(tx)
+			if !sqlState(err, "55P03") {
+				t.Errorf("error = %v, want the lock timeout (SQLSTATE 55P03)", err)
 			}
 			notARefusal(t, err)
+			if tx.Conn().IsClosed() {
+				t.Fatal("the connection is closed, want the call to fail on a live one")
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatalf("commit after the failed call: %v", err)
+			}
+			if err := holder.Rollback(ctx); err != nil {
+				t.Fatalf("roll back the holder: %v", err)
+			}
+
+			if got := staffIDsOf(t, pool, f.org.ID); !slices.Contains(got, kept) || slices.Contains(got, "N002") {
+				t.Errorf("stored staff IDs = %v, want %s, which the transaction added before the call, and no N002", got, kept)
+			}
+			if got := get(t, pool, f.org.ID, p.ID); len(got.SecondaryUnitIDs) != 0 {
+				t.Errorf("N001's secondary units = %v, want none", got.SecondaryUnitIDs)
+			}
 		})
 	}
+
+	t.Run("Get with a cancelled context", func(t *testing.T) {
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		err := db.InOrg(ctx, pool, f.org.ID, func(tx pgx.Tx) error {
+			_, err := people.Get(cancelled, tx, p.ID)
+			return err
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("error = %v, want context.Canceled", err)
+		}
+		notARefusal(t, err)
+	})
 }
 
 // AC-05: a Create or AddSecondary whose context ends while its write waits

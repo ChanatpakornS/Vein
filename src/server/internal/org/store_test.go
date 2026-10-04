@@ -770,8 +770,11 @@ func TestAC58UnitsOfAnotherOrganisationCannotBeChanged(t *testing.T) {
 	})
 }
 
-// A malformed ID matches no unit. GetUnit must say so without sending it to
-// PostgreSQL, whose cast error would abort the caller's transaction.
+// A malformed ID matches no unit, nor does the nil UUID, which marks an ID
+// that was never set. GetUnit must say so without sending it to PostgreSQL,
+// whose cast error would abort the caller's transaction, so each is given to a
+// call on testdb.NoDatabaseTx, which fails the test if the call reaches the
+// database.
 func TestGetUnitOfAMalformedIDIsNotFound(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
@@ -787,14 +790,14 @@ func TestGetUnitOfAMalformedIDIsNotFound(t *testing.T) {
 		o.RootUnitID[:35] + "g",
 		o.RootUnitID[:8] + "_" + o.RootUnitID[9:],
 	}
+	for _, id := range ids {
+		if _, err := org.GetUnit(ctx, testdb.NoDatabaseTx(t), id); !errors.Is(err, db.ErrNotFound) {
+			t.Errorf("GetUnit(%q): error = %v, want ErrNotFound", id, err)
+		}
+	}
 
 	testdb.InOrg(t, pool, o.ID, func(tx pgx.Tx) error {
-		for _, id := range ids {
-			if _, err := org.GetUnit(ctx, tx, id); !errors.Is(err, db.ErrNotFound) {
-				t.Errorf("GetUnit(%q): error = %v, want ErrNotFound", id, err)
-			}
-		}
-		// The transaction is still usable, and the ID's case does not matter.
+		// The ID's case does not matter.
 		root, err := org.GetUnit(ctx, tx, strings.ToUpper(o.RootUnitID))
 		if err == nil && root.ID != o.RootUnitID {
 			t.Errorf("GetUnit(upper case) = %+v, want unit %s", root, o.RootUnitID)

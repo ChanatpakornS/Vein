@@ -140,6 +140,7 @@ func TestCreateRefusesBadFieldsBeforeTheDatabase(t *testing.T) {
 			[]error{people.ErrInvalidName}, []error{people.ErrEmptyName, people.ErrMissingField}, name}
 	}
 	for what, malformed := range map[string]string{
+		"the nil UUID":    "00000000-0000-0000-0000-000000000000",
 		"empty":           "",
 		"not a UUID":      "not-a-uuid",
 		"padded":          " " + id + " ",
@@ -173,9 +174,9 @@ func TestCreateRefusesBadFieldsBeforeTheDatabase(t *testing.T) {
 	}
 }
 
-// Get and AddSecondary answer an ID that is not a UUID as not found, without
-// reaching the database, whose failure to cast it would abort the caller's
-// transaction, and without quoting it.
+// Get and AddSecondary answer an ID that is not a UUID, or is the nil UUID, as
+// not found, without reaching the database, whose failure to cast it would
+// abort the caller's transaction, and without quoting it.
 func TestAC05GetAndAddSecondaryAnswerAMalformedIDAsNotFound(t *testing.T) {
 	ctx := context.Background()
 	const id = "0f8fad5b-d9cb-469f-a165-70867728950e"
@@ -192,7 +193,7 @@ func TestAC05GetAndAddSecondaryAnswerAMalformedIDAsNotFound(t *testing.T) {
 		},
 	}
 	for name, call := range calls {
-		for _, malformed := range []string{"", "not-a-uuid", id + "\n", "{" + id + "}", id[:35] + "g", strings.Repeat("x", 10_000), "\xff"} {
+		for _, malformed := range []string{"00000000-0000-0000-0000-000000000000", "", "not-a-uuid", id + "\n", "{" + id + "}", id[:35] + "g", strings.Repeat("x", 10_000), "\xff"} {
 			t.Run("AC-05/"+name, func(t *testing.T) {
 				err := call(testdb.NoDatabaseTx(t), malformed)
 				if !errors.Is(err, db.ErrNotFound) || errors.Is(err, people.ErrAlreadyMember) {
