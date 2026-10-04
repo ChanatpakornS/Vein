@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 10)
 acs: [AC-23, AC-24]
 deferred: []
 depends_on: [VEIN-003, VEIN-009]
-status: feedback
+status: qa
 ---
 
 # VEIN-010 — Run the eligibility scenarios on PostgreSQL
