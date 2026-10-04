@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 10)
 acs: [AC-23, AC-24]
 deferred: []
 depends_on: [VEIN-003, VEIN-009]
-status: qa
+status: done
 ---
 
 # VEIN-010 — Run the eligibility scenarios on PostgreSQL
@@ -68,6 +68,20 @@ Test code only (`acceptance_test.go`), including the step that flips expectation
 - **Coverage check:** PASS (AC-23 22 tests, AC-24 27 tests, 0 skipped). **Line coverage:** db 88.6%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 73.8%, track 95.2%.
 - **Notes:** the `ran != 8` guard fails the parent whenever `-run` selects some subtests; AC-24 subtest names lack an `AC-24/` prefix (still counted through the function name); unmarking Medicine as a boundary passes every AC-24 row (only the AC-23 cases catch it; the fixture matches the story).
 
+### Round 2 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0; `go test -count=1 -v ./...` 2353 passed, 0 failed, 0 skipped; `-race -count=3` on eligibility exit 0; `-run 'TestAC24AgainstPostgres/AC-24/Ann_books_surgery'` exit 0 with only that subtest run; `-race -count=20` on QA's AC-23 test exit 0; coverage script exit 0
+- **Tests changed:** commit `2c2f6b1` rewrites QA's `TestAC23EverySecondaryMembershipAgainstPostgres` on the developer's `addRN` and `load` (setup and load errors name the person or unit; stored and loaded records checked), drops the shadowing `medicine` local, and reuses `wantResult` with both failure lists sorted. This was the round 2 review's blocking finding, fixed by the file's owner.
+- **Checked:** a dropped or added `ac24Cases` row fails even under a single-subtest `-run`; 11 forced setup failures each name the unit, person or key and still match the store's sentinel with `errors.Is`; short, empty, reordered and longer rank ladders fail cleanly; every mutation of QA's rewritten test failed in all 5 of 5 runs; 47 of 49 round 1 mutations still fail (the other two are the control and the accepted same-result shift gap).
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-23 | 22 tests, including 8 against PostgreSQL | pass |
+| AC-24 | 27 tests, including 8 against PostgreSQL | pass |
+
+- **Coverage check:** PASS (AC-23 22, AC-24 27, 0 skipped). **Line coverage:** db 88.6%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 73.8%, track 95.2%.
+- **Notes:** replacing an `ac24Cases` row with a copy of another keeps 8 rows and passes (the in-memory `TestAC24RowsWithTheStoryReasons` still covers every row); the developer's AC-23 subtests have no `AC-23/` prefix (still counted).
+
 ## Feedback
 
 ### Round 1 — 2026-10-04
@@ -79,3 +93,11 @@ Test code only (`acceptance_test.go`), including the step that flips expectation
   - `acceptance_test.go:75, 90`: `s.nursing.Ranks[1]` is indexed unchecked; check once in `storeAC24Org` that the ladder is PN, RN at `rnLevel`, Senior RN.
   - `acceptance_test.go:211`: `len(stored) != 3` compares the fixture with itself and cannot fail; remove it.
   - Prefix the AC-24 subtest names with `AC-24/`. (QA)
+
+### Round 2 — 2026-10-04
+
+- **Blocking:** one, fixed in the same round. `memberships_postgres_acceptance_test.go` (QA's file) returned bare setup errors, the round 1 defect, and re-implemented `addRN` and `load` without their read-back checks; QA rewrote it on the shared helpers in `2c2f6b1` and re-ran its mutations. All round 1 fixes confirmed.
+- **Non-blocking** (recorded for the story review):
+  - `acceptance_test.go:145-148`: `wantRoot.Boundary: true` cannot fail, because `NewTree` always marks the root as a boundary; the root's stored mark is unchecked although the doc comment says every unit's mark is. No AC verdict depends on it (`Evaluate` treats the root as a boundary). Fix: compare `org.GetUnit`'s raw row for the root.
+  - Shadowing and the third copy of the result check in QA's file: fixed in `2c2f6b1`.
+  - A duplicated `ac24Cases` row keeps the count at 8 (QA); the developer's AC-23 subtests lack an `AC-23/` prefix.
