@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 12)
 acs: []
 deferred: []
 depends_on: [VEIN-001, VEIN-002, VEIN-003, VEIN-004, VEIN-005, VEIN-006, VEIN-007, VEIN-008, VEIN-009, VEIN-010, VEIN-011]
-status: qa
+status: feedback
 ---
 
 # VEIN-012 — Write the server README and verify the plan
@@ -93,6 +93,14 @@ Enabler that closes Plan 1. The coverage step reads these ticket files' `acs` an
 - **Non-blocking notes:** rule 10 does not set aside `lockOrg`'s serialization failure (40001, documented as expected by `MoveUnit`), and its "log it, never show it" covers only `CreateOrg` and the last arms, not `lockOrg`, reads or `InSavepoint`; "editing one changes nothing" holds only where the file already ran; the existing-server block hard-codes the public superuser password on a server that may hold other data, and no command sets new passwords; the guard paragraph omits two failure modes (a list entry naming a missing relation; a missing `public.current_org_id()`) and PostgreSQL 17's `MAINTAIN`; default privileges reach only tables the owner creates in `public`.
 - **Plan, not edited:** the plan's Task 12 reset command lacks `ENCODING 'UTF8' … TEMPLATE template0`.
 
+### Round 3 — PASS
+
+- **Commands:** README reset, `gofmt -l .` empty, `go vet ./...` exit 0, cold `go test -race -count=1 -json ./...` nine packages `ok`, 2,416 passed, 0 failed, 0 skipped; plan and ticket coverage checks exit 0; on a throwaway cluster the no-Docker block, the `\password` commands (old passwords refused, SCRAM stored, no plaintext in a `log_statement=all` log), the reset with the new password, the full suite with percent-encoded new passwords and `vein-api migrate` all worked; the existing-server path on a SQL_ASCII cluster gave UTF8 databases and the full suite passed; `COPY … TO PROGRAM` from another account ran as the server's account, as the Credentials section says.
+- **Tests added:** none.
+- **Changed claims:** edited-migration drift, rule 10's commit-time refusal, 40001 and "never shown" scope, the credential exposure, the guard paragraph, `MAINTAIN`, the default-privileges scope and the Docker locale note each checked against the code (file:line in the QA report).
+- **Coverage check:** PASS (`pass 2 · partial 6 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0`). **Line coverage:** cmd/vein-api 100.0%, db 88.6%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 73.8%, track 95.2%.
+- **Wording nits:** "never shown" should include errors `db.InOrg` returns itself; `SET CONSTRAINTS … IMMEDIATE` moves a deferred check; default privileges also reach views; no `docker compose exec` form for `\password`; the guard's "no tenant tables found" failure; two phrasing nits.
+
 ## Feedback
 
 ### Round 1 — 2026-10-04
@@ -120,3 +128,14 @@ Enabler that closes Plan 1. The coverage step reads these ticket files' `acs` an
   3. Credentials (lines ~26-27, 55-59, 70-71, 81-87): state the exposure (any account on the machine can reach the public superuser on 127.0.0.1:55432 and run programs as the account running the server), require a machine only you use, give the commands to set new passwords (`\password vein`, `\password vein_app`, or `ALTER ROLE … PASSWORD`) and the four URL variables, put a one-line warning above the quick-start exports, and stop the existing-server block contradicting "holds nothing else". (review; QA; security)
   4. Line ~81-82: "the last command above" points at `pg_ctl … start`, not the `01-roles.sql` command; name it. (review; failing instruction)
 - **Non-blocking** (ride along): under Docker `vein` keeps the image's locale while `vein_test` is C, so the tests check ordering under C only; the guard paragraph should add its two other failure modes (a list entry naming a missing relation; a missing `public.current_org_id()`) and PostgreSQL 17's `MAINTAIN`; default privileges reach only tables the owner creates in `public`. (review; QA)
+
+### Round 3 — 2026-10-04
+
+- **Correctness risks** (README wording; all round 2 fixes confirmed):
+  1. Existing-server path (lines ~77-79): it never requires the server to listen only on loopback, so a public-password superuser (and `COPY … TO PROGRAM`) could be network-reachable. Make loopback-only listening a precondition, with `SHOW listen_addresses;` to check it. (review; security)
+  2. Rule 10 (line ~279): "never shown" names only store errors; add errors `db.InOrg` returns itself (the commit, where a deferred refusal surfaces), say the caller of `InOrg` maps a deferred refusal with `db.ConstraintViolated`, and add deadlock 40P01 (documented by `MoveUnit`) beside 40001. (review; QA)
+  3. Docker locale note (line ~120): no test checks locale-dependent order (the `track.List` order assertions use ASCII names); say what the C-only setup cannot catch instead. (review)
+- **Lesser:** the warning should sit above `docker compose up`, under `## Run it`; `01-roles.sql`'s comment should name `src/server/README.md`; `SET CONSTRAINTS … IMMEDIATE`; default privileges also reach views; a `docker compose exec` form for `\password`; the guard's "no tenant tables found" failure; phrasing nits. (review; QA)
+- **Decision (gate waiver, after round 3):** one bounded docs-only fix for the three correctness risks and the two placement/path items, verified by QA on those lines plus the cold suite, with no further review round. Carried elsewhere:
+  - **VEIN-013:** a test pinning each applied migration's SHA-256 (the drift rule is otherwise unenforced); describe `OpenApp`'s check as it behaves (any membership, `WITH SET FALSE` included; forced-RLS owners exempt until VEIN-013 drops that exemption); name the `org_id → orgs` foreign key in rule 1's template.
+  - **Plan 2:** a `*.sql` standards row in `AGENTS.md`'s capabilities table pointing at the README's tenancy rules, and the roadmap lines 80-82 to match.
