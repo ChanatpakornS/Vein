@@ -38,6 +38,11 @@ func TestMain(m *testing.M) {
 	if os.Getenv(signalChildEnv) == "1" {
 		os.Exit(signalChild())
 	}
+	if os.Getenv(mainChildEnv) == "1" {
+		// main exits 1 itself on an error.
+		main()
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
 
