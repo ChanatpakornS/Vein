@@ -42,6 +42,13 @@ status: feedback
   5. Constraint violations map to sentinels through `unitWriteError` (new `ErrImmutableID`); database detail is never passed on.
 - **Not done:** the database still allows cycles below the root by plain SQL (`MoveUnit` is the guard); renaming the root does not rename `orgs.name`; database refusals abort the caller's transaction.
 
+### Round 2
+
+- **Commits:** `f866b2e` run unit writes in savepoints so refusals leave the transaction usable (also the three test fixes, `ErrImmutableID` removal, `checkUnitID`); `98d382f` take the organisation lock first in every unit edit (committed after QA's `d0c42a3` reordered one concurrency test that the new lock order made wait forever)
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (org 97.6%); `-count=3` exit 0; coverage script PASS (AC-01 329, AC-02 60, AC-58 237); `TestUnitWriteRefusalsLeaveTheTransactionUsable` failed first with 25P02; `TestAC01AnEditThenAMoveCannotDeadlockWithAConcurrentMove` (27 subtests) failed first with 40P01
+- **Plan deviations:** `MoveUnit` locks and reads outside the savepoint, writes inside it; a failed savepoint rollback is reported with the write's error
+- **Not done:** a deadlock victim keeps its earlier locks until the caller ends the transaction; cycles below the root by plain SQL; root rename vs `orgs.name`
+
 ## QA
 
 ### Round 1 — PASS
@@ -58,6 +65,21 @@ status: feedback
 - **Coverage check:** PASS (all `partial`). **Line coverage:** db 87.3%, eligibility 96.1%, httpapi 100.0%, org 97.1%, testdb 64.3%.
 - **Notes:** names of only U+200D or U+3164 pass (VEIN-013); NFC and NFD forms of one name, and names differing only in case, are distinct siblings; renaming the root leaves `orgs.name`; database refusals (`ErrDuplicateName`, `ErrRootBoundary`) abort the caller's transaction, undocumented.
 
+### Round 2 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0; `go test -race -count=3 -timeout 600s -cover ./internal/org/` exit 0 (2931 pass, 0 skip); coverage script exit 0
+- **Tests changed:** `d0c42a3` — the concurrent-rename subtest commits its setup first and now also checks the refused transaction stays usable.
+- **Tests added:** `internal/org/units_round2_acceptance_test.go`, commit `901774d`: refused writes undo only themselves (7 refusals × 3 isolation levels); a refused edit keeps the organisation lock; edits in one organisation take turns and never deadlock (288 cases: every pair of edit kinds, both orders, every isolation pair — round-1 code hit 18 real 40P01s); reads do not wait for an edit; edits in different organisations do not wait for each other; malformed IDs are not found without a query, a lock or a quote.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-01 | 646 results | pass |
+| AC-02 | 68 results | pass |
+| AC-58 | 248 results | pass |
+
+- **Coverage check:** PASS (all `partial`). **Line coverage:** db 87.3%, eligibility 96.1%, httpapi 100.0%, org 97.6%, testdb 64.3%.
+- **Note:** `MoveUnit`'s doc says edits "never deadlock"; that holds only while each transaction stays in one organisation (a transaction re-scoped with `set_config` can deadlock; `db.InOrg` never re-scopes).
+
 ## Feedback
 
 ### Round 1 — 2026-10-04
@@ -70,3 +92,13 @@ status: feedback
   - `ErrImmutableID` can never be returned (no edit writes `units.id`); remove it and its mapping.
   - The malformed-ID guard is repeated at six sites; use one helper.
 - **Recorded for Plan 3** (admin UI): whether sibling names compare case-insensitively and after Unicode normalisation (NFC vs NFD), and whether renaming the root renames the organisation.
+
+### Round 2 — 2026-10-04
+
+- **Blocking:**
+  1. `inSavepoint`: when rolling back the savepoint fails, `errors.Join` keeps the write's error matchable, so a possibly dead transaction reads as a clean `ErrDuplicateName` or `db.ErrNotFound`. Return the rollback error with the write's error rendered as text only. (review; error handling)
+  2. `TestUnitEditsReportQueryFailuresAsThemselves` now fails at the lock, so the savepoint and write paths are never exercised; a change reporting a write failure as `db.ErrNotFound` would pass. Make only the write fail (a second transaction holds `FOR UPDATE` on the unit, the edit runs with `SET LOCAL lock_timeout`) and assert 55P03, not `ErrNotFound`, with the transaction still usable. (review; test passing for the wrong reason)
+- **Non-blocking** (applied in round 3):
+  - "root's boundary cannot be unset" subtest checks after a rollback; use `commitAfter`.
+  - Fold the zero-rows-means-not-found rule into `execUnitWrite` (and `lockOrg`) instead of repeating it at four sites.
+  - Narrow `MoveUnit`'s "never deadlock" sentence to transactions that stay in one organisation.
