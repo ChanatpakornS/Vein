@@ -559,8 +559,9 @@ func TestPeopleKeysLeadWithTheOrganisation(t *testing.T) {
 }
 
 // The trigger functions of migration 0004 run as their caller, so row-level
-// security applies to what they read, and the application role can neither
-// replace, drop nor switch them off.
+// security applies to what they read; the triggers fire in the application's
+// sessions; and the application role can neither replace, drop nor switch
+// them off.
 func TestTheApplicationRoleCannotSwitchThePeopleTriggersOff(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
@@ -571,16 +572,21 @@ func TestTheApplicationRoleCannotSwitchThePeopleTriggersOff(t *testing.T) {
 		{"memberships", "memberships_home_required", "persons_home_required"},
 	}
 	for _, trig := range triggers {
-		var definer, enabled bool
+		var definer bool
+		var enabled string
 		if err := pool.QueryRow(ctx, `
-			SELECT p.prosecdef, t.tgenabled <> 'D'
+			SELECT p.prosecdef, t.tgenabled::text
 			FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
 			WHERE t.tgrelid = $1::regclass AND t.tgname = $2 AND p.proname = $3`, trig.table, trig.name, trig.function,
 		).Scan(&definer, &enabled); err != nil {
 			t.Fatalf("trigger %s on %s calling %s(): %v", trig.name, trig.table, trig.function, err)
 		}
-		if definer || !enabled {
-			t.Errorf("trigger %s: SECURITY DEFINER = %v, enabled = %v; want SECURITY INVOKER and enabled", trig.name, definer, enabled)
+		// O fires unless session_replication_role is replica, which the
+		// application role cannot set, and A always. D never fires, and R
+		// only when session_replication_role is replica, so neither does in
+		// the application's sessions.
+		if definer || (enabled != "O" && enabled != "A") {
+			t.Errorf("trigger %s: SECURITY DEFINER = %v, tgenabled = %q; want SECURITY INVOKER, and O or A", trig.name, definer, enabled)
 		}
 	}
 

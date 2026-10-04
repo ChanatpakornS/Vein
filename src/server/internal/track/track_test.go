@@ -471,7 +471,7 @@ func TestCreateUndoesTheTrackWhenItsRanksAreRefused(t *testing.T) {
 	}
 
 	base := testdb.BeginInOrg(t, pool, o.ID, pgx.ReadCommitted)
-	tx := injectTx{Tx: base, refusal: refusal}
+	tx := injectTx{Tx: base, fail: func(context.Context, pgx.Tx) error { return refusal }}
 	if _, err := track.Create(ctx, base, "Medicine", []string{"Intern"}); err != nil {
 		t.Fatalf("Create before the refusal: %v", err)
 	}
@@ -549,31 +549,81 @@ func TestAC58AFailedSavepointRollbackIsNotReadAsARefusal(t *testing.T) {
 
 // Only a refusal is a refusal: a failure of the query itself is reported as
 // itself, never as not found or a duplicate.
+//
+// Create's write fails inside its savepoint, on a live connection, after the
+// track row is written: in place of the ranks insert, the savepoint runs a
+// statement that waits for a row another transaction has locked until
+// lock_timeout cancels it (SQLSTATE 55P03). The transaction then commits,
+// with what it did before the call and nothing of the half-written track.
 func TestStoreReportsQueryFailuresAsThemselves(t *testing.T) {
 	pool := testdb.New(t)
+	ctx := context.Background()
 	o := createOrg(t, pool, "Hospital")
-	create(t, pool, o.ID, "Nursing", "RN")
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
+	nursing := create(t, pool, o.ID, "Nursing", "RN")
+	const lockNursing = "SELECT 1 FROM tracks WHERE id = $1 FOR UPDATE"
 
-	calls := map[string]func(tx pgx.Tx) error{
-		"Create": func(tx pgx.Tx) error {
-			_, err := track.Create(cancelled, tx, "Nursing", []string{"RN"})
+	t.Run("Create whose ranks insert waits past the lock timeout", func(t *testing.T) {
+		// The holder keeps Nursing's row locked until it is rolled back.
+		holder := testdb.BeginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+		if _, err := holder.Exec(ctx, lockNursing, nursing.ID); err != nil {
+			t.Fatalf("the holder: %v", err)
+		}
+		base := testdb.BeginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+		if _, err := base.Exec(ctx, "SET LOCAL lock_timeout = '200ms'"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := track.Create(ctx, base, "Medicine", []string{"Intern"}); err != nil {
+			t.Fatalf("Create before the call: %v", err)
+		}
+		tx := injectTx{Tx: base, fail: func(ctx context.Context, sp pgx.Tx) error {
+			_, err := sp.Exec(ctx, lockNursing, nursing.ID)
 			return err
-		},
-		"List": func(tx pgx.Tx) error {
+		}}
+
+		_, err := track.Create(ctx, tx, "Pharmacy", []string{"Pharmacist"})
+		if !testdb.SQLState(err, "55P03") {
+			t.Errorf("error = %v, want the lock timeout (SQLSTATE 55P03)", err)
+		}
+		for _, refusal := range []error{
+			track.ErrDuplicateName, track.ErrDuplicateRank, track.ErrNoRanks, track.ErrEmptyName,
+			track.ErrInvalidName, db.ErrNotFound, pgx.ErrNoRows,
+		} {
+			if errors.Is(err, refusal) {
+				t.Errorf("error = %v reads as %q", err, refusal)
+			}
+		}
+		if base.Conn().IsClosed() {
+			t.Fatal("the connection is closed, want the call to fail on a live one")
+		}
+		if err := base.Commit(ctx); err != nil {
+			t.Fatalf("commit after the failed call: %v", err)
+		}
+		if err := holder.Rollback(ctx); err != nil {
+			t.Fatalf("roll back the holder: %v", err)
+		}
+
+		got := tracksOf(t, pool, o.ID)
+		var listed []string
+		for _, tr := range got {
+			listed = append(listed, fmt.Sprintf("%s%d", tr.Name, len(tr.Ranks)))
+		}
+		if strings.Join(listed, " ") != "Medicine1 Nursing1" {
+			t.Errorf("stored tracks with their rank counts = %v, want [Medicine1 Nursing1]: "+
+				"Medicine, which the transaction added before the call, and no Pharmacy", listed)
+		}
+	})
+
+	t.Run("List with a cancelled context", func(t *testing.T) {
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		err := db.InOrg(ctx, pool, o.ID, func(tx pgx.Tx) error {
 			_, err := track.List(cancelled, tx)
 			return err
-		},
-	}
-	for name, call := range calls {
-		t.Run(name, func(t *testing.T) {
-			err := db.InOrg(context.Background(), pool, o.ID, call)
-			if !errors.Is(err, context.Canceled) || errors.Is(err, db.ErrNotFound) || errors.Is(err, track.ErrDuplicateName) {
-				t.Errorf("%s with a cancelled context: error = %v, want context.Canceled and no refusal", name, err)
-			}
 		})
-	}
+		if !errors.Is(err, context.Canceled) || errors.Is(err, db.ErrNotFound) || errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("error = %v, want context.Canceled and no refusal", err)
+		}
+	})
 }
 
 // AC-03: a Create whose context ends while its write waits for another
@@ -717,41 +767,54 @@ func containsTrack(tracks []track.Track, want track.Track) bool {
 	return false
 }
 
-// injectTx is a real transaction whose savepoints refuse the statement that
-// inserts ranks with refusal, without running it. Everything else is the
-// real transaction.
+// injectTx is a real transaction, as are the savepoints it begins, that does
+// not run the statement inserting ranks: it calls fail instead, with the
+// transaction or savepoint the statement was sent to, and answers the
+// statement with fail's error. Everything else is the real transaction.
 type injectTx struct {
 	pgx.Tx
-	refusal error
+	fail func(ctx context.Context, tx pgx.Tx) error
 }
+
+// errInjectedDidNotFail answers the ranks insert when fail returned no error,
+// which leaves a test of a failed insert nothing to prove.
+var errInjectedDidNotFail = errors.New("test: what injectTx ran in place of the ranks insert did not fail")
 
 func (tx injectTx) Begin(ctx context.Context) (pgx.Tx, error) {
 	sp, err := tx.Tx.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return injectTx{Tx: sp, refusal: tx.refusal}, nil
+	return injectTx{Tx: sp, fail: tx.fail}, nil
 }
 
 func insertsRanks(sql string) bool { return strings.Contains(sql, "INSERT INTO ranks") }
 
+// failure runs fail on the real transaction and returns its error.
+func (tx injectTx) failure(ctx context.Context) error {
+	if err := tx.fail(ctx, tx.Tx); err != nil {
+		return err
+	}
+	return errInjectedDidNotFail
+}
+
 func (tx injectTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	if insertsRanks(sql) {
-		return pgconn.CommandTag{}, tx.refusal
+		return pgconn.CommandTag{}, tx.failure(ctx)
 	}
 	return tx.Tx.Exec(ctx, sql, args...)
 }
 
 func (tx injectTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	if insertsRanks(sql) {
-		return nil, tx.refusal
+		return nil, tx.failure(ctx)
 	}
 	return tx.Tx.Query(ctx, sql, args...)
 }
 
 func (tx injectTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 	if insertsRanks(sql) {
-		return errRow{tx.refusal}
+		return errRow{tx.failure(ctx)}
 	}
 	return tx.Tx.QueryRow(ctx, sql, args...)
 }

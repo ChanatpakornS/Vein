@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -38,9 +39,10 @@ func RowLevelSecurityRefused(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "42501" && strings.Contains(pgErr.Message, "row-level security")
 }
 
-// DescribeError renders everything err tells its caller, the fields of the
-// PostgreSQL error it wraps among them, in lower case and with id, in any
-// case, replaced by a placeholder, so two errors can be compared apart from
+// DescribeError renders everything err tells its caller: its text and, if it
+// wraps a PostgreSQL error, every field of that error, each string quoted.
+// id, written in any case, is replaced by a placeholder, and nothing else is
+// changed, so two errors describe the same only if they differ in nothing but
 // the ID they name.
 func DescribeError(err error, id string) string {
 	if err == nil {
@@ -49,11 +51,13 @@ func DescribeError(err error, id string) string {
 	s := err.Error()
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
-		s = fmt.Sprintf("%s | code=%s severity=%s message=%q detail=%q hint=%q schema=%q table=%q column=%q constraint=%q where=%q",
-			s, pgErr.Code, pgErr.Severity, pgErr.Message, pgErr.Detail, pgErr.Hint,
-			pgErr.SchemaName, pgErr.TableName, pgErr.ColumnName, pgErr.ConstraintName, pgErr.Where)
+		// %#v names every field of the struct, those added to it later too.
+		s = fmt.Sprintf("%s | %#v", s, *pgErr)
 	}
-	return strings.ReplaceAll(strings.ToLower(s), strings.ToLower(id), "<id>")
+	if id == "" {
+		return s
+	}
+	return regexp.MustCompile("(?i)"+regexp.QuoteMeta(id)).ReplaceAllLiteralString(s, "<id>")
 }
 
 // NoDatabaseError fails the test if err passes a PostgreSQL error on, whose

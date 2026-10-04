@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -84,16 +85,89 @@ func TestRowLevelSecurityRefusedTellsAPolicyFromAPrivilege(t *testing.T) {
 // only if they differ in nothing but the ID.
 func TestDescribeErrorComparesErrorsApartFromTheID(t *testing.T) {
 	const a, b = "0f8fad5b-d9cb-469f-a165-70867728950e", "7c9e6679-7425-40de-944b-e07fc1f90ae7"
-	pgErr := func(id, detail string) error {
-		return fmt.Errorf("unit %s: %w", id, &pgconn.PgError{Code: "23503", Message: "refused", Detail: detail, ConstraintName: "units_parent_fk"})
+	// refusal returns a PostgreSQL error with every field set, naming id in
+	// each that can repeat a row's values.
+	refusal := func(id string) pgconn.PgError {
+		return pgconn.PgError{
+			Severity:            "ERROR",
+			SeverityUnlocalized: "ERROR",
+			Code:                "23503",
+			Message:             `insert or update on table "units" violates foreign key constraint "units_parent_fk"`,
+			Detail:              `Key (org_id, parent_id)=(` + id + `) is not present in table "units".`,
+			Hint:                "Check unit " + id + ".",
+			Position:            42,
+			InternalPosition:    7,
+			InternalQuery:       "SELECT 1 FROM units WHERE id = '" + id + "'",
+			Where:               `SQL statement "SELECT 1 FROM units WHERE id = '` + id + `'"`,
+			SchemaName:          "public",
+			TableName:           "units",
+			ColumnName:          "parent_id",
+			DataTypeName:        "uuid",
+			ConstraintName:      "units_parent_fk",
+			File:                "ri_triggers.c",
+			Line:                2610,
+			Routine:             "ri_ReportViolation",
+		}
 	}
-	if x, y := testdb.DescribeError(pgErr(a, "Key ("+a+") is absent."), a), testdb.DescribeError(pgErr(strings.ToUpper(b), "Key ("+b+") is absent."), b); x != y {
-		t.Errorf("errors that differ only in the ID describe differently:\n%s\n%s", x, y)
+	// describe describes an error whose text names id, wrapping pgErr.
+	describe := func(id string, pgErr pgconn.PgError) string {
+		return testdb.DescribeError(fixedText{"unit " + id + ": refused", &pgErr}, id)
 	}
+
+	t.Run("errors that differ only in the ID, written in any case, describe the same", func(t *testing.T) {
+		upper := strings.ToUpper(b)
+		if x, y := describe(a, refusal(a)), describe(upper, refusal(upper)); x != y {
+			t.Errorf("errors that differ only in the ID describe differently:\n%s\n%s", x, y)
+		}
+		mixed := refusal(b)
+		mixed.Detail = strings.Replace(mixed.Detail, b, upper, 1)
+		if x, y := describe(a, refusal(a)), describe(b, mixed); x != y {
+			t.Errorf("errors that differ only in the ID, in upper case in one field, describe differently:\n%s\n%s", x, y)
+		}
+	})
+
+	// The text of each error is the same, so only the field can tell them
+	// apart.
+	base := refusal(a)
+	fields := reflect.TypeOf(base)
+	for i := range fields.NumField() {
+		name := fields.Field(i).Name
+		changes := map[string]func(v reflect.Value){}
+		switch kind := fields.Field(i).Type.Kind(); kind {
+		case reflect.String:
+			changes["another value"] = func(v reflect.Value) { v.SetString(v.String() + " (changed)") }
+			// A value with letters, which a code of digits has none of.
+			if s := reflect.ValueOf(base).Field(i).String(); strings.ToUpper(s) != strings.ToLower(s) {
+				changes["another letter case"] = func(v reflect.Value) {
+					if s := v.String(); strings.ToUpper(s) != s {
+						v.SetString(strings.ToUpper(s))
+					} else {
+						v.SetString(strings.ToLower(s))
+					}
+				}
+			}
+		case reflect.Int32:
+			changes["another value"] = func(v reflect.Value) { v.SetInt(v.Int() + 1) }
+		default:
+			t.Fatalf("PgError.%s is a %s: add a way to change it", name, kind)
+		}
+		for how, change := range changes {
+			t.Run(fmt.Sprintf("errors that differ in %s alone, in %s, describe differently", name, how), func(t *testing.T) {
+				changed := base
+				change(reflect.ValueOf(&changed).Elem().Field(i))
+				if reflect.DeepEqual(changed, base) {
+					t.Fatalf("the change left PgError.%s as it was", name)
+				}
+				if x, y := describe(a, base), describe(a, changed); x == y {
+					t.Errorf("both describe as %s", x)
+				}
+			})
+		}
+	}
+
 	differ := map[string][2]error{
-		"in a field of the PostgreSQL error": {pgErr(a, "Key is absent."), pgErr(b, "Key is still referenced.")},
-		"in the text":                        {fmt.Errorf("unit %s: %w", a, db.ErrNotFound), fmt.Errorf("parent %s: %w", b, db.ErrNotFound)},
-		"one is no error":                    {nil, fmt.Errorf("unit %s: %w", b, db.ErrNotFound)},
+		"in the text":     {fmt.Errorf("unit %s: %w", a, db.ErrNotFound), fmt.Errorf("parent %s: %w", b, db.ErrNotFound)},
+		"one is no error": {nil, fmt.Errorf("unit %s: %w", b, db.ErrNotFound)},
 	}
 	for what, errs := range differ {
 		if x, y := testdb.DescribeError(errs[0], a), testdb.DescribeError(errs[1], b); x == y {
@@ -103,7 +177,19 @@ func TestDescribeErrorComparesErrorsApartFromTheID(t *testing.T) {
 	if got := testdb.DescribeError(nil, a); got != "<nil>" {
 		t.Errorf("DescribeError(nil) = %q, want <nil>", got)
 	}
+	if got, want := testdb.DescribeError(errors.New("unit "+a+": refused"), ""), "unit "+a+": refused"; got != want {
+		t.Errorf("DescribeError with no ID = %q, want the text unchanged, %q", got, want)
+	}
 }
+
+// fixedText is an error with the given text that wraps err.
+type fixedText struct {
+	text string
+	err  error
+}
+
+func (e fixedText) Error() string { return e.text }
+func (e fixedText) Unwrap() error { return e.err }
 
 // noDatabaseErrorEnv makes the test binary, run again by the test below, call
 // NoDatabaseError on a PostgreSQL error instead of running the test as usual.

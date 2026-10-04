@@ -157,21 +157,21 @@ func TestTrackAndRankNamesHaveAMaximumLength(t *testing.T) {
 	o := createOrg(t, pool, "Hospital")
 	writes := []struct {
 		what, constraint string
-		write            func(tx pgx.Tx, name string) error
+		write            func(t *testing.T, tx pgx.Tx, name string) error
 	}{
-		{"add a track", "tracks_name_length", func(tx pgx.Tx, name string) error {
+		{"add a track", "tracks_name_length", func(t *testing.T, tx pgx.Tx, name string) error {
 			_, err := tx.Exec(ctx, "INSERT INTO tracks (name) VALUES ($1)", name)
 			return err
 		}},
-		{"rename a track", "tracks_name_length", func(tx pgx.Tx, name string) error {
+		{"rename a track", "tracks_name_length", func(t *testing.T, tx pgx.Tx, name string) error {
 			_, err := tx.Exec(ctx, "UPDATE tracks SET name = $2 WHERE id = $1", insertTrack(t, tx, "Nursing"), name)
 			return err
 		}},
-		{"add a rank", "ranks_name_length", func(tx pgx.Tx, name string) error {
+		{"add a rank", "ranks_name_length", func(t *testing.T, tx pgx.Tx, name string) error {
 			_, err := tx.Exec(ctx, "INSERT INTO ranks (track_id, name, level) VALUES ($1, $2, 1)", insertTrack(t, tx, "Nursing"), name)
 			return err
 		}},
-		{"rename a rank", "ranks_name_length", func(tx pgx.Tx, name string) error {
+		{"rename a rank", "ranks_name_length", func(t *testing.T, tx pgx.Tx, name string) error {
 			_, err := tx.Exec(ctx, "UPDATE ranks SET name = $2 WHERE id = $1", insertRank(t, tx, insertTrack(t, tx, "Nursing"), "RN", 1), name)
 			return err
 		}},
@@ -180,11 +180,11 @@ func TestTrackAndRankNamesHaveAMaximumLength(t *testing.T) {
 		longest := strings.Repeat(letter, names.MaxLength)
 		for _, w := range writes {
 			t.Run(fmt.Sprintf("%s with %q", w.what, letter), func(t *testing.T) {
-				err := testdb.InOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error { return w.write(tx, longest) })
+				err := testdb.InOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error { return w.write(t, tx, longest) })
 				if err != nil {
 					t.Errorf("%d characters: error = %v, want none", names.MaxLength, err)
 				}
-				err = testdb.InOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error { return w.write(tx, longest+letter) })
+				err = testdb.InOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error { return w.write(t, tx, longest+letter) })
 				if !testdb.Violated(err, "23514", w.constraint) {
 					t.Errorf("%d characters: error = %v, want 23514 %s", names.MaxLength+1, err, w.constraint)
 				}
