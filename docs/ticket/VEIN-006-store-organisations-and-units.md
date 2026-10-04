@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 6)
 acs: [AC-01, AC-02, AC-58]
 deferred: [AC-01, AC-02, AC-58]
 depends_on: [VEIN-002, VEIN-005]
-status: feedback
+status: done
 ---
 
 # VEIN-006 — Store organisations and units
@@ -53,6 +53,12 @@ status: feedback
 - **Feedback addressed:** root delete and re-parent refused (`TestAC01TheDatabaseKeepsTheRoot`); `ErrInvalidName` for NUL, invalid UTF-8 and over-long names, never quoting the name; length caps on both tables; `GetUnit`'s malformed-ID error no longer quotes the caller's text.
 - **Not done:** an `orgs` row can still be committed without a root by plain SQL; a root's `id` can change; organisation deletion would be blocked by the trigger if it ever cascades; control characters other than NUL are accepted.
 
+### Round 3
+
+- **Commits:** `caa2445` VEIN-006 fix: make unit IDs immutable so the root's ID never goes stale
+- **Checks:** `TestAC01UnitIDsNeverChange` failed first; `vein_test` recreated once; `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0; `-count=3` exit 0; coverage script PASS (AC-01 158 tests); both trigger functions SECURITY INVOKER, owned by `vein`; four mutations caught
+- **Plan deviations:** a separate trigger, `units_id_immutable` (fires on every UPDATE, refuses `NEW.id <> OLD.id`, `check_violation` named `units_id_immutable`)
+
 ## QA
 
 ### Round 1 — PASS
@@ -84,6 +90,20 @@ status: feedback
 - **Notes:** a root's `id` (and any unit's) can be rewritten, leaving `Org.RootUnitID` stale; an organisation can be committed without a root by plain SQL; TRUNCATE is held back by privilege alone (for VEIN-013's guard); four developer tests lack AC ids (QA's AC-named tests cover the same behaviour).
 - **Line coverage:** db 87.3%, eligibility 96.1%, httpapi 100.0%, org 96.6%, testdb 64.3%.
 
+### Round 3 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0; `-count=3` exit 0; 819 pass, 0 skip; coverage script exit 0; four regression probes on a throwaway database each caught
+- **Tests added:** `internal/org/store_round3_acceptance_test.go`, commit `057040f`: no statement form gives a unit another ID (14 forms, including whole-tree renumbering in one UPDATE or MERGE, cursors, DO blocks, the app role's own SECURITY DEFINER function, rules and INSTEAD OF triggers on views); a unit's own ID can be written back; the app role cannot get round the ID trigger (14 attempts, 42501, plus a shadowing operator in `pg_temp` that is ignored); changing to another organisation's unit ID reads as an unused one (16 comparisons across every error field).
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-01 | 189 results | pass |
+| AC-02 | 34 results | pass |
+| AC-58 | 195 results | pass |
+
+- **Coverage check:** PASS (all three `partial`). **Line coverage:** db 87.3%, eligibility 96.1%, httpapi 100.0%, org 96.6%, testdb 64.3%.
+- **Notes:** a non-root unit can be replaced in one statement by allowed delete, insert and move parts (not an ID change; the root is protected); `SET id = NULL` is refused by NOT NULL rather than the trigger; neither trigger function pins its `search_path`.
+
 ## Feedback
 
 ### Round 1 — 2026-10-04
@@ -106,3 +126,12 @@ status: feedback
   - `ON CONFLICT DO UPDATE` and `MERGE` against the root: covered by QA's `TestAC01NoStatementFormRemovesTheRoot`.
   - An organisation without a root by plain SQL: `CreateOrg` is the only path that creates organisations; later tickets must keep it so.
   - TRUNCATE held back by privilege alone: added to VEIN-013's guard work.
+
+### Round 3 — 2026-10-04
+
+- **Blocking:** none. Ticket done.
+- **Non-blocking** (recorded for the story review, and added to VEIN-013):
+  - Use `IS DISTINCT FROM` in `units_id_immutable`, so the trigger itself refuses `SET id = NULL`.
+  - Pin `search_path` on both trigger functions.
+  - The "upper case" write-back test case cannot fail (the value is cast to `uuid` first); reword its comment.
+- **Constraint for later tickets:** `CreateOrg` is the only way an organisation is created; an `orgs` row must never be inserted without its root unit.
