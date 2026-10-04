@@ -2,9 +2,11 @@ package db_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -12,6 +14,35 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
 )
+
+// AC-58 (VEIN-013): the release check runs within a timeout, and a timeout
+// of zero or less would leave it out silently, so the pool is refused
+// rather than opened without it.
+func TestAC58AnAppPoolRefusesAReleaseCheckTimeoutThatIsNotPositive(t *testing.T) {
+	ctx := context.Background()
+	app := testdb.New(t)
+	for _, timeout := range []time.Duration{0, -time.Second} {
+		t.Run(fmt.Sprintf("AC-58/refuses a release check timeout of %v", timeout), func(t *testing.T) {
+			cfg := app.Config()
+			cfg.MaxConns = 1
+			pool, err := db.OpenAppConfigWithReleaseTimeout(ctx, cfg, timeout)
+			if err == nil {
+				// Show whether the pool checks a released connection: a
+				// session app.org_id would then get it destroyed.
+				var first, next int32
+				if err := pool.QueryRow(ctx, "SELECT pg_catalog.pg_backend_pid() FROM pg_catalog.set_config('app.org_id', pg_catalog.gen_random_uuid()::text, false)").Scan(&first); err != nil {
+					t.Error(err)
+				}
+				if err := pool.QueryRow(ctx, "SELECT pg_catalog.pg_backend_pid()").Scan(&next); err != nil {
+					t.Error(err)
+				}
+				pool.Close()
+				t.Fatalf("a pool with a release check timeout of %v opened (it kept a connection left with app.org_id: %v); want an error",
+					timeout, first == next)
+			}
+		})
+	}
+}
 
 // AC-58 (VEIN-013): pgxpool runs a configuration's PrepareConn, or its
 // deprecated BeforeAcquire, on a connection each time a caller acquires it:

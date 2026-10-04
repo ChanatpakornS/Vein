@@ -161,9 +161,28 @@ func OpenAppConfig(ctx context.Context, cfg *pgxpool.Config) (*AppPool, error) {
 // it opens, after cfg's own AfterConnect hook, if any (see
 // checkEachConnection). The pool destroys each connection released with
 // session state, once cfg's own AfterRelease hook, if any, has run, checking
-// it within releaseTimeout (see keepIfNoSessionState); a zero releaseTimeout,
-// which only tests ask for, leaves that check out.
+// it within releaseTimeout (see keepIfNoSessionState), which must be
+// positive.
 func openApp(ctx context.Context, cfg *pgxpool.Config, releaseTimeout time.Duration) (*AppPool, error) {
+	// A timeout of zero or less leaves the check no time to run; a pool
+	// without it is only for tests (see openAppWithoutReleaseCheck).
+	if releaseTimeout <= 0 {
+		return nil, fmt.Errorf("open database: the release check's timeout is %v; want a positive one", releaseTimeout)
+	}
+	return startAppPool(ctx, cfg, keepIfNoSessionState(cfg.AfterRelease, releaseTimeout))
+}
+
+// openAppWithoutReleaseCheck is openApp without the release check: the pool
+// runs cfg's own AfterRelease hook, if any, alone. Only tests call it, to
+// show what the check prevents.
+func openAppWithoutReleaseCheck(ctx context.Context, cfg *pgxpool.Config) (*AppPool, error) {
+	return startAppPool(ctx, cfg, cfg.AfterRelease)
+}
+
+// startAppPool opens a pool on cfg, which no caller may hold, with
+// afterRelease as its AfterRelease hook, and returns it as an AppPool as
+// openApp does.
+func startAppPool(ctx context.Context, cfg *pgxpool.Config, afterRelease func(*pgx.Conn) bool) (*AppPool, error) {
 	// pgxpool runs these on a connection each time it is acquired, after the
 	// release check and before the caller's statement, so session state they
 	// leave would reach the caller unchecked.
@@ -175,9 +194,7 @@ func openApp(ctx context.Context, cfg *pgxpool.Config, releaseTimeout time.Durat
 	}
 	app := &AppPool{afterConnect: cfg.AfterConnect, afterRelease: cfg.AfterRelease}
 	cfg.AfterConnect = checkEachConnection(app.afterConnect)
-	if releaseTimeout > 0 {
-		cfg.AfterRelease = keepIfNoSessionState(app.afterRelease, releaseTimeout)
-	}
+	cfg.AfterRelease = afterRelease
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
