@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 11)
 acs: []
 deferred: []
 depends_on: [VEIN-001, VEIN-005]
-status: feedback
+status: qa
 ---
 
 # VEIN-011 — Add the vein-api command
@@ -55,6 +55,18 @@ None — enabler for VEIN-012.
   6. Scratch databases are named `vein_scratch_<unix>_<hex>`, and those over an hour old are dropped at creation by a pure, tested filter that never selects `vein`, `vein_test` or `internal/db`'s scratch names.
 - **Plan deviations:** `TestServeOnReturnsWhenItsListenerFails` covers Serve failing on its own (round 1 "not done").
 - **Not done:** `serve` using raw `VEIN_ADDR` instead of `listenAddr` is no longer caught (only `listenAddr` is tested); "cancel before `signal.Stop`" is caught only probabilistically (a race window); the deferred argument-echo item is untouched.
+
+### Round 3
+
+- **Commits:** `2bc3aaf` VEIN-011 fix: close accepted connections on every serveOn path, keep the scratch cleanup to past-dated databases it owns, and pin the signal release order
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (cmd/vein-api 100.0%); `-race -count=10 ./cmd/vein-api/` exit 0; new and changed tests plus QA's `:8080` test `-race -count=100` exit 0; coverage script PASS (no ACs); no `vein_scratch_%` database left
+- **Feedback addressed:**
+  1. `serveOn` defers `srv.Close()` once at the top; the timeout path still returns `shutdown: %w` wrapping `context.DeadlineExceeded`. `TestServeOnClosesTheConnectionsItAcceptedWhenItsListenerFails` hands over one real connection then fails `Accept`: `serveOn` returns the accept error, the client reads EOF with no bytes, and the handler's request context is cancelled. It failed against the round 2 code and with the defer removed.
+  2. `staleScratchDatabases` compares Unix seconds as integers against the cutoff and skips future-dated names; the table adds the MaxInt64 name, a name one minute ahead and one exactly an hour old (all kept); the candidate query is restricted to databases the admin role owns (`datdba`), proved by `TestDroppingStaleScratchDatabasesSparesThoseAnotherRoleOwns`.
+  3. `notifyContextWith(sigc, release)` runs `release(sigc)` before `cancel()`; `TestNotifyContextReleasesTheSignalsWhileItsContextIsLive` (stop called; the first signal) checks the context is still live inside `release`, without real signals. The swapped-order mutant failed 50 of 50 runs of each subtest.
+  4. `serve` listens through `net.ListenConfig.Listen(ctx, …)`; QA's `:8080` test passes unchanged.
+- **Plan deviations:** `notifyContextWith` also takes the signal channel; `expectClosedWithoutResponse` is shared by the timeout and handover tests.
+- **Not done:** the explicit future-date skip is redundant with the cutoff comparison (kept for intent); a killed run of the `datdba` test leaves its `vein_app`-owned database, which the cleanup now deliberately skips; passing `context.Background()` to `Listen` would go unnoticed; the deferred argument-echo item is untouched.
 
 ## QA
 
