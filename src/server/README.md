@@ -44,7 +44,14 @@ with row-level security, forced or not, or a role that is a member of one
 of these in any way, a membership granted `WITH INHERIT FALSE` or
 `WITH SET FALSE` included. It also refuses a database with no
 `tenant_isolation` policy yet, which only a migrated one has. `OpenApp`
-cannot tell whether every migration has run, so run `migrate` first. On
+cannot tell whether every migration has run, so run `migrate` first. Its
+pool makes the same check on every connection it opens, not only the
+first, and closes one it refuses, so the call that needed it fails. With
+`db.OpenAppConfig`, the check runs after the configuration's own
+`AfterConnect`; it refuses only a role that row-level security does not
+restrict, not another server, database or role, so the configuration's
+hooks (`BeforeConnect`, `AfterConnect`), its `DialFunc` and its fallbacks
+must not change the role or the server a connection reaches. On
 SIGINT or SIGTERM the server stops accepting connections and waits up to 10
 seconds for requests in flight; a second signal ends it at once.
 
@@ -233,6 +240,11 @@ on a rewrite rule on any table, view or other relation, other than a
 view's own `SELECT` rule, since a rule's actions run as the relation's
 owner, even on a view with `security_invoker`; on a `SECURITY DEFINER` function; on a
 trigger function that does not set `search_path = pg_catalog, pg_temp`; on
+a schema outside PostgreSQL's own that `vein_app`, or any role it is a
+member of, owns or holds `CREATE` on, and on `CREATE` on the database
+(the `TEMPORARY` privilege, which creates only in `pg_temp`, is fine), so
+that no function or operator of `vein_app`'s can stand ahead of
+`pg_catalog`'s on a `search_path`; on
 a view, materialized view or foreign table missing from
 `reviewedRelations`; on a listed view without `security_invoker`; and on a
 list entry naming something that does not exist or, in `reviewedKeys`, a
@@ -276,19 +288,36 @@ statement that cannot run in a transaction block, such as
    gives the store. `InOrg` takes only a `*db.AppPool`, which only
    `db.OpenApp` and `db.OpenAppConfig` make, so it never runs on the schema
    owner's pool. A transaction can leave state on its connection that
-   outlives `COMMIT` and would show the next caller, scoped or not, the
-   organisation's rows: a cursor declared `WITH HOLD`, a temporary table
-   (`ON COMMIT PRESERVE ROWS`, the default) or other temporary relation, or
-   `app.org_id` set for the session, as `set_config('app.org_id', …, false)`
-   or `SET app.org_id` does. So an `AppPool` checks every connection
-   released to it, with a timeout of 2 seconds, and destroys one that holds
-   any of these, or that it cannot check, instead of lending it again;
-   `AppPool` lends no connection of its own, only transactions and
-   statements, so none goes back past the check. Should a connection with a
-   held cursor reach `InOrg` anyway, `InOrg` closes every such cursor and
-   returns `db.ErrOpenCursor`. Never declare a cursor `WITH HOLD`, create a
-   temporary table that outlives its transaction, or set `app.org_id`
-   yourself. Never set `org_id`, or compare it
+   outlives `COMMIT` and would reach the next caller, scoped or not. So an
+   `AppPool` checks every connection released to it, with a timeout of 2
+   seconds, after the configuration's own `AfterRelease`, if any, has kept
+   it, and destroys one that holds any of these, or that it cannot check
+   (which it logs), instead of lending it again:
+   - a cursor declared `WITH HOLD`;
+   - a temporary table (`ON COMMIT PRESERVE ROWS`, the default) or other
+     temporary relation, a temporary type, such as an enum or domain, or a
+     temporary function;
+   - a channel the session listens on (`LISTEN`);
+   - a session-level advisory lock;
+   - a statement prepared with SQL `PREPARE`, or one prepared under a name
+     pgx does not give the statements it caches (`stmtcache_` or `stmt_`
+     and 48 hex digits); pgx's own cache is kept;
+   - a current or login role other than the ones the connection started
+     with, as a session-level `SET ROLE` leaves;
+   - `app.org_id` set for the session, as `set_config('app.org_id', …, false)`
+     or `SET app.org_id` does.
+
+   It does not find any other custom setting set for the session, such as
+   `SET app.note = …`: PostgreSQL does not list custom settings, so no
+   query can. A plain `InOrg` commit, and ordinary queries, leave none of
+   these, and the connection is kept. `AppPool` lends no connection of its
+   own, only transactions and statements, so none goes back past the check;
+   but the `pgx.Tx` a transaction gives has `Conn()`, the connection itself:
+   never keep or use it after the transaction ends, when the connection may
+   be another caller's. Should a connection with a held cursor reach
+   `InOrg` anyway, `InOrg` closes every such cursor and returns
+   `db.ErrOpenCursor`. Never leave any of the state above on a connection,
+   nor a custom setting set for the session. Never set `org_id`, or compare it
    with an ID of your own: the default fills it and the policy filters
    it. The exception is `orgs.id`: `CreateOrg` sets it, and `org.lockOrg`
    writes it back unchanged to lock the organisation's row.
