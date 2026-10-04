@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/names"
 )
 
 // Org is a tenant: one hospital, or a group of hospitals.
@@ -22,17 +20,19 @@ type Org struct {
 	RootUnitID string
 }
 
-// ErrEmptyName reports a name with no visible character.
-var ErrEmptyName = errors.New("name is required")
+// ErrEmptyName reports a name with no visible character. It is
+// names.ErrEmpty, which every store returns for such a name.
+var ErrEmptyName = names.ErrEmpty
 
 // ErrInvalidName reports a name that cannot be stored: one with a NUL byte,
 // one that is not valid UTF-8, or one longer than MaxNameLength characters.
-var ErrInvalidName = errors.New("invalid name")
+// It is names.ErrInvalid, which every store returns for such a name.
+var ErrInvalidName = names.ErrInvalid
 
 // MaxNameLength is the most characters (Unicode code points) an organisation
 // or unit name may have once trimmed. Migration 0002 caps orgs.name and
 // units.name at the same number, in orgs_name_length and units_name_length.
-const MaxNameLength = 200
+const MaxNameLength = names.MaxLength
 
 // unitColumns are the columns scanUnit reads, in its order.
 const unitColumns = "id::text, COALESCE(parent_id::text, ''), name, is_trading_boundary"
@@ -44,7 +44,7 @@ const unitColumns = "id::text, COALESCE(parent_id::text, ''), name, is_trading_b
 // byte, one that is not valid UTF-8, or one longer than MaxNameLength once
 // trimmed returns an error wrapping ErrInvalidName.
 func CreateOrg(ctx context.Context, pool *pgxpool.Pool, name string) (Org, error) {
-	name, err := cleanName(name)
+	name, err := names.Clean(name)
 	if err != nil {
 		return Org{}, fmt.Errorf("create organisation: %w", err)
 	}
@@ -118,41 +118,6 @@ func scanUnit(row pgx.Row) (Unit, error) {
 	var u Unit
 	err := row.Scan(&u.ID, &u.ParentID, &u.Name, &u.Boundary)
 	return u, err
-}
-
-// cleanName returns name trimmed (see trimName), or an error: ErrEmptyName if
-// nothing is left, and one wrapping ErrInvalidName if PostgreSQL cannot store
-// name as text, which holds no NUL byte and only valid UTF-8, or if it is
-// longer than MaxNameLength once trimmed. No error quotes the name.
-func cleanName(name string) (string, error) {
-	switch {
-	case !utf8.ValidString(name):
-		return "", fmt.Errorf("name is not valid UTF-8: %w", ErrInvalidName)
-	case strings.IndexByte(name, 0) >= 0:
-		return "", fmt.Errorf("name contains a NUL character: %w", ErrInvalidName)
-	}
-	name = trimName(name)
-	if name == "" {
-		return "", ErrEmptyName
-	}
-	if utf8.RuneCountInString(name) > MaxNameLength {
-		return "", fmt.Errorf("name is longer than %d characters: %w", MaxNameLength, ErrInvalidName)
-	}
-	return name, nil
-}
-
-// trimName removes from both ends of name every character the name checks in
-// the migrations treat as blank: Unicode white space, which takes in ASCII
-// whitespace and the no-break spaces, and the zero-width characters U+180E,
-// U+200B, U+2060 and U+FEFF.
-func trimName(name string) string {
-	return strings.TrimFunc(name, func(r rune) bool {
-		switch r {
-		case 0x180E, 0x200B, 0x2060, 0xFEFF:
-			return true
-		}
-		return unicode.IsSpace(r)
-	})
 }
 
 // checkUnitID returns nil if id is a UUID in canonical text form (see isUUID),

@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/names"
 )
 
 // Errors returned by the unit edits, besides db.ErrNotFound, the name errors
@@ -34,7 +35,7 @@ var (
 // is kept. Like every unit edit, AddUnit first takes the organisation's lock;
 // see MoveUnit for what that means for concurrent edits.
 func AddUnit(ctx context.Context, tx pgx.Tx, parentID, name string) (Unit, error) {
-	name, err := cleanName(name)
+	name, err := names.Clean(name)
 	if err != nil {
 		return Unit{}, fmt.Errorf("add unit: %w", err)
 	}
@@ -50,7 +51,7 @@ func AddUnit(ctx context.Context, tx pgx.Tx, parentID, name string) (Unit, error
 	// exists: another organisation's unit selects no row, and nothing is
 	// inserted.
 	var u Unit
-	err = inSavepoint(ctx, tx, func(sp pgx.Tx) error {
+	err = db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
 		var err error
 		u, err = scanUnit(sp.QueryRow(ctx,
 			"INSERT INTO units (parent_id, name) SELECT id, $2 FROM units WHERE id = $1 RETURNING "+unitColumns,
@@ -77,7 +78,7 @@ func AddUnit(ctx context.Context, tx pgx.Tx, parentID, name string) (Unit, error
 // Like every unit edit, RenameUnit first takes the organisation's lock; see
 // MoveUnit for what that means for concurrent edits.
 func RenameUnit(ctx context.Context, tx pgx.Tx, id, name string) error {
-	name, err := cleanName(name)
+	name, err := names.Clean(name)
 	if err != nil {
 		return fmt.Errorf("rename unit: %w", err)
 	}
@@ -202,38 +203,12 @@ func lockOrg(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-// inSavepoint runs write in a savepoint of tx. It releases the savepoint if
-// write succeeds and rolls it back if write fails, so that a statement the
-// database refuses undoes only itself: tx stays usable, with everything done
-// in it before, and write's error is returned. If the savepoint cannot be
-// taken, released or rolled back, the error says so, as tx may then be
-// unusable. A failed rollback is returned as itself, with write's error in
-// its text only, so that no error of write's, such as ErrDuplicateName,
-// db.ErrNotFound or pgx.ErrNoRows, still matches and makes a transaction that
-// may be dead read as a clean refusal.
-func inSavepoint(ctx context.Context, tx pgx.Tx, write func(sp pgx.Tx) error) error {
-	sp, err := tx.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("savepoint: %w", err)
-	}
-	if err := write(sp); err != nil {
-		if rbErr := sp.Rollback(ctx); rbErr != nil {
-			return fmt.Errorf("roll back to savepoint after %v: %w", err, rbErr)
-		}
-		return err
-	}
-	if err := sp.Commit(ctx); err != nil {
-		return fmt.Errorf("release savepoint: %w", err)
-	}
-	return nil
-}
-
 // execUnitWrite runs one statement that writes units in a savepoint of tx (see
-// inSavepoint). It returns db.ErrNotFound itself if the statement wrote no
+// db.InSavepoint). It returns db.ErrNotFound itself if the statement wrote no
 // row, as when the unit it names is not one of the organisation's, and the
 // error unitWriteError makes of a failure.
 func execUnitWrite(ctx context.Context, tx pgx.Tx, sql string, args ...any) error {
-	return inSavepoint(ctx, tx, func(sp pgx.Tx) error {
+	return db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
 		tag, err := sp.Exec(ctx, sql, args...)
 		if err != nil {
 			return unitWriteError(err)
