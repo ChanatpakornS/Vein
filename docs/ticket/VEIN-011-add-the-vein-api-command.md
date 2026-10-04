@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 11)
 acs: []
 deferred: []
 depends_on: [VEIN-001, VEIN-005]
-status: todo
+status: dev
 ---
 
 # VEIN-011 — Add the vein-api command
