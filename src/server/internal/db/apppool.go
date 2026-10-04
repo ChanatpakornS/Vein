@@ -20,8 +20,10 @@ import (
 // so every connection it lends goes back through that check.
 type AppPool struct {
 	pool *pgxpool.Pool
-	// afterRelease is the AfterRelease hook of the configuration the pool was
-	// opened with, which runs after the check, or nil.
+	// afterConnect and afterRelease are the AfterConnect and AfterRelease
+	// hooks of the configuration the pool was opened with, or nil. The pool
+	// runs each in its own hook of that name, which adds a check.
+	afterConnect func(context.Context, *pgx.Conn) error
 	afterRelease func(*pgx.Conn) bool
 }
 
@@ -52,12 +54,13 @@ func (p *AppPool) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 // Ping checks that the database answers.
 func (p *AppPool) Ping(ctx context.Context) error { return p.pool.Ping(ctx) }
 
-// Config returns a copy of the pool's settings, with the AfterRelease hook of
-// the configuration it was opened with in place of the release check, which
-// OpenAppConfig adds to every pool. A pool opened with the copy thus runs the
-// check once.
+// Config returns a copy of the pool's settings, with the AfterConnect and
+// AfterRelease hooks of the configuration it was opened with in place of the
+// pool's own, which add the checks OpenAppConfig adds to every pool. A pool
+// opened with the copy thus runs each check once.
 func (p *AppPool) Config() *pgxpool.Config {
 	cfg := p.pool.Config()
+	cfg.AfterConnect = p.afterConnect
 	cfg.AfterRelease = p.afterRelease
 	return cfg
 }

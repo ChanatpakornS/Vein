@@ -96,7 +96,9 @@ var ErrNotMigrated = errors.New("no tenant_isolation policy exists yet; run Migr
 // way, a membership granted WITH INHERIT FALSE or WITH SET FALSE included,
 // since the session can SET ROLE to most of them and the check does not
 // tell which. It refuses the owner of any table with row-level security,
-// forced or not, since an owner can turn it off.
+// forced or not, since an owner can turn it off. The pool runs the check on
+// every connection it opens, not only the first, and closes one it refuses,
+// which fails the call that needed the connection with the refusal.
 //
 // The pool checks each connection released to it, within a short timeout,
 // and destroys one that still holds a cursor declared WITH HOLD, a temporary
@@ -118,12 +120,18 @@ func OpenApp(ctx context.Context, url string) (*AppPool, error) {
 // keeps a copy of cfg, so a change the caller makes to cfg afterwards, such
 // as another user, never reaches the connections the pool opens later.
 //
-// The checks run on one connection, so the configuration's hooks, which run
-// for every connection, such as BeforeConnect and AfterConnect, must not
-// change the role or the server a connection reaches.
+// The pool checks the role of every connection it opens, after cfg's own
+// AfterConnect hook, if any, has run on it. The check refuses a role that
+// row-level security would not restrict, but not another server or database,
+// nor another role it would restrict, so cfg's hooks, such as BeforeConnect
+// and AfterConnect, and its DialFunc and fallbacks, must still not change the
+// role or the server a connection reaches.
 func OpenAppConfig(ctx context.Context, cfg *pgxpool.Config) (*AppPool, error) {
 	if cfg == nil {
 		return nil, errors.New("open database: no pool configuration")
+	}
+	if cfg.ConnConfig == nil {
+		return nil, errors.New("open database: no connection configuration")
 	}
 	// pgxpool keeps the configuration it is given and reads it again for
 	// every connection it opens, so it gets a copy no caller holds.
@@ -131,24 +139,48 @@ func OpenAppConfig(ctx context.Context, cfg *pgxpool.Config) (*AppPool, error) {
 }
 
 // openApp opens a pool on cfg, which no caller may hold, and returns it as an
-// AppPool if checkAppRole accepts it; otherwise it closes it and returns the
-// refusal. Unless releaseCheck is false, which only tests ask for, the pool
-// destroys each connection released with session state (see
+// AppPool if checkAppRole accepts its first connection; otherwise it closes
+// it and returns the refusal. The pool runs checkAppRole on every connection
+// it opens, after cfg's own AfterConnect hook, if any (see
+// checkEachConnection). Unless releaseCheck is false, which only tests ask
+// for, the pool destroys each connection released with session state (see
 // keepIfNoSessionState), before cfg's own AfterRelease hook, if any, runs.
 func openApp(ctx context.Context, cfg *pgxpool.Config, releaseCheck bool) (*AppPool, error) {
-	own := cfg.AfterRelease
+	app := &AppPool{afterConnect: cfg.AfterConnect, afterRelease: cfg.AfterRelease}
+	cfg.AfterConnect = checkEachConnection(app.afterConnect)
 	if releaseCheck {
-		cfg.AfterRelease = keepIfNoSessionState(own)
+		cfg.AfterRelease = keepIfNoSessionState(app.afterRelease)
 	}
-	pool, err := connect(ctx, cfg)
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open database: %w", err)
 	}
-	if err := checkAppRole(ctx, pool); err != nil {
+	// The pool opens a connection for Ping, unless one it opened in the
+	// background is idle by then; either way the check has run on it.
+	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("open app database: %w", err)
 	}
-	return &AppPool{pool: pool, afterRelease: own}, nil
+	app.pool = pool
+	return app, nil
+}
+
+// checkEachConnection returns a pgxpool AfterConnect hook that runs own, the
+// configuration's own hook, if any, and then checkAppRole on the connection
+// own leaves. pgxpool closes a connection the hook returns an error for, and
+// the acquire that needed it fails with that error.
+func checkEachConnection(own func(context.Context, *pgx.Conn) error) func(context.Context, *pgx.Conn) error {
+	return func(ctx context.Context, conn *pgx.Conn) error {
+		if own != nil {
+			if err := own(ctx, conn); err != nil {
+				return err
+			}
+		}
+		if err := checkAppRole(ctx, conn); err != nil {
+			return fmt.Errorf("check new connection: %w", err)
+		}
+		return nil
+	}
 }
 
 // releaseCheckTimeout bounds the query that checks a released connection.
@@ -188,30 +220,34 @@ func keepIfNoSessionState(next func(*pgx.Conn) bool) func(*pgx.Conn) bool {
 	}
 }
 
-// checkAppRole returns an error wrapping ErrRoleBypassesRLS if pool's
-// sessions can act as a role row-level security does not restrict, one
+// appRoleCheck selects every role the session's login role and current role
+// are members of, each with whether it is a superuser, has BYPASSRLS or owns
+// a table with row-level security. Its names carry their schema, as the
+// configuration's own AfterConnect hook runs on the connection first.
+const appRoleCheck = `
+	SELECT s.rolname, m.rolname, m.rolsuper, m.rolbypassrls,
+	       EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE c.relowner = m.oid AND c.relrowsecurity)
+	FROM pg_catalog.pg_roles s
+	JOIN pg_catalog.pg_roles m ON pg_catalog.pg_has_role(s.oid, m.oid, 'MEMBER')
+	WHERE s.rolname IN (current_user, session_user)
+	ORDER BY s.oid = m.oid DESC, s.rolname, m.rolname`
+
+// checkAppRole returns an error wrapping ErrRoleBypassesRLS if conn's
+// session can act as a role row-level security does not restrict, one
 // wrapping ErrNotMigrated if that cannot be told yet, and nil otherwise.
-// One connection answers for all: the pools OpenApp and OpenAppConfig make
-// hold a configuration no caller can change (OpenApp parses its own, and
-// OpenAppConfig copies the caller's), so every connection such a pool opens
-// uses the settings this one did, as long as the configuration's own hooks
-// do not change them (see OpenAppConfig).
-func checkAppRole(ctx context.Context, pool *pgxpool.Pool) error {
-	// A session can SET ROLE to every role its login role is a member of,
-	// and takes on that role's SUPERUSER and BYPASSRLS attributes, which are
-	// never inherited, and its ownership. The owner of a table skips its
-	// policies unless the table forces row-level security, and even then can
-	// turn it off, so owning any table with row-level security is refused,
-	// forced or not. pg_has_role with MEMBER counts every membership,
-	// including NOINHERIT and WITH SET FALSE ones and the role itself; a
-	// superuser is a member of every role.
-	rows, err := pool.Query(ctx, `
-		SELECT s.rolname, m.rolname, m.rolsuper, m.rolbypassrls,
-		       EXISTS (SELECT 1 FROM pg_class c WHERE c.relowner = m.oid AND c.relrowsecurity)
-		FROM pg_roles s
-		JOIN pg_roles m ON pg_has_role(s.oid, m.oid, 'MEMBER')
-		WHERE s.rolname IN (current_user, session_user)
-		ORDER BY s.oid = m.oid DESC, s.rolname, m.rolname`)
+// Each connection answers for itself: the pools OpenApp and OpenAppConfig
+// make run it on every connection they open (see checkEachConnection).
+func checkAppRole(ctx context.Context, conn *pgx.Conn) error {
+	// A session can SET ROLE to most roles its login role is a member of
+	// (not one granted WITH SET FALSE), and takes on that role's SUPERUSER
+	// and BYPASSRLS attributes, which are never inherited, and its
+	// ownership. The owner of a table skips its policies unless the table
+	// forces row-level security, and even then can turn it off, so owning
+	// any table with row-level security is refused, forced or not.
+	// pg_has_role with MEMBER counts every membership, including NOINHERIT
+	// and WITH SET FALSE ones and the role itself; a superuser is a member of
+	// every role.
+	rows, err := conn.Query(ctx, appRoleCheck)
 	if err != nil {
 		return fmt.Errorf("check role: %w", err)
 	}
@@ -254,7 +290,7 @@ func checkAppRole(ctx context.Context, pool *pgxpool.Pool) error {
 	// row-level security alone, such as another application's, does not make
 	// the database Vein's.
 	var migrated bool
-	if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_policy WHERE polname = 'tenant_isolation')").Scan(&migrated); err != nil {
+	if err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_policy WHERE polname = 'tenant_isolation')").Scan(&migrated); err != nil {
 		return fmt.Errorf("check role: %w", err)
 	}
 	if !migrated {

@@ -99,6 +99,25 @@ func TestAC58InOrgTakesOnlyTheCheckedPool(t *testing.T) {
 		}
 	})
 
+	t.Run("AC-58/OpenAppConfig returns an error for a configuration with no connection settings", func(t *testing.T) {
+		cfg := testdb.New(t).Config()
+		cfg.ConnConfig = nil
+		var pool *db.AppPool
+		var err error
+		func() {
+			defer func() {
+				if p := recover(); p != nil {
+					t.Fatalf("OpenAppConfig with a nil ConnConfig panicked (%v), want an error", p)
+				}
+			}()
+			pool, err = db.OpenAppConfig(context.Background(), cfg)
+		}()
+		if err == nil {
+			pool.Close()
+			t.Fatal("OpenAppConfig with a nil ConnConfig succeeded, want an error")
+		}
+	})
+
 	t.Run("AC-58/OpenAppConfig refuses the schema owner, as OpenApp does", func(t *testing.T) {
 		pool, err := db.OpenAppConfig(context.Background(), testdb.Admin(t).Config())
 		if err == nil {

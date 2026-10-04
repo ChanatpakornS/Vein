@@ -16,6 +16,10 @@ const MigrateLockID = migrateLockID
 // Migrations is the embedded migration files Migrate applies.
 var Migrations = migrations
 
+// AppRoleCheck is the statement that selects the roles a session can act as,
+// which a test finds among the statements a connection runs.
+const AppRoleCheck = appRoleCheck
+
 // Acquire takes a connection from the pool, for a test that must hold one;
 // release it when done. AppPool has no Acquire outside tests: a connection
 // taken out of the pool could be hijacked past the pool's release check.
