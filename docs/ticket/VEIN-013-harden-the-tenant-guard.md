@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 1)
 acs: [AC-58]
 deferred: [AC-58]
 depends_on: [VEIN-005]
-status: dev
+status: qa
 ---
 
 # VEIN-013 — Harden the tenant guard
@@ -37,7 +37,15 @@ From VEIN-005 rounds 2 and 3 (see that ticket's QA and Feedback sections):
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `b8adf66` refactor(db): make InOrg take only the pool OpenApp checked; `7800015` feat(db): refuse the owner of a forced table, detect migration by policy, refuse held cursors; `db0b10e` feat(db): harden the tenant guard and pin trigger search_path in 0005; `55c6f27` test(db): pin every migration's SHA-256, keep a second ID unmasked, and refuse a NULL unit ID; `daaecd1` docs(server): describe OpenApp, the typed pool, the hardened guard and migration pins; `a13eeae` docs(org): reflow CreateOrg's comment (all prefixed `VEIN-013`)
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (db 86.4%, names 100%, org 97.6%, people 95.4%, track 95.2%, testdb 73.9%); `-race -count=3 ./internal/db/` exit 0; coverage script PASS (AC-58 pass for this ticket). `vein_test` was recreated first: the designer's throwaway copy had left migrations 0005–0007 in it, which failed the base commit in `internal/track`.
+- **Items landed:** the guard (one rolled-back transaction; privileges through any role the app role is a member of; rewrite rules; `current_org_id()` pinned to 0001; keys on tenant tables carry `org_id`, with `reviewedKeys`; trigger functions pin `search_path`); `OpenApp` refuses the owner of a forced table and detects migration by the `tenant_isolation` policy, plus `OpenAppConfig`; the typed `*db.AppPool` that `InOrg` alone accepts; `InOrg` refuses a `WITH HOLD` cursor (`db.ErrOpenCursor`); `0005_harden_tenancy.sql` with the U+2000–U+206F sweep; pinned `search_path` on all seven trigger functions and `IS DISTINCT FROM` in `units_id_immutable`; SHA-256 pins for every migration (matching the plan's); the `DescribeError` second-ID test; README wording for `OpenApp` and rule 1's named foreign key.
+- **Proof the checks bite:** each new guard check failed with its expected message against a clone of `vein_test` with the catalog broken (TRUNCATE through a role, SELECT on `schema_migrations` through a role, a rule on `units`, `current_org_id()` made IMMUTABLE or re-bodied, keys without `org_id`, an unpinned trigger); each "flags" case failed before its check existed; code breaks for the typed pool, `OpenAppConfig`, `SET` instead of `MEMBER`, `names.Visible`, edited/unpinned/removed migrations and an every-UUID `DescribeError` each failed the new tests.
+- **QA files touched** (pool type, imports and `db.OpenAppConfig` only; no assertion changed): `db/tenancy_acceptance_test.go`, `db/tenancy_round2_acceptance_test.go`, `eligibility/acceptance_test.go`, `org/units_acceptance_test.go`, `org/units_context_acceptance_test.go`, `org/units_round2_acceptance_test.go`, `org/units_round3_acceptance_test.go`, `people/schema_acceptance_test.go`, `track/track_acceptance_test.go`, and possibly `testdb/testdb_internal_test.go`.
+- **Plan deviations:** `tenantLeaks` keeps its signature and wraps a new `guardLeaks`, so QA's guard calls need no change; the foreign-key guard case uses a scratch parent table (the plan's `UNIQUE INDEX … ON units (id)` would have passed on its own leak); extra tests (more guard cases, `TestAC58InOrgTakesOnlyTheCheckedPool`, `WITH INHERIT FALSE, SET FALSE`, `TestUnitsIDImmutableRefusesANullID`, a cursor premise); two of the plan's expected lines differed (the guard flagged seven trigger functions, not six); six commits instead of one; README wording differs slightly.
+- **Not done:** a held cursor is refused but left in place, so that pooled connection refuses later `InOrg` calls until it is closed; exclusion constraints stay unchecked (README says so); some other blank graphic characters (U+FE00–FE0F, U+180B–180D, U+17B4/17B5) are still accepted.
 
 ## QA
 
