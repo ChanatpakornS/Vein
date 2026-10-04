@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -94,13 +93,14 @@ var errEmptyName = fmt.Errorf("%w: %w", ErrMissingField, ErrEmptyName)
 // names.Trim), or an error: one wrapping ErrMissingField if nothing is left,
 // and one wrapping ErrInvalidStaffID if staffID is not valid UTF-8, has a NUL
 // byte, is longer than MaxStaffIDLength characters once trimmed, or is not
-// one word of visible characters: each must be a letter, mark, number,
-// punctuation or symbol, not a space, control or format character, nor an
-// unassigned code point. No error quotes the staff ID.
+// one word of visible characters (see names.Visible): each must be a letter,
+// mark, number, punctuation or symbol, not a space, control or format
+// character, an unassigned code point, nor a graphic character that shows
+// nothing, such as a Hangul filler. No error quotes the staff ID.
 //
-// Every staff ID CleanStaffID returns passes the checks of migration 0004,
-// which refuse fewer: they know only the format characters they list, such
-// as U+200C and U+202E, and not which code points are unassigned.
+// Every staff ID CleanStaffID returns passes the checks of migrations 0004
+// and 0005, which refuse fewer: they know only the format characters they
+// list, such as U+200C and U+202E, and not which code points are unassigned.
 func CleanStaffID(staffID string) (string, error) {
 	switch {
 	case !utf8.ValidString(staffID):
@@ -118,7 +118,7 @@ func CleanStaffID(staffID string) (string, error) {
 	n := 0
 	for _, r := range staffID {
 		n++
-		if !unicode.IsGraphic(r) || unicode.IsSpace(r) {
+		if !names.Visible(r) {
 			return "", fmt.Errorf("character %d of the staff ID is a space or invisible: %w", n, ErrInvalidStaffID)
 		}
 	}

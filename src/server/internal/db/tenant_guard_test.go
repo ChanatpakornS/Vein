@@ -27,12 +27,21 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 		ALTER TABLE {s} ENABLE ROW LEVEL SECURITY;`
 	const isolatedTable = tenantTable + `
 		CREATE POLICY tenant_isolation ON {s} USING (org_id = current_org_id()) WITH CHECK (org_id = current_org_id());`
+	// parentTable is a second tenant table, {s}_parent, whose id alone is
+	// unique: a reviewed key, so that a case can reference it without the
+	// guard flagging the index the reference needs.
+	const parentTable = `CREATE TABLE {s}_parent (org_id uuid NOT NULL DEFAULT current_org_id(), id uuid NOT NULL);
+		ALTER TABLE {s}_parent ENABLE ROW LEVEL SECURITY;
+		CREATE POLICY tenant_isolation ON {s}_parent USING (org_id = current_org_id()) WITH CHECK (org_id = current_org_id());
+		ALTER TABLE {s}_parent ADD CONSTRAINT {s}_parent_org_id_id_key UNIQUE (org_id, id), ADD CONSTRAINT {s}_parent_id_key UNIQUE (id);`
+	reviewedParentKey := map[string]bool{"public.{s}_parent.{s}_parent_id_key": true}
 	tests := []struct {
-		name      string
-		setup     string
-		nonTenant map[string]bool
-		reviewed  map[string]bool
-		leakFrom  string // the object every leak must name, or "" for none
+		name         string
+		setup        string
+		nonTenant    map[string]bool
+		reviewed     map[string]bool
+		reviewedKeys map[string]bool
+		leakFrom     string // the object every leak must name, or "" for none
 	}{
 		{name: "AC-58/flags a view over orgs",
 			setup:    "CREATE VIEW {s} AS SELECT * FROM orgs",
@@ -182,6 +191,107 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 			reviewed: map[string]bool{"public.{s}": true},
 			leakFrom: "{s}"},
 
+		// VEIN-013: privileges through any role the app role can become.
+		{name: "AC-58/flags TRUNCATE granted to a role the app role can SET ROLE to without inheriting it",
+			setup: isolatedTable + `CREATE ROLE {s}_role NOLOGIN;
+				GRANT TRUNCATE ON {s} TO {s}_role;
+				GRANT {s}_role TO {app} WITH INHERIT FALSE;`,
+			leakFrom: "{s}"},
+		{name: "AC-58/flags TRUNCATE granted to a role two memberships away from the app role",
+			setup: isolatedTable + `CREATE ROLE {s}_inner NOLOGIN; CREATE ROLE {s}_outer NOLOGIN;
+				GRANT TRUNCATE ON {s} TO {s}_inner;
+				GRANT {s}_inner TO {s}_outer;
+				GRANT {s}_outer TO {app} WITH INHERIT FALSE;`,
+			leakFrom: "{s}"},
+		{name: "AC-58/flags REFERENCES and TRIGGER granted to a role the app role can SET ROLE to without inheriting it",
+			setup: isolatedTable + `CREATE ROLE {s}_role NOLOGIN;
+				GRANT REFERENCES, TRIGGER ON {s} TO {s}_role;
+				GRANT {s}_role TO {app} WITH INHERIT FALSE;`,
+			leakFrom: "{s}"},
+		{name: "AC-58/flags SELECT on schema_migrations granted to a role the app role can SET ROLE to",
+			setup: `CREATE ROLE {s}_role NOLOGIN;
+				GRANT SELECT ON schema_migrations TO {s}_role;
+				GRANT {s}_role TO {app} WITH INHERIT FALSE;`,
+			leakFrom: "schema_migrations"},
+
+		// VEIN-013: rewrite rules run as the table's owner.
+		{name: "AC-58/flags a rewrite rule on a tenant table",
+			setup: isolatedTable + `CREATE TABLE {s}_copy (org_id uuid);
+				ALTER TABLE {s}_copy ENABLE ROW LEVEL SECURITY;
+				CREATE POLICY tenant_isolation ON {s}_copy USING (org_id = current_org_id()) WITH CHECK (org_id = current_org_id());
+				CREATE RULE {s}_rule AS ON INSERT TO {s} DO ALSO INSERT INTO {s}_copy SELECT org_id FROM {s};`,
+			leakFrom: "{s} rule {s}_rule"},
+
+		// VEIN-013: current_org_id() is pinned to migration 0001's definition.
+		{name: "AC-58/flags a current_org_id() redefined as IMMUTABLE",
+			setup:    "CREATE OR REPLACE FUNCTION current_org_id() RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT NULLIF(current_setting('app.org_id', true), '')::uuid $$",
+			leakFrom: "current_org_id()"},
+		{name: "AC-58/flags a current_org_id() with another body",
+			setup:    "CREATE OR REPLACE FUNCTION current_org_id() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT NULL::uuid $$",
+			leakFrom: "current_org_id()"},
+		{name: "AC-58/flags a current_org_id() owned by another role",
+			setup:    "CREATE ROLE {s}_owner NOLOGIN; ALTER FUNCTION current_org_id() OWNER TO {s}_owner;",
+			leakFrom: "current_org_id()"},
+		{name: "AC-58/flags a current_org_id() with a setting of its own",
+			setup:    "ALTER FUNCTION current_org_id() SET search_path = pg_temp, public",
+			leakFrom: "current_org_id()"},
+
+		// VEIN-013: keys lead with, or carry, the tenant column.
+		{name: "AC-58/flags a unique constraint on a tenant table without org_id",
+			setup:    isolatedTable + "ALTER TABLE {s} ADD COLUMN code text, ADD CONSTRAINT {s}_code_unique UNIQUE (code);",
+			leakFrom: "{s}_code_unique"},
+		{name: "AC-58/flags a unique index on a tenant table that does not lead with org_id",
+			setup:    isolatedTable + "ALTER TABLE {s} ADD COLUMN code text; CREATE UNIQUE INDEX {s}_code_org ON {s} (code, org_id);",
+			leakFrom: "{s}_code_org"},
+		{name: "AC-58/flags a unique index on an expression of a tenant table",
+			setup:    isolatedTable + "ALTER TABLE {s} ADD COLUMN code text; CREATE UNIQUE INDEX {s}_code_lower ON {s} (lower(code), org_id);",
+			leakFrom: "{s}_code_lower"},
+		{name: "AC-58/flags a primary key on a tenant table on id alone",
+			setup:    isolatedTable + "ALTER TABLE {s} ADD COLUMN id uuid PRIMARY KEY;",
+			leakFrom: "{s}_pkey"},
+		{name: "AC-58/flags a foreign key between tenant tables without org_id",
+			setup: isolatedTable + parentTable + `ALTER TABLE {s} ADD COLUMN parent_id uuid,
+				ADD CONSTRAINT {s}_parent_fk FOREIGN KEY (parent_id) REFERENCES {s}_parent (id);`,
+			reviewedKeys: reviewedParentKey,
+			leakFrom:     "{s}_parent_fk"},
+		{name: "AC-58/flags a foreign key that pairs org_id with another column of the referenced table",
+			setup: isolatedTable + parentTable + `ALTER TABLE {s} ADD COLUMN parent_id uuid,
+				ADD CONSTRAINT {s}_parent_fk FOREIGN KEY (parent_id, org_id) REFERENCES {s}_parent (org_id, id);`,
+			reviewedKeys: reviewedParentKey,
+			leakFrom:     "{s}_parent_fk"},
+		{name: "AC-58/flags a foreign key to orgs on a column other than org_id",
+			setup:    isolatedTable + "ALTER TABLE {s} ADD COLUMN other_org uuid, ADD CONSTRAINT {s}_other_org_fk FOREIGN KEY (other_org) REFERENCES orgs (id);",
+			leakFrom: "{s}_other_org_fk"},
+		{name: "AC-58/passes keys that lead with org_id and foreign keys composite with it",
+			setup: isolatedTable + parentTable + `ALTER TABLE {s} ADD COLUMN code text, ADD COLUMN parent_id uuid,
+				ADD CONSTRAINT {s}_code_unique UNIQUE (org_id, code),
+				ADD CONSTRAINT {s}_parent_fk FOREIGN KEY (org_id, parent_id) REFERENCES {s}_parent (org_id, id);`,
+			reviewedKeys: reviewedParentKey},
+		{name: "AC-58/passes a reviewed unique constraint without org_id",
+			setup:        isolatedTable + "ALTER TABLE {s} ADD COLUMN code text, ADD CONSTRAINT {s}_code_unique UNIQUE (code);",
+			reviewedKeys: map[string]bool{"public.{s}.{s}_code_unique": true}},
+		{name: "AC-58/flags a reviewed key that does not exist",
+			setup:        "SELECT 1",
+			reviewedKeys: map[string]bool{"public.{s}.{s}_code_unique": true},
+			leakFrom:     "{s}_code_unique"},
+		{name: "AC-58/flags a reviewed key that leads with org_id, which needs no review",
+			setup:        isolatedTable + "ALTER TABLE {s} ADD COLUMN code text, ADD CONSTRAINT {s}_code_unique UNIQUE (org_id, code);",
+			reviewedKeys: map[string]bool{"public.{s}.{s}_code_unique": true},
+			leakFrom:     "{s}_code_unique"},
+
+		// VEIN-013: trigger functions pin search_path.
+		{name: "AC-58/flags a trigger function that does not pin search_path",
+			setup: isolatedTable + `CREATE FUNCTION {s}_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+				CREATE TRIGGER {s}_trigger BEFORE INSERT ON {s} FOR EACH ROW EXECUTE FUNCTION {s}_fn();`,
+			leakFrom: "{s}_fn()"},
+		{name: "AC-58/flags a trigger function whose search_path puts public first",
+			setup: isolatedTable + `CREATE FUNCTION {s}_fn() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$ BEGIN RETURN NEW; END $$;
+				CREATE TRIGGER {s}_trigger BEFORE INSERT ON {s} FOR EACH ROW EXECUTE FUNCTION {s}_fn();`,
+			leakFrom: "{s}_fn()"},
+		{name: "AC-58/passes a trigger function that pins search_path",
+			setup: isolatedTable + `CREATE FUNCTION {s}_fn() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$ BEGIN RETURN NEW; END $$;
+				CREATE TRIGGER {s}_trigger BEFORE INSERT ON {s} FOR EACH ROW EXECUTE FUNCTION {s}_fn();`},
+
 		{name: "AC-58/passes a tenant table with row-level security and tenant_isolation for all commands with USING and WITH CHECK",
 			setup: isolatedTable},
 		{name: "AC-58/passes a correct tenant_isolation with a restrictive policy beside it",
@@ -205,19 +315,22 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			scratch := "guard_scratch_" + randomSuffix(t)
 			expand := strings.NewReplacer("{s}", scratch, "{app}", pgx.Identifier{appRole}.Sanitize()).Replace
-			nonTenant, reviewed := nonTenantTables, reviewedRelations
+			lists := guardAllowlists
 			if tc.nonTenant != nil {
-				nonTenant = expandKeys(tc.nonTenant, expand)
+				lists.nonTenant = expandKeys(tc.nonTenant, expand)
 			}
 			if tc.reviewed != nil {
-				reviewed = expandKeys(tc.reviewed, expand)
+				lists.reviewed = expandKeys(tc.reviewed, expand)
+			}
+			if tc.reviewedKeys != nil {
+				lists.reviewedKeys = expandKeys(tc.reviewedKeys, expand)
 			}
 
 			err := rolledBack(t, admin, func(tx pgx.Tx) error {
 				if _, err := tx.Exec(ctx, expand(tc.setup)); err != nil {
 					return fmt.Errorf("setup: %w", err)
 				}
-				leaks, _ := tenantLeaks(t, tx, appRole, nonTenant, reviewed)
+				leaks, _ := guardLeaks(t, tx, appRole, lists)
 				if tc.leakFrom == "" {
 					for _, leak := range leaks {
 						t.Errorf("guard flagged a safe schema: %s", leak)

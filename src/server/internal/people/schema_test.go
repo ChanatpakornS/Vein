@@ -34,7 +34,7 @@ func TestPersonNameAndStaffIDChecksAreTheOrgNameCheck(t *testing.T) {
 	if nameCheck != orgCheck {
 		t.Errorf("persons_name_check = %s\nwant orgs_name_check = %s", nameCheck, orgCheck)
 	}
-	if want := strings.ReplaceAll(orgCheck, "(name,", "(staff_id,"); staffIDCheck != want || want == orgCheck {
+	if want := strings.NewReplacer("(name,", "(staff_id,", "(name)", "(staff_id)").Replace(orgCheck); staffIDCheck != want || want == orgCheck {
 		t.Errorf("persons_staff_id_check = %s\nwant orgs_name_check on staff_id = %s", staffIDCheck, want)
 	}
 }
