@@ -4,4 +4,8 @@
 -- vein (superuser, from POSTGRES_USER) owns the schema and runs migrations.
 -- vein_app is the role the server connects as; row-level security applies to it.
 CREATE ROLE vein_app LOGIN PASSWORD 'vein_app';
-CREATE DATABASE vein_test OWNER vein;
+-- UTF8 from template0, whatever the server's default encoding: the
+-- migrations' name checks call chr() on code points up to U+FEFF, which only
+-- a UTF8 database accepts. The libc C locale exists on every platform and
+-- suits any encoding.
+CREATE DATABASE vein_test OWNER vein ENCODING 'UTF8' LOCALE_PROVIDER libc LOCALE 'C' TEMPLATE template0;
