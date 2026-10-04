@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 12)
 acs: []
 deferred: []
 depends_on: [VEIN-001, VEIN-002, VEIN-003, VEIN-004, VEIN-005, VEIN-006, VEIN-007, VEIN-008, VEIN-009, VEIN-010, VEIN-011]
-status: qa
+status: feedback
 ---
 
 # VEIN-012 — Write the server README and verify the plan
@@ -42,8 +42,38 @@ Enabler that closes Plan 1. The coverage step reads these ticket files' `acs` an
 
 ## QA
 
-Pending.
+### Round 1 — FAIL
+
+- **Commands:** README reset run twice, exit 0; `gofmt -l .` empty (go1.24.7 and go1.25.14); `go vet ./...` exit 0; two cold runs of `go test -race -count=1 -json ./...`: nine packages `ok`, 2,416 passed, 0 failed, 0 skipped; plan coverage check exit 0; the no-Docker block run verbatim (port changed) under POSIX `sh`, and the full suite passed against it; `vein-api` commands, refusals, default `:8080`, SIGTERM and second SIGTERM as documented; the existing-server alternative on a UTF8 cluster worked, and on a SQL_ASCII cluster set up and migrated but then failed `go test ./internal/org/`; Docker not run (no daemon).
+- **Tests added:** none.
+
+| Goal item | Result |
+|---|---|
+| Suite passes with `-race` from a cold `vein_test` | pass |
+| `ac_coverage.py --plan … --check` passes (AC-23, AC-24 `pass`; six `partial`) | pass |
+| README: running with and without Docker | fail (the existing-server path) |
+| README: layout | pass |
+| README: tenancy rules | fail (the migrations paragraph) |
+
+- **Coverage check:** PASS (`pass 2 · partial 6 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0`). **Line coverage:** cmd/vein-api 100.0%, db 88.6%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 73.8%, track 95.2%.
+- **Blocking:** (1) the migrations rule forbids `BEGIN`, which every migration since 0002 uses inside PL/pgSQL bodies, and omits the other refused statements; (2) the existing-server path and `dev/initdb/01-roles.sql` create databases with template1's encoding, so a SQL_ASCII server sets up and migrates cleanly, then fails every insert with a name check.
+- **Plan staleness (noted):** Task 12 Step 2 expects `[no test files]` for `cmd/vein-api` and `testdb`, and omits `names`.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-04
+
+- **Blocking** (README accuracy and safety; it is the standard every later migration and store is held to):
+  1. Migrations paragraph (lines ~166-167): forbid only top-level transaction control (`BEGIN`, `START TRANSACTION`, `COMMIT`, `END`, `ROLLBACK`, `ABORT`, `PREPARE TRANSACTION`) and statements that cannot run in a transaction block (e.g. `CREATE INDEX CONCURRENTLY`); `BEGIN … END` inside a dollar-quoted body is fine; name `TestEmbeddedMigrationsHaveNoTransactionControl`; say an applied file is never re-applied or checked, so editing it changes nothing. (QA; review)
+  2. UTF8 (lines ~72-78 and `dev/initdb/01-roles.sql`): create `vein` and `vein_test` with `ENCODING 'UTF8'` from `template0` (with a matching locale), so a SQL_ASCII server cannot produce a database that migrates and then fails. (QA)
+  3. Rule 10 and line ~119: "every store follows these rules" is false. `org.lockOrg` writes `orgs` outside a savepoint by design (a refused write must not release the lock), and `CreateOrg` and the stores' fallback arms pass unmapped database errors on. Name the `lockOrg` exception, require every expected refusal to be mapped, and say an unmapped error is a bug to log, never to show a client. (review; QA)
+  4. Credentials (lines ~58-78): `vein` is a superuser with a public password. Say these credentials are for local development on a server holding nothing else; for any other server, set new passwords and the four URL variables. (review; security)
+  5. `pg_ctl stop` (line ~69) depends on the shell's `PGDATA` and could stop another cluster; give `-D` explicitly in the stop and start lines. (review; unsafe command)
+  6. `vein-api` refusal (line ~38): `OpenApp` refuses only a database where no table has row-level security; it cannot tell whether every migration has run, so tell the reader to run `migrate` first. (review; overstated)
+  7. Rule 6: add the trigger conventions the migrations follow but the guard does not check: name tables and `public.current_org_id()` with their schema; a refusing trigger is a BEFORE row trigger; a deferred trigger reading tenant tables refuses a row of another organisation instead of reading it as absent (`persons_home_required`). (review)
+  8. The guard paragraph (lines ~160-161): it does not check rules 1 to 3, rule 6's schema-qualification and trigger conventions, or the positive grants of rule 5; say so. (review; QA)
+  9. Rule 1: entity IDs are `id uuid NOT NULL DEFAULT gen_random_uuid()`; no sequence (shared across organisations; `db.CheckID` takes UUIDs). (review)
+  10. Non-tenant tables (line ~159): keyed `public.<table>` in `nonTenantTables`, and the migration must `REVOKE ALL … FROM vein_app` because default privileges grant DML. (review)
+  11. Test database (line ~88): the tests create scratch databases and roles (some BYPASSRLS), drop them when they end, and drop stale `vein_scratch_*` databases the admin owns; nothing sweeps a killed run's roles; use a server you can lose. (review)
+- **Non-blocking** (ride along): rule 7's exception for `orgs.id` (`CreateOrg` sets it; `lockOrg` updates it in place); rule 2 should cover exclusion constraints; materialized views and foreign tables cannot carry `security_invoker` or row-level security, so say what makes one acceptable in `reviewedRelations`; `postgresql://` URLs are accepted; toolchain download needs Go 1.21 or newer; `schema_migrations` records names without `.sql`. (QA)
+- **Carried to Plan 2:** `CreateOrg` wraps the PostgreSQL error (`insert organisation: %w`) instead of mapping it; the HTTP layer must never show such an error. (QA)
