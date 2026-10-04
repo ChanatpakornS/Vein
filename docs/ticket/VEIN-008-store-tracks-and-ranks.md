@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 8)
 acs: [AC-03, AC-58]
 deferred: [AC-03, AC-58]
 depends_on: [VEIN-006]
-status: todo
+status: feedback
 ---
 
 # VEIN-008 — Store tracks and ranks
@@ -28,12 +28,45 @@ status: todo
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `5a47e8a` VEIN-008 refactor: share name cleaning and savepoints between stores; `d917710` VEIN-008 feat(track): store profession tracks with ordered ranks
+- **Files:** `internal/db/migrations/0003_tracks.sql`; `internal/track/{track.go,track_test.go,schema_test.go,track_internal_test.go}`; new `internal/names` (`Clean`, `ErrEmpty`, `ErrInvalid`, `MaxLength`); `internal/db/savepoint.go` (`InSavepoint`, moved from org); `internal/org/{store.go,units.go,units_internal_test.go}` adopt them
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (track 95.2%, names 100%, org 97.7%, db 88.2%); `-count=3` exit 0; tenant guard green with `tracks` and `ranks`; coverage script PASS (AC-03 40, AC-58 284 tests)
+- **Plan deviations:**
+  1. Shared code: name cleaning in `internal/names`, savepoints in `db.InSavepoint`; `org.ErrEmptyName`, `ErrInvalidName`, `MaxNameLength` alias them, so `track.ErrEmptyName == org.ErrEmptyName` ("name is required"); new `track.ErrInvalidName`.
+  2. Schema follows 0002: primary keys `(org_id, id)`; rank key `UNIQUE (org_id, track_id, id)` — VEIN-009's rank-in-track foreign key must be `(org_id, track_id, rank_id) REFERENCES ranks (org_id, track_id, id)`; level and name uniques include `org_id`; visible-character name checks and the 200-character cap; `ranks_level_check`.
+  3. Triggers `tracks_id_immutable`, `ranks_id_immutable`, and `ranks_track_immutable` (a rank never moves to another track).
+  4. `Create` inserts through `orgs WHERE id = current_org_id()` (no scope → `db.ErrNotFound`), writes all ranks in one statement in one savepoint, refuses duplicate rank names in Go, and maps every reachable constraint to a sentinel.
+  5. `List` uses a LEFT JOIN, so a track with no ranks is still listed.
+- **Not done:** the database does not require levels 1..n without gaps; `ranks_level_unique` is not deferrable (Plan 3 reordering); no ID-taking `track` function yet; the UUID check stays in org until VEIN-009 needs it.
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Inputs:** `sql-tester` case list for `0003_tracks.sql`.
+- **Commands:** `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0; `-count=3` on track, org and db exit 0 (5220 pass, 0 skip); coverage script exit 0; the org test files from `3c9a4ea` pass against `d917710` (1021 pass); nine schema weakenings on a scratch database each caught by the new tests
+- **Tests added:** `internal/track/track_acceptance_test.go`, commit `610fd55`: 14 functions, 265 subtests — name uniqueness; levels from 1 and unique per track (including integer bounds); a rank belongs to its track (every statement form); IDs never change; deleting a track deletes only its ranks; an organisation with tracks cannot be deleted; keys lead with `org_id`; names need a visible character and hold at most 200 characters (insert and rename, both tables); another organisation's IDs refused exactly as unused ones (14 statements, every error field); reusing them reveals nothing (committed); nothing written or seen without a scope; another organisation's tracks and ranks unreachable (committed, B intact); `org_id` defaults.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-03 | developer's and QA's tests, 254 results | pass |
+| AC-58 | 350 results | pass |
+
+- **Coverage check:** PASS (both `partial`). **Line coverage:** db 88.2%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.7%, testdb 64.3%, track 95.2%.
+- **Gaps reported:** level gaps and a lowest rank above 1 are accepted by the database; names of only U+00AD or U+200C–U+200F pass (and `names.Clean` keeps them); names are case-sensitive; the ticket's design note says `UNIQUE (track_id, id)` but the migration correctly has `(org_id, track_id, id)`.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-04
+
+- **Blocking:**
+  1. `db.InSavepoint`: after a cancelled or expired context, pgx closes the connection and the rollback fails, so the error no longer matches `context.Canceled` or `context.DeadlineExceeded` (now shared by `org` and `track`). Keep `ctx.Err()` matchable next to the rollback error, never the write's error; test by cancelling during a write. (review; carried from VEIN-007 round 3 and removed from VEIN-013)
+  2. Assertions that cannot fail: `schema_test.go`'s closing "B unchanged" check and `track_test.go`'s checks at the refused-`Create` sites read after rolled-back transactions or before commit; a test "a name another organisation uses is free" only checks two UUIDs differ; a `schema_test.go` case labelled "with its ranks re-pointed" re-points nothing. Fix or remove each. (review; tests passing for the wrong reason)
+  3. `TestCreateRefusesAnInvalidName` cannot tell whether the name was refused in Go or by the database (both map to `ErrInvalidName`); run it on a transaction that fails if `Create` reaches the database. (review)
+- **Non-blocking** (applied in round 2):
+  - Use `eligibility.LowestRankLevel` for the first level (or assert it in a test), and make the schema test refuse `LowestRankLevel - 1` and accept `LowestRankLevel`.
+  - Add a schema test that every code point the database check refuses as a whole name is one `names.Clean` trims.
+  - Name the organisation foreign key `tracks_org_id_fkey` explicitly (0003 amended in place, `vein_test` recreated) and assert it exists.
+- **Recorded for Plan 3** (rank editing): levels 1..n without gaps and a lowest rank of 1 (eligibility relies on it); a deferrable level unique for reordering; case-insensitive names. The extra invisible characters stay with VEIN-013.
