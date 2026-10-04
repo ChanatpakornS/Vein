@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 1)
 acs: [AC-58]
 deferred: [AC-58]
 depends_on: [VEIN-005]
-status: qa
+status: feedback
 ---
 
 # VEIN-013 — Harden the tenant guard
@@ -108,6 +108,21 @@ From VEIN-005 rounds 2 and 3 (see that ticket's QA and Feedback sections):
 - **Coverage check:** PASS (AC-58 487 pass). **Line coverage:** cmd/vein-api 100.0%, db 88.7%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 74.5%, track 95.2%.
 - **Note:** `tx.Conn()` from `AppPool.Begin` exposes the `*pgx.Conn`; using it after commit would get past the release check.
 
+### Round 3 — FAIL
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 1 three times, `go test -count=1 ./internal/...` exit 1 three times, `-race -count=3 ./internal/db/` exit 1 — only QA's new `TestAC58AnAppPoolRefusesAConnectionTheOwnerLoggedIn`; `-race -json`: 2629 pass, 3 fail, 0 skip; the in-flight test `-count=50` and `-count=300` exit 0 with and without `-race` (failed 18/30 before); rounds 1–2 QA tests pass; sql-tester script 1054 pass; coverage script exit 1.
+- **Tests changed and added:** `dd6fac2` (the in-flight shutdown test's gate holds back only pgx's ping message; M8, M9, M19, M20 still caught); `bfdad8c`, `12ff9a9` (`internal/db/hardening_round3_acceptance_test.go`): `TestAC58AnAppPoolRefusesAConnectionTheOwnerLoggedIn` (fails), `TestAC58TheNextOrganisationSeesNoSessionStateTheLastOneLeft` (12 carriers × both constructors), `TestAC58PgxOwnStatementsDoNotChurnTheConnection` (8 cases), `TestAC58AConnectionTheConfigurationsAfterConnectFailsIsNeverLent`.
+- **Verified:** per-connection role check (9 breaks caught), release hook order (5), new release probes (16 clause breaks caught; pgx's own statements never churn in any query mode, with an overflowing cache, with `stmt_` names), the CREATE guard (7). Unchecked carriers (custom settings, temporary operators, collations, text-search objects) can carry a value but no scope and no ordinary code path uses them; the docs omit the last three.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-58 | `TestAC58AnAppPoolRefusesAConnectionTheOwnerLoggedIn/AC-58/*` (2) | fail |
+| AC-58 | 589 others | pass |
+
+- **Blocking:** a connection that logs in as the schema owner passes the check when the caller's `AfterConnect` runs `SET SESSION AUTHORIZATION vein_app`: `appRoleCheck` (`db.go:305-311`) reads only `current_user` and `session_user`, which both then name `vein_app`, while the backend's login role (`pg_stat_activity.usename`) is still `vein`; `fn` can `RESET SESSION AUTHORIZATION` and read every organisation (23,960 rows seen). Only a hook can trigger it (PostgreSQL 16 ignores `session_authorization` at startup and in `ALTER ROLE … SET`).
+- **Coverage check:** FAIL (AC-58: 589 pass, 3 fail). **Line coverage:** cmd/vein-api 100.0%, db 89.6%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 74.5%, track 95.2%.
+- **Notes:** pgx's cached statements keep their SQL in `pg_prepared_statements`, so an ID pasted into SQL instead of passed as a parameter would be visible there; `serveOn` returning before `Serve` (X5) still survives.
+
 ## Feedback
 
 ### Round 1 — 2026-10-04
@@ -129,3 +144,12 @@ From VEIN-005 rounds 2 and 3 (see that ticket's QA and Feedback sections):
   4. `db.go:168-172`: other session state passes the check: other custom settings, temporary functions, types and domains, SQL `PREPARE`, `LISTEN`, `SET ROLE`, session advisory locks. Extend the check where it is cheap and reliable (temporary `pg_type`/`pg_proc`, `pg_listening_channels()`, `current_user <> session_user`, own advisory locks, session-sourced `app.*` settings, prepared statements pgx did not make), proving a plain `InOrg` commit still keeps the connection; narrow the comments and README rule 7 to exactly what is checked. (review; QA)
   5. `release_test.go:229`: the own-hook subtest can pass on a stale signal from opening and never asserts the order; use a one-connection pool and a counter behind a barrier statement, and add cases: an own hook returning true on a dirty connection is overruled; a clean connection is kept (same backend PID across two statements). (review)
 - **Non-blocking** (ride along): log a failed release check with `slog` (not a dirty result) and make the timeout settable for a test; the guard checks that the app role and its member roles hold no `CREATE` on any own schema or on the database, and the comment says operators resolve through `search_path`; `OpenAppConfig` returns an error for a nil `ConnConfig`; comments at `db.go:200` and `db_test.go:163-165` say "most roles" for `SET ROLE`; README `OpenApp` paragraph states the hook constraint; mention `tx.Conn()` after commit in rule 7. (review; QA)
+
+### Round 3 — 2026-10-04
+
+- **Blocking:**
+  1. The login role escapes the per-connection check behind `SET SESSION AUTHORIZATION` in a caller's `AfterConnect`; the check must also refuse a connection whose login role (the backend's authenticated user, e.g. `pg_stat_activity.usesysid` for `pg_backend_pid()`) bypasses row-level security or owns a tenant table; QA's `TestAC58AnAppPoolRefusesAConnectionTheOwnerLoggedIn` must pass unchanged; correct the `OpenApp` comment and README. (QA)
+  2. `db.go:257-258`: a prepared statement is trusted by its name's shape; a protocol-level statement under a `stmtcache_<48 hex>` name with a literal in its SQL is kept. Accept a name only if it equals pgx's derivation from the statement's SQL text, with a carrier test and a kept `stmt_` case; correct the three docs that call the name test exact. (review)
+  3. `connect_check_test.go:98-115`: the "no owner backend stays open" loop has no premise that its filter can see an owner backend; assert it sees one while the premise pool is open. (review)
+- **Lesser** (review): `PrepareConn` and `BeforeAcquire` run after the release check; a caller's `AfterConnect` can leave session state for the first caller; the connect-time check has no deadline; a non-positive release timeout silently turns the check off; the baseline-after-hook claim has no test; release tests commit organisation rows nothing removes; the CREATE check's schema filter skips `pg_catalog`. Docs omit temporary operators, collations and text-search objects from the unchecked list. (review; QA)
+- **Decision (gate waiver, after round 3):** one bounded final fix: the three blocking items, plus refusing `PrepareConn`/`BeforeAcquire`, re-checking session state after the caller's `AfterConnect`, a deadline on the connect check, refusing a non-positive timeout (a separate unexported constructor for the test-only variant), the baseline-after-hook test, test-row cleanup, the CREATE check over every non-temporary schema, and the unchecked list in the docs. Verified by a focused QA check and a focused review of the fix; no further round after that.
