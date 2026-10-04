@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 1)
 acs: [AC-58]
 deferred: [AC-58]
 depends_on: [VEIN-005]
-status: qa
+status: feedback
 ---
 
 # VEIN-013 — Harden the tenant guard
@@ -79,6 +79,22 @@ From VEIN-005 rounds 2 and 3 (see that ticket's QA and Feedback sections):
 - **Coverage check:** FAIL (AC-58: 444 pass, 2 fail). **Line coverage:** cmd/vein-api 100.0%, db 87.0%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 98.1%, people 95.4%, testdb 74.5%, track 95.2%.
 - **Notes:** no people test catches `people.CleanStaffID` reverting to the pre-0005 rule; a temp table `ON COMMIT PRESERVE ROWS` carries rows to the next `InOrg` on a pooled connection.
 
+### Round 2 — FAIL
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 1, 0, 1 (the flaky test below); `go test -count=1 ./internal/...` exit 0 three times (org ~35 s, db ~6 s); `-race -count=3 ./internal/db/` exit 0; `TestServeAnswersARequestInFlightBeforeItReturns` `-count=30`: 21 of 30 fail at head, 0 of 30 at `749bd85`, 20 of 30 at `c2faada`, 0 of 30 at head with only `OpenApp`'s release check turned off; sql-tester script 1054 cases pass; coverage script exit 0.
+- **Tests added:** commit `a3e9944`, `internal/db/hardening_round2_acceptance_test.go`: `TestAC58EveryConnectionAnAppPoolLendsIsTheCheckedRole` (catches a removed `cfg.Copy()`, which the round 1 test no longer reaches since the hook holds the checked connection); `TestAC58TheNextOrganisationOnAPooledConnectionSeesNothingTheLastOneLeft` (4 carriers × both constructors); `TestAC58AStatementPreparedForOneOrganisationShowsTheNextOnlyItsOwnRows`.
+- **Round 1 blockers:** config copy fixed; no `Lock:relation` waits across three `./internal/...` runs (141 `Lock:transactionid` waits, the org-lock tests' own row locks, ≤ 2 s).
+- **Breaks caught:** 16 of 18 hook mutations (the survivors: unqualified `pg_cursors` inside the check, harmless since a fake view trips the `pg_class` clause; `cfg.Copy()` removal, now caught by QA's test); 5 of 5 rewrite-rule mutations; every ride-along.
+- **Uncovered carriers probed** (one-connection checked pool, organisation B next): a temporary function, a temporary enum type, a temporary domain's default, a session custom setting, `PREPARE` with a literal and a `LISTEN` channel name can carry A's data; none carries scope (`PREPARE` shows B only B's rows; `SET ROLE` survives but policies apply to PUBLIC; advisory locks hold no rows; `vein_app` cannot set its own default `app.org_id`). Not blocking (only deliberate writes of rows into DDL or settings leak), but `OpenApp`'s comment, the `AppPool` comment and README rule 7 overstate the check.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-58 | 487 tests (config copy, every connection checked, release check, next organisation sees nothing, cursor refusal, prepared statements, guard incl. view rules) | pass |
+
+- **Blocking:** regression: `cmd/vein-api` `TestServeAnswersARequestInFlightBeforeItReturns` (QA's file) fails ~2 runs in 3 since `c2faada`: the release check's background query passes through the test's database gate, which reports "held" before `/healthz` reaches the server, so the test stops the server first. A broken test premise, not a server defect.
+- **Coverage check:** PASS (AC-58 487 pass). **Line coverage:** cmd/vein-api 100.0%, db 88.7%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 74.5%, track 95.2%.
+- **Note:** `tx.Conn()` from `AppPool.Begin` exposes the `*pgx.Conn`; using it after commit would get past the release check.
+
 ## Feedback
 
 ### Round 1 — 2026-10-04
@@ -90,3 +106,13 @@ From VEIN-005 rounds 2 and 3 (see that ticket's QA and Feedback sections):
   4. `db.go:221`: other session state survives `COMMIT` on a pooled connection: temp tables (`ON COMMIT PRESERVE ROWS`, e.g. `CREATE TEMP TABLE … AS SELECT * FROM units`) and session-level `set_config('app.org_id', …, false)`. Destroy a dirty connection on release with pgx's `AfterRelease` hook in `OpenApp`/`OpenAppConfig` (held cursors, temp relations, a non-empty session `app.org_id`), with tests that each carrier is gone before the next caller. (review; QA)
   5. `db_test.go:387`: the rewrite-rule check skips non-table relations; a non-SELECT rule on a reviewed `security_invoker` view runs with its owner's privileges and bypasses row-level security. Check every non-SELECT rule on any relation kind, with a view case. (review)
 - **Non-blocking** (ride along): delete the unused `AppPool.Acquire` (a raw `*pgxpool.Conn` can `Hijack()` out of the pool and any hook); extend the visible-character agreement test to a one-way check over every code point (`names.Clean` accepts ⇒ `name_has_visible_char` accepts); the refusal says "can SET ROLE to" for a membership that cannot, say "is a member of"; a people test that catches `CleanStaffID` reverting to the pre-0005 rule. (review; QA)
+
+### Round 2 — 2026-10-04
+
+- **Blocking** (all round 1 fixes confirmed):
+  1. Regression: `TestServeAnswersARequestInFlightBeforeItReturns` is flaky since the release hook (the hook's check query passes through the test's database gate). QA fixes its own test after the developer's round 3 lands (wait until the pool is idle before `gate.hold()`, or gate only the ping), without weakening it. (QA)
+  2. `db.go:130`: the role is checked once, on one connection; a caller's `BeforeConnect`, `AfterConnect`, `DialFunc` or fallback can put later connections on another user, server or role. Wrap `AfterConnect` so the caller's hook runs first and `checkAppRole` second on every new connection (an error closes it); `Config()` returns the caller's `AfterConnect`; test a `BeforeConnect` that switches to the owner after open. (review)
+  3. `db.go:187`: the caller's own `AfterRelease` runs after the check, so state it leaves is unchecked; run it first, then the check. (review)
+  4. `db.go:168-172`: other session state passes the check: other custom settings, temporary functions, types and domains, SQL `PREPARE`, `LISTEN`, `SET ROLE`, session advisory locks. Extend the check where it is cheap and reliable (temporary `pg_type`/`pg_proc`, `pg_listening_channels()`, `current_user <> session_user`, own advisory locks, session-sourced `app.*` settings, prepared statements pgx did not make), proving a plain `InOrg` commit still keeps the connection; narrow the comments and README rule 7 to exactly what is checked. (review; QA)
+  5. `release_test.go:229`: the own-hook subtest can pass on a stale signal from opening and never asserts the order; use a one-connection pool and a counter behind a barrier statement, and add cases: an own hook returning true on a dirty connection is overruled; a clean connection is kept (same backend PID across two statements). (review)
+- **Non-blocking** (ride along): log a failed release check with `slog` (not a dirty result) and make the timeout settable for a test; the guard checks that the app role and its member roles hold no `CREATE` on any own schema or on the database, and the comment says operators resolve through `search_path`; `OpenAppConfig` returns an error for a nil `ConnConfig`; comments at `db.go:200` and `db_test.go:163-165` say "most roles" for `SET ROLE`; README `OpenApp` paragraph states the hook constraint; mention `tx.Conn()` after commit in rule 7. (review; QA)
