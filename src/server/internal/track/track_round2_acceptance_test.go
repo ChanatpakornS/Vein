@@ -11,7 +11,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/eligibility"
@@ -49,55 +48,38 @@ func TestAC03ACreateWhoseContextEndsReportsTheContext(t *testing.T) {
 		name string
 		hold func(t *testing.T, holder pgx.Tx, orgID string)
 	}{
-		{"while it waits for another transaction's uncommitted track of its name", func(t *testing.T, holder pgx.Tx, _ string) {
+		{"for another transaction's uncommitted track of its name", func(t *testing.T, holder pgx.Tx, _ string) {
 			if _, err := track.Create(context.Background(), holder, "Nursing", []string{"PN"}); err != nil {
 				t.Fatalf("the holder's Create: %v", err)
 			}
 		}},
 		// The foreign-key check of the track's organisation needs a key-share
 		// lock of the organisation's row, which FOR UPDATE excludes.
-		{"while it waits for the organisation's row, which another transaction locks", func(t *testing.T, holder pgx.Tx, orgID string) {
+		{"for the organisation's row, which another transaction locks", func(t *testing.T, holder pgx.Tx, orgID string) {
 			tag, err := holder.Exec(context.Background(), "SELECT 1 FROM orgs WHERE id = $1 FOR UPDATE", orgID)
 			if err != nil || tag.RowsAffected() != 1 {
 				t.Fatalf("lock the organisation's row: %v, %v", tag, err)
 			}
 		}},
 	}
-	ends := []struct {
-		name      string
-		timeout   time.Duration // 0: cancelled once the write waits
-		want, not error
-	}{
-		{"cancelled", 0, context.Canceled, context.DeadlineExceeded},
-		{"past its deadline", 1500 * time.Millisecond, context.DeadlineExceeded, context.Canceled},
-	}
 
 	for _, h := range holds {
-		for _, end := range ends {
-			t.Run("AC-03/"+end.name+" "+h.name, func(t *testing.T) {
+		for _, end := range testdb.ContextEnds() {
+			t.Run("AC-03/"+end.Name+" "+h.name, func(t *testing.T) {
 				orgID := qaOrg(t, pool, "QA Hospital")
-				holder := q2Begin(t, pool, orgID)
+				holder := testdb.BeginInOrg(t, pool, orgID, pgx.ReadCommitted)
 				h.hold(t, holder, orgID)
-				tx := q2Begin(t, pool, orgID)
-				pid, holderPID := q2PID(t, tx), q2PID(t, holder)
+				tx := testdb.BeginInOrg(t, pool, orgID, pgx.ReadCommitted)
 
-				ctx, cancel := context.WithCancel(context.Background())
-				if end.timeout > 0 {
-					ctx, cancel = context.WithTimeout(context.Background(), end.timeout)
-				}
-				defer cancel()
-				done := make(chan error, 1)
-				go func() {
+				// EndContextWhileBlocked checks that Create waits for the
+				// holder, that its error wraps the context's error and not the
+				// other one, that the connection is closed, and that no
+				// database error is passed on; q2EndedContext checks the rest.
+				err := testdb.EndContextWhileBlocked(t, pool, holder, tx, end, func(ctx context.Context) error {
 					_, err := track.Create(ctx, tx, "Nursing", []string{"RN", "Senior RN"})
-					done <- err
-				}()
-				q2WaitFor(t, pool, pid, holderPID, done)
-				if end.timeout == 0 {
-					cancel()
-				}
-				err := q2Result(t, done)
-
-				q2EndedContext(t, err, end.want, end.not)
+					return err
+				})
+				q2EndedContext(t, err, end.Err, end.Other)
 				_ = tx.Commit(context.Background()) // whatever it returns, the Create left nothing
 				if err := holder.Rollback(context.Background()); err != nil {
 					t.Fatalf("roll back the holder: %v", err)
@@ -127,7 +109,7 @@ func TestAC03ACreateWhoseContextEndsReportsTheContext(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			orgID := qaOrg(t, pool, "QA Hospital")
-			tx := q2Begin(t, pool, orgID)
+			tx := testdb.BeginInOrg(t, pool, orgID, pgx.ReadCommitted)
 			ctx, cancel := c.ctx()
 			defer cancel()
 			_, err := track.Create(ctx, tx, "Nursing", []string{"RN", "Senior RN"})
@@ -173,14 +155,14 @@ func TestAC58ACreateWhoseOrganisationIsDeletedMeanwhileFindsItNotFound(t *testin
 		t.Fatalf("delete the organisation: %v, %v", tag, err)
 	}
 
-	tx := q2Begin(t, pool, orgID)
-	pid, deleterPID := q2PID(t, tx), q2PID(t, deleter)
+	tx := testdb.BeginInOrg(t, pool, orgID, pgx.ReadCommitted)
+	pid, deleterPID := testdb.BackendPID(t, tx), testdb.BackendPID(t, deleter)
 	done := make(chan error, 1)
 	go func() {
 		_, err := track.Create(ctx, tx, "Nursing", []string{"PN", "RN"})
 		done <- err
 	}()
-	q2WaitFor(t, pool, pid, deleterPID, done)
+	testdb.WaitUntilBlockedBy(t, pool, pid, deleterPID, done)
 	if err := deleter.Commit(ctx); err != nil {
 		t.Fatalf("commit the deletion: %v", err)
 	}
@@ -424,59 +406,6 @@ func TestAC03RanksRunUpwardFromTheLowestRankLevelEligibilityExpects(t *testing.T
 
 // ---------------------------------------------------------------------------
 // Helpers
-
-// q2Begin starts a transaction of the application role scoped to orgID, as
-// db.InOrg does, and rolls it back when the test ends unless it has ended.
-func q2Begin(t *testing.T, pool *pgxpool.Pool, orgID string) pgx.Tx {
-	t.Helper()
-	ctx := context.Background()
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = tx.Rollback(ctx) })
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.org_id', $1, true)", orgID); err != nil {
-		t.Fatal(err)
-	}
-	return tx
-}
-
-// q2PID returns the backend process ID of tx's connection.
-func q2PID(t *testing.T, tx pgx.Tx) int32 {
-	t.Helper()
-	var pid int32
-	if err := tx.QueryRow(context.Background(), "SELECT pg_backend_pid()").Scan(&pid); err != nil {
-		t.Fatal(err)
-	}
-	return pid
-}
-
-// q2WaitFor returns once backend pid waits for backend holder. It fails the
-// test if done delivers first, or if pid has not waited within 30 seconds.
-func q2WaitFor(t *testing.T, pool *pgxpool.Pool, pid, holder int32, done <-chan error) {
-	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		select {
-		case err := <-done:
-			t.Fatalf("Create finished (error %v) before it waited for the other transaction", err)
-		default:
-		}
-		var blocked bool
-		if err := pool.QueryRow(context.Background(),
-			"SELECT $2::int4 = ANY (pg_blocking_pids($1))", pid, holder,
-		).Scan(&blocked); err != nil {
-			t.Fatalf("pg_blocking_pids: %v", err)
-		}
-		if blocked {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("Create never waited for the other transaction")
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-}
 
 // q2Result returns what done delivers, and fails the test if nothing comes
 // within 30 seconds.

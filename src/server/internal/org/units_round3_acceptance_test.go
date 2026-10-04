@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -256,14 +255,15 @@ var r3HeldEdits = []struct {
 }
 
 // r3HoldX starts a transaction that holds X's row lock, and no organisation's
-// lock, until the test ends.
-func r3HoldX(t *testing.T, pool *pgxpool.Pool, f r2Fixture) {
+// lock, until the test ends, and returns it.
+func r3HoldX(t *testing.T, pool *pgxpool.Pool, f r2Fixture) pgx.Tx {
 	t.Helper()
 	holder := beginInOrg(t, pool, f.o.ID, pgx.ReadCommitted)
 	tag, err := holder.Exec(context.Background(), "SELECT 1 FROM units WHERE id = $1 FOR UPDATE", f.x.ID)
 	if err != nil || tag.RowsAffected() != 1 {
 		t.Fatalf("hold X's row lock: %v, %v", tag, err)
 	}
+	return holder
 }
 
 // AC-01, AC-02: a write that fails for a reason other than a refusal, here a
@@ -323,35 +323,28 @@ func TestAC01AWriteThatFailsForAnotherReasonUndoesOnlyItself(t *testing.T) {
 // or a refusal, and nothing of the transaction is stored.
 func TestAC01AnEditCancelledWhileItsWriteWaitsIsNotARefusal(t *testing.T) {
 	pool := testdb.New(t)
+	cancelled := testdb.ContextEnds()[0]
+	if cancelled.Timeout != 0 {
+		t.Fatalf("testdb.ContextEnds()[0] = %q, want the context cancelled once the call waits", cancelled.Name)
+	}
 	for _, e := range r3HeldEdits {
-		t.Run(e.name+", cancelled while it waits", func(t *testing.T) {
+		t.Run(e.name+", "+cancelled.Name, func(t *testing.T) {
 			f := r2NewFixture(t, pool, "Hospital")
 			before := unitsOf(t, pool, f.o.ID)
-			r3HoldX(t, pool, f)
+			holder := r3HoldX(t, pool, f)
 
 			tx := beginInOrg(t, pool, f.o.ID, pgx.ReadCommitted)
 			if err := org.RenameUnit(context.Background(), tx, f.p.ID, "P before"); err != nil {
 				t.Fatalf("an edit before the cancelled one: %v", err)
 			}
-			pid := backendPID(t, tx)
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			done := make(chan error, 1)
-			go func() { done <- e.edit(ctx, tx, f) }()
-			waitUntilBlocked(t, pool, pid, done)
-			cancel()
-
-			var err error
-			select {
-			case err = <-done:
-			case <-time.After(30 * time.Second):
-				t.Fatal("the cancelled edit did not return")
-			}
-			if err == nil {
-				t.Fatal("the cancelled edit returned no error")
-			}
+			// EndContextWhileBlocked checks that the edit waits for the holder,
+			// that its error wraps context.Canceled, so it is not nil, that the
+			// connection is closed, so the savepoint cannot be rolled back, and
+			// that no database error is passed on.
+			err := testdb.EndContextWhileBlocked(t, pool, holder, tx, cancelled, func(ctx context.Context) error {
+				return e.edit(ctx, tx, f)
+			})
 			r3NotARefusal(t, err)
-			r2NoDatabaseError(t, err)
 			if got := unitsOf(t, pool, f.o.ID); !slices.Equal(got, before) {
 				t.Errorf("stored units = %+v, want unchanged: %+v", got, before)
 			}

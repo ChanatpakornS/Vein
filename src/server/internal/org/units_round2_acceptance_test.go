@@ -86,10 +86,15 @@ func r2Apply(units []org.Unit, change map[string]func(*org.Unit), added ...org.U
 // r2WaitForOrgLock returns once backend pid waits for backend holder on the
 // organisation's row. It fails the test if done delivers first, as the edit
 // then took no lock the holder had, if pid waits for holder on anything but
-// the organisation's row, or if it has not waited within 30 seconds.
+// the organisation's row, or if it has not waited within 30 seconds. Like
+// testdb.WaitUntilBlockedBy, which it extends with the check of the row, it
+// polls under a deadline context, so a poll that cannot get a connection
+// fails the test instead of hanging it.
 func r2WaitForOrgLock(t *testing.T, pool *pgxpool.Pool, pid, holder int32, done <-chan error) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	const limit = 30 * time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
 	for {
 		select {
 		case err := <-done:
@@ -97,12 +102,15 @@ func r2WaitForOrgLock(t *testing.T, pool *pgxpool.Pool, pid, holder int32, done 
 		default:
 		}
 		var blocked, onOrgs bool
-		if err := pool.QueryRow(context.Background(), `
+		if err := pool.QueryRow(ctx, `
 			SELECT $2::int4 = ANY (pg_blocking_pids($1)),
 			       EXISTS (SELECT 1 FROM pg_locks
 			               WHERE pid = $1 AND locktype = 'tuple' AND relation = 'orgs'::regclass)`,
 			pid, holder,
 		).Scan(&blocked, &onOrgs); err != nil {
+			if ctx.Err() != nil {
+				t.Fatalf("the edit did not wait for the transaction that holds the organisation's lock within %v (polling: %v)", limit, err)
+			}
 			t.Fatalf("pg_locks: %v", err)
 		}
 		if blocked {
@@ -111,10 +119,13 @@ func r2WaitForOrgLock(t *testing.T, pool *pgxpool.Pool, pid, holder int32, done 
 			}
 			return
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("the edit never waited for the transaction that holds the organisation's lock")
+		select {
+		case err := <-done:
+			t.Fatalf("the edit finished (error %v) without waiting for the transaction that holds the organisation's lock", err)
+		case <-ctx.Done():
+			t.Fatalf("the edit did not wait for the transaction that holds the organisation's lock within %v", limit)
+		case <-time.After(2 * time.Millisecond):
 		}
-		time.Sleep(2 * time.Millisecond)
 	}
 }
 

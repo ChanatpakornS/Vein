@@ -22,11 +22,14 @@ import (
 // takes first, outside its savepoint, or for a unit's row, inside it. Helpers
 // start with c8.
 
+// c8Edit is an edit of unit X of f.
+type c8Edit func(ctx context.Context, tx pgx.Tx, f r2Fixture) error
+
 // c8Edits are an edit of each kind that writes unit X or, for AddUnit, whose
 // foreign-key check locks X's key.
 var c8Edits = []struct {
 	name string
-	edit func(ctx context.Context, tx pgx.Tx, f r2Fixture) error
+	edit c8Edit
 }{
 	{"AC-01/AddUnit under X", func(ctx context.Context, tx pgx.Tx, f r2Fixture) error {
 		_, err := org.AddUnit(ctx, tx, f.x.ID, "Bay 1")
@@ -48,20 +51,21 @@ var c8Holds = []struct {
 	name string
 	// hold makes holder hold what the edit waits for.
 	hold func(t *testing.T, holder pgx.Tx, f r2Fixture)
-	// wait returns once pid waits for holderPID on what hold holds.
-	wait func(t *testing.T, pool *pgxpool.Pool, pid, holderPID int32, done <-chan error)
+	// orgLock is set when the edit must wait for holder on the
+	// organisation's row, which c8WaitsOnTheOrgLock checks.
+	orgLock bool
 }{
-	{"while it waits for the organisation's lock, which another edit holds", func(t *testing.T, holder pgx.Tx, f r2Fixture) {
+	{"for the organisation's lock, which another edit holds", func(t *testing.T, holder pgx.Tx, f r2Fixture) {
 		if err := org.RenameUnit(context.Background(), holder, f.q.ID, "Q held"); err != nil {
 			t.Fatalf("the holder's edit: %v", err)
 		}
-	}, r2WaitForOrgLock},
-	{"while its write waits for the unit's row, which another transaction locks", func(t *testing.T, holder pgx.Tx, f r2Fixture) {
+	}, true},
+	{"in its write, for the unit's row, which another transaction locks", func(t *testing.T, holder pgx.Tx, f r2Fixture) {
 		tag, err := holder.Exec(context.Background(), "SELECT 1 FROM units WHERE id = $1 FOR UPDATE", f.x.ID)
 		if err != nil || tag.RowsAffected() != 1 {
 			t.Fatalf("lock X's row: %v, %v", tag, err)
 		}
-	}, c8WaitFor},
+	}, false},
 }
 
 // AC-01, AC-02: every unit edit whose context ends while it waits reports the
@@ -71,47 +75,29 @@ var c8Holds = []struct {
 // call is reported the same way.
 func TestAC01AnEditWhoseContextEndsReportsTheContextWhereverItWaits(t *testing.T) {
 	pool := testdb.New(t)
-	ends := []struct {
-		name      string
-		timeout   time.Duration // 0: cancelled once the edit waits
-		want, not error
-	}{
-		{"cancelled", 0, context.Canceled, context.DeadlineExceeded},
-		{"past its deadline", 1500 * time.Millisecond, context.DeadlineExceeded, context.Canceled},
-	}
 
 	for _, e := range c8Edits {
 		for _, h := range c8Holds {
-			for _, end := range ends {
-				t.Run(e.name+", "+end.name+" "+h.name, func(t *testing.T) {
+			for _, end := range testdb.ContextEnds() {
+				t.Run(e.name+", "+end.Name+" "+h.name, func(t *testing.T) {
 					f := r2NewFixture(t, pool, "Hospital")
 					before := unitsOf(t, pool, f.o.ID)
 					holder := beginInOrg(t, pool, f.o.ID, pgx.ReadCommitted)
 					h.hold(t, holder, f)
 					tx := beginInOrg(t, pool, f.o.ID, pgx.ReadCommitted)
-					pid, holderPID := backendPID(t, tx), backendPID(t, holder)
 
-					ctx, cancel := context.WithCancel(context.Background())
-					if end.timeout > 0 {
-						ctx, cancel = context.WithTimeout(context.Background(), end.timeout)
-					}
-					defer cancel()
-					done := make(chan error, 1)
-					go func() { done <- e.edit(ctx, tx, f) }()
-					h.wait(t, pool, pid, holderPID, done)
-					if end.timeout == 0 {
-						cancel()
-					}
-					var err error
-					select {
-					case err = <-done:
-					case <-time.After(30 * time.Second):
-						t.Fatal("the edit did not return")
-					}
-
-					c8EndedContext(t, err, end.want, end.not)
+					// EndContextWhileBlocked checks that the edit waits for the
+					// holder, that its error wraps the context's error and not
+					// the other one, that the connection is closed, and that no
+					// database error is passed on.
+					err := testdb.EndContextWhileBlocked(t, pool, holder, tx, end, func(ctx context.Context) error {
+						return e.edit(ctx, tx, f)
+					})
+					r3NotARefusal(t, err)
 					_ = tx.Commit(context.Background()) // whatever it returns, the edit left nothing
-					if err := holder.Rollback(context.Background()); err != nil {
+					if h.orgLock {
+						c8WaitsOnTheOrgLock(t, pool, holder, f, e.edit) // ends the holder
+					} else if err := holder.Rollback(context.Background()); err != nil {
 						t.Fatalf("roll back the holder: %v", err)
 					}
 					if got := unitsOf(t, pool, f.o.ID); !slices.Equal(got, before) {
@@ -170,29 +156,29 @@ func c8EndedContext(t *testing.T, err, want, not error) {
 	r2NoDatabaseError(t, err)
 }
 
-// c8WaitFor returns once backend pid waits for backend holder. It fails the
-// test if done delivers first, or if pid has not waited within 30 seconds.
-func c8WaitFor(t *testing.T, pool *pgxpool.Pool, pid, holder int32, done <-chan error) {
+// c8WaitsOnTheOrgLock fails the test unless edit, run while holder still
+// holds what it holds, waits for holder on the organisation's row and on
+// nothing else (see r2WaitForOrgLock). EndContextWhileBlocked proves only that
+// the edit waited for holder, which also holds a unit's row; this proves where
+// the same edit waits for the same holder. It runs edit in a transaction of
+// its own, then rolls holder back, lets the edit finish and rolls it back.
+func c8WaitsOnTheOrgLock(t *testing.T, pool *pgxpool.Pool, holder pgx.Tx, f r2Fixture, edit c8Edit) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		select {
-		case err := <-done:
-			t.Fatalf("the edit finished (error %v) before it waited for the other transaction", err)
-		default:
-		}
-		var blocked bool
-		if err := pool.QueryRow(context.Background(),
-			"SELECT $2::int4 = ANY (pg_blocking_pids($1))", pid, holder,
-		).Scan(&blocked); err != nil {
-			t.Fatalf("pg_blocking_pids: %v", err)
-		}
-		if blocked {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the edit never waited for the other transaction")
-		}
-		time.Sleep(2 * time.Millisecond)
+	probe := beginInOrg(t, pool, f.o.ID, pgx.ReadCommitted)
+	pid, holderPID := backendPID(t, probe), backendPID(t, holder)
+	// The deadline ends the edit if it never gets the lock.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- edit(ctx, probe, f) }()
+	r2WaitForOrgLock(t, pool, pid, holderPID, done)
+	if err := holder.Rollback(context.Background()); err != nil {
+		t.Fatalf("roll back the holder: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("the edit once the holder ended: %v, want none", err)
+	}
+	if err := probe.Rollback(context.Background()); err != nil {
+		t.Fatalf("roll back the edit: %v", err)
 	}
 }
