@@ -38,23 +38,9 @@ func TestServeAnswersARequestInFlightBeforeItReturns(t *testing.T) {
 
 	client := &http.Client{Timeout: waitLimit, Transport: &http.Transport{}}
 	t.Cleanup(client.CloseIdleConnections)
-	type answer struct {
-		status int
-		body   string
-		err    error
-	}
 	answered := make(chan answer, 1)
 	gate.hold()
-	go func() {
-		resp, err := client.Get("http://" + addr + "/healthz")
-		if err != nil {
-			answered <- answer{err: err}
-			return
-		}
-		body, err := io.ReadAll(resp.Body)
-		_ = resp.Body.Close() // read in full above, or failed reading, reported below
-		answered <- answer{status: resp.StatusCode, body: strings.TrimSpace(string(body)), err: err}
-	}()
+	go func() { answered <- get(client, "http://"+addr+"/healthz") }()
 
 	// The handler's ping has reached the database connection, so the request
 	// is in flight. The handler gives its ping 2 seconds, so everything up to
@@ -74,7 +60,7 @@ func TestServeAnswersARequestInFlightBeforeItReturns(t *testing.T) {
 	select {
 	case err := <-done:
 		t.Fatalf("serve returned %v while a request was in flight, want it to wait for the request", err)
-	case <-time.After(100 * time.Millisecond):
+	default:
 	}
 	gate.release()
 	heldFor := time.Since(heldAt)
@@ -129,13 +115,6 @@ func TestServeRefusesTheConnectionBeforeItBindsTheAddress(t *testing.T) {
 // VEIN_ADDR until SIGTERM or SIGINT, and then exits with status 0.
 func TestTheProcessServesUntilASignalThenExitsZero(t *testing.T) {
 	appURL := testdb.New(t).Config().ConnString()
-	signals := []struct {
-		name string
-		sig  syscall.Signal
-	}{
-		{"SIGTERM", syscall.SIGTERM},
-		{"SIGINT", syscall.SIGINT},
-	}
 	for _, tc := range signals {
 		t.Run(tc.name, func(t *testing.T) {
 			c := startServingProcess(t, appURL)
@@ -294,12 +273,11 @@ func waitServing(t *testing.T, c *child, addr string) bool {
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	deadline := time.After(waitLimit)
 	for {
-		resp, err := client.Get("http://" + addr + "/healthz")
-		if err == nil {
-			body, err := io.ReadAll(resp.Body)
-			_ = resp.Body.Close() // read in full above, or failed reading, reported below
-			if err != nil || resp.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) != `{"status":"ok"}` {
-				t.Fatalf("GET /healthz from vein-api = %d %q (error %v), want 200 {\"status\":\"ok\"}", resp.StatusCode, body, err)
+		a := get(client, "http://"+addr+"/healthz")
+		// get gives no status when the request got no response.
+		if a.status != 0 {
+			if a.err != nil || a.status != http.StatusOK || a.body != `{"status":"ok"}` {
+				t.Fatalf("GET /healthz from vein-api = %d %q (error %v), want 200 {\"status\":\"ok\"}", a.status, a.body, a.err)
 			}
 			return true
 		}
@@ -307,7 +285,7 @@ func waitServing(t *testing.T, c *child, addr string) bool {
 		case <-c.exited:
 			return false
 		case <-deadline:
-			t.Fatalf("vein-api did not answer on %s within %v (last error %v)", addr, waitLimit, err)
+			t.Fatalf("vein-api did not answer on %s within %v (last error %v)", addr, waitLimit, a.err)
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
