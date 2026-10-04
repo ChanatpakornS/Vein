@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
 )
@@ -162,7 +162,7 @@ func c8EndedContext(t *testing.T, err, want, not error) {
 // the edit waited for holder, which also holds a unit's row; this proves where
 // the same edit waits for the same holder. It runs edit in a transaction of
 // its own, then rolls holder back, lets the edit finish and rolls it back.
-func c8WaitsOnTheOrgLock(t *testing.T, pool *pgxpool.Pool, holder pgx.Tx, f r2Fixture, edit c8Edit) {
+func c8WaitsOnTheOrgLock(t *testing.T, pool *db.AppPool, holder pgx.Tx, f r2Fixture, edit c8Edit) {
 	t.Helper()
 	probe := beginInOrg(t, pool, f.o.ID, pgx.ReadCommitted)
 	pid, holderPID := backendPID(t, probe), backendPID(t, holder)

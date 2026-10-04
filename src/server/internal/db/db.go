@@ -61,8 +61,9 @@ var ErrNotMigrated = errors.New("no table has row-level security yet; run Migrat
 
 // OpenApp connects like Open, for the application's tenant queries, and
 // refuses with ErrRoleBypassesRLS a connection that row-level security would
-// not restrict, because tenant isolation rests on it. Use Open only for the
-// schema owner, to migrate.
+// not restrict, because tenant isolation rests on it. It returns the pool as
+// an AppPool, the only pool InOrg takes. Use Open only for the schema owner,
+// to migrate.
 //
 // Call OpenApp after Migrate. Before the migrations have run, no table has
 // row-level security, so OpenApp cannot tell whether the role owns a tenant
@@ -72,16 +73,36 @@ var ErrNotMigrated = errors.New("no table has row-level security yet; run Migrat
 // both the session's login role and its current role, since RESET ROLE
 // returns to the login role; and every role either is a member of, with or
 // without inheritance, since the session can SET ROLE to any of them.
-func OpenApp(ctx context.Context, url string) (*pgxpool.Pool, error) {
+func OpenApp(ctx context.Context, url string) (*AppPool, error) {
 	pool, err := Open(ctx, url)
 	if err != nil {
 		return nil, err
 	}
+	return checked(ctx, pool)
+}
+
+// OpenAppConfig is OpenApp for a pool configuration, such as one parsed from
+// a URL and then given a smaller MaxConns. It makes the same checks.
+func OpenAppConfig(ctx context.Context, cfg *pgxpool.Config) (*AppPool, error) {
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("open database: %w", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("ping database: %w", err)
+	}
+	return checked(ctx, pool)
+}
+
+// checked returns pool as an AppPool if checkAppRole accepts it, and
+// otherwise closes it and returns the refusal.
+func checked(ctx context.Context, pool *pgxpool.Pool) (*AppPool, error) {
 	if err := checkAppRole(ctx, pool); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("open app database: %w", err)
 	}
-	return pool, nil
+	return &AppPool{pool: pool}, nil
 }
 
 // checkAppRole returns an error wrapping ErrRoleBypassesRLS if pool's
@@ -165,7 +186,7 @@ func checkAppRole(ctx context.Context, pool *pgxpool.Pool) error {
 // transaction. If fn returns an error, the
 // transaction is rolled back and that error is returned unchanged; otherwise
 // it is committed.
-func InOrg(ctx context.Context, pool *pgxpool.Pool, orgID string, fn func(pgx.Tx) error) error {
+func InOrg(ctx context.Context, pool *AppPool, orgID string, fn func(pgx.Tx) error) error {
 	// A missing or malformed ID would leave app.org_id empty or unparsable,
 	// so fn would run without an organisation instead of failing here. The
 	// error does not quote the ID, because it may be any caller's text.

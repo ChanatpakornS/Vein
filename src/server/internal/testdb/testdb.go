@@ -35,12 +35,22 @@ var (
 // migrating it first. It fails the test if row-level security would not
 // restrict that role (see db.OpenApp). Override the URLs with
 // VEIN_TEST_ADMIN_URL and VEIN_TEST_APP_URL.
-func New(t *testing.T) *pgxpool.Pool {
+func New(t *testing.T) *db.AppPool {
 	t.Helper()
 	// db.OpenApp refuses a database that has not been migrated, since only
 	// then can it check the role against the tenant tables' owners.
 	migrated(t)
-	return open(t, db.OpenApp, env("VEIN_TEST_APP_URL", defaultAppURL))
+	pool, err := db.OpenApp(context.Background(), env("VEIN_TEST_APP_URL", defaultAppURL))
+	if err != nil {
+		t.Fatalf("test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+// Querier is a pool, connection or transaction that runs one query.
+type Querier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 // Admin returns a pool connected as the schema owner, for tests of migrations.
@@ -52,7 +62,7 @@ func Admin(t *testing.T) *pgxpool.Pool {
 }
 
 // InOrg runs fn with db.InOrg and fails the test if it returns an error.
-func InOrg(t *testing.T, pool *pgxpool.Pool, orgID string, fn func(pgx.Tx) error) {
+func InOrg(t *testing.T, pool *db.AppPool, orgID string, fn func(pgx.Tx) error) {
 	t.Helper()
 	if err := db.InOrg(context.Background(), pool, orgID, fn); err != nil {
 		t.Fatal(err)
@@ -64,7 +74,7 @@ var errRolledBack = errors.New("testdb: rolled back by the test")
 // InOrgRolledBack runs fn through db.InOrg and then rolls the transaction
 // back, so the case leaves nothing behind. It returns fn's error, or nil when
 // fn succeeded.
-func InOrgRolledBack(t *testing.T, pool *pgxpool.Pool, orgID string, fn func(pgx.Tx) error) error {
+func InOrgRolledBack(t *testing.T, pool *db.AppPool, orgID string, fn func(pgx.Tx) error) error {
 	t.Helper()
 	err := db.InOrg(context.Background(), pool, orgID, func(tx pgx.Tx) error {
 		if err := fn(tx); err != nil {
@@ -87,7 +97,7 @@ func InOrgRolledBack(t *testing.T, pool *pgxpool.Pool, orgID string, fn func(pgx
 // Like db.InOrg, it refuses an orgID that cannot name an organisation, such
 // as "" or the nil UUID (see db.ValidOrgID): it fails the test before it
 // begins a transaction, which no organisation would scope.
-func BeginInOrg(t *testing.T, pool *pgxpool.Pool, orgID string, iso pgx.TxIsoLevel) pgx.Tx {
+func BeginInOrg(t *testing.T, pool *db.AppPool, orgID string, iso pgx.TxIsoLevel) pgx.Tx {
 	t.Helper()
 	if !db.ValidOrgID(orgID) {
 		t.Fatalf("BeginInOrg(%q): %v", orgID, db.ErrInvalidOrgID)
@@ -107,7 +117,7 @@ func BeginInOrg(t *testing.T, pool *pgxpool.Pool, orgID string, iso pgx.TxIsoLev
 }
 
 // NewID returns a fresh UUID that names nothing.
-func NewID(t *testing.T, pool *pgxpool.Pool) string {
+func NewID(t *testing.T, pool Querier) string {
 	t.Helper()
 	var id string
 	if err := pool.QueryRow(context.Background(), "SELECT gen_random_uuid()::text").Scan(&id); err != nil {
@@ -136,7 +146,7 @@ var waitLimit = 30 * time.Second
 //
 // Where the transaction that holds the lock is known, use WaitUntilBlockedBy,
 // which also proves pid waits for that transaction and not another.
-func WaitUntilBlocked(t *testing.T, pool *pgxpool.Pool, pid int32, done <-chan error) {
+func WaitUntilBlocked(t *testing.T, pool Querier, pid int32, done <-chan error) {
 	t.Helper()
 	waitUntil(t, pool, done, "a lock",
 		"SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock')", pid)
@@ -146,7 +156,7 @@ func WaitUntilBlocked(t *testing.T, pool *pgxpool.Pool, pid int32, done <-chan e
 // holder holds, as pg_blocking_pids reports. It fails the test if done
 // delivers first, as the call it waits on then never waited for holder, or
 // if pid has not waited for holder within 30 seconds.
-func WaitUntilBlockedBy(t *testing.T, pool *pgxpool.Pool, pid, holder int32, done <-chan error) {
+func WaitUntilBlockedBy(t *testing.T, pool Querier, pid, holder int32, done <-chan error) {
 	t.Helper()
 	waitUntil(t, pool, done, fmt.Sprintf("a lock backend %d holds", holder),
 		"SELECT $2::int4 = ANY (pg_blocking_pids($1))", pid, holder)
@@ -156,7 +166,7 @@ func WaitUntilBlockedBy(t *testing.T, pool *pgxpool.Pool, pid, holder int32, don
 // pool until it reports true. It fails the test if done delivers first, or if
 // waitLimit passes; the limit bounds each poll too, so a pool with no free
 // connection fails the test instead of hanging it.
-func waitUntil(t *testing.T, pool *pgxpool.Pool, done <-chan error, what, query string, args ...any) {
+func waitUntil(t *testing.T, pool Querier, done <-chan error, what, query string, args ...any) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
 	defer cancel()
@@ -222,7 +232,7 @@ func ContextEnds() []ContextEnd {
 // or wraps end.Other, and if it passes a PostgreSQL error on, whose detail may
 // repeat a row's values. The caller checks the rest, such as that the error
 // reads as none of its package's refusals.
-func EndContextWhileBlocked(t *testing.T, pool *pgxpool.Pool, holder, tx pgx.Tx, end ContextEnd, call func(ctx context.Context) error) error {
+func EndContextWhileBlocked(t *testing.T, pool Querier, holder, tx pgx.Tx, end ContextEnd, call func(ctx context.Context) error) error {
 	t.Helper()
 	pid, holderPID := BackendPID(t, tx), BackendPID(t, holder)
 	ctx, cancel := context.WithCancel(context.Background())

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
@@ -1072,7 +1071,7 @@ func TestAC01AnEditWhoseContextEndsWhileItWaitsReportsTheContext(t *testing.T) {
 
 // unitsOf returns every unit of the organisation, ordered by ID, read in a
 // transaction of its own.
-func unitsOf(t *testing.T, pool *pgxpool.Pool, orgID string) []org.Unit {
+func unitsOf(t *testing.T, pool *db.AppPool, orgID string) []org.Unit {
 	t.Helper()
 	var units []org.Unit
 	testdb.InOrg(t, pool, orgID, func(tx pgx.Tx) error {

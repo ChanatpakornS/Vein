@@ -89,9 +89,9 @@ func TestAC58OpenAppRefusesASuperuserTakenFromTheEnvironment(t *testing.T) {
 				t.Fatalf("premise: Open connected as %q (error %v), want the superuser %q", session, err, ac.User)
 			}
 
-			pool, err = db.OpenApp(ctx, tc.conn)
+			appPool, err := db.OpenApp(ctx, tc.conn)
 			if err == nil {
-				pool.Close()
+				appPool.Close()
 				t.Fatal("OpenApp connected as the superuser, want ErrRoleBypassesRLS")
 			}
 			if !errors.Is(err, db.ErrRoleBypassesRLS) {

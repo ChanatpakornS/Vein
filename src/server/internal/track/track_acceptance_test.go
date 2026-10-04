@@ -11,7 +11,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
@@ -896,7 +895,7 @@ func TestAC58OrgIDDefaultsToTheCurrentOrganisation(t *testing.T) {
 var qaErrRolledBack = errors.New("qa: rolled back by the test")
 
 // qaOrg creates and commits an organisation through org.CreateOrg.
-func qaOrg(t *testing.T, pool *pgxpool.Pool, name string) string {
+func qaOrg(t *testing.T, pool *db.AppPool, name string) string {
 	t.Helper()
 	o, err := org.CreateOrg(context.Background(), pool, name)
 	if err != nil {
@@ -906,7 +905,7 @@ func qaOrg(t *testing.T, pool *pgxpool.Pool, name string) string {
 }
 
 // qaCreate creates and commits a track with ranks through track.Create.
-func qaCreate(t *testing.T, pool *pgxpool.Pool, orgID, name string, ranks ...string) track.Track {
+func qaCreate(t *testing.T, pool *db.AppPool, orgID, name string, ranks ...string) track.Track {
 	t.Helper()
 	var tr track.Track
 	err := db.InOrg(context.Background(), pool, orgID, func(tx pgx.Tx) error {
@@ -921,7 +920,7 @@ func qaCreate(t *testing.T, pool *pgxpool.Pool, orgID, name string, ranks ...str
 }
 
 // qaList lists the committed tracks of an organisation through track.List.
-func qaList(t *testing.T, pool *pgxpool.Pool, orgID string) []track.Track {
+func qaList(t *testing.T, pool *db.AppPool, orgID string) []track.Track {
 	t.Helper()
 	var tracks []track.Track
 	err := qaRolledBack(t, pool, orgID, func(tx pgx.Tx) error {
@@ -937,7 +936,7 @@ func qaList(t *testing.T, pool *pgxpool.Pool, orgID string) []track.Track {
 
 // qaSnapshot renders every column of an organisation's committed tracks and
 // ranks, read in its own scope.
-func qaSnapshot(t *testing.T, pool *pgxpool.Pool, orgID string) string {
+func qaSnapshot(t *testing.T, pool *db.AppPool, orgID string) string {
 	t.Helper()
 	var tracks, ranks string
 	err := qaRolledBack(t, pool, orgID, func(tx pgx.Tx) error {
@@ -956,7 +955,7 @@ func qaSnapshot(t *testing.T, pool *pgxpool.Pool, orgID string) string {
 }
 
 // qaNewID returns a fresh UUID that names nothing.
-func qaNewID(t *testing.T, pool *pgxpool.Pool) string {
+func qaNewID(t *testing.T, pool *db.AppPool) string {
 	t.Helper()
 	var id string
 	if err := pool.QueryRow(context.Background(), "SELECT gen_random_uuid()::text").Scan(&id); err != nil {
@@ -967,7 +966,7 @@ func qaNewID(t *testing.T, pool *pgxpool.Pool) string {
 
 // qaRolledBack runs fn in a transaction scoped to orgID by db.InOrg and rolls
 // it back. It returns fn's error, or nil when fn succeeded.
-func qaRolledBack(t *testing.T, pool *pgxpool.Pool, orgID string, fn func(tx pgx.Tx) error) error {
+func qaRolledBack(t *testing.T, pool *db.AppPool, orgID string, fn func(tx pgx.Tx) error) error {
 	t.Helper()
 	err := db.InOrg(context.Background(), pool, orgID, func(tx pgx.Tx) error {
 		if err := fn(tx); err != nil {
@@ -984,7 +983,7 @@ func qaRolledBack(t *testing.T, pool *pgxpool.Pool, orgID string, fn func(tx pgx
 // qaUnscoped runs fn in a transaction no organisation scopes: app.org_id is
 // left unset when setting is nil, and set to *setting otherwise. It commits
 // when commit is true and fn succeeded, and rolls back otherwise.
-func qaUnscoped(t *testing.T, pool *pgxpool.Pool, setting *string, commit bool, fn func(tx pgx.Tx) error) error {
+func qaUnscoped(t *testing.T, pool *db.AppPool, setting *string, commit bool, fn func(tx pgx.Tx) error) error {
 	t.Helper()
 	ctx := context.Background()
 	tx, err := pool.Begin(ctx)
@@ -1065,7 +1064,7 @@ type qaCase struct {
 	column     string
 }
 
-func qaRunCases(t *testing.T, pool *pgxpool.Pool, orgID string, cases []qaCase) {
+func qaRunCases(t *testing.T, pool *db.AppPool, orgID string, cases []qaCase) {
 	t.Helper()
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

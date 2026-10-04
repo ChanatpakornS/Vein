@@ -12,7 +12,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
@@ -35,7 +34,7 @@ type r2Fixture struct {
 	c, x, y, p, q, d, dY org.Unit
 }
 
-func r2NewFixture(t *testing.T, pool *pgxpool.Pool, name string) r2Fixture {
+func r2NewFixture(t *testing.T, pool *db.AppPool, name string) r2Fixture {
 	t.Helper()
 	f := r2Fixture{o: createOrg(t, pool, name)}
 	testdb.InOrg(t, pool, f.o.ID, func(tx pgx.Tx) error {
@@ -90,7 +89,7 @@ func r2Apply(units []org.Unit, change map[string]func(*org.Unit), added ...org.U
 // testdb.WaitUntilBlockedBy, which it extends with the check of the row, it
 // polls under a deadline context, so a poll that cannot get a connection
 // fails the test instead of hanging it.
-func r2WaitForOrgLock(t *testing.T, pool *pgxpool.Pool, pid, holder int32, done <-chan error) {
+func r2WaitForOrgLock(t *testing.T, pool *db.AppPool, pid, holder int32, done <-chan error) {
 	t.Helper()
 	const limit = 30 * time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), limit)

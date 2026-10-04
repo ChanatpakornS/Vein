@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
@@ -298,8 +297,8 @@ const waitByEnv = "VEIN_TESTDB_WAIT_BY_CASE"
 // waits only for another transaction, which WaitUntilBlocked would accept.
 func TestWaitUntilBlockedByFailsUnlessTheBackendWaitsForTheHolder(t *testing.T) {
 	ctx := context.Background()
-	cases := map[string]func(t *testing.T, pool *pgxpool.Pool, orgID string) (pid, holderPID int32, done <-chan error){
-		"a call that does not wait": func(t *testing.T, pool *pgxpool.Pool, orgID string) (int32, int32, <-chan error) {
+	cases := map[string]func(t *testing.T, pool *db.AppPool, orgID string) (pid, holderPID int32, done <-chan error){
+		"a call that does not wait": func(t *testing.T, pool *db.AppPool, orgID string) (int32, int32, <-chan error) {
 			holder := testdb.BeginInOrg(t, pool, orgID, pgx.ReadCommitted)
 			waiter := testdb.BeginInOrg(t, pool, orgID, pgx.ReadCommitted)
 			pid, holderPID := testdb.BackendPID(t, waiter), testdb.BackendPID(t, holder)
@@ -310,7 +309,7 @@ func TestWaitUntilBlockedByFailsUnlessTheBackendWaitsForTheHolder(t *testing.T) 
 			}()
 			return pid, holderPID, done
 		},
-		"a call that waits for another transaction": func(t *testing.T, pool *pgxpool.Pool, orgID string) (int32, int32, <-chan error) {
+		"a call that waits for another transaction": func(t *testing.T, pool *db.AppPool, orgID string) (int32, int32, <-chan error) {
 			other := testdb.BeginInOrg(t, pool, orgID, pgx.ReadCommitted)
 			if _, err := other.Exec(ctx, lockOrgRow, orgID); err != nil {
 				t.Fatal(err)
@@ -468,7 +467,7 @@ const lockOrgRow = "SELECT 1 FROM orgs WHERE id = $1 FOR UPDATE"
 
 // lockableOrg creates an organisation, whose row transactions can lock, and
 // returns its ID.
-func lockableOrg(t *testing.T, pool *pgxpool.Pool) string {
+func lockableOrg(t *testing.T, pool *db.AppPool) string {
 	t.Helper()
 	o, err := org.CreateOrg(context.Background(), pool, "Hospital")
 	if err != nil {

@@ -12,7 +12,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/eligibility"
@@ -709,7 +708,7 @@ func TestCreateOfOneNameInTwoTransactionsStoresOne(t *testing.T) {
 }
 
 // createOrg creates an organisation and fails the test if that fails.
-func createOrg(t *testing.T, pool *pgxpool.Pool, name string) org.Org {
+func createOrg(t *testing.T, pool *db.AppPool, name string) org.Org {
 	t.Helper()
 	o, err := org.CreateOrg(context.Background(), pool, name)
 	if err != nil {
@@ -719,7 +718,7 @@ func createOrg(t *testing.T, pool *pgxpool.Pool, name string) org.Org {
 }
 
 // create commits a track with ranks in organisation orgID.
-func create(t *testing.T, pool *pgxpool.Pool, orgID, name string, ranks ...string) track.Track {
+func create(t *testing.T, pool *db.AppPool, orgID, name string, ranks ...string) track.Track {
 	t.Helper()
 	var tr track.Track
 	testdb.InOrg(t, pool, orgID, func(tx pgx.Tx) error {
@@ -735,7 +734,7 @@ func create(t *testing.T, pool *pgxpool.Pool, orgID, name string, ranks ...strin
 // would, so that anything a refused Create left in the transaction is stored
 // for the test to find. No refusal may leave the transaction unusable, so the
 // test fails if the commit does. It returns Create's error.
-func createThenCommit(t *testing.T, pool *pgxpool.Pool, orgID, name string, ranks []string) error {
+func createThenCommit(t *testing.T, pool *db.AppPool, orgID, name string, ranks []string) error {
 	t.Helper()
 	ctx := context.Background()
 	tx := testdb.BeginInOrg(t, pool, orgID, pgx.ReadCommitted)
@@ -747,7 +746,7 @@ func createThenCommit(t *testing.T, pool *pgxpool.Pool, orgID, name string, rank
 }
 
 // tracksOf lists the committed tracks of organisation orgID.
-func tracksOf(t *testing.T, pool *pgxpool.Pool, orgID string) []track.Track {
+func tracksOf(t *testing.T, pool *db.AppPool, orgID string) []track.Track {
 	t.Helper()
 	var tracks []track.Track
 	testdb.InOrg(t, pool, orgID, func(tx pgx.Tx) error {

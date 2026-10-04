@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/eligibility"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
@@ -28,7 +28,7 @@ type storedOrg struct {
 // storeAC24Org stores the AC-24 tree (ac24Units) and a Nursing track in a new
 // organisation, and fails the test unless the track's ladder is PN, RN at
 // rnLevel, Senior RN, so s.nursing.Ranks[1] is the RN rank.
-func storeAC24Org(t *testing.T, pool *pgxpool.Pool) storedOrg {
+func storeAC24Org(t *testing.T, pool *db.AppPool) storedOrg {
 	t.Helper()
 	ctx := context.Background()
 	o, err := org.CreateOrg(ctx, pool, "Hospital")
@@ -77,7 +77,7 @@ func (s storedOrg) unit(t *testing.T, key string) string {
 // addRN stores an RN with a home unit and any secondary units, given as AC-24
 // unit keys, reads them back in the same transaction, and returns the person
 // as people.Get must return them.
-func (s storedOrg) addRN(t *testing.T, pool *pgxpool.Pool, name, home string, secondary ...string) people.Person {
+func (s storedOrg) addRN(t *testing.T, pool *db.AppPool, name, home string, secondary ...string) people.Person {
 	t.Helper()
 	ctx := context.Background()
 	want := people.Person{
@@ -126,7 +126,7 @@ func (s storedOrg) addRN(t *testing.T, pool *pgxpool.Pool, name, home string, se
 // transaction, and fails the test unless they are the ones stored: every
 // AC-24 unit under its stored parent with its name and boundary mark, and the
 // person with their track, rank, home unit and secondary units.
-func (s storedOrg) load(t *testing.T, pool *pgxpool.Pool, stored people.Person) (*org.Tree, people.Person) {
+func (s storedOrg) load(t *testing.T, pool *db.AppPool, stored people.Person) (*org.Tree, people.Person) {
 	t.Helper()
 	ctx := context.Background()
 	var tree *org.Tree

@@ -9,7 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 )
 
 // limitEnv makes the test binary, run again by the test below, run the
@@ -21,11 +22,11 @@ const limitEnv = "VEIN_TESTDB_LIMIT_CASE"
 // waits for one; the helper's limit must end that wait too, so the test fails
 // instead of hanging. The limit is cut to 300ms for this test.
 func TestTheWaitHelpersGiveUpAtTheirLimitWhenThePoolIsExhausted(t *testing.T) {
-	helpers := map[string]func(t *testing.T, pool *pgxpool.Pool, pid int32, done <-chan error){
-		"WaitUntilBlocked": func(t *testing.T, pool *pgxpool.Pool, pid int32, done <-chan error) {
+	helpers := map[string]func(t *testing.T, pool *db.AppPool, pid int32, done <-chan error){
+		"WaitUntilBlocked": func(t *testing.T, pool *db.AppPool, pid int32, done <-chan error) {
 			WaitUntilBlocked(t, pool, pid, done)
 		},
-		"WaitUntilBlockedBy": func(t *testing.T, pool *pgxpool.Pool, pid int32, done <-chan error) {
+		"WaitUntilBlockedBy": func(t *testing.T, pool *db.AppPool, pid int32, done <-chan error) {
 			WaitUntilBlockedBy(t, pool, pid, pid+1, done)
 		},
 	}
@@ -33,7 +34,7 @@ func TestTheWaitHelpersGiveUpAtTheirLimitWhenThePoolIsExhausted(t *testing.T) {
 		waitLimit = 300 * time.Millisecond
 		cfg := New(t).Config()
 		cfg.MaxConns = 1
-		single, err := pgxpool.NewWithConfig(context.Background(), cfg)
+		single, err := db.OpenAppConfig(context.Background(), cfg)
 		if err != nil {
 			t.Fatal(err)
 		}

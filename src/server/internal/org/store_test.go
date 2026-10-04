@@ -10,14 +10,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
 )
 
-func createOrg(t *testing.T, pool *pgxpool.Pool, name string) org.Org {
+func createOrg(t *testing.T, pool *db.AppPool, name string) org.Org {
 	t.Helper()
 	o, err := org.CreateOrg(context.Background(), pool, name)
 	if err != nil {

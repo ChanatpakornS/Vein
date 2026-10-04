@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/names"
@@ -43,7 +42,7 @@ const unitColumns = "id::text, COALESCE(parent_id::text, ''), name, is_trading_b
 // left, CreateOrg returns an error wrapping ErrEmptyName. A name with a NUL
 // byte, one that is not valid UTF-8, or one longer than MaxNameLength once
 // trimmed returns an error wrapping ErrInvalidName.
-func CreateOrg(ctx context.Context, pool *pgxpool.Pool, name string) (Org, error) {
+func CreateOrg(ctx context.Context, pool *db.AppPool, name string) (Org, error) {
 	name, err := names.Clean(name)
 	if err != nil {
 		return Org{}, fmt.Errorf("create organisation: %w", err)

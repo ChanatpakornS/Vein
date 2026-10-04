@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
@@ -256,7 +255,7 @@ var r3HeldEdits = []struct {
 
 // r3HoldX starts a transaction that holds X's row lock, and no organisation's
 // lock, until the test ends, and returns it.
-func r3HoldX(t *testing.T, pool *pgxpool.Pool, f r2Fixture) pgx.Tx {
+func r3HoldX(t *testing.T, pool *db.AppPool, f r2Fixture) pgx.Tx {
 	t.Helper()
 	holder := beginInOrg(t, pool, f.o.ID, pgx.ReadCommitted)
 	tag, err := holder.Exec(context.Background(), "SELECT 1 FROM units WHERE id = $1 FOR UPDATE", f.x.ID)

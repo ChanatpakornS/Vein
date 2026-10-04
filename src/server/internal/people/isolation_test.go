@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/eligibility"
@@ -466,7 +465,7 @@ func TestAC58PeopleOfAnotherOrganisationCannotBeReachedOrProbed(t *testing.T) {
 // it whatever call returned, as a caller that ignores the error would. No
 // refusal may leave the transaction unusable, so the test fails if the commit
 // does. It returns call's error.
-func callThenCommit(t *testing.T, pool *pgxpool.Pool, orgID string, call func(tx pgx.Tx) error) error {
+func callThenCommit(t *testing.T, pool *db.AppPool, orgID string, call func(tx pgx.Tx) error) error {
 	t.Helper()
 	ctx := context.Background()
 	tx := testdb.BeginInOrg(t, pool, orgID, pgx.ReadCommitted)

@@ -14,7 +14,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
@@ -30,7 +29,7 @@ import (
 // Either way the caller then commits, as one that ignores the error would,
 // and the stored units must be exactly as before and still load as one tree
 // under the same root.
-func qaRefused(t *testing.T, pool *pgxpool.Pool, orgID, rootID string, want error, usable bool, edit func(tx pgx.Tx) error) {
+func qaRefused(t *testing.T, pool *db.AppPool, orgID, rootID string, want error, usable bool, edit func(tx pgx.Tx) error) {
 	t.Helper()
 	ctx := context.Background()
 	before := unitsOf(t, pool, orgID)
@@ -79,7 +78,7 @@ func qaChain(t *testing.T, tx pgx.Tx, parentID, prefix string, n int) []string {
 
 // qaLoadTree loads the organisation's committed tree in a transaction of its
 // own.
-func qaLoadTree(t *testing.T, pool *pgxpool.Pool, orgID string) *org.Tree {
+func qaLoadTree(t *testing.T, pool *db.AppPool, orgID string) *org.Tree {
 	t.Helper()
 	var tree *org.Tree
 	testdb.InOrg(t, pool, orgID, func(tx pgx.Tx) error {
@@ -716,7 +715,7 @@ func qaBackendPID(t *testing.T, tx pgx.Tx) int32 {
 
 // qaWaitForLock returns once backend pid waits for a lock. It fails the test
 // if done delivers first, which means the call did not wait.
-func qaWaitForLock(t *testing.T, pool *pgxpool.Pool, pid int32, done <-chan error) {
+func qaWaitForLock(t *testing.T, pool *db.AppPool, pid int32, done <-chan error) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for {

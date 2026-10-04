@@ -9,7 +9,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
@@ -546,7 +545,7 @@ type beginner interface {
 }
 
 // createOrg commits a new organisation named name and returns its ID.
-func createOrg(t *testing.T, pool *pgxpool.Pool, name string) string {
+func createOrg(t *testing.T, pool *db.AppPool, name string) string {
 	t.Helper()
 	id := newOrgID(t, pool)
 	testdb.InOrg(t, pool, id, func(tx pgx.Tx) error {
@@ -559,7 +558,7 @@ func createOrg(t *testing.T, pool *pgxpool.Pool, name string) string {
 // inOrgRolledBack runs fn through db.InOrg and then rolls the transaction
 // back, so the case leaves no trace. It returns fn's error, or nil when fn
 // succeeded.
-func inOrgRolledBack(t *testing.T, pool *pgxpool.Pool, orgID string, fn func(pgx.Tx) error) error {
+func inOrgRolledBack(t *testing.T, pool *db.AppPool, orgID string, fn func(pgx.Tx) error) error {
 	t.Helper()
 	err := db.InOrg(context.Background(), pool, orgID, func(tx pgx.Tx) error {
 		if err := fn(tx); err != nil {
@@ -590,7 +589,7 @@ func rolledBack(t *testing.T, conn beginner, fn func(pgx.Tx) error) error {
 
 // freshConn opens a connection with pool's settings that no earlier
 // transaction has used, and closes it when the test ends.
-func freshConn(t *testing.T, pool *pgxpool.Pool) *pgx.Conn {
+func freshConn(t *testing.T, pool *db.AppPool) *pgx.Conn {
 	t.Helper()
 	conn, err := pgx.ConnectConfig(context.Background(), pool.Config().ConnConfig)
 	if err != nil {

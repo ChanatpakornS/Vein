@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/eligibility"
@@ -25,7 +24,7 @@ type fixture struct {
 	nursing, medTrack track.Track
 }
 
-func newFixture(t *testing.T, pool *pgxpool.Pool) fixture {
+func newFixture(t *testing.T, pool *db.AppPool) fixture {
 	t.Helper()
 	ctx := context.Background()
 	o, err := org.CreateOrg(ctx, pool, "Hospital")
@@ -214,7 +213,7 @@ func TestAC58AnotherOrganisationsPersonIsNotFound(t *testing.T) {
 }
 
 // get reads person id of organisation orgID in a transaction of its own.
-func get(t *testing.T, pool *pgxpool.Pool, orgID, id string) people.Person {
+func get(t *testing.T, pool *db.AppPool, orgID, id string) people.Person {
 	t.Helper()
 	var p people.Person
 	testdb.InOrg(t, pool, orgID, func(tx pgx.Tx) error {
@@ -230,7 +229,7 @@ func get(t *testing.T, pool *pgxpool.Pool, orgID, id string) people.Person {
 // would, so that anything a refused Create left in the transaction is stored
 // for the test to find. No refusal may leave the transaction unusable, so the
 // test fails if the commit does. It returns Create's error.
-func createThenCommit(t *testing.T, pool *pgxpool.Pool, orgID string, in people.NewPerson) error {
+func createThenCommit(t *testing.T, pool *db.AppPool, orgID string, in people.NewPerson) error {
 	t.Helper()
 	ctx := context.Background()
 	tx := testdb.BeginInOrg(t, pool, orgID, pgx.ReadCommitted)
@@ -243,7 +242,7 @@ func createThenCommit(t *testing.T, pool *pgxpool.Pool, orgID string, in people.
 
 // staffIDsOf returns the staff IDs of organisation orgID's committed people,
 // in order.
-func staffIDsOf(t *testing.T, pool *pgxpool.Pool, orgID string) []string {
+func staffIDsOf(t *testing.T, pool *db.AppPool, orgID string) []string {
 	t.Helper()
 	var ids []string
 	testdb.InOrg(t, pool, orgID, func(tx pgx.Tx) error {

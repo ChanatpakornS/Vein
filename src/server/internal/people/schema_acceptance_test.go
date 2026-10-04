@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
@@ -30,7 +29,7 @@ type q9Membership struct {
 
 // q9Memberships returns the committed memberships of person id of
 // organisation orgID: the home unit first, then by unit ID.
-func q9Memberships(t *testing.T, pool *pgxpool.Pool, orgID, id string) []q9Membership {
+func q9Memberships(t *testing.T, pool *db.AppPool, orgID, id string) []q9Membership {
 	t.Helper()
 	var ms []q9Membership
 	testdb.InOrg(t, pool, orgID, func(tx pgx.Tx) error {
@@ -51,7 +50,7 @@ func q9Memberships(t *testing.T, pool *pgxpool.Pool, orgID, id string) []q9Membe
 
 // q9Person commits a registered nurse of f with home unit home and the
 // secondary units given, and returns their ID.
-func q9Person(t *testing.T, pool *pgxpool.Pool, f fixture, staffID, home string, secondary ...string) string {
+func q9Person(t *testing.T, pool *db.AppPool, f fixture, staffID, home string, secondary ...string) string {
 	t.Helper()
 	var id string
 	testdb.InOrg(t, pool, f.org.ID, func(tx pgx.Tx) error {
@@ -69,7 +68,7 @@ func q9Person(t *testing.T, pool *pgxpool.Pool, f fixture, staffID, home string,
 
 // q9NotStored fails the test if organisation orgID has a committed person
 // with staff ID staffID.
-func q9NotStored(t *testing.T, pool *pgxpool.Pool, orgID, staffID string) {
+func q9NotStored(t *testing.T, pool *db.AppPool, orgID, staffID string) {
 	t.Helper()
 	if got := staffIDsOf(t, pool, orgID); slices.Contains(got, staffID) {
 		t.Errorf("stored staff IDs = %v, want no %s", got, staffID)

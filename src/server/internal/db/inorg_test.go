@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
@@ -112,7 +111,7 @@ func TestAC58InOrgScopeEndsWithTheTransaction(t *testing.T) {
 	ctx := context.Background()
 	cfg := testdb.New(t).Config()
 	cfg.MaxConns = 1 // every call below gets the same connection
-	single, err := pgxpool.NewWithConfig(ctx, cfg)
+	single, err := db.OpenAppConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
