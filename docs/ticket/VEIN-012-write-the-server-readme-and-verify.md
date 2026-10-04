@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 12)
 acs: []
 deferred: []
 depends_on: [VEIN-001, VEIN-002, VEIN-003, VEIN-004, VEIN-005, VEIN-006, VEIN-007, VEIN-008, VEIN-009, VEIN-010, VEIN-011]
-status: feedback
+status: qa
 ---
 
 # VEIN-012 — Write the server README and verify the plan
@@ -37,8 +37,17 @@ Enabler that closes Plan 1. The coverage step reads these ticket files' `acs` an
   3. Row-level security is enabled, not forced. `orgs` keys on `id`; the `org_id → orgs` foreign key is not composite and is named only where a store reads it, so the README requires every other foreign key composite and named, and every constraint a store reads named.
   4. Added: UTF8 databases are required (`chr(5760)` fails under SQL_ASCII); the test admin must be a superuser (the guard test creates a foreign data wrapper); test URLs must be `postgres://` URLs with a user.
   5. Command blocks carry no comments (macOS zsh may not treat `#` as a comment interactively; unverified), and `curl` moved to prose, since after a foreground server in one block it would never run.
-- **Plan discrepancies found (plan not edited):** Task 12 Step 2 expects `[no test files]` for `cmd/vein-api` and `testdb`, but nine packages report `ok` (and `names` is missing from its list); "`serve` (default)" suggests a `serve` command that is refused; the File structure table lacks `names.go`, `ids.go`, `savepoint.go`, `assert.go` and `OpenApp`; the Tech Stack omits `toolchain go1.25.14`; the Spec coverage AC-58 "Remaining" omits VEIN-013.
+- **Round 1 plan discrepancies found (plan not edited):** Task 12 Step 2 expects `[no test files]` for `cmd/vein-api` and `testdb`, but nine packages report `ok` (and `names` is missing from its list); "`serve` (default)" suggests a `serve` command that is refused; the File structure table lacks `names.go`, `ids.go`, `savepoint.go`, `assert.go` and `OpenApp`; the Tech Stack omits `toolchain go1.25.14`; the Spec coverage AC-58 "Remaining" omits VEIN-013.
 - **Not done:** none.
+
+### Round 2
+
+- **Commits:** `a5fb4eb` VEIN-012 fix(docs): correct the migration, trigger and error rules, guarantee UTF8, and mark the local credentials
+- **Files:** `src/server/README.md`, `src/server/dev/initdb/01-roles.sql` (no Go file or migration changed)
+- **Checks:** `docker compose config -q` exit 0; the no-Docker block run verbatim (port changed) under `sh -e` gave UTF8 databases, scram-sha-256, and stop/start lines that work with a stray `PGDATA`; the full suite passed against it; the existing-server path on a `--locale=C --encoding=SQL_ASCII` cluster produced UTF8 `vein` and `vein_test` (the old statement gave SQL_ASCII there), `vein-api` refused before `migrate` and served after it, and the full suite passed, also with `postgresql://` URLs; throwaway clusters removed; on the main server `gofmt -l .` empty, `go vet ./...` exit 0, `go test -race -count=1 ./...` nine packages `ok`; plan coverage check `pass 2 · partial 6 · … · Check: PASS`
+- **Feedback addressed:** every blocking item and ride-along, each cited to the code: top-level transaction control only (dollar-quoted `BEGIN … END` allowed; `TestEmbeddedMigrationsHaveNoTransactionControl` named; applied files never re-run or checked); `ENCODING 'UTF8' LOCALE_PROVIDER libc LOCALE 'C' TEMPLATE template0` in `01-roles.sql`, the existing-server SQL and the reset command; rules name their exceptions (`org.lockOrg` is the one write outside a savepoint; `CreateOrg` maps none of its insert errors; an unmapped refusal is a bug, and no unmapped error is shown to a client); public local-only credentials, with new passwords and the four URL variables elsewhere; `pg_ctl -D` explicit; `OpenApp` refuses only a database with no row-level security yet; rule 6's schema names and trigger conventions; what `tenantLeaks` checks and does not; UUID IDs, never a sequence; non-tenant tables keyed `<schema>.<name>` with `REVOKE ALL … FROM vein_app`; what the tests create and drop
+- **Plan deviations:** `LOCALE_PROVIDER libc` added (on an ICU-default server `LOCALE 'C'` alone made an ICU database with a warning); the no-Docker block uses a plain `VEIN_PG` variable with `-D` everywhere instead of exporting `PGDATA`; the main server's `vein_test` now has locale C after the README reset
+- **Not done:** the Docker path is not run (no daemon), so the postgres:17 image's handling of the new `CREATE DATABASE` is untested there; mapping `CreateOrg`'s errors is carried to Plan 2
 
 ## QA
 
