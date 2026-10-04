@@ -750,6 +750,124 @@ func TestAC01ConcurrentMovesCannotFormACycle(t *testing.T) {
 	})
 }
 
+// AC-01: every unit edit takes the organisation's lock before it reads or
+// writes a unit, so a transaction that edits a unit and then moves another
+// cannot deadlock (40P01) with a concurrent move of the first unit: that move
+// waits for the whole transaction to end. At read committed it then goes
+// ahead. At repeatable read or serializable it fails with a serialization
+// error (40001), because its snapshot predates the edits committed since, and
+// goes ahead when retried.
+func TestAC01AnEditThenAMoveCannotDeadlockWithAConcurrentMove(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	o := createOrg(t, pool, "Hospital")
+
+	edits := []struct {
+		name   string
+		edit   func(tx pgx.Tx, unit string) error
+		stored func(u org.Unit, unit string) bool // whether u shows the edit
+	}{
+		{"renames",
+			func(tx pgx.Tx, unit string) error { return org.RenameUnit(ctx, tx, unit, "Renamed") },
+			func(u org.Unit, unit string) bool { return u.ID == unit && u.Name == "Renamed" }},
+		{"marks as a boundary",
+			func(tx pgx.Tx, unit string) error { return org.SetBoundary(ctx, tx, unit, true) },
+			func(u org.Unit, unit string) bool { return u.ID == unit && u.Boundary }},
+		{"adds a unit under",
+			func(tx pgx.Tx, unit string) error {
+				_, err := org.AddUnit(ctx, tx, unit, "Bay 1")
+				return err
+			},
+			func(u org.Unit, unit string) bool { return u.ParentID == unit && u.Name == "Bay 1" }},
+	}
+	levels := []pgx.TxIsoLevel{pgx.ReadCommitted, pgx.RepeatableRead, pgx.Serializable}
+	n := 0
+	for _, e := range edits {
+		for _, firstIso := range levels {
+			for _, secondIso := range levels {
+				name := fmt.Sprintf("AC-01/a %s transaction that %s a unit and then moves another does not deadlock with a %s move of that unit",
+					firstIso, e.name, secondIso)
+				t.Run(name, func(t *testing.T) {
+					n++
+					var x, y, p, q string
+					testdb.InOrg(t, pool, o.ID, func(tx pgx.Tx) error {
+						c := addUnit(t, tx, o.RootUnitID, fmt.Sprintf("Case %d", n)).ID
+						x, y = addUnit(t, tx, c, "X").ID, addUnit(t, tx, c, "Y").ID
+						p, q = addUnit(t, tx, c, "P").ID, addUnit(t, tx, c, "Q").ID
+						return nil
+					})
+
+					first := beginInOrg(t, pool, o.ID, firstIso)
+					if err := e.edit(first, x); err != nil {
+						t.Fatalf("first transaction's edit: %v", err)
+					}
+					second := beginInOrg(t, pool, o.ID, secondIso)
+					pid := backendPID(t, second)
+					secondCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+					defer cancel()
+					done := make(chan error, 1)
+					go func() { done <- org.MoveUnit(secondCtx, second, x, p) }()
+					waitUntilBlocked(t, pool, pid, done)
+
+					// The first transaction's move must not wait for the second,
+					// which waits for it. PostgreSQL ends such a deadlock by
+					// failing one of the two statements; if that is the second's
+					// write, its transaction keeps the locks it took before the
+					// write until it ends, so the timeout ends the first move.
+					firstCtx, cancelFirst := context.WithTimeout(ctx, 10*time.Second)
+					defer cancelFirst()
+					firstErr := org.MoveUnit(firstCtx, first, y, q)
+					if firstErr == nil {
+						firstErr = first.Commit(ctx)
+					} else {
+						// Only ends the transaction, which may already be aborted.
+						_ = first.Rollback(ctx)
+					}
+					secondErr := <-done
+					if secondErr == nil {
+						secondErr = second.Commit(ctx)
+					}
+					if sqlState(firstErr, "40P01") || sqlState(secondErr, "40P01") {
+						t.Fatalf("deadlock: first transaction %v; second %v", firstErr, secondErr)
+					}
+					if firstErr != nil {
+						t.Errorf("first transaction: %v, want none", firstErr)
+					}
+					if secondIso == pgx.ReadCommitted && secondErr != nil {
+						t.Errorf("second move: %v, want none", secondErr)
+					}
+					if secondIso != pgx.ReadCommitted && !sqlState(secondErr, "40001") {
+						t.Errorf("second move: %v, want a serialization failure (40001)", secondErr)
+					}
+					if secondErr != nil {
+						retry := beginInOrg(t, pool, o.ID, secondIso)
+						if err := org.MoveUnit(ctx, retry, x, p); err != nil {
+							t.Fatalf("retried second move: %v", err)
+						}
+						if err := retry.Commit(ctx); err != nil {
+							t.Fatalf("commit the retried second move: %v", err)
+						}
+					}
+
+					units := unitsOf(t, pool, o.ID)
+					for _, want := range []struct {
+						what string
+						ok   func(u org.Unit) bool
+					}{
+						{"the first transaction's edit", func(u org.Unit) bool { return e.stored(u, x) }},
+						{"the first transaction's move", func(u org.Unit) bool { return u.ID == y && u.ParentID == q }},
+						{"the second transaction's move", func(u org.Unit) bool { return u.ID == x && u.ParentID == p }},
+					} {
+						if !slices.ContainsFunc(units, want.ok) {
+							t.Errorf("stored units = %+v, want %s among them", units, want.what)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
 // MoveUnit checks a move against the whole tree, so it refuses to move
 // anything in a tree that is not whole, such as one with a cycle stored by
 // plain SQL, which the schema does not refuse.
@@ -881,6 +999,12 @@ func unitsOf(t *testing.T, pool *pgxpool.Pool, orgID string) []org.Unit {
 		return err
 	})
 	return units
+}
+
+// sqlState reports whether err is a PostgreSQL error with the given SQLSTATE.
+func sqlState(err error, code string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == code
 }
 
 // backendPID returns the PostgreSQL backend process ID of tx's connection.

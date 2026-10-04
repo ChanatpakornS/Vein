@@ -31,7 +31,8 @@ var (
 // db.ErrNotFound, as does a transaction that no organisation scopes. A name
 // that a sibling already has returns an error wrapping ErrDuplicateName.
 // Every refusal leaves tx usable: nothing is added, and what tx did before
-// is kept.
+// is kept. Like every unit edit, AddUnit first takes the organisation's lock;
+// see MoveUnit for what that means for concurrent edits.
 func AddUnit(ctx context.Context, tx pgx.Tx, parentID, name string) (Unit, error) {
 	name, err := cleanName(name)
 	if err != nil {
@@ -40,9 +41,14 @@ func AddUnit(ctx context.Context, tx pgx.Tx, parentID, name string) (Unit, error
 	if err := checkUnitID(parentID); err != nil {
 		return Unit{}, fmt.Errorf("add unit: parent unit: %w", err)
 	}
+	if ok, err := lockOrg(ctx, tx); err != nil {
+		return Unit{}, fmt.Errorf("add unit: %w", err)
+	} else if !ok {
+		return Unit{}, fmt.Errorf("add unit: parent unit %q: %w", parentID, db.ErrNotFound)
+	}
 	// The parent is selected, so row-level security decides whether it
-	// exists: another organisation's unit, or any unit when no organisation
-	// scopes tx, selects no row, and nothing is inserted.
+	// exists: another organisation's unit selects no row, and nothing is
+	// inserted.
 	var u Unit
 	err = inSavepoint(ctx, tx, func(sp pgx.Tx) error {
 		var err error
@@ -68,6 +74,8 @@ func AddUnit(ctx context.Context, tx pgx.Tx, parentID, name string) (Unit, error
 // this organisation's returns an error wrapping db.ErrNotFound, and a name
 // that a sibling already has, one wrapping ErrDuplicateName. Every refusal
 // leaves tx usable: the unit keeps its name, and what tx did before is kept.
+// Like every unit edit, RenameUnit first takes the organisation's lock; see
+// MoveUnit for what that means for concurrent edits.
 func RenameUnit(ctx context.Context, tx pgx.Tx, id, name string) error {
 	name, err := cleanName(name)
 	if err != nil {
@@ -75,6 +83,11 @@ func RenameUnit(ctx context.Context, tx pgx.Tx, id, name string) error {
 	}
 	if err := checkUnitID(id); err != nil {
 		return fmt.Errorf("rename unit: %w", err)
+	}
+	if ok, err := lockOrg(ctx, tx); err != nil {
+		return fmt.Errorf("rename unit: %w", err)
+	} else if !ok {
+		return fmt.Errorf("rename unit %q: %w", id, db.ErrNotFound)
 	}
 	n, err := execUnitWrite(ctx, tx, "UPDATE units SET name = $2 WHERE id = $1", id, name)
 	if err != nil {
@@ -96,12 +109,21 @@ func RenameUnit(ctx context.Context, tx pgx.Tx, id, name string) error {
 // stays where it was, and what tx did before is kept.
 //
 // The database refuses to move the root, but not a cycle below it, so
-// MoveUnit is what keeps the tree whole. It locks the organisation until tx
-// ends, and checks the move against the tree as it stands once it holds the
-// lock: a concurrent move in the same organisation waits for tx to end. Under
-// repeatable read or serializable, a move in a transaction whose snapshot
-// predates another, committed move fails with a serialization error (SQLSTATE
-// 40001), to be retried, instead of being checked against a stale tree.
+// MoveUnit is what keeps the tree whole: it checks the move against the tree
+// as it stands once it holds the organisation's lock.
+//
+// Every unit edit (AddUnit, RenameUnit, MoveUnit, SetBoundary) takes that
+// lock before it reads or writes a unit, and holds it until tx ends. The
+// edits of one organisation thus take turns, each taking the lock first, so
+// two transactions that edit units only through them never deadlock (SQLSTATE
+// 40P01); edits in different organisations do not wait for each other. At
+// read committed, an edit waits for a concurrent transaction that has edited
+// the same organisation to end, then goes ahead against the tree as that
+// transaction left it, and never fails with a serialization error. At
+// repeatable read or serializable, an edit in a transaction whose snapshot
+// predates an edit committed since in the same organisation fails with a
+// serialization error (SQLSTATE 40001) instead of working on a stale tree;
+// retry the transaction.
 func MoveUnit(ctx context.Context, tx pgx.Tx, id, newParentID string) error {
 	if err := checkUnitID(id); err != nil {
 		return fmt.Errorf("move unit: %w", err)
@@ -113,18 +135,10 @@ func MoveUnit(ctx context.Context, tx pgx.Tx, id, newParentID string) error {
 	id, newParentID = strings.ToLower(id), strings.ToLower(newParentID)
 
 	// Two moves each checked against a tree without the other could together
-	// form a cycle, so moves take turns: each first writes the organisation's
-	// row, unchanged. A write, not SELECT ... FOR UPDATE: under repeatable
-	// read and serializable, a row lock lets through a transaction whose
-	// snapshot predates a move committed since, while writing a row that
-	// another transaction wrote since the snapshot fails.
-	tag, err := tx.Exec(ctx, "UPDATE orgs SET id = id WHERE id = current_org_id()")
-	if err != nil {
-		return fmt.Errorf("move unit: lock organisation: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		// No organisation scopes tx, or it names none that exists, so no
-		// unit is visible.
+	// form a cycle, so the check needs the lock.
+	if ok, err := lockOrg(ctx, tx); err != nil {
+		return fmt.Errorf("move unit: %w", err)
+	} else if !ok {
 		return fmt.Errorf("move unit %q: %w", id, db.ErrNotFound)
 	}
 	tree, err := LoadTree(ctx, tx)
@@ -153,10 +167,16 @@ func MoveUnit(ctx context.Context, tx pgx.Tx, id, newParentID string) error {
 // wrapping ErrRootBoundary, because the root is always a boundary. A unit that
 // is not this organisation's returns an error wrapping db.ErrNotFound. Every
 // refusal leaves tx usable: the unit keeps its mark, and what tx did before is
-// kept.
+// kept. Like every unit edit, SetBoundary first takes the organisation's lock;
+// see MoveUnit for what that means for concurrent edits.
 func SetBoundary(ctx context.Context, tx pgx.Tx, id string, boundary bool) error {
 	if err := checkUnitID(id); err != nil {
 		return fmt.Errorf("set boundary: %w", err)
+	}
+	if ok, err := lockOrg(ctx, tx); err != nil {
+		return fmt.Errorf("set boundary: %w", err)
+	} else if !ok {
+		return fmt.Errorf("set boundary on unit %q: %w", id, db.ErrNotFound)
 	}
 	n, err := execUnitWrite(ctx, tx, "UPDATE units SET is_trading_boundary = $2 WHERE id = $1", id, boundary)
 	if err != nil {
@@ -166,6 +186,25 @@ func SetBoundary(ctx context.Context, tx pgx.Tx, id string, boundary bool) error
 		return fmt.Errorf("set boundary on unit %q: %w", id, db.ErrNotFound)
 	}
 	return nil
+}
+
+// lockOrg takes the organisation's lock for tx: it writes the row of the
+// organisation tx is scoped to, unchanged, so that the row stays locked until
+// tx ends. A write, not SELECT ... FOR UPDATE: under repeatable read and
+// serializable, a row lock lets through a transaction whose snapshot predates
+// an edit committed since, while writing a row that another transaction
+// wrote since the snapshot fails with a serialization error. lockOrg reports
+// false if no organisation scopes tx, or tx names one that does not exist;
+// tx then sees no unit.
+//
+// The edits take the lock outside the savepoint their write runs in, so a
+// refused write, which rolls back only that savepoint, does not release it.
+func lockOrg(ctx context.Context, tx pgx.Tx) (bool, error) {
+	tag, err := tx.Exec(ctx, "UPDATE orgs SET id = id WHERE id = current_org_id()")
+	if err != nil {
+		return false, fmt.Errorf("lock organisation: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 // inSavepoint runs write in a savepoint of tx. It releases the savepoint if
