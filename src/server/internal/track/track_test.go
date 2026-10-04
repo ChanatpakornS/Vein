@@ -235,13 +235,23 @@ func TestAC03CreateReturnsTheTrackAsStored(t *testing.T) {
 func TestAC03RankNamesAreUniqueOnlyWithinATrack(t *testing.T) {
 	pool := testdb.New(t)
 	o := createOrg(t, pool, "Hospital")
-	nursing := create(t, pool, o.ID, "Nursing", "Junior", "Senior")
-	pharmacy := create(t, pool, o.ID, "Pharmacy", "Junior", "Senior")
-	if nursing.Ranks[1].ID == pharmacy.Ranks[1].ID {
-		t.Errorf("Senior has the same ID %s in both tracks, want one rank per track", nursing.Ranks[1].ID)
+	create(t, pool, o.ID, "Nursing", "Junior", "Senior")
+	create(t, pool, o.ID, "Pharmacy", "Junior", "Senior")
+
+	got := tracksOf(t, pool, o.ID)
+	if len(got) != 2 || got[0].Name != "Nursing" || got[1].Name != "Pharmacy" {
+		t.Fatalf("stored tracks = %+v, want Nursing and Pharmacy", got)
 	}
-	if got := tracksOf(t, pool, o.ID); len(got) != 2 || len(got[0].Ranks) != 2 || len(got[1].Ranks) != 2 {
-		t.Errorf("tracks = %+v, want two with two ranks each", got)
+	lowest := eligibility.LowestRankLevel
+	want := fmt.Sprintf("%d Junior, %d Senior", lowest, lowest+1)
+	for _, tr := range got {
+		var ranks []string
+		for _, r := range tr.Ranks {
+			ranks = append(ranks, fmt.Sprintf("%d %s", r.Level, r.Name))
+		}
+		if strings.Join(ranks, ", ") != want {
+			t.Errorf("%s's stored ranks = %v, want %s", tr.Name, ranks, want)
+		}
 	}
 }
 

@@ -223,27 +223,36 @@ func TestAC01AddUnitReturnsTheStoredUnit(t *testing.T) {
 
 // AC-01: AddUnit and RenameUnit apply the name rules CreateOrg applies, so
 // every way a unit gets a name refuses the same names, before the database is
-// asked, without quoting them, and stores a name trimmed.
+// asked, without quoting them, and stores a name trimmed. The database refuses
+// most of these names too, with the same errors, so a refused name is given
+// to a call on testdb.NoDatabaseTx, which fails the test if the call reaches
+// the database.
 func TestAC01UnitEditsApplyTheNameRules(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
 	o := createOrg(t, pool, "Hospital")
 
-	// Each way names a unit and returns it as stored. RenameUnit renames a
-	// fresh "Ward 5A".
-	ways := map[string]func(t *testing.T, tx pgx.Tx, name string) (org.Unit, error){
-		"AddUnit": func(_ *testing.T, tx pgx.Tx, name string) (org.Unit, error) {
-			return org.AddUnit(ctx, tx, o.RootUnitID, name)
+	// Each way names a unit and returns it as stored. Its fixture runs in a
+	// real transaction and returns the ID the call names: AddUnit adds under
+	// the root, and RenameUnit renames a fresh "Ward 5A".
+	ways := map[string]struct {
+		fixture func(t *testing.T, tx pgx.Tx) string
+		call    func(tx pgx.Tx, id, name string) (org.Unit, error)
+	}{
+		"AddUnit": {
+			fixture: func(*testing.T, pgx.Tx) string { return o.RootUnitID },
+			call: func(tx pgx.Tx, parentID, name string) (org.Unit, error) {
+				return org.AddUnit(ctx, tx, parentID, name)
+			},
 		},
-		"RenameUnit": func(t *testing.T, tx pgx.Tx, name string) (org.Unit, error) {
-			ward := addUnit(t, tx, o.RootUnitID, "Ward 5A")
-			if err := org.RenameUnit(ctx, tx, ward.ID, name); err != nil {
-				if got, getErr := org.GetUnit(ctx, tx, ward.ID); getErr != nil || got.Name != "Ward 5A" {
-					t.Errorf("after the refused rename: unit = %+v, %v; want it still named Ward 5A", got, getErr)
+		"RenameUnit": {
+			fixture: func(t *testing.T, tx pgx.Tx) string { return addUnit(t, tx, o.RootUnitID, "Ward 5A").ID },
+			call: func(tx pgx.Tx, id, name string) (org.Unit, error) {
+				if err := org.RenameUnit(ctx, tx, id, name); err != nil {
+					return org.Unit{}, err
 				}
-				return org.Unit{}, err
-			}
-			return org.GetUnit(ctx, tx, ward.ID)
+				return org.GetUnit(ctx, tx, id)
+			},
 		},
 	}
 	refused := map[string]struct {
@@ -262,11 +271,12 @@ func TestAC01UnitEditsApplyTheNameRules(t *testing.T) {
 		"Thai":                  {"หอผู้ป่วยศัลยกรรม", "หอผู้ป่วยศัลยกรรม"},
 		"of the maximum length": {strings.Repeat("\u0e01", org.MaxNameLength), strings.Repeat("\u0e01", org.MaxNameLength)},
 	}
-	for way, write := range ways {
+	for way, w := range ways {
 		for what, tc := range refused {
 			t.Run(fmt.Sprintf("AC-01/%s refuses a name that is %s", way, what), func(t *testing.T) {
 				err := inOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error {
-					_, err := write(t, tx, tc.name)
+					id := w.fixture(t, tx)
+					_, err := w.call(testdb.NoDatabaseTx(t), id, tc.name)
 					if !errors.Is(err, tc.want) {
 						t.Errorf("error = %v, want %v", err, tc.want)
 					}
@@ -275,20 +285,17 @@ func TestAC01UnitEditsApplyTheNameRules(t *testing.T) {
 						(strings.Contains(err.Error(), tc.name) || strings.Contains(err.Error(), quoted[1:len(quoted)-1])) {
 						t.Errorf("error %.80q quotes the name", err)
 					}
-					// The name was refused before any statement ran, so the
-					// transaction is still usable.
-					_, err = org.GetUnit(ctx, tx, o.RootUnitID)
-					return err
+					return nil
 				})
 				if err != nil {
-					t.Errorf("after the refusal: %v", err)
+					t.Errorf("fixture: %v", err)
 				}
 			})
 		}
 		for what, tc := range accepted {
 			t.Run(fmt.Sprintf("AC-01/%s accepts a name %s", way, what), func(t *testing.T) {
 				err := inOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error {
-					u, err := write(t, tx, tc.name)
+					u, err := w.call(tx, w.fixture(t, tx), tc.name)
 					if err == nil && u.Name != tc.stored {
 						t.Errorf("stored name = %q, want %q", u.Name, tc.stored)
 					}

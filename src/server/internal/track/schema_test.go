@@ -17,6 +17,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/eligibility"
 	"github.com/ChanatpakornS/Vein/src/server/internal/names"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
+	"github.com/ChanatpakornS/Vein/src/server/internal/track"
 )
 
 // Tests of migration 0003 itself, through plain SQL as the application role.
@@ -448,9 +449,12 @@ func TestTheOrganisationKeyOfTracksHasTheNameCreateMaps(t *testing.T) {
 }
 
 // AC-58: organisation A can neither reach nor probe organisation B's tracks
-// and ranks. Every case runs in a transaction of A, which is committed when
-// the database accepts what the case does, so that B's tracks, checked
-// unchanged at the end, would show any write that reached them.
+// and ranks. Every case runs in a transaction of an organisation other than
+// B, committed when the database accepts what the case does, so that B's
+// tracks, checked unchanged at the end, would show any write that reached
+// them. A case that writes reads back what it wrote, so it proves its own
+// commit, and no case depends on what another wrote, so any subset of the
+// cases passes, in any order.
 func TestAC58TracksOfAnotherOrganisationCannotBeReachedOrProbed(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
@@ -511,6 +515,9 @@ func TestAC58TracksOfAnotherOrganisationCannotBeReachedOrProbed(t *testing.T) {
 		run  func(t *testing.T, tx pgx.Tx) error
 		want func(err error) bool
 		show string
+		// stored, for a case that writes, checks after its transaction ended
+		// that what it wrote is stored.
+		stored func(t *testing.T)
 	}{
 		{name: "AC-58/a track cannot be inserted for another organisation",
 			run: func(t *testing.T, tx pgx.Tx) error {
@@ -536,6 +543,7 @@ func TestAC58TracksOfAnotherOrganisationCannotBeReachedOrProbed(t *testing.T) {
 				return err
 			},
 			want: rowLevelSecurityRefused, show: "a row-level security refusal (42501)"},
+		// It writes nothing: no statement reaches a row, which it checks itself.
 		{name: "AC-58/another organisation's tracks and ranks cannot be read, renamed, reordered or deleted",
 			run: func(t *testing.T, tx pgx.Tx) error {
 				for _, stmt := range []struct{ sql, id string }{
@@ -558,28 +566,18 @@ func TestAC58TracksOfAnotherOrganisationCannotBeReachedOrProbed(t *testing.T) {
 				return nil
 			},
 			want: func(err error) bool { return err == nil }, show: "no error and no row reached"},
-		{name: "AC-58/reusing another organisation's track and rank IDs reveals nothing about them",
-			run: func(t *testing.T, tx pgx.Tx) error {
-				// With a key on id alone, a duplicate-key error would tell A
-				// that B has a track or rank with this ID.
-				if _, err := tx.Exec(ctx, "INSERT INTO tracks (id, name) VALUES ($1, 'Pharmacy')", bTrack); err != nil {
-					return fmt.Errorf("track: %w", err)
-				}
-				if _, err := tx.Exec(ctx, "INSERT INTO ranks (id, track_id, name, level) VALUES ($1, $2, 'Pharmacist', 1)", bRank, bTrack); err != nil {
-					return fmt.Errorf("rank in the track with B's ID: %w", err)
-				}
-				if _, err := tx.Exec(ctx, "INSERT INTO ranks (id, track_id, name, level) VALUES ($1, $2, 'Charge', 2)", bMidwifery.Ranks[1].ID, aNursing.ID); err != nil {
-					return fmt.Errorf("rank in A's own track: %w", err)
-				}
-				return nil
-			},
-			want: func(err error) bool { return err == nil }, show: "no error"},
 		{name: "AC-58/a track name another organisation uses is free",
 			run: func(t *testing.T, tx pgx.Tx) error {
 				_, err := tx.Exec(ctx, "INSERT INTO tracks (name) VALUES ('Midwifery')")
 				return err
 			},
-			want: func(err error) bool { return err == nil }, show: "no error"},
+			want: func(err error) bool { return err == nil }, show: "no error",
+			stored: func(t *testing.T) {
+				isMidwifery := func(tr track.Track) bool { return tr.Name == "Midwifery" }
+				if got := tracksOf(t, pool, a.ID); !slices.ContainsFunc(got, isMidwifery) {
+					t.Errorf("Hospital A's tracks = %+v, want the Midwifery the case committed among them", got)
+				}
+			}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -587,18 +585,48 @@ func TestAC58TracksOfAnotherOrganisationCannotBeReachedOrProbed(t *testing.T) {
 			if !tc.want(err) {
 				t.Errorf("error = %v, want %s", err, tc.show)
 			}
+			if err == nil && tc.stored != nil {
+				tc.stored(t)
+			}
 		})
 	}
 
-	// What A committed: its Nursing, and the Pharmacy and Midwifery the
-	// cases added, so the cases did commit.
-	var aNames []string
-	for _, tr := range tracksOf(t, pool, a.ID) {
-		aNames = append(aNames, tr.Name)
-	}
-	if strings.Join(aNames, ", ") != "Midwifery, Nursing, Pharmacy" {
-		t.Errorf("Hospital A's tracks = %v, want Midwifery, Nursing, Pharmacy", aNames)
-	}
+	// This case runs in an organisation of its own, C, because the cases
+	// above look for B's IDs among A's tracks and ranks, and expect to find
+	// none.
+	t.Run("AC-58/reusing another organisation's track and rank IDs reveals nothing about them", func(t *testing.T) {
+		c := createOrg(t, pool, "Hospital C")
+		cNursing := create(t, pool, c.ID, "Nursing", "RN")
+		lowest := eligibility.LowestRankLevel
+		// With a key on id alone, a duplicate-key error would tell C that B
+		// has a track or rank with this ID.
+		err := db.InOrg(ctx, pool, c.ID, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, "INSERT INTO tracks (id, name) VALUES ($1, 'Pharmacy')", bTrack); err != nil {
+				return fmt.Errorf("track: %w", err)
+			}
+			if _, err := tx.Exec(ctx, "INSERT INTO ranks (id, track_id, name, level) VALUES ($1, $2, 'Pharmacist', $3)", bRank, bTrack, lowest); err != nil {
+				return fmt.Errorf("rank in the track with B's ID: %w", err)
+			}
+			if _, err := tx.Exec(ctx, "INSERT INTO ranks (id, track_id, name, level) VALUES ($1, $2, 'Charge', $3)", bMidwifery.Ranks[1].ID, cNursing.ID, lowest+1); err != nil {
+				return fmt.Errorf("rank in C's own track: %w", err)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("error = %v, want none", err)
+		}
+		want := []track.Track{
+			{ID: cNursing.ID, Name: "Nursing", Ranks: []track.Rank{
+				{ID: cNursing.Ranks[0].ID, Name: "RN", Level: lowest},
+				{ID: bMidwifery.Ranks[1].ID, Name: "Charge", Level: lowest + 1},
+			}},
+			{ID: bTrack, Name: "Pharmacy", Ranks: []track.Rank{{ID: bRank, Name: "Pharmacist", Level: lowest}}},
+		}
+		if got := tracksOf(t, pool, c.ID); !reflect.DeepEqual(got, want) {
+			t.Errorf("Hospital C's tracks = %+v\nwant what the case committed, with B's IDs: %+v", got, want)
+		}
+	})
+
 	if got := tracksOf(t, pool, b.ID); !reflect.DeepEqual(got, bBefore) {
 		t.Errorf("Hospital B's tracks after Hospital A's attempts = %+v, want unchanged: %+v", got, bBefore)
 	}
