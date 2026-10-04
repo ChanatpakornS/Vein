@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 11)
 acs: []
 deferred: []
 depends_on: [VEIN-001, VEIN-005]
-status: qa
+status: feedback
 ---
 
 # VEIN-011 — Add the vein-api command
@@ -44,8 +44,38 @@ None — enabler for VEIN-012.
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (2398 passed, 0 skipped, 0 failed); `-race -count=5 ./cmd/vein-api/` exit 0; new tests `-count=100` and the package `-count=20` alongside the internal suite exit 0; coverage script exit 0; plan Step 2 smoke test printed every expected line
+- **Tests added:** commit `06cf8d8`, `cmd/vein-api/main_acceptance_test.go`: `TestServeAnswersARequestInFlightBeforeItReturns`; `TestServeRefusesTheConnectionBeforeItBindsTheAddress` (owner superuser; app role on an unmigrated database); `TestTheProcessServesUntilASignalThenExitsZero` (SIGTERM, SIGINT); `TestTheMigrateProcessMigratesAsTheSchemaOwnerThenExitsZero`; `TestTheProcessExitsOneWithTheReasonOnStderrWhenItRefuses` (5 cases); `TestMain` gains a switch that runs the real `main()` in a child process.
+- **Mutants (`go test -overlay`):** the developer's tests missed six of 20: `srv.Close` instead of `Shutdown`, listening before the role check, `main` ignoring signals, `main` exiting 0 on an error, no shutdown timeout, `Shutdown` on the cancelled context. QA's tests catch all but the shutdown timeout (M18), plus a new one (pool closed before shutdown).
+
+| Goal behaviour | Result |
+|---|---|
+| Serves as `vein_app` from `VEIN_DATABASE_URL` on `VEIN_ADDR` (`pg_stat_activity` shows `vein_app`) | pass |
+| Default `:8080` | pass |
+| Refuses the owner and an unmigrated database before it listens (also with `VEIN_ADDR=bogus`) | pass |
+| Shuts down cleanly on SIGTERM and SIGINT, answering requests in flight | pass |
+| A second signal kills the process | pass |
+| A port in use exits non-zero | pass |
+| Unknown or extra arguments refused (`bogus`, `serve`, `--help`, `migrate now`) | pass |
+| `migrate` runs as the owner from `VEIN_MIGRATE_URL`, and again idempotently | pass |
+| No connection URL or password in errors or logs | pass |
+| AC-58 tenant guarantees (401 tests) | pass |
+
+- **Coverage check:** PASS (no ACs). **Line coverage:** cmd/vein-api 93.1% (was 77.6%), db 88.6%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 73.8%, track 95.2%.
+- **Notes:** the 10s shutdown limit is untested (M18); a request whose headers finish after shutdown starts is closed without a response (standard `net/http` behaviour); each process test takes about 1s (race runtime exit delay).
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-04
+
+- **Blocking:**
+  1. `main.go:136-141`: the `Shutdown`-timeout fallback never runs in a test (QA's M18 survives); `shutdownTimeout` is a const and the handler fixed. Move the server/select/Shutdown half of `serve` into a function taking the listener, handler and timeout, and test a never-returning handler with a short timeout (returns an error wrapping `context.DeadlineExceeded`). QA's in-flight test now covers the `Close`-instead-of-`Shutdown` half. (review; QA)
+  2. `main_test.go:126`: `run` is called for `serve` with `context.Background()`, so a URL that unexpectedly works hangs the test until the `go test` timeout. Bound the context. (review)
+  3. `main_test.go:229`: the default-port test binds the real `:8080` alongside other packages' tests and passes with only a log line when the port is busy. Hoist the default into a pure `listenAddr(getenv)` and test that. (review)
+  4. `main_test.go:439`: `startServe`'s cleanup cancels but does not wait for `serve`, so after a failure the server and its pool run on into the next test. Wait for it, bounded. (review)
+- **Non-blocking:**
+  - `main.go:53`: `NotifyContext` cancels before `AfterFunc` runs `stop`, so a second signal in that window can be dropped; restore default handling before cancelling. (ride along)
+  - `main_test.go:502`: scratch databases are dropped only in `t.Cleanup`, so a killed run leaves them; timestamp the names and drop stale ones. (ride along)
+  - `main.go:70`: `unexpected argument %q after migrate` echoes the raw argument, which could print a pasted URL's password to logs. Deferred: QA's `TestTheProcessExitsOneWithTheReasonOnStderrWhenItRefuses` pins the message, and the URL is already in argv; recorded for the story review.
