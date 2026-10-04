@@ -1,0 +1,54 @@
+package db_test
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io/fs"
+	"path"
+	"testing"
+
+	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+)
+
+// migrationPins holds the SHA-256 of every embedded migration. Migrate never
+// runs or checks a file it has applied, so an edit to an applied file reaches
+// only the databases that have not applied it yet and leaves them different
+// from the rest with no error. A new migration adds its pin here, from
+// `shasum -a 256 internal/db/migrations/<file>`; a pin never changes.
+var migrationPins = map[string]string{
+	"0001_tenancy.sql":        "20badd057a4d826fbead5fb6b923b6e8928c68908316f3007a1ebd2fe281a5d6",
+	"0002_units.sql":          "c1d9608a4db0282ac2607a7c40ea70a61b6d90f051e1f9b08d55f18aa00e108c",
+	"0003_tracks.sql":         "0315328bec90fd781e281328be9687f6b474a8f70b2eaec0979188adcdb7d085",
+	"0004_people.sql":         "bc6d6f82ae7452fd5a68038898ad078e6bc1e0b32135515ed1264077bf92fc65",
+	"0005_harden_tenancy.sql": "131838edcd5bdd2bbb047dc9b4b812d36fdc1093e7e8e94395c75a5423aac7ae",
+}
+
+func TestEmbeddedMigrationsMatchTheirPins(t *testing.T) {
+	names, err := fs.Glob(db.Migrations, "migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, name := range names {
+		file := path.Base(name)
+		seen[file] = true
+		body, err := fs.ReadFile(db.Migrations, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(body)
+		got := hex.EncodeToString(sum[:])
+		want, pinned := migrationPins[file]
+		switch {
+		case !pinned:
+			t.Errorf("%s has no pin; add %q to migrationPins", file, got)
+		case got != want:
+			t.Errorf("%s has SHA-256 %s, pinned %s: an applied migration must never change; put the change in a new file", file, got, want)
+		}
+	}
+	for file := range migrationPins {
+		if !seen[file] {
+			t.Errorf("migrationPins lists %s, which is not embedded; a migration is never removed", file)
+		}
+	}
+}
