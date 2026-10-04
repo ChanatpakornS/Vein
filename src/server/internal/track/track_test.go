@@ -146,7 +146,7 @@ func TestCreateRefusesAnInvalidName(t *testing.T) {
 			}},
 		} {
 			t.Run(c.where+" with "+what, func(t *testing.T) {
-				err := c.call(noDatabaseTx{t: t})
+				err := c.call(testdb.NoDatabaseTx(t))
 				if !errors.Is(err, track.ErrInvalidName) || errors.Is(err, track.ErrEmptyName) {
 					t.Errorf("error = %v, want ErrInvalidName only", err)
 				}
@@ -158,37 +158,6 @@ func TestCreateRefusesAnInvalidName(t *testing.T) {
 			})
 		}
 	}
-}
-
-// noDatabaseTx is a transaction that fails the test if anything reaches it.
-// Create takes its savepoint, with Begin, before it reads or writes anything.
-// Methods it does not override are the nil embedded interface's, which
-// panic.
-type noDatabaseTx struct {
-	pgx.Tx
-	t *testing.T
-}
-
-var errNoDatabase = errors.New("test: the database was reached")
-
-func (tx noDatabaseTx) Begin(context.Context) (pgx.Tx, error) {
-	tx.t.Error("Create began a savepoint: it reached the database")
-	return nil, errNoDatabase
-}
-
-func (tx noDatabaseTx) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
-	tx.t.Error("Create ran a statement: it reached the database")
-	return pgconn.CommandTag{}, errNoDatabase
-}
-
-func (tx noDatabaseTx) Query(context.Context, string, ...any) (pgx.Rows, error) {
-	tx.t.Error("Create ran a query: it reached the database")
-	return nil, errNoDatabase
-}
-
-func (tx noDatabaseTx) QueryRow(context.Context, string, ...any) pgx.Row {
-	tx.t.Error("Create ran a query: it reached the database")
-	return errRow{errNoDatabase}
 }
 
 // Names are stored trimmed, the longest Create accepts fits the database, and
@@ -380,7 +349,7 @@ func TestAC58OutsideAnOrganisationNoTrackIsVisibleOrAdded(t *testing.T) {
 			return tx
 		},
 		"AC-58/an organisation that does not exist": func(t *testing.T) pgx.Tx {
-			return beginInOrg(t, pool, newID(t, pool), pgx.ReadCommitted)
+			return testdb.BeginInOrg(t, pool, testdb.NewID(t, pool), pgx.ReadCommitted)
 		},
 	} {
 		t.Run(what, func(t *testing.T) {
@@ -390,7 +359,7 @@ func TestAC58OutsideAnOrganisationNoTrackIsVisibleOrAdded(t *testing.T) {
 			}
 			// A name no other test uses, so that it can be looked for in
 			// every organisation.
-			name := "Pharmacy " + newID(t, pool)
+			name := "Pharmacy " + testdb.NewID(t, pool)
 			_, err := track.Create(ctx, tx, name, []string{"Pharmacist"})
 			if !errors.Is(err, db.ErrNotFound) {
 				t.Errorf("Create error = %v, want ErrNotFound", err)
@@ -441,7 +410,7 @@ func TestCreateRefusalsLeaveTheTransactionUsable(t *testing.T) {
 		{"an invalid name", "Phar\x00macy", []string{"RN"}, track.ErrInvalidName},
 	}
 
-	tx := beginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+	tx := testdb.BeginInOrg(t, pool, o.ID, pgx.ReadCommitted)
 	nursing, err := track.Create(ctx, tx, "Nursing", []string{"PN", "RN"})
 	if err != nil {
 		t.Fatalf("Create before the refusals: %v", err)
@@ -491,7 +460,7 @@ func TestCreateUndoesTheTrackWhenItsRanksAreRefused(t *testing.T) {
 		Message: "duplicate key value violates unique constraint", Detail: "Key (org_id, track_id, name)=(o, t, Secret Rank) already exists.",
 	}
 
-	base := beginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+	base := testdb.BeginInOrg(t, pool, o.ID, pgx.ReadCommitted)
 	tx := injectTx{Tx: base, refusal: refusal}
 	if _, err := track.Create(ctx, base, "Medicine", []string{"Intern"}); err != nil {
 		t.Fatalf("Create before the refusal: %v", err)
@@ -534,12 +503,12 @@ func TestAC58AFailedSavepointRollbackIsNotReadAsARefusal(t *testing.T) {
 		writeErr string // the write's own error, kept in the message as text
 	}{
 		{"AC-58/a duplicate track name", o.ID, track.ErrDuplicateName.Error()},
-		{"AC-58/an organisation that does not exist", newID(t, pool), db.ErrNotFound.Error()},
+		{"AC-58/an organisation that does not exist", testdb.NewID(t, pool), db.ErrNotFound.Error()},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			st := &rollbackState{}
-			tx := deadRollbackTx{Tx: beginInOrg(t, pool, c.orgID, pgx.ReadCommitted), st: st}
+			tx := deadRollbackTx{Tx: testdb.BeginInOrg(t, pool, c.orgID, pgx.ReadCommitted), st: st}
 			_, err := track.Create(ctx, tx, "Nursing", []string{"PN"})
 			if st.fixtureErr != nil {
 				t.Fatalf("fixture: %v", st.fixtureErr)
@@ -617,12 +586,12 @@ func TestAC03ACreateWhoseContextEndsWhileItWaitsReportsTheContext(t *testing.T) 
 		t.Run(c.name, func(t *testing.T) {
 			// The holder's uncommitted Nursing makes the write wait to learn
 			// whether the name is taken. It is rolled back when the test ends.
-			holder := beginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+			holder := testdb.BeginInOrg(t, pool, o.ID, pgx.ReadCommitted)
 			if _, err := track.Create(context.Background(), holder, "Nursing", []string{"PN"}); err != nil {
 				t.Fatalf("the holder's Create: %v", err)
 			}
-			tx := beginInOrg(t, pool, o.ID, pgx.ReadCommitted)
-			pid := backendPID(t, tx)
+			tx := testdb.BeginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+			pid := testdb.BackendPID(t, tx)
 
 			ctx, cancel := context.WithCancel(context.Background())
 			if c.timeout > 0 {
@@ -634,7 +603,7 @@ func TestAC03ACreateWhoseContextEndsWhileItWaitsReportsTheContext(t *testing.T) 
 				_, err := track.Create(ctx, tx, "Nursing", []string{"RN"})
 				done <- err
 			}()
-			waitUntilBlocked(t, pool, pid, done)
+			testdb.WaitUntilBlocked(t, pool, pid, done)
 			if c.timeout == 0 {
 				cancel()
 			}
@@ -672,18 +641,18 @@ func TestCreateOfOneNameInTwoTransactionsStoresOne(t *testing.T) {
 	ctx := context.Background()
 	o := createOrg(t, pool, "Hospital")
 
-	first := beginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+	first := testdb.BeginInOrg(t, pool, o.ID, pgx.ReadCommitted)
 	if _, err := track.Create(ctx, first, "Nursing", []string{"PN", "RN"}); err != nil {
 		t.Fatalf("first Create: %v", err)
 	}
-	second := beginInOrg(t, pool, o.ID, pgx.ReadCommitted)
-	pid := backendPID(t, second)
+	second := testdb.BeginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+	pid := testdb.BackendPID(t, second)
 	done := make(chan error, 1)
 	go func() {
 		_, err := track.Create(ctx, second, "Nursing", []string{"Charge"})
 		done <- err
 	}()
-	waitUntilBlocked(t, pool, pid, done)
+	testdb.WaitUntilBlocked(t, pool, pid, done)
 	if err := first.Commit(ctx); err != nil {
 		t.Fatalf("commit the first: %v", err)
 	}
@@ -741,7 +710,7 @@ func create(t *testing.T, pool *pgxpool.Pool, orgID, name string, ranks ...strin
 func createThenCommit(t *testing.T, pool *pgxpool.Pool, orgID, name string, ranks []string) error {
 	t.Helper()
 	ctx := context.Background()
-	tx := beginInOrg(t, pool, orgID, pgx.ReadCommitted)
+	tx := testdb.BeginInOrg(t, pool, orgID, pgx.ReadCommitted)
 	_, err := track.Create(ctx, tx, name, ranks)
 	if commitErr := tx.Commit(ctx); commitErr != nil {
 		t.Errorf("commit after Create, which returned %v: %v", err, commitErr)
@@ -777,70 +746,6 @@ func noDatabaseError(t *testing.T, err error) {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		t.Errorf("error %v passes the database's error on (SQLSTATE %s)", err, pgErr.Code)
-	}
-}
-
-// newID returns a fresh UUID that names nothing.
-func newID(t *testing.T, pool *pgxpool.Pool) string {
-	t.Helper()
-	var id string
-	if err := pool.QueryRow(context.Background(), "SELECT gen_random_uuid()::text").Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	return id
-}
-
-// beginInOrg starts a transaction scoped to orgID, as db.InOrg does, that the
-// test commits itself; it is rolled back when the test ends otherwise.
-func beginInOrg(t *testing.T, pool *pgxpool.Pool, orgID string, iso pgx.TxIsoLevel) pgx.Tx {
-	t.Helper()
-	ctx := context.Background()
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: iso})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// After a commit this does nothing; nothing else in the transaction is kept.
-	t.Cleanup(func() { _ = tx.Rollback(ctx) })
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.org_id', $1, true)", orgID); err != nil {
-		t.Fatal(err)
-	}
-	return tx
-}
-
-// backendPID returns the PostgreSQL backend process ID of tx's connection.
-func backendPID(t *testing.T, tx pgx.Tx) int32 {
-	t.Helper()
-	var pid int32
-	if err := tx.QueryRow(context.Background(), "SELECT pg_backend_pid()").Scan(&pid); err != nil {
-		t.Fatal(err)
-	}
-	return pid
-}
-
-// waitUntilBlocked returns once backend pid waits for a lock. It fails the
-// test if done delivers first, or if pid has not waited within 30 seconds.
-func waitUntilBlocked(t *testing.T, pool *pgxpool.Pool, pid int32, done <-chan error) {
-	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		select {
-		case err := <-done:
-			t.Fatalf("the call finished (error %v) without waiting for a lock", err)
-		default:
-		}
-		var waiting bool
-		if err := pool.QueryRow(context.Background(),
-			"SELECT coalesce(wait_event_type = 'Lock', false) FROM pg_stat_activity WHERE pid = $1", pid,
-		).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the call did not wait for a lock within 30 seconds")
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }
 

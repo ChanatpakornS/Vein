@@ -1129,44 +1129,6 @@ func sqlState(err error, code string) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == code
 }
 
-// backendPID returns the PostgreSQL backend process ID of tx's connection.
-func backendPID(t *testing.T, tx pgx.Tx) int32 {
-	t.Helper()
-	var pid int32
-	if err := tx.QueryRow(context.Background(), "SELECT pg_backend_pid()").Scan(&pid); err != nil {
-		t.Fatal(err)
-	}
-	return pid
-}
-
-// waitUntilBlocked returns once backend pid waits for a lock. It fails the
-// test if done delivers first, as the call it waits on then took no lock that
-// another transaction held, or if pid has not waited within 30 seconds.
-func waitUntilBlocked(t *testing.T, pool *pgxpool.Pool, pid int32, done <-chan error) {
-	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		select {
-		case err := <-done:
-			t.Fatalf("the call finished (error %v) without waiting for a lock", err)
-		default:
-		}
-		var waiting bool
-		if err := pool.QueryRow(context.Background(),
-			"SELECT coalesce(wait_event_type = 'Lock', false) FROM pg_stat_activity WHERE pid = $1", pid,
-		).Scan(&waiting); err != nil {
-			t.Fatalf("pg_stat_activity: %v", err)
-		}
-		if waiting {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the call never waited for a lock")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
 // commitAfter runs edit in tx, then commits tx whatever edit returned, as a
 // caller that ignores the error would, and returns edit's error. No refusal
 // may leave tx unusable, so the test fails if the commit does.
@@ -1177,23 +1139,4 @@ func commitAfter(t *testing.T, tx pgx.Tx, edit func(tx pgx.Tx) error) error {
 		t.Errorf("commit after the edit, which returned %v: %v", err, commitErr)
 	}
 	return err
-}
-
-// beginInOrg starts a transaction at the given isolation level, scoped to
-// orgID as db.InOrg scopes one, and rolls it back when the test ends unless it
-// was committed. Its first statement takes the snapshot repeatable read and
-// serializable keep.
-func beginInOrg(t *testing.T, pool *pgxpool.Pool, orgID string, iso pgx.TxIsoLevel) pgx.Tx {
-	t.Helper()
-	ctx := context.Background()
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: iso})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// After a commit this does nothing; nothing in the transaction is kept.
-	t.Cleanup(func() { _ = tx.Rollback(ctx) })
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.org_id', $1, true)", orgID); err != nil {
-		t.Fatal(err)
-	}
-	return tx
 }

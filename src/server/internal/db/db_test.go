@@ -9,7 +9,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
@@ -290,11 +289,7 @@ func tenantLeaks(t *testing.T, q catalog, appRole string, nonTenant, reviewed ma
 	return leaks, tenantTables
 }
 
-func newOrgID(t *testing.T, pool *pgxpool.Pool) string {
-	t.Helper()
-	var id string
-	if err := pool.QueryRow(context.Background(), "SELECT gen_random_uuid()::text").Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	return id
-}
+// newOrgID returns a fresh organisation ID with no row behind it. It is
+// testdb.NewID under the name this package's tests, the acceptance tests
+// among them, call it by.
+var newOrgID = testdb.NewID

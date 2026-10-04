@@ -876,34 +876,21 @@ func insertUnit(t *testing.T, tx pgx.Tx, parentID, name string) string {
 	return id
 }
 
-// newOrgID returns a fresh organisation ID with no row behind it.
-func newOrgID(t *testing.T, pool *pgxpool.Pool) string {
-	t.Helper()
-	var id string
-	if err := pool.QueryRow(context.Background(), "SELECT gen_random_uuid()::text").Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	return id
-}
-
-var errRolledBack = errors.New("rolled back by the test")
-
-// inOrgRolledBack runs fn through db.InOrg and then rolls the transaction
-// back, so the case leaves nothing behind. It returns fn's error, or nil when
-// fn succeeded.
-func inOrgRolledBack(t *testing.T, pool *pgxpool.Pool, orgID string, fn func(pgx.Tx) error) error {
-	t.Helper()
-	err := db.InOrg(context.Background(), pool, orgID, func(tx pgx.Tx) error {
-		if err := fn(tx); err != nil {
-			return err
-		}
-		return errRolledBack
-	})
-	if errors.Is(err, errRolledBack) {
-		return nil
-	}
-	return err
-}
+// The shared test-database helpers, under the names this package's tests, the
+// acceptance tests among them, call them by.
+var (
+	// newOrgID returns a fresh organisation ID with no row behind it.
+	newOrgID = testdb.NewID
+	// inOrgRolledBack runs fn through db.InOrg and rolls the transaction back.
+	inOrgRolledBack = testdb.InOrgRolledBack
+	// beginInOrg starts a transaction scoped to an organisation that the test
+	// ends itself.
+	beginInOrg = testdb.BeginInOrg
+	// backendPID returns the backend process ID of a transaction's connection.
+	backendPID = testdb.BackendPID
+	// waitUntilBlocked returns once a backend waits for a lock.
+	waitUntilBlocked = testdb.WaitUntilBlocked
+)
 
 // rowLevelSecurityRefused reports whether err is PostgreSQL refusing a row
 // under a row-level security policy. 42501 alone also means a missing

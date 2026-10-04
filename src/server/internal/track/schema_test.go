@@ -12,7 +12,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/eligibility"
@@ -62,14 +61,14 @@ func TestTrackAndRankNamesNeedAVisibleCharacter(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := inOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error {
+			err := testdb.InOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error {
 				_, err := tx.Exec(context.Background(), "INSERT INTO tracks (name) VALUES ($1)", tc.value)
 				return err
 			})
 			if tc.refused != db.ConstraintViolated(err, "tracks_name_check") || (!tc.refused && err != nil) {
 				t.Errorf("track %q: error = %v, want refused by tracks_name_check = %v", tc.value, err, tc.refused)
 			}
-			err = inOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error {
+			err = testdb.InOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error {
 				_, err := tx.Exec(context.Background(), "INSERT INTO ranks (track_id, name, level) VALUES ($1, $2, 1)",
 					insertTrack(t, tx, "Nursing"), tc.value)
 				return err
@@ -109,7 +108,7 @@ func TestEveryCodePointTheNameCheckRefusesIsBlankToNamesClean(t *testing.T) {
 	// Each name is inserted in a savepoint that is rolled back, accepted or
 	// not, so no name meets another.
 	var refused []rune
-	err := inOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error {
+	err := testdb.InOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error {
 		for _, c := range candidates {
 			if c == 0 {
 				continue
@@ -181,11 +180,11 @@ func TestTrackAndRankNamesHaveAMaximumLength(t *testing.T) {
 		longest := strings.Repeat(letter, names.MaxLength)
 		for _, w := range writes {
 			t.Run(fmt.Sprintf("%s with %q", w.what, letter), func(t *testing.T) {
-				err := inOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error { return w.write(tx, longest) })
+				err := testdb.InOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error { return w.write(tx, longest) })
 				if err != nil {
 					t.Errorf("%d characters: error = %v, want none", names.MaxLength, err)
 				}
-				err = inOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error { return w.write(tx, longest+letter) })
+				err = testdb.InOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error { return w.write(tx, longest+letter) })
 				if !violated(err, "23514", w.constraint) {
 					t.Errorf("%d characters: error = %v, want 23514 %s", names.MaxLength+1, err, w.constraint)
 				}
@@ -270,7 +269,7 @@ func TestAC03TheDatabaseKeepsEachLadderInOrder(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := inOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error { return tc.run(t, tx) })
+			err := testdb.InOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error { return tc.run(t, tx) })
 			switch {
 			case tc.code == "" && err != nil:
 				t.Errorf("error = %v, want none", err)
@@ -304,14 +303,14 @@ func TestAC03TrackAndRankIdentitiesNeverChange(t *testing.T) {
 		run              func(t *testing.T, tx pgx.Tx, f fixture) error
 	}{
 		{"AC-03/a track's ID cannot change", "tracks_id_immutable", func(t *testing.T, tx pgx.Tx, f fixture) error {
-			_, err := tx.Exec(ctx, "UPDATE tracks SET id = $2 WHERE id = $1", f.pharmacy, newID(t, pool))
+			_, err := tx.Exec(ctx, "UPDATE tracks SET id = $2 WHERE id = $1", f.pharmacy, testdb.NewID(t, pool))
 			return err
 		}},
 		// Without the trigger, ranks_track_fk would refuse this one, with
 		// another error than for a track without ranks.
 		{"AC-03/a track's ID cannot change while ranks refer to it", "tracks_id_immutable",
 			func(t *testing.T, tx pgx.Tx, f fixture) error {
-				_, err := tx.Exec(ctx, "UPDATE tracks SET id = $2 WHERE id = $1", f.nursing, newID(t, pool))
+				_, err := tx.Exec(ctx, "UPDATE tracks SET id = $2 WHERE id = $1", f.nursing, testdb.NewID(t, pool))
 				return err
 			}},
 		{"AC-03/every track's ID cannot change at once", "tracks_id_immutable", func(t *testing.T, tx pgx.Tx, _ fixture) error {
@@ -320,16 +319,16 @@ func TestAC03TrackAndRankIdentitiesNeverChange(t *testing.T) {
 		}},
 		{"AC-03/an upsert cannot change a track's ID", "tracks_id_immutable", func(t *testing.T, tx pgx.Tx, f fixture) error {
 			_, err := tx.Exec(ctx, "INSERT INTO tracks (id, name) VALUES ($1, 'Upsert') ON CONFLICT (org_id, id) DO UPDATE SET id = $2",
-				f.pharmacy, newID(t, pool))
+				f.pharmacy, testdb.NewID(t, pool))
 			return err
 		}},
 		{"AC-03/a rank's ID cannot change", "ranks_id_immutable", func(t *testing.T, tx pgx.Tx, f fixture) error {
-			_, err := tx.Exec(ctx, "UPDATE ranks SET id = $2 WHERE id = $1", f.rn, newID(t, pool))
+			_, err := tx.Exec(ctx, "UPDATE ranks SET id = $2 WHERE id = $1", f.rn, testdb.NewID(t, pool))
 			return err
 		}},
 		{"AC-03/MERGE cannot change a rank's ID", "ranks_id_immutable", func(t *testing.T, tx pgx.Tx, f fixture) error {
 			_, err := tx.Exec(ctx, "MERGE INTO ranks r USING (SELECT $1::uuid AS id) s ON r.id = s.id WHEN MATCHED THEN UPDATE SET id = $2",
-				f.rn, newID(t, pool))
+				f.rn, testdb.NewID(t, pool))
 			return err
 		}},
 		{"AC-03/a rank cannot move to another track of the organisation", "ranks_track_immutable", func(t *testing.T, tx pgx.Tx, f fixture) error {
@@ -337,13 +336,13 @@ func TestAC03TrackAndRankIdentitiesNeverChange(t *testing.T) {
 			return err
 		}},
 		{"AC-03/a rank cannot move to a track that does not exist", "ranks_track_immutable", func(t *testing.T, tx pgx.Tx, f fixture) error {
-			_, err := tx.Exec(ctx, "UPDATE ranks SET track_id = $2 WHERE id = $1", f.rn, newID(t, pool))
+			_, err := tx.Exec(ctx, "UPDATE ranks SET track_id = $2 WHERE id = $1", f.rn, testdb.NewID(t, pool))
 			return err
 		}},
 	}
 	for _, tc := range changes {
 		t.Run(tc.name, func(t *testing.T) {
-			err := inOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error { return tc.run(t, tx, setUp(t, tx)) })
+			err := testdb.InOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error { return tc.run(t, tx, setUp(t, tx)) })
 			if !violated(err, "23514", tc.constraint) {
 				t.Errorf("error = %v, want 23514 %s", err, tc.constraint)
 			}
@@ -351,7 +350,7 @@ func TestAC03TrackAndRankIdentitiesNeverChange(t *testing.T) {
 	}
 
 	t.Run("AC-03/tracks and ranks can be written in place, with the same IDs and track", func(t *testing.T) {
-		err := inOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error {
+		err := testdb.InOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error {
 			f := setUp(t, tx)
 			for _, stmt := range []struct {
 				sql  string
@@ -393,7 +392,7 @@ func TestAC03TrackAndRankIdentitiesNeverChange(t *testing.T) {
 		}
 		stmts = append(stmts, "SET LOCAL session_replication_role = replica")
 		for _, stmt := range stmts {
-			err := inOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error {
+			err := testdb.InOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error {
 				_, err := tx.Exec(ctx, stmt)
 				return err
 			})
@@ -469,7 +468,7 @@ func TestAC58TracksOfAnotherOrganisationCannotBeReachedOrProbed(t *testing.T) {
 	// same constraint with errors that differ only in the ID.
 	sameRefusal := func(t *testing.T, code, constraint, others string, write func(tx pgx.Tx, id string) error) {
 		t.Helper()
-		unused := newID(t, pool)
+		unused := testdb.NewID(t, pool)
 		errOther := inA(func(tx pgx.Tx) error { return write(tx, others) })
 		errNone := inA(func(tx pgx.Tx) error { return write(tx, unused) })
 		for _, err := range []error{errOther, errNone} {
@@ -625,25 +624,6 @@ func insertRank(t *testing.T, tx pgx.Tx, trackID, name string, level int) string
 		t.Fatalf("insert rank %q: %v", name, err)
 	}
 	return id
-}
-
-var errRolledBack = errors.New("rolled back by the test")
-
-// inOrgRolledBack runs fn through db.InOrg and then rolls the transaction
-// back, so the case leaves nothing behind. It returns fn's error, or nil when
-// fn succeeded.
-func inOrgRolledBack(t *testing.T, pool *pgxpool.Pool, orgID string, fn func(pgx.Tx) error) error {
-	t.Helper()
-	err := db.InOrg(context.Background(), pool, orgID, func(tx pgx.Tx) error {
-		if err := fn(tx); err != nil {
-			return err
-		}
-		return errRolledBack
-	})
-	if errors.Is(err, errRolledBack) {
-		return nil
-	}
-	return err
 }
 
 // sqlState reports whether err is a PostgreSQL error with the given SQLSTATE.

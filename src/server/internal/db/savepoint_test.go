@@ -11,7 +11,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/names"
@@ -222,12 +221,12 @@ func TestInSavepointReportsAContextThatEndsWhileTheWriteWaits(t *testing.T) {
 		{"past its deadline", 2 * time.Second, context.DeadlineExceeded, context.Canceled},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			holder := beginInOrg(t, pool, id)
+			holder := testdb.BeginInOrg(t, pool, id, pgx.ReadCommitted)
 			if _, err := holder.Exec(context.Background(), "SELECT 1 FROM orgs WHERE id = $1 FOR UPDATE", id); err != nil {
 				t.Fatalf("lock the organisation's row: %v", err)
 			}
-			tx := beginInOrg(t, pool, id)
-			pid := backendPID(t, tx)
+			tx := testdb.BeginInOrg(t, pool, id, pgx.ReadCommitted)
+			pid := testdb.BackendPID(t, tx)
 
 			ctx, cancel := context.WithCancel(context.Background())
 			if c.timeout > 0 {
@@ -245,7 +244,7 @@ func TestInSavepointReportsAContextThatEndsWhileTheWriteWaits(t *testing.T) {
 					return nil
 				})
 			}()
-			waitForLock(t, pool, pid, done)
+			testdb.WaitUntilBlocked(t, pool, pid, done)
 			if c.timeout == 0 {
 				cancel()
 			}
@@ -270,60 +269,6 @@ func TestInSavepointReportsAContextThatEndsWhileTheWriteWaits(t *testing.T) {
 				t.Errorf("error = %v passes a database error on: %v", err, leaked)
 			}
 		})
-	}
-}
-
-// beginInOrg starts a transaction scoped to orgID, as InOrg does, and rolls it
-// back when the test ends unless it was committed.
-func beginInOrg(t *testing.T, pool *pgxpool.Pool, orgID string) pgx.Tx {
-	t.Helper()
-	ctx := context.Background()
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// After a commit, or on a closed connection, this does nothing.
-	t.Cleanup(func() { _ = tx.Rollback(ctx) })
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.org_id', $1, true)", orgID); err != nil {
-		t.Fatal(err)
-	}
-	return tx
-}
-
-// backendPID returns the PostgreSQL backend process ID of tx's connection.
-func backendPID(t *testing.T, tx pgx.Tx) int32 {
-	t.Helper()
-	var pid int32
-	if err := tx.QueryRow(context.Background(), "SELECT pg_backend_pid()").Scan(&pid); err != nil {
-		t.Fatal(err)
-	}
-	return pid
-}
-
-// waitForLock returns once backend pid waits for a lock. It fails the test if
-// done delivers first, or if pid has not waited within 30 seconds.
-func waitForLock(t *testing.T, pool *pgxpool.Pool, pid int32, done <-chan error) {
-	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		select {
-		case err := <-done:
-			t.Fatalf("the write finished (error %v) without waiting for a lock", err)
-		default:
-		}
-		var waiting bool
-		if err := pool.QueryRow(context.Background(),
-			"SELECT coalesce(wait_event_type = 'Lock', false) FROM pg_stat_activity WHERE pid = $1", pid,
-		).Scan(&waiting); err != nil {
-			t.Fatalf("pg_stat_activity: %v", err)
-		}
-		if waiting {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the write never waited for a lock")
-		}
-		time.Sleep(5 * time.Millisecond)
 	}
 }
 
