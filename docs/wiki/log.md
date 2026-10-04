@@ -97,3 +97,14 @@ Format defined in [`../index.md`](../index.md).
   and AC-58 `partial`, their remaining parts deferred to Plans 2, 3 and 7.
 - Changed wiki page: `m1-scope.md` (Plan 1 done).
 - Index: no change.
+
+## 2026-10-04 — Plan 2 written; architecture decisions
+
+- Ingested: `docs/raw/2026-10-04-plan-2-architecture-decisions.md` (answers
+  to A0–A6 adopted under the M1 gate waiver).
+- Wrote Plan 2 (sign-in, RBAC, audit writer):
+  `docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md`, tickets
+  VEIN-013–VEIN-027. Plan 1's Task 12 text corrected (UTF8 reset, nine
+  packages `ok`).
+- Created wiki page: `architecture.md`.
+- Index: added `architecture.md` under Decisions.

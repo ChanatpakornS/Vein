@@ -22,6 +22,7 @@ Add pages here as raw material in `docs/raw/` is synthesized — see
 ## Decisions
 
 - [M1 scope](m1-scope.md) — what milestone 1 includes, delivered in two stages.
+- [Architecture](architecture.md) — modular monolith, row-level-security tenancy, subdomain per organisation, append-only audit, OpenAPI contract.
 - [On-top amount](on-top-amount.md) — optional extra amount shown on a release; never processed.
 
 ## Processes

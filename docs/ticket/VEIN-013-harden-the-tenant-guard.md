@@ -2,7 +2,7 @@
 id: VEIN-013
 title: Harden the tenant guard
 story: docs/stories/2026-10-03-vein-m1-design.md
-plan: Plan 2 (first task; to be written by the system designer)
+plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 1)
 acs: [AC-58]
 deferred: [AC-58]
 depends_on: [VEIN-005]
@@ -19,7 +19,7 @@ The tenant guard test and `db.OpenApp` refuse every remaining way, found in VEIN
 
 | AC | What this ticket must prove | Deferred to |
 |---|---|---|
-| AC-58 | The guard flags: rewrite rules on tenant tables; privileges (including TRUNCATE, REFERENCES, TRIGGER) reachable through any role the app role can become, not only by inheritance; a `current_org_id()` whose body, volatility, owner or security differs from migration 0001; unique, primary-key and foreign-key constraints on tenant tables that omit `org_id` unless reviewed. `OpenApp` refuses a role that owns or can become the owner of any tenant table, FORCE or not, and treats a database as migrated only when a `tenant_isolation` policy exists. `InOrg` takes only the checked pool type. | Plan 2 (HTTP 404 and server permissions, the rest of AC-58) |
+| AC-58 | The guard flags: rewrite rules on tenant tables; privileges (including TRUNCATE, REFERENCES, TRIGGER) reachable through any role the app role can become, not only by inheritance; a `current_org_id()` whose body, volatility, owner or security differs from migration 0001; unique, primary-key and foreign-key constraints on tenant tables that omit `org_id` unless reviewed. `OpenApp` refuses a role that owns or can become the owner of any tenant table, FORCE or not, and treats a database as migrated only when a `tenant_isolation` policy exists. `InOrg` takes only the checked pool type. | VEIN-023 (HTTP 404 and server permissions, the rest of AC-58) |
 
 ## Design notes
 
@@ -30,7 +30,8 @@ From VEIN-005 rounds 2 and 3 (see that ticket's QA and Feedback sections):
 - `OpenApp`: drop the `NOT relforcerowsecurity` exemption from the owner check; detect migration by the `tenant_isolation` policy.
 - Typed pool: `OpenApp` returns a type that `InOrg` alone accepts; update `testdb` and every caller.
 - Also: refuse the remaining invisible characters in `orgs.name`, `units.name`, `tracks.name`, `ranks.name` (and `names.Clean`) (U+200C, U+200D, U+00AD, U+034F, U+115F, U+1160, U+3164, U+2800, U+2061, U+FFA0, and the U+202A–U+202E and U+2061–U+2064 ranges) with a sweep test over U+2000–U+206F; consider closing WITH HOLD cursors when a pooled connection is released.
-- A migration change here is a new migration file (0001 is in use by later tickets by then).
+- A migration change here is a new migration file (0001 is in use by later tickets by then): `0005_harden_tenancy.sql`.
+- Full steps and verified code: the plan, Task 1 (`docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md`).
 - From VEIN-012 round 3: add a test that pins each embedded migration's SHA-256 and fails on an unpinned file (the README's "never edit an applied migration" is otherwise unenforced); update `src/server/README.md` so `OpenApp`'s check reads as it behaves after this ticket (any membership, `WITH SET FALSE` included), and name the `org_id → orgs` foreign key in rule 1's template.
 - Test support (from VEIN-009 round 3): `testdb.DescribeError`'s test must prove a second, different ID stays unmasked (for example a `PgError` whose `Detail` names two different org IDs), so a version masking every UUID cannot hide a leaked organisation ID from the AC-58 same-error comparisons.
 

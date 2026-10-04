@@ -86,7 +86,7 @@ it builds on real code instead of guesses.
 | # | Plan | Covers | Ends with | Status |
 |---|---|---|---|---|
 | 1 | Foundation | AC-01–03 (data), AC-05 (people data), AC-22–24, AC-58 (database) | `go test ./...` passes: unit tree, eligibility, tenant isolation, AC-24 on PostgreSQL | [Done](2026-10-03-vein-m1-plan-1-foundation.md) (VEIN-001–VEIN-012) |
-| 2 | Sign-in, RBAC, audit writer | AC-06, AC-09, AC-58 (server permissions), AC-50 (write side) | An invited person signs in to the React app; every endpoint checks roles | Not written |
+| 2 | Sign-in, RBAC, audit writer | AC-06, AC-09, AC-58 (server permissions), AC-50 (write side) | An invited person signs in to the React app; every endpoint checks roles | [Written](2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md) (VEIN-013–VEIN-027) |
 | 3 | Admin setup | AC-01–08 | An Org Admin completes the setup checklist in the browser, including people import | Not written |
 | 4 | Roster | AC-13–17, AC-57 | A Roster Manager imports, edits and publishes a month; members get an in-app notice | Not written |
 | 5 | Listing views and LINE link | AC-10–12, AC-18–21 (Stage 1 parts) | Staff browse dashboard → calendar → list → detail in Thai with พ.ศ. dates, with LINE linked | Not written |

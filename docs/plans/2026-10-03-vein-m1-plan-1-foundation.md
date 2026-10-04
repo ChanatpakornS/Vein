@@ -3324,19 +3324,27 @@ owner role: as owner (and superuser locally) it bypasses every policy.
 Run:
 
 ```bash
-PGPASSWORD=vein psql -h 127.0.0.1 -p 55432 -U vein -d vein -q -c 'DROP DATABASE IF EXISTS vein_test WITH (FORCE)' -c 'CREATE DATABASE vein_test OWNER vein'
+PGPASSWORD=vein psql -h 127.0.0.1 -p 55432 -U vein -d vein -q -c 'DROP DATABASE IF EXISTS vein_test WITH (FORCE)' -c "CREATE DATABASE vein_test OWNER vein ENCODING 'UTF8' LOCALE_PROVIDER libc LOCALE 'C' TEMPLATE template0"
 gofmt -l . && go vet ./... && go test -race -count=1 ./...
 ```
 
 With Docker and no host `psql`, send the same two statements through
 `docker compose exec -T postgres psql -U vein -d vein -q -c '...' -c '...'`.
+The database must be UTF8, which the migrations' name checks need (see
+`src/server/README.md`); `TEMPLATE template0` lets it be, whatever the
+server's default encoding.
 
 Expected:
 - `gofmt` prints nothing.
 - `go vet` prints nothing.
-- Every package reports `ok`: `db`, `eligibility`, `httpapi`, `org`,
-  `people` and `track`.
-- `cmd/vein-api` and `testdb` report `[no test files]`.
+- Every package reports `ok`: `cmd/vein-api`, `db`, `eligibility`,
+  `httpapi`, `names`, `org`, `people`, `testdb` and `track`.
+
+*Corrected 2026-10-04 during Plan 2's system design: this step first
+created `vein_test` without UTF8, and expected `[no test files]` for
+`cmd/vein-api` and `testdb`, which VEIN-005, VEIN-011 and their QA rounds
+gave tests. The README this task created (VEIN-012) supersedes the draft
+in Step 1; `src/server/README.md` is the reference.*
 
 Starting from a fresh `vein_test` proves that concurrent first-time
 migration across packages works. `WITH (FORCE)` closes any connection
