@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 1)
 acs: [AC-58]
 deferred: [AC-58]
 depends_on: [VEIN-005]
-status: feedback
+status: qa
 ---
 
 # VEIN-013 — Harden the tenant guard
@@ -46,6 +46,19 @@ From VEIN-005 rounds 2 and 3 (see that ticket's QA and Feedback sections):
 - **QA files touched** (pool type, imports and `db.OpenAppConfig` only; no assertion changed): `db/tenancy_acceptance_test.go`, `db/tenancy_round2_acceptance_test.go`, `eligibility/acceptance_test.go`, `org/units_acceptance_test.go`, `org/units_context_acceptance_test.go`, `org/units_round2_acceptance_test.go`, `org/units_round3_acceptance_test.go`, `people/schema_acceptance_test.go`, `track/track_acceptance_test.go`, and possibly `testdb/testdb_internal_test.go`.
 - **Plan deviations:** `tenantLeaks` keeps its signature and wraps a new `guardLeaks`, so QA's guard calls need no change; the foreign-key guard case uses a scratch parent table (the plan's `UNIQUE INDEX … ON units (id)` would have passed on its own leak); extra tests (more guard cases, `TestAC58InOrgTakesOnlyTheCheckedPool`, `WITH INHERIT FALSE, SET FALSE`, `TestUnitsIDImmutableRefusesANullID`, a cursor premise); two of the plan's expected lines differed (the guard flagged seven trigger functions, not six); six commits instead of one; README wording differs slightly.
 - **Not done:** a held cursor is refused but left in place, so that pooled connection refuses later `InOrg` calls until it is closed; exclusion constraints stay unchecked (README says so); some other blank graphic characters (U+FE00–FE0F, U+180B–180D, U+17B4/17B5) are still accepted.
+
+### Round 2
+
+- **Commits:** `d1486d0` fix(db): give the pool a copy of OpenAppConfig's configuration; `1468305` fix(db): build the guard's foreign-key-to-an-organisation case on scratch tables; `749bd85` fix(db): flag every non-SELECT rewrite rule on any relation; `c2faada` fix(db): destroy a pooled connection released with session state; `ab2f2bc` fix(db): say a refused role is a member of the role that bypasses row-level security; `f82feb6` test(names): check every code point names.Clean accepts against name_has_visible_char; `f4eabfe` test(people): refuse staff IDs with the graphic characters that show nothing (all prefixed `VEIN-013`)
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (db 88.7%); `go test -count=1 ./internal/...` exit 0 three times in a row (org failed there before item 2's fix); `-race -count=3 ./internal/db/` exit 0; coverage script PASS (AC-58 469 pass)
+- **Feedback addressed:**
+  1. `OpenAppConfig` passes `cfg.Copy()` to the check and the pool; QA's test passes unchanged and failed on the old code.
+  2. The guard takes a list of organisations tables (`public.orgs` for the real guard); the case points at a scratch `{s}_orgs`, with a passing case for a foreign key from `org_id`; the `db` run fell from 36 s to 5 s.
+  3–4. `OpenApp`/`OpenAppConfig` set an `AfterRelease` hook (2 s timeout) that destroys a released connection holding a `WITH HOLD` cursor, a temporary relation or a session `app.org_id`, or whose check fails; `InOrg`'s refusal runs `CLOSE ALL` first. Tests on a one-connection pool, through both constructors, require the backend PID to change and the state to be gone, against a premise pool without the check; ten mutations caught. README rule 7 updated.
+  5. The guard flags every rule with `ev_type <> '1'` on any relation kind; a new case with an `ON INSERT … DO INSTEAD` rule on a scratch `security_invoker` view failed before the fix.
+  - Ride-alongs: `AppPool.Acquire` moved to `export_test.go` (QA's test calls it); a one-way check over U+0000–U+10FFFF minus surrogates (~0.5 s); "is a member of"; `CleanStaffID` revert caught by 12 subtests.
+- **Plan deviations:** the release check and `InOrg`'s cursor count use `pg_catalog.` names (a session can shadow `pg_cursors`/`pg_class` with temporary views ahead of `pg_catalog`; tested); `OpenAppConfig(nil)` returns an error; a caller's own `AfterRelease` still runs after the check, and `AppPool.Config()` returns the caller's hook; test-only `OpenAppConfigWithoutReleaseCheck`; `TestAC58InOrgRefusesAConnectionHoldingACursor` became `TestAC58InOrgRefusesAndClosesACursorHeldOnItsConnection`.
+- **Not done:** other session state still survives a pooled connection (other custom settings, `SET ROLE` to a checked member role, SQL `PREPARE`, advisory locks, `LISTEN`, temporary functions or types); per-connection hooks in a caller's config (`BeforeConnect`) could change later connections' role (documented, not enforced; an `AfterConnect` check would close it); older guard cases still build views over the real `orgs` (shared read lock only); exclusion constraints and U+FE00–FE0F-style characters unchanged.
 
 ## QA
 
