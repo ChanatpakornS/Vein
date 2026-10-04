@@ -5,14 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/eligibility"
 	"github.com/ChanatpakornS/Vein/src/server/internal/names"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
 )
@@ -78,6 +81,75 @@ func TestTrackAndRankNamesNeedAVisibleCharacter(t *testing.T) {
 	}
 }
 
+// Every code point among Unicode's separators (Z), controls (Cc) and format
+// characters (Cf) that tracks_name_check refuses as a whole name is one
+// names.Clean treats as blank, so Create refuses every such name itself, with
+// ErrEmptyName, before the database is reached. ranks_name_check is the same
+// check (see above). U+0000 is left out: text cannot hold it, and names.Clean
+// refuses it as invalid.
+func TestEveryCodePointTheNameCheckRefusesIsBlankToNamesClean(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	o := createOrg(t, pool, "Hospital")
+
+	var candidates []rune
+	for _, table := range []*unicode.RangeTable{unicode.Z, unicode.Cc, unicode.Cf} {
+		for _, r := range table.R16 {
+			for c := rune(r.Lo); c <= rune(r.Hi); c += rune(r.Stride) {
+				candidates = append(candidates, c)
+			}
+		}
+		for _, r := range table.R32 {
+			for c := rune(r.Lo); c <= rune(r.Hi); c += rune(r.Stride) {
+				candidates = append(candidates, c)
+			}
+		}
+	}
+
+	// Each name is inserted in a savepoint that is rolled back, accepted or
+	// not, so no name meets another.
+	var refused []rune
+	err := inOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error {
+		for _, c := range candidates {
+			if c == 0 {
+				continue
+			}
+			sp, err := tx.Begin(ctx)
+			if err != nil {
+				return err
+			}
+			_, insertErr := sp.Exec(ctx, "INSERT INTO tracks (name) VALUES ($1)", string(c))
+			if err := sp.Rollback(ctx); err != nil {
+				return err
+			}
+			switch {
+			case insertErr == nil:
+			case violated(insertErr, "23514", "tracks_name_check"):
+				refused = append(refused, c)
+			default:
+				return fmt.Errorf("U+%04X: %w", c, insertErr)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range refused {
+		if _, err := names.Clean(string(c)); !errors.Is(err, names.ErrEmpty) {
+			t.Errorf("U+%04X: tracks_name_check refuses it as a whole name, but names.Clean returns %v; want names.ErrEmpty", c, err)
+		}
+	}
+	// Blanks of every kind the check knows are among the refused, so the
+	// loop above did see refusals.
+	for _, c := range []rune{' ', '\t', 0x85, 0xA0, 0x3000, 0x200B, 0xFEFF} {
+		if !slices.Contains(refused, c) {
+			t.Errorf("U+%04X: tracks_name_check accepts it as a whole name, want it refused", c)
+		}
+	}
+}
+
 // tracks.name and ranks.name hold at most names.MaxLength characters, the cap
 // Create applies, however many bytes each character takes.
 func TestTrackAndRankNamesHaveAMaximumLength(t *testing.T) {
@@ -122,13 +194,14 @@ func TestTrackAndRankNamesHaveAMaximumLength(t *testing.T) {
 	}
 }
 
-// AC-03: the database keeps each track's ladder in order: a level is 1 or
-// more, and a track has one rank per level and one rank per name. A track's
-// name is unique in its organisation.
+// AC-03: the database keeps each track's ladder in order: a level is
+// eligibility.LowestRankLevel or more, and a track has one rank per level and
+// one rank per name. A track's name is unique in its organisation.
 func TestAC03TheDatabaseKeepsEachLadderInOrder(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
 	o := createOrg(t, pool, "Hospital")
+	lowest := eligibility.LowestRankLevel
 
 	tests := []struct {
 		name       string
@@ -136,16 +209,20 @@ func TestAC03TheDatabaseKeepsEachLadderInOrder(t *testing.T) {
 		code       string // empty: accepted
 		constraint string
 	}{
-		{"AC-03/level 0 is refused", func(t *testing.T, tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, "INSERT INTO ranks (track_id, name, level) VALUES ($1, 'RN', 0)", insertTrack(t, tx, "Nursing"))
+		{"AC-03/the lowest rank level is accepted", func(t *testing.T, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, "INSERT INTO ranks (track_id, name, level) VALUES ($1, 'RN', $2)", insertTrack(t, tx, "Nursing"), lowest)
+			return err
+		}, "", ""},
+		{"AC-03/a level below the lowest rank level is refused", func(t *testing.T, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, "INSERT INTO ranks (track_id, name, level) VALUES ($1, 'RN', $2)", insertTrack(t, tx, "Nursing"), lowest-1)
 			return err
 		}, "23514", "ranks_level_check"},
 		{"AC-03/a negative level is refused", func(t *testing.T, tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, "INSERT INTO ranks (track_id, name, level) VALUES ($1, 'RN', -1)", insertTrack(t, tx, "Nursing"))
 			return err
 		}, "23514", "ranks_level_check"},
-		{"AC-03/a rank cannot be moved to level 0", func(t *testing.T, tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, "UPDATE ranks SET level = 0 WHERE id = $1", insertRank(t, tx, insertTrack(t, tx, "Nursing"), "RN", 1))
+		{"AC-03/a rank cannot be moved below the lowest rank level", func(t *testing.T, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, "UPDATE ranks SET level = $2 WHERE id = $1", insertRank(t, tx, insertTrack(t, tx, "Nursing"), "RN", lowest), lowest-1)
 			return err
 		}, "23514", "ranks_level_check"},
 		{"AC-03/two ranks of a track cannot share a level", func(t *testing.T, tx pgx.Tx) error {
@@ -230,7 +307,9 @@ func TestAC03TrackAndRankIdentitiesNeverChange(t *testing.T) {
 			_, err := tx.Exec(ctx, "UPDATE tracks SET id = $2 WHERE id = $1", f.pharmacy, newID(t, pool))
 			return err
 		}},
-		{"AC-03/a track's ID cannot change with its ranks re-pointed in the same statement", "tracks_id_immutable",
+		// Without the trigger, ranks_track_fk would refuse this one, with
+		// another error than for a track without ranks.
+		{"AC-03/a track's ID cannot change while ranks refer to it", "tracks_id_immutable",
 			func(t *testing.T, tx pgx.Tx, f fixture) error {
 				_, err := tx.Exec(ctx, "UPDATE tracks SET id = $2 WHERE id = $1", f.nursing, newID(t, pool))
 				return err
@@ -348,9 +427,31 @@ func TestAC03ARankIsKeyedByItsTrackForVEIN009(t *testing.T) {
 	}
 }
 
+// Create reads a refusal by tracks_org_id_fkey, which comes when the
+// organisation is deleted between Create's read and its write, as
+// db.ErrNotFound. The migration names that key itself, rather than leave the
+// name to PostgreSQL, and this is the key it names: tracks.org_id to orgs.id.
+func TestTheOrganisationKeyOfTracksHasTheNameCreateMaps(t *testing.T) {
+	pool := testdb.New(t)
+	var def string
+	err := pool.QueryRow(context.Background(), `
+		SELECT pg_get_constraintdef(oid) FROM pg_constraint
+		WHERE conrelid = 'tracks'::regclass AND conname = 'tracks_org_id_fkey' AND contype = 'f'`).Scan(&def)
+	if errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("tracks has no foreign key named tracks_org_id_fkey")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "FOREIGN KEY (org_id) REFERENCES orgs(id)"; def != want {
+		t.Errorf("tracks_org_id_fkey = %s, want %s", def, want)
+	}
+}
+
 // AC-58: organisation A can neither reach nor probe organisation B's tracks
-// and ranks. Every case runs in a transaction of A that is rolled back; B's
-// tracks are checked unchanged at the end.
+// and ranks. Every case runs in a transaction of A, which is committed when
+// the database accepts what the case does, so that B's tracks, checked
+// unchanged at the end, would show any write that reached them.
 func TestAC58TracksOfAnotherOrganisationCannotBeReachedOrProbed(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
@@ -360,6 +461,8 @@ func TestAC58TracksOfAnotherOrganisationCannotBeReachedOrProbed(t *testing.T) {
 	bMidwifery := create(t, pool, b.ID, "Midwifery", "Junior", "Senior")
 	bBefore := tracksOf(t, pool, b.ID)
 	bTrack, bRank := bMidwifery.ID, bMidwifery.Ranks[0].ID
+	// inA runs fn in a transaction of A, committed unless fn fails.
+	inA := func(fn func(tx pgx.Tx) error) error { return db.InOrg(ctx, pool, a.ID, fn) }
 
 	// sameRefusal runs write with another organisation's ID and with an ID
 	// that names nothing, and fails the test unless both are refused by the
@@ -367,8 +470,8 @@ func TestAC58TracksOfAnotherOrganisationCannotBeReachedOrProbed(t *testing.T) {
 	sameRefusal := func(t *testing.T, code, constraint, others string, write func(tx pgx.Tx, id string) error) {
 		t.Helper()
 		unused := newID(t, pool)
-		errOther := inOrgRolledBack(t, pool, a.ID, func(tx pgx.Tx) error { return write(tx, others) })
-		errNone := inOrgRolledBack(t, pool, a.ID, func(tx pgx.Tx) error { return write(tx, unused) })
+		errOther := inA(func(tx pgx.Tx) error { return write(tx, others) })
+		errNone := inA(func(tx pgx.Tx) error { return write(tx, unused) })
 		for _, err := range []error{errOther, errNone} {
 			if !violated(err, code, constraint) {
 				t.Errorf("error = %v, want %s %s", err, code, constraint)
@@ -481,13 +584,22 @@ func TestAC58TracksOfAnotherOrganisationCannotBeReachedOrProbed(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := inOrgRolledBack(t, pool, a.ID, func(tx pgx.Tx) error { return tc.run(t, tx) })
+			err := inA(func(tx pgx.Tx) error { return tc.run(t, tx) })
 			if !tc.want(err) {
 				t.Errorf("error = %v, want %s", err, tc.show)
 			}
 		})
 	}
 
+	// What A committed: its Nursing, and the Pharmacy and Midwifery the
+	// cases added, so the cases did commit.
+	var aNames []string
+	for _, tr := range tracksOf(t, pool, a.ID) {
+		aNames = append(aNames, tr.Name)
+	}
+	if strings.Join(aNames, ", ") != "Midwifery, Nursing, Pharmacy" {
+		t.Errorf("Hospital A's tracks = %v, want Midwifery, Nursing, Pharmacy", aNames)
+	}
 	if got := tracksOf(t, pool, b.ID); !reflect.DeepEqual(got, bBefore) {
 		t.Errorf("Hospital B's tracks after Hospital A's attempts = %+v, want unchanged: %+v", got, bBefore)
 	}

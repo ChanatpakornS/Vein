@@ -19,9 +19,14 @@
 -- characters (names.MaxLength in Go), which keeps it well within the size of
 -- a btree index entry, since tracks_name_unique and ranks_name_unique index
 -- it.
+--
+-- The organisation key of tracks is named here, not left to PostgreSQL,
+-- because track.Create reads a refusal by tracks_org_id_fkey, which comes
+-- when the organisation is deleted between its read and its write, as the
+-- organisation not being found.
 CREATE TABLE tracks (
     id         uuid NOT NULL DEFAULT gen_random_uuid(),
-    org_id     uuid NOT NULL DEFAULT current_org_id() REFERENCES orgs (id),
+    org_id     uuid NOT NULL DEFAULT current_org_id() CONSTRAINT tracks_org_id_fkey REFERENCES orgs (id),
     name       text NOT NULL CONSTRAINT tracks_name_check CHECK (translate(name,
                    chr(133) || chr(160) || chr(5760) || chr(6158)
                    || chr(8192) || chr(8193) || chr(8194) || chr(8195) || chr(8196) || chr(8197)

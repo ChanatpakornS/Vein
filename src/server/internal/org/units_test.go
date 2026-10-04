@@ -1008,6 +1008,100 @@ func TestUnitEditsReportQueryFailuresAsThemselves(t *testing.T) {
 	}
 }
 
+// AC-01, AC-02: an edit whose context ends while its write waits for a row
+// lock fails with the context's error, which the caller can branch on, and
+// never reads as not found or a refusal. pgx closes the connection, so the
+// savepoint cannot be rolled back and the transaction is over. Another
+// transaction holds Ward 5A's row lock, and no organisation's lock, as in
+// TestUnitEditsReportQueryFailuresAsThemselves.
+func TestAC01AnEditWhoseContextEndsWhileItWaitsReportsTheContext(t *testing.T) {
+	pool := testdb.New(t)
+	o := createOrg(t, pool, "Hospital")
+	var ward, medicine org.Unit
+	testdb.InOrg(t, pool, o.ID, func(tx pgx.Tx) error {
+		ward = addUnit(t, tx, o.RootUnitID, "Ward 5A")
+		medicine = addUnit(t, tx, o.RootUnitID, "Medicine")
+		return nil
+	})
+
+	edits := []struct {
+		name string
+		edit func(ctx context.Context, tx pgx.Tx) error
+	}{
+		{"AC-01/AddUnit under the locked unit", func(ctx context.Context, tx pgx.Tx) error {
+			_, err := org.AddUnit(ctx, tx, ward.ID, "Bay 1")
+			return err
+		}},
+		{"AC-01/RenameUnit", func(ctx context.Context, tx pgx.Tx) error { return org.RenameUnit(ctx, tx, ward.ID, "Ward 5B") }},
+		{"AC-01/MoveUnit", func(ctx context.Context, tx pgx.Tx) error { return org.MoveUnit(ctx, tx, ward.ID, medicine.ID) }},
+		{"AC-02/SetBoundary", func(ctx context.Context, tx pgx.Tx) error { return org.SetBoundary(ctx, tx, ward.ID, true) }},
+	}
+	ends := []struct {
+		name      string
+		timeout   time.Duration // 0: cancelled once the write waits
+		want, not error
+	}{
+		{"cancelled while it waits", 0, context.Canceled, context.DeadlineExceeded},
+		{"past its deadline while it waits", 2 * time.Second, context.DeadlineExceeded, context.Canceled},
+	}
+	refusals := []error{
+		org.ErrDuplicateName, org.ErrRootBoundary, org.ErrMoveRoot, org.ErrCycle,
+		org.ErrEmptyName, org.ErrInvalidName, org.ErrUnknownUnit, db.ErrNotFound, pgx.ErrNoRows,
+	}
+	for i, e := range edits {
+		for _, end := range ends {
+			// A deadline costs its wait, so it runs for one edit of each of
+			// the two ways the edits write: AddUnit's own savepoint, and the
+			// one the other edits share.
+			if end.timeout > 0 && i > 1 {
+				continue
+			}
+			t.Run(e.name+", "+end.name, func(t *testing.T) {
+				holder := beginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+				if _, err := holder.Exec(context.Background(), "SELECT 1 FROM units WHERE id = $1 FOR UPDATE", ward.ID); err != nil {
+					t.Fatalf("lock the unit's row: %v", err)
+				}
+				tx := beginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+				pid := backendPID(t, tx)
+
+				ctx, cancel := context.WithCancel(context.Background())
+				if end.timeout > 0 {
+					ctx, cancel = context.WithTimeout(context.Background(), end.timeout)
+				}
+				defer cancel()
+				done := make(chan error, 1)
+				go func() { done <- e.edit(ctx, tx) }()
+				waitUntilBlocked(t, pool, pid, done)
+				if end.timeout == 0 {
+					cancel()
+				}
+
+				var err error
+				select {
+				case err = <-done:
+				case <-time.After(30 * time.Second):
+					t.Fatal("the edit did not return")
+				}
+				if !tx.Conn().IsClosed() {
+					t.Fatalf("error = %v, but the connection is open: the savepoint could be rolled back, so this is not the case under test", err)
+				}
+				if !errors.Is(err, end.want) || errors.Is(err, end.not) {
+					t.Errorf("error = %v, want it to wrap %v only", err, end.want)
+				}
+				for _, refusal := range refusals {
+					if errors.Is(err, refusal) {
+						t.Errorf("error = %v reads as %q", err, refusal)
+					}
+				}
+				var pgErr *pgconn.PgError
+				if errors.As(err, &pgErr) {
+					t.Errorf("error = %v passes a database error on (SQLSTATE %s)", err, pgErr.Code)
+				}
+			})
+		}
+	}
+}
+
 // unitsOf returns every unit of the organisation, ordered by ID, read in a
 // transaction of its own.
 func unitsOf(t *testing.T, pool *pgxpool.Pool, orgID string) []org.Unit {

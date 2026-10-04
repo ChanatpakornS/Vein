@@ -19,6 +19,11 @@ import (
 // with write's error in its text only, so that no error of write's, such as a
 // store's refusal, ErrNotFound or pgx.ErrNoRows, still matches and makes a
 // transaction that may be dead read as a clean refusal.
+//
+// The rollback fails when ctx has ended, as when it is cancelled or its
+// deadline passes while write waits for a lock: pgx then closes the
+// connection. The error then also wraps ctx.Err(), so that errors.Is with
+// context.Canceled or context.DeadlineExceeded tells the caller why.
 func InSavepoint(ctx context.Context, tx pgx.Tx, write func(sp pgx.Tx) error) error {
 	sp, err := tx.Begin(ctx)
 	if err != nil {
@@ -26,6 +31,9 @@ func InSavepoint(ctx context.Context, tx pgx.Tx, write func(sp pgx.Tx) error) er
 	}
 	if err := write(sp); err != nil {
 		if rbErr := sp.Rollback(ctx); rbErr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return fmt.Errorf("roll back to savepoint after %v: %w: %w", err, ctxErr, rbErr)
+			}
 			return fmt.Errorf("roll back to savepoint after %v: %w", err, rbErr)
 		}
 		return err

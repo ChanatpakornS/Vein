@@ -46,10 +46,11 @@ func TestWriteErrorMapsConstraintsToTheirErrors(t *testing.T) {
 		})
 	}
 
-	// Create cannot reach these: it writes levels 1 to n into a track it has
-	// just written, under an organisation whose row the first write's
-	// foreign-key check has locked, with IDs PostgreSQL generates. Should one
-	// fire, the failure is reported as itself, never as a refusal.
+	// Create cannot reach these: it writes one rank per level, from
+	// eligibility.LowestRankLevel upward, into a track it has just written,
+	// under an organisation whose row the first write's foreign-key check has
+	// locked, with IDs PostgreSQL generates. Should one fire, the failure is
+	// reported as itself, never as a refusal.
 	t.Run("any other error is returned as itself", func(t *testing.T) {
 		others := []error{
 			&pgconn.PgError{Code: "23505", ConstraintName: "ranks_level_unique"},

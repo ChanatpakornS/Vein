@@ -10,10 +10,12 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/eligibility"
 	"github.com/ChanatpakornS/Vein/src/server/internal/names"
 )
 
-// Rank is one step of a track's ladder. Level 1 is the lowest.
+// Rank is one step of a track's ladder. The lowest rank is at
+// eligibility.LowestRankLevel, and each rank above it one level higher.
 type Rank struct {
 	ID    string
 	Name  string
@@ -47,8 +49,8 @@ var (
 
 // Create adds a track with its ranks to the organisation tx is scoped to, and
 // returns it with the IDs the database gave it (AC-03). rankNames run from
-// the lowest rank to the highest: the first is level 1, the next level 2, and
-// so on.
+// the lowest rank to the highest: the first is at eligibility.LowestRankLevel,
+// which eligibility relies on, the next one level higher, and so on.
 //
 // Names are cleaned as org.CreateOrg cleans an organisation's name, and an
 // error wraps ErrEmptyName or ErrInvalidName if one cannot be used. No ranks
@@ -71,18 +73,19 @@ func Create(ctx context.Context, tx pgx.Tx, name string, rankNames []string) (Tr
 		return Track{}, fmt.Errorf("create track: %w", ErrNoRanks)
 	}
 	ranks := make([]string, len(rankNames))
+	levels := make([]int, len(rankNames))
 	levelOf := make(map[string]int, len(rankNames))
 	for i, raw := range rankNames {
-		level := i + 1
+		level := eligibility.LowestRankLevel + i
 		rn, err := names.Clean(raw)
 		if err != nil {
-			return Track{}, fmt.Errorf("create track: rank %d: %w", level, err)
+			return Track{}, fmt.Errorf("create track: rank at level %d: %w", level, err)
 		}
 		if other, dup := levelOf[rn]; dup {
-			return Track{}, fmt.Errorf("create track: ranks %d and %d: %w", other, level, ErrDuplicateRank)
+			return Track{}, fmt.Errorf("create track: ranks at levels %d and %d: %w", other, level, ErrDuplicateRank)
 		}
 		levelOf[rn] = level
-		ranks[i] = rn
+		ranks[i], levels[i] = rn, level
 	}
 
 	t := Track{Name: name}
@@ -102,10 +105,10 @@ func Create(ctx context.Context, tx pgx.Tx, name string, rankNames []string) (Tr
 		rows, err := sp.Query(ctx, `
 			WITH inserted AS (
 				INSERT INTO ranks (track_id, name, level)
-				SELECT $1::uuid, r.name, r.level FROM unnest($2::text[]) WITH ORDINALITY AS r(name, level)
+				SELECT $1::uuid, r.name, r.level FROM unnest($2::text[], $3::integer[]) AS r(name, level)
 				RETURNING id::text, name, level
 			)
-			SELECT id, name, level FROM inserted ORDER BY level`, t.ID, ranks)
+			SELECT id, name, level FROM inserted ORDER BY level`, t.ID, ranks, levels)
 		if err != nil {
 			return writeError(err)
 		}

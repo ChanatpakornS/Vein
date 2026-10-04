@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/eligibility"
 	"github.com/ChanatpakornS/Vein/src/server/internal/names"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
@@ -44,10 +45,10 @@ func TestAC03CreateAndList(t *testing.T) {
 			t.Fatalf("tracks = %+v, want Medicine then Nursing", tracks)
 		}
 		var got []string
-		for _, r := range tracks[1].Ranks {
+		for i, r := range tracks[1].Ranks {
 			got = append(got, r.Name)
-			if r.Level != len(got) {
-				t.Errorf("rank %s level = %d, want %d", r.Name, r.Level, len(got))
+			if want := eligibility.LowestRankLevel + i; r.Level != want {
+				t.Errorf("rank %s level = %d, want %d", r.Name, r.Level, want)
 			}
 		}
 		if len(got) != 3 || got[0] != "PN" || got[2] != "Senior RN" {
@@ -88,18 +89,17 @@ func TestCreateErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := db.InOrg(ctx, pool, o.ID, func(tx pgx.Tx) error {
-				_, err := track.Create(ctx, tx, tt.track, tt.ranks)
-				return err
-			})
+			err := createThenCommit(t, pool, o.ID, tt.track, tt.ranks)
 			if !errors.Is(err, tt.want) {
 				t.Errorf("Create error = %v, want %v", err, tt.want)
 			}
 			noDatabaseError(t, err)
 		})
 	}
-	if got := tracksOf(t, pool, o.ID); len(got) != 1 || got[0].Name != "Nursing" {
-		t.Errorf("tracks after the refusals = %+v, want only Nursing", got)
+	// Each refusal's transaction was committed, so anything a refused Create
+	// left in it would be listed.
+	if got := tracksOf(t, pool, o.ID); len(got) != 1 || got[0].Name != "Nursing" || len(got[0].Ranks) != 1 {
+		t.Errorf("tracks after the refusals = %+v, want only Nursing, with its one rank", got)
 	}
 }
 
@@ -116,11 +116,11 @@ func TestCreateUsesTheSharedNameErrors(t *testing.T) {
 
 // A track or rank name PostgreSQL cannot store as text, or one longer than
 // names.MaxLength once trimmed, is refused before the database is reached,
-// and the error does not quote it.
+// and the error does not quote it. The database would refuse the long names
+// with the same error, so each Create runs on a transaction that fails the
+// test if Create reaches it.
 func TestCreateRefusesAnInvalidName(t *testing.T) {
-	pool := testdb.New(t)
 	ctx := context.Background()
-	o := createOrg(t, pool, "Hospital")
 	invalid := map[string]string{
 		"a NUL byte":                  "Phar\x00macy",
 		"a byte that is not UTF-8":    "Phar\xffmacy",
@@ -146,7 +146,7 @@ func TestCreateRefusesAnInvalidName(t *testing.T) {
 			}},
 		} {
 			t.Run(c.where+" with "+what, func(t *testing.T) {
-				err := db.InOrg(ctx, pool, o.ID, c.call)
+				err := c.call(noDatabaseTx{t: t})
 				if !errors.Is(err, track.ErrInvalidName) || errors.Is(err, track.ErrEmptyName) {
 					t.Errorf("error = %v, want ErrInvalidName only", err)
 				}
@@ -158,9 +158,37 @@ func TestCreateRefusesAnInvalidName(t *testing.T) {
 			})
 		}
 	}
-	if got := tracksOf(t, pool, o.ID); len(got) != 0 {
-		t.Errorf("tracks after the refusals = %+v, want none", got)
-	}
+}
+
+// noDatabaseTx is a transaction that fails the test if anything reaches it.
+// Create takes its savepoint, with Begin, before it reads or writes anything.
+// Methods it does not override are the nil embedded interface's, which
+// panic.
+type noDatabaseTx struct {
+	pgx.Tx
+	t *testing.T
+}
+
+var errNoDatabase = errors.New("test: the database was reached")
+
+func (tx noDatabaseTx) Begin(context.Context) (pgx.Tx, error) {
+	tx.t.Error("Create began a savepoint: it reached the database")
+	return nil, errNoDatabase
+}
+
+func (tx noDatabaseTx) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	tx.t.Error("Create ran a statement: it reached the database")
+	return pgconn.CommandTag{}, errNoDatabase
+}
+
+func (tx noDatabaseTx) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	tx.t.Error("Create ran a query: it reached the database")
+	return nil, errNoDatabase
+}
+
+func (tx noDatabaseTx) QueryRow(context.Context, string, ...any) pgx.Row {
+	tx.t.Error("Create ran a query: it reached the database")
+	return errRow{errNoDatabase}
 }
 
 // Names are stored trimmed, the longest Create accepts fits the database, and
@@ -189,15 +217,19 @@ func TestAC03CreateReturnsTheTrackAsStored(t *testing.T) {
 		return nil
 	})
 
-	t.Run("AC-03/names are trimmed and ranks run from level 1 upward", func(t *testing.T) {
+	// Eligibility compares a person's rank level with a shift's minimum, and
+	// refuses a level below eligibility.LowestRankLevel as no rank at all, so
+	// the lowest rank of a track must be at that level.
+	t.Run("AC-03/names are trimmed and ranks run upward from the lowest rank level", func(t *testing.T) {
 		nursing := created[0]
 		if nursing.Name != "Nursing" {
 			t.Errorf("name = %q, want %q", nursing.Name, "Nursing")
 		}
+		lowest := eligibility.LowestRankLevel
 		want := []struct {
 			name  string
 			level int
-		}{{"PN", 1}, {"RN", 2}, {"Senior\u00a0RN", 3}}
+		}{{"PN", lowest}, {"RN", lowest + 1}, {"Senior\u00a0RN", lowest + 2}}
 		if len(nursing.Ranks) != len(want) {
 			t.Fatalf("ranks = %+v, want %d", nursing.Ranks, len(want))
 		}
@@ -318,8 +350,11 @@ func TestAC58EachOrganisationHasItsOwnTracks(t *testing.T) {
 		}
 	})
 	t.Run("AC-58/a name another organisation uses is free", func(t *testing.T) {
-		if trackIDs[0] == trackIDs[1] {
-			t.Errorf("both organisations' Nursing tracks have ID %s, want two tracks", trackIDs[0])
+		for i, orgID := range orgIDs {
+			got := tracksOf(t, pool, orgID)
+			if len(got) != 1 || got[0].ID != trackIDs[i] || got[0].Name != "Nursing" {
+				t.Errorf("tracks of organisation %d = %+v, want only its own Nursing, %s", i, got, trackIDs[i])
+			}
 		}
 	})
 }
@@ -327,9 +362,10 @@ func TestAC58EachOrganisationHasItsOwnTracks(t *testing.T) {
 // AC-58: a transaction that no organisation scopes, or one scoped to an
 // organisation that does not exist, sees no track and can add none. Create
 // says the organisation is not found, as the unit edits do, and leaves the
-// transaction usable.
+// transaction usable: it commits, and no organisation has the track.
 func TestAC58OutsideAnOrganisationNoTrackIsVisibleOrAdded(t *testing.T) {
 	pool := testdb.New(t)
+	admin := testdb.Admin(t) // sees every organisation's tracks
 	ctx := context.Background()
 	a := createOrg(t, pool, "Hospital A")
 	create(t, pool, a.ID, "Nursing", "RN")
@@ -352,13 +388,26 @@ func TestAC58OutsideAnOrganisationNoTrackIsVisibleOrAdded(t *testing.T) {
 			if got, err := track.List(ctx, tx); err != nil || len(got) != 0 {
 				t.Errorf("List = %+v, %v; want no tracks and no error", got, err)
 			}
-			_, err := track.Create(ctx, tx, "Pharmacy", []string{"Pharmacist"})
+			// A name no other test uses, so that it can be looked for in
+			// every organisation.
+			name := "Pharmacy " + newID(t, pool)
+			_, err := track.Create(ctx, tx, name, []string{"Pharmacist"})
 			if !errors.Is(err, db.ErrNotFound) {
 				t.Errorf("Create error = %v, want ErrNotFound", err)
 			}
 			noDatabaseError(t, err)
 			if _, err := tx.Exec(ctx, "SELECT 1"); err != nil {
 				t.Errorf("the transaction after the refusal: %v", err)
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatalf("commit after the refusal: %v", err)
+			}
+			var stored int
+			if err := admin.QueryRow(ctx, "SELECT count(*) FROM tracks WHERE name = $1", name).Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			if stored != 0 {
+				t.Errorf("%d tracks named as the refused one are stored, want none in any organisation", stored)
 			}
 		})
 	}
@@ -471,13 +520,13 @@ func TestCreateUndoesTheTrackWhenItsRanksAreRefused(t *testing.T) {
 
 // AC-58: when the savepoint a refused write ran in cannot be rolled back, the
 // transaction may be dead, so Create reports the failed rollback, never the
-// refusal or not found, and nothing is stored.
+// refusal or not found. Here it is dead: it cannot commit, so nothing of it is
+// stored.
 func TestAC58AFailedSavepointRollbackIsNotReadAsARefusal(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
 	o := createOrg(t, pool, "Hospital")
 	create(t, pool, o.ID, "Nursing", "RN")
-	before := tracksOf(t, pool, o.ID)
 
 	cases := []struct {
 		name     string
@@ -513,10 +562,10 @@ func TestAC58AFailedSavepointRollbackIsNotReadAsARefusal(t *testing.T) {
 			if err != nil && !strings.Contains(err.Error(), c.writeErr) {
 				t.Errorf("error = %q, want the write's error, %q, in its text", err, c.writeErr)
 			}
+			if err := tx.Commit(ctx); err == nil {
+				t.Error("the transaction committed after its savepoint could not be rolled back, want it over")
+			}
 		})
-	}
-	if got := tracksOf(t, pool, o.ID); !reflect.DeepEqual(got, before) {
-		t.Errorf("stored tracks = %+v, want unchanged: %+v", got, before)
 	}
 }
 
@@ -545,6 +594,72 @@ func TestStoreReportsQueryFailuresAsThemselves(t *testing.T) {
 			if !errors.Is(err, context.Canceled) || errors.Is(err, db.ErrNotFound) || errors.Is(err, track.ErrDuplicateName) {
 				t.Errorf("%s with a cancelled context: error = %v, want context.Canceled and no refusal", name, err)
 			}
+		})
+	}
+}
+
+// AC-03: a Create whose context ends while its write waits for another
+// transaction fails with the context's error, which the caller can branch on,
+// and never reads as a refusal or not found. pgx closes the connection, so the
+// savepoint cannot be rolled back and the transaction is over.
+func TestAC03ACreateWhoseContextEndsWhileItWaitsReportsTheContext(t *testing.T) {
+	pool := testdb.New(t)
+	o := createOrg(t, pool, "Hospital")
+
+	for _, c := range []struct {
+		name      string
+		timeout   time.Duration // 0: cancelled once the write waits
+		want, not error
+	}{
+		{"AC-03/cancelled while it waits", 0, context.Canceled, context.DeadlineExceeded},
+		{"AC-03/past its deadline while it waits", 2 * time.Second, context.DeadlineExceeded, context.Canceled},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// The holder's uncommitted Nursing makes the write wait to learn
+			// whether the name is taken. It is rolled back when the test ends.
+			holder := beginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+			if _, err := track.Create(context.Background(), holder, "Nursing", []string{"PN"}); err != nil {
+				t.Fatalf("the holder's Create: %v", err)
+			}
+			tx := beginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+			pid := backendPID(t, tx)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			if c.timeout > 0 {
+				ctx, cancel = context.WithTimeout(context.Background(), c.timeout)
+			}
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, err := track.Create(ctx, tx, "Nursing", []string{"RN"})
+				done <- err
+			}()
+			waitUntilBlocked(t, pool, pid, done)
+			if c.timeout == 0 {
+				cancel()
+			}
+
+			var err error
+			select {
+			case err = <-done:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the Create did not return")
+			}
+			if !tx.Conn().IsClosed() {
+				t.Fatalf("error = %v, but the connection is open: the savepoint could be rolled back, so this is not the case under test", err)
+			}
+			if !errors.Is(err, c.want) || errors.Is(err, c.not) {
+				t.Errorf("error = %v, want it to wrap %v only", err, c.want)
+			}
+			for _, refusal := range []error{
+				track.ErrDuplicateName, track.ErrDuplicateRank, track.ErrNoRanks, track.ErrEmptyName,
+				track.ErrInvalidName, db.ErrNotFound, pgx.ErrNoRows,
+			} {
+				if errors.Is(err, refusal) {
+					t.Errorf("error = %v reads as %q", err, refusal)
+				}
+			}
+			noDatabaseError(t, err)
 		})
 	}
 }
@@ -616,6 +731,22 @@ func create(t *testing.T, pool *pgxpool.Pool, orgID, name string, ranks ...strin
 		return err
 	})
 	return tr
+}
+
+// createThenCommit runs Create in a transaction of organisation orgID and
+// commits it whatever Create returned, as a caller that ignores the error
+// would, so that anything a refused Create left in the transaction is stored
+// for the test to find. No refusal may leave the transaction unusable, so the
+// test fails if the commit does. It returns Create's error.
+func createThenCommit(t *testing.T, pool *pgxpool.Pool, orgID, name string, ranks []string) error {
+	t.Helper()
+	ctx := context.Background()
+	tx := beginInOrg(t, pool, orgID, pgx.ReadCommitted)
+	_, err := track.Create(ctx, tx, name, ranks)
+	if commitErr := tx.Commit(ctx); commitErr != nil {
+		t.Errorf("commit after Create, which returned %v: %v", err, commitErr)
+	}
+	return err
 }
 
 // tracksOf lists the committed tracks of organisation orgID.

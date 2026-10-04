@@ -7,9 +7,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/names"
@@ -105,10 +107,13 @@ func TestInSavepoint(t *testing.T) {
 	// so no error a store's caller branches on may still match: the caller
 	// would read a failed transaction as a clean refusal or a missing row.
 	// The write's error stays in the message, as text.
+	// A context error of the write's is the write's too: the caller's context
+	// has not ended, so it is no reason the caller must branch on.
 	t.Run("after a failed rollback no error of the write's is matchable", func(t *testing.T) {
 		pgErr := &pgconn.PgError{Severity: "ERROR", Code: "23505", ConstraintName: "units_sibling_name_unique", Message: "duplicate key"}
 		writeErrs := []error{
 			errWrite, names.ErrEmpty, names.ErrInvalid, db.ErrNotFound, pgx.ErrNoRows, pgErr,
+			context.Canceled, context.DeadlineExceeded,
 		}
 		for _, writeErr := range writeErrs {
 			var calls []string
@@ -131,6 +136,195 @@ func TestInSavepoint(t *testing.T) {
 			}
 		}
 	})
+
+	// When the caller's context has ended, as when it is cancelled while the
+	// write waits, pgx closes the connection and the rollback fails. The
+	// context's error is what the caller branches on, so it stays matchable
+	// next to the rollback's; the write's error still does not.
+	t.Run("after a failed rollback the context's error is matchable", func(t *testing.T) {
+		cancelled, cancel := context.WithCancel(context.Background())
+		cancel()
+		expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancelExpired()
+		pgErr := &pgconn.PgError{Severity: "ERROR", Code: "23505", ConstraintName: "units_sibling_name_unique", Message: "duplicate key"}
+		writeErrs := []error{errWrite, names.ErrEmpty, db.ErrNotFound, pgx.ErrNoRows, pgErr}
+
+		for _, c := range []struct {
+			name      string
+			ctx       context.Context
+			want, not error
+		}{
+			{"cancelled", cancelled, context.Canceled, context.DeadlineExceeded},
+			{"past its deadline", expired, context.DeadlineExceeded, context.Canceled},
+		} {
+			for _, writeErr := range writeErrs {
+				var calls []string
+				tx := &savepointTx{rollbackErr: errRollback, calls: &calls}
+				err := db.InSavepoint(c.ctx, tx, func(pgx.Tx) error {
+					return fmt.Errorf("write: %w", writeErr)
+				})
+				if !slices.Equal(calls, []string{"savepoint", "rollback"}) {
+					t.Errorf("%s, write error %v: calls = %v, want the savepoint rolled back", c.name, writeErr, calls)
+				}
+				if !errors.Is(err, c.want) || errors.Is(err, c.not) {
+					t.Errorf("%s, write error %v: error = %v, want it to wrap %v only", c.name, writeErr, err, c.want)
+				}
+				if !errors.Is(err, errRollback) {
+					t.Errorf("%s, write error %v: error = %v, want it to wrap the rollback's error", c.name, writeErr, err)
+				}
+				if errors.Is(err, writeErr) {
+					t.Errorf("%s, write error %v: error = %v, want the write's error not matchable", c.name, writeErr, err)
+				}
+				var leaked *pgconn.PgError
+				if errors.As(err, &leaked) {
+					t.Errorf("%s, write error %v: error = %v passes a database error on: %v", c.name, writeErr, err, leaked)
+				}
+				if err != nil && !strings.Contains(err.Error(), writeErr.Error()) {
+					t.Errorf("%s, write error %v: error = %q, want the write's error in its text", c.name, writeErr, err)
+				}
+			}
+		}
+	})
+
+	// The rollback succeeded, so the transaction is usable and the write's
+	// error is what happened, whatever the context did since.
+	t.Run("after a rollback that succeeds the write's error is returned as it is", func(t *testing.T) {
+		cancelled, cancel := context.WithCancel(context.Background())
+		cancel()
+		var calls []string
+		tx := &savepointTx{calls: &calls}
+		err := db.InSavepoint(cancelled, tx, func(pgx.Tx) error { return errWrite })
+		if err != errWrite {
+			t.Errorf("error = %v, want the write's error itself", err)
+		}
+	})
+}
+
+// Against PostgreSQL: a write whose context ends while it waits for a lock
+// fails, and pgx closes the connection, so the savepoint cannot be rolled
+// back. The error matches the context's error, which the caller branches on,
+// and not the write's, here one that would read as a refusal.
+func TestInSavepointReportsAContextThatEndsWhileTheWriteWaits(t *testing.T) {
+	pool := testdb.New(t)
+	errRefused := errors.New("test: the write's own error")
+	id := newOrgID(t, pool)
+	testdb.InOrg(t, pool, id, func(tx pgx.Tx) error {
+		_, err := tx.Exec(context.Background(), "INSERT INTO orgs (id, name) VALUES ($1, 'Hospital')", id)
+		return err
+	})
+
+	for _, c := range []struct {
+		name      string
+		timeout   time.Duration // 0: cancelled once the write waits
+		want, not error
+	}{
+		{"cancelled", 0, context.Canceled, context.DeadlineExceeded},
+		{"past its deadline", 2 * time.Second, context.DeadlineExceeded, context.Canceled},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			holder := beginInOrg(t, pool, id)
+			if _, err := holder.Exec(context.Background(), "SELECT 1 FROM orgs WHERE id = $1 FOR UPDATE", id); err != nil {
+				t.Fatalf("lock the organisation's row: %v", err)
+			}
+			tx := beginInOrg(t, pool, id)
+			pid := backendPID(t, tx)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			if c.timeout > 0 {
+				ctx, cancel = context.WithTimeout(context.Background(), c.timeout)
+			}
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				done <- db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
+					if _, err := sp.Exec(ctx, "UPDATE orgs SET name = 'Inside' WHERE id = $1", id); err != nil {
+						// Only the text of the database's error is kept, so
+						// any context error that matches is InSavepoint's.
+						return fmt.Errorf("%w (%v)", errRefused, err)
+					}
+					return nil
+				})
+			}()
+			waitForLock(t, pool, pid, done)
+			if c.timeout == 0 {
+				cancel()
+			}
+
+			var err error
+			select {
+			case err = <-done:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the write did not return")
+			}
+			if !tx.Conn().IsClosed() {
+				t.Fatalf("error = %v, but the connection is open: the savepoint could be rolled back, so this is not the case under test", err)
+			}
+			if !errors.Is(err, c.want) || errors.Is(err, c.not) {
+				t.Errorf("error = %v, want it to wrap %v only", err, c.want)
+			}
+			if errors.Is(err, errRefused) {
+				t.Errorf("error = %v, want the write's error not matchable", err)
+			}
+			var leaked *pgconn.PgError
+			if errors.As(err, &leaked) {
+				t.Errorf("error = %v passes a database error on: %v", err, leaked)
+			}
+		})
+	}
+}
+
+// beginInOrg starts a transaction scoped to orgID, as InOrg does, and rolls it
+// back when the test ends unless it was committed.
+func beginInOrg(t *testing.T, pool *pgxpool.Pool, orgID string) pgx.Tx {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// After a commit, or on a closed connection, this does nothing.
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.org_id', $1, true)", orgID); err != nil {
+		t.Fatal(err)
+	}
+	return tx
+}
+
+// backendPID returns the PostgreSQL backend process ID of tx's connection.
+func backendPID(t *testing.T, tx pgx.Tx) int32 {
+	t.Helper()
+	var pid int32
+	if err := tx.QueryRow(context.Background(), "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
+// waitForLock returns once backend pid waits for a lock. It fails the test if
+// done delivers first, or if pid has not waited within 30 seconds.
+func waitForLock(t *testing.T, pool *pgxpool.Pool, pid int32, done <-chan error) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		select {
+		case err := <-done:
+			t.Fatalf("the write finished (error %v) without waiting for a lock", err)
+		default:
+		}
+		var waiting bool
+		if err := pool.QueryRow(context.Background(),
+			"SELECT coalesce(wait_event_type = 'Lock', false) FROM pg_stat_activity WHERE pid = $1", pid,
+		).Scan(&waiting); err != nil {
+			t.Fatalf("pg_stat_activity: %v", err)
+		}
+		if waiting {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the write never waited for a lock")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // Against PostgreSQL: a write the database refuses undoes only itself, and
