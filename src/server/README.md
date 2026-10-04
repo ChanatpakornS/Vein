@@ -303,9 +303,13 @@ statement that cannot run in a transaction block, such as
      temporary function;
    - a channel the session listens on (`LISTEN`);
    - a session-level advisory lock;
-   - a statement prepared with SQL `PREPARE`, or one prepared under a name
-     pgx does not give the statements it caches (`stmtcache_` or `stmt_`
-     and 48 hex digits); pgx's own cache is kept;
+   - a statement prepared with SQL `PREPARE`, or one prepared under any
+     name but the one pgx derives from the statement's own text:
+     `stmtcache_` (its statement cache) or `stmt_` (`Prepare` with the text
+     as the name), then the first 24 bytes of the text's SHA-256 in hex. A
+     name of that shape for another text does not count. pgx's own
+     statements are kept, and the next caller can read their text, so pass
+     every value as a parameter, never pasted into the SQL;
    - a current or session role other than the ones the connection started
      with, as a session-level `SET ROLE` leaves;
    - `app.org_id` set for the session, as `set_config('app.org_id', …, false)`

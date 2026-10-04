@@ -2,6 +2,8 @@ package db_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"math/rand/v2"
@@ -52,6 +54,9 @@ func TestAC58ThePoolDestroysAConnectionLeftWithSessionState(t *testing.T) {
 	// pgxLikeName has the shape of the names pgx gives the statements it
 	// caches, but is the name of none: no SHA-256 starts with 24 zero bytes.
 	pgxLikeName := "stmtcache_" + strings.Repeat("0", 48)
+	// otherTextsName is the name pgx's Prepare gives a statement whose name
+	// is its text, for the text SELECT 1.
+	otherTextsName := pgxStatementName("stmt_", "SELECT 1")
 
 	carriers := []struct {
 		name string
@@ -159,6 +164,23 @@ func TestAC58ThePoolDestroysAConnectionLeftWithSessionState(t *testing.T) {
 			},
 			read: "leak",
 			gone: "42601"}, // syntax_error: a new connection takes "leak" as SQL
+		// The check keeps a prepared statement only under the name pgx
+		// derives from the statement's own text: a name of that shape, or
+		// the name pgx gives another text, is not enough.
+		{name: "AC-58/a statement prepared through the transaction under a name shaped like pgx's own, which pgx would not give its text",
+			leave: func(tx pgx.Tx, orgID string) error {
+				_, err := tx.Prepare(ctx, pgxLikeName, "SELECT '"+orgID+"'::text")
+				return err
+			},
+			read: pgxLikeName,
+			gone: "42601"}, // syntax_error
+		{name: "AC-58/a statement prepared through the transaction under the name pgx gives another text",
+			leave: func(tx pgx.Tx, orgID string) error {
+				_, err := tx.Prepare(ctx, otherTextsName, "SELECT '"+orgID+"'::text")
+				return err
+			},
+			read: otherTextsName,
+			gone: "42601"}, // syntax_error
 		{name: "AC-58/a role set for the session, other than the one the connection had",
 			leave: func(tx pgx.Tx, _ string) error {
 				_, err := tx.Exec(ctx, "SET ROLE "+memberRole)
@@ -451,6 +473,92 @@ func TestAC58TheReleaseCheckKeepsAConnectionOrdinaryUseLeaves(t *testing.T) {
 			}
 		})
 	}
+}
+
+// AC-58 (VEIN-013): pgx's Prepare names a statement whose name is its own
+// text stmt_ and the first 24 bytes of the text's SHA-256 in hex, as its
+// cache names one stmtcache_ and the same digits. The release check keeps a
+// statement under either name when the name is the one pgx derives from the
+// statement's text, also for a text that is not ASCII: a pool of one
+// connection keeps it, on the same backend, across an InOrg that prepares
+// such statements and two ordinary queries.
+func TestAC58TheReleaseCheckKeepsAStatementUnderTheNamePgxDerivesFromItsText(t *testing.T) {
+	ctx := context.Background()
+	admin := testdb.Admin(t)
+	app := testdb.New(t)
+	// Each text is new to every connection, and not ASCII.
+	byText := "SELECT count(*)::int FROM orgs WHERE name <> 'Ward é " + randomSuffix(t) + "'"
+	cached := "SELECT count(*)::int FROM orgs WHERE name <> 'Station ü " + randomSuffix(t) + "'"
+	for _, o := range appOpeners(t, app) {
+		t.Run("AC-58/"+o.name+" keeps a connection holding a statement prepared with its text as its name, and a cached one", func(t *testing.T) {
+			cfg := app.Config()
+			cfg.MaxConns = 1
+			pool, err := o.open(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+
+			orgID := testdb.NewID(t, pool)
+			deleteOrgWhenDone(t, admin, orgID)
+			var inOrgPID int32
+			testdb.InOrg(t, pool, orgID, func(tx pgx.Tx) error {
+				inOrgPID = testdb.BackendPID(t, tx)
+				if _, err := tx.Exec(ctx, "INSERT INTO orgs (id, name) VALUES ($1, 'A')", orgID); err != nil {
+					return err
+				}
+				if _, err := tx.Prepare(ctx, byText, byText); err != nil {
+					return err
+				}
+				for _, q := range []string{byText, cached} {
+					var n int
+					if err := tx.QueryRow(ctx, q).Scan(&n); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			const query = `SELECT pg_catalog.pg_backend_pid(), ARRAY(SELECT s.name::text FROM pg_catalog.pg_prepared_statements s
+				WHERE NOT s.from_sql AND s.statement IN ($1, $2) ORDER BY 1)`
+			want := []string{pgxStatementName("stmt_", byText), pgxStatementName("stmtcache_", cached)}
+			slices.Sort(want)
+			var pids [2]int32
+			var names []string
+			for i := range pids {
+				if err := pool.QueryRow(ctx, query, byText, cached).Scan(&pids[i], &names); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !slices.Equal(names, want) {
+				t.Fatalf("premise: the connection holds the statements %q for the two texts, want %q", names, want)
+			}
+			if pids[0] != inOrgPID || pids[1] != inOrgPID {
+				t.Errorf("after InOrg on backend %d, the two queries ran on backends %d and %d; want the same connection kept throughout",
+					inOrgPID, pids[0], pids[1])
+			}
+		})
+	}
+}
+
+// pgxStatementName returns the name pgx v5 gives a statement whose text is
+// sql: prefix, stmt_ from Prepare with the text as the name, or stmtcache_
+// from its statement cache, and the first 24 bytes of the text's SHA-256 in
+// hex.
+func pgxStatementName(prefix, sql string) string {
+	digest := sha256.Sum256([]byte(sql))
+	return prefix + hex.EncodeToString(digest[:24])
+}
+
+// deleteOrgWhenDone deletes the organisation row orgID through admin, the
+// schema owner's pool, when the test ends, so that a test's committed row
+// does not stay in the shared test database.
+func deleteOrgWhenDone(t *testing.T, admin *pgxpool.Pool, orgID string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if _, err := admin.Exec(context.Background(), "DELETE FROM public.orgs WHERE id = $1", orgID); err != nil {
+			t.Errorf("delete organisation %s: %v", orgID, err)
+		}
+	})
 }
 
 // AC-58 (VEIN-013): a configuration may set the role a connection starts

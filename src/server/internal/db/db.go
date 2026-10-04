@@ -108,10 +108,11 @@ var ErrNotMigrated = errors.New("no tenant_isolation policy exists yet; run Migr
 // destroys one that it cannot check, logging why, or that still holds any
 // of these: a cursor declared WITH HOLD; a temporary table or other
 // temporary relation, type or function; a LISTEN; a session-level advisory
-// lock; a statement prepared with SQL PREPARE, or under a name pgx does not
-// give the statements it prepares itself; a current or session role other
-// than the ones the connection started with; or app.org_id set for the
-// session. It does not see another custom setting set for the session, such
+// lock; a statement prepared with SQL PREPARE, or under any name but the
+// one pgx derives from the statement's own text for the statements it
+// prepares itself; a current or session role other than the ones the
+// connection started with; or app.org_id set for the session. It does not
+// see another custom setting set for the session, such
 // as SET app.note = …, which PostgreSQL does not list, so that reaches the
 // next caller on the connection.
 func OpenApp(ctx context.Context, url string) (*AppPool, error) {
@@ -228,10 +229,14 @@ const releaseCheckTimeout = 2 * time.Second
 //   - a session-level advisory lock of this backend, which would keep other
 //     callers waiting;
 //   - a prepared statement made by SQL PREPARE, which pgx never sends, or
-//     one whose name is not one pgx gives the statements it prepares itself
-//     (stmtcache_ or stmt_ and 48 hex digits), such as one made through a
-//     transaction's Conn under a name of the caller's; either may return a
-//     value taken from rows;
+//     one whose name is not the name pgx v5 derives from the statement's
+//     own text, stmtcache_ (its cache) or stmt_ (Prepare with the text as
+//     the name) and the first 24 bytes of the text's SHA-256 in hex, such as
+//     one made through a transaction under a name of the caller's, however
+//     like pgx's it looks; either may return a value taken from rows. A
+//     statement pgx names so is kept, and the next caller can read its
+//     text, so a value pasted into SQL, rather than passed as a parameter,
+//     reaches the next caller;
 //   - a current role or session role other than those it started with, as
 //     SET ROLE leaves one, under which the next caller would run;
 //   - app.org_id set for the session, which row-level security then applies
@@ -257,8 +262,10 @@ const sessionState = `
 	          OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc WHERE pronamespace = pg_catalog.pg_my_temp_schema())))
 	    OR EXISTS (SELECT 1 FROM pg_catalog.pg_listening_channels())
 	    OR EXISTS (SELECT 1 FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND pid = pg_catalog.pg_backend_pid())
-	    OR EXISTS (SELECT 1 FROM pg_catalog.pg_prepared_statements
-	               WHERE from_sql OR name !~ '^stmt(cache)?_[0-9a-f]{48}$')
+	    OR EXISTS (SELECT 1 FROM pg_catalog.pg_prepared_statements s,
+	               LATERAL (SELECT pg_catalog.encode(pg_catalog.substring(
+	                   pg_catalog.sha256(pg_catalog.convert_to(s.statement, 'UTF8')), 1, 24), 'hex') AS digest) d
+	               WHERE s.from_sql OR NOT coalesce(s.name IN ('stmtcache_' || d.digest, 'stmt_' || d.digest), false))
 	    OR current_user <> $1 OR session_user <> $2
 	    OR coalesce(pg_catalog.current_setting('app.org_id', true), '') <> ''`
 

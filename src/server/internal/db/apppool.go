@@ -15,10 +15,10 @@ import (
 // connection released with the session state OpenApp lists: a cursor
 // declared WITH HOLD, a temporary relation, type or function, a LISTEN, a
 // session-level advisory lock, a statement prepared with SQL PREPARE or under
-// a name pgx did not give it, a role other than the ones the connection
-// started with, or app.org_id set for the session; it keeps one with other
-// custom settings set for the session. Only OpenApp and OpenAppConfig make
-// one; the zero AppPool has no pool and must not be used.
+// any name but the one pgx derives from its text, a role other than the ones
+// the connection started with, or app.org_id set for the session; it keeps
+// one with other custom settings set for the session. Only OpenApp and
+// OpenAppConfig make one; the zero AppPool has no pool and must not be used.
 //
 // It hands out no connection of its own, only transactions and statements,
 // so every connection it lends goes back through that check. A transaction's
