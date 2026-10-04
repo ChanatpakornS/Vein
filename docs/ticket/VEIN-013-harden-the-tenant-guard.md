@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 1)
 acs: [AC-58]
 deferred: [AC-58]
 depends_on: [VEIN-005]
-status: qa
+status: feedback
 ---
 
 # VEIN-013 — Harden the tenant guard
@@ -49,8 +49,31 @@ From VEIN-005 rounds 2 and 3 (see that ticket's QA and Feedback sections):
 
 ## QA
 
-Pending.
+### Round 1 — FAIL
+
+- **Inputs:** `sql-tester` case script for `0005_harden_tenancy.sql` (1054 cases): all pass against `vein_test` at 0005, no rows left; five mutations (`<>` back in `units_id_immutable`, an unpinned trigger function, U+200C dropped from `name_has_visible_char`, TRUNCATE granted to `vein_app`, an inline name check) each fail the expected cases.
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 1 (QA's new test); `-race -count=3 ./internal/db/` exit 1 (same, 3 of 3); `go test -count=1 ./internal/...` exit 1 at head, 4 of 4 (the org regression below), exit 0 at base 2 of 2; coverage script exit 1.
+- **Tests added:** commit `7860659`, `internal/db/hardening_acceptance_test.go`: `TestAC58AnAppPoolOnlyEverConnectsAsTheCheckedRole` (2), `TestAC58OpenAppRefusesARoleThatItselfOwnsAForcedTable`, `TestAC58TenantLeaksRunsTheHardenedGuard` (7), `TestNameChecksRefuseTheCharactersMigration0005Adds` (closes a gap: with all six name checks reverted to the pre-0005 expression, every name package still passed).
+- **QA files touched by the developer:** only types, imports, `db.OpenAppConfig` and the one `appPool` rename; no assertion changed.
+- **Breaks caught:** the guard (19 of 23 by the developer's tests; QA's tests catch the IMMUTABLE-only and dropped-leak breaks); `OpenApp` (FORCE exemption, `MEMBER` changed to `SET` or `USAGE`, migrated-by-any-RLS-table, `OpenAppConfig` skipping the check); `*db.AppPool` cannot be built, converted or passed a raw pool from another package; WITH HOLD; the pins; `DescribeError`; the sweep.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-58 | `TestAC58AnAppPoolOnlyEverConnectsAsTheCheckedRole/AC-58/a config the caller changes after OpenAppConfig …` | fail |
+| AC-58 | guard, `OpenApp`, typed pool, WITH HOLD tests (444 in all) | pass |
+
+- **Blocking:** (1) `OpenAppConfig` passes the caller's `*pgxpool.Config` to `pgxpool.NewWithConfig` uncopied; pgx re-reads it for each new connection, so a caller changing it after the check opens later connections as another role (`InOrg` ran as the superuser `vein`); `cfg.Copy()` fixes it in an overlay. (2) Regression: the guard case `AC-58/flags a foreign key to orgs on a column other than org_id` (`tenant_guard_test.go:262-264`) adds a foreign key to the real `orgs` in the shared `vein_test`, taking SHARE ROW EXCLUSIVE behind the org tests' open transactions, so other packages' inserts queue ~30s and `org`'s `TestAC01AnEditWhoseContextEndsReportsTheContextWhereverItWaits/…AddUnit…` fails every run without `-race`.
+- **Coverage check:** FAIL (AC-58: 444 pass, 2 fail). **Line coverage:** cmd/vein-api 100.0%, db 87.0%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 98.1%, people 95.4%, testdb 74.5%, track 95.2%.
+- **Notes:** no people test catches `people.CleanStaffID` reverting to the pre-0005 rule; a temp table `ON COMMIT PRESERVE ROWS` carries rows to the next `InOrg` on a pooled connection.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-04
+
+- **Blocking:**
+  1. `db.OpenAppConfig` keeps the caller's config: copy it (`cfg.Copy()`) before the check and the pool, so no later change reaches the pool's connections; correct `checkAppRole`'s "every connection uses the same settings" comment for this path. (QA)
+  2. The guard case adding a foreign key to the real `orgs` (`tenant_guard_test.go:262-264`) locks a shared table and breaks `org`'s context test without `-race`; build the case on scratch tables only, as the other foreign-key case does, and show `go test -count=1 ./internal/...` passes repeatedly. (QA)
+  3. `db.go:231`: refusing a held cursor leaves it in place, so that pooled connection fails every later `InOrg` and can still hand unscoped calls another organisation's rows. Close held cursors in the refusal (`CLOSE ALL`), or better, see item 4. (review)
+  4. `db.go:221`: other session state survives `COMMIT` on a pooled connection: temp tables (`ON COMMIT PRESERVE ROWS`, e.g. `CREATE TEMP TABLE … AS SELECT * FROM units`) and session-level `set_config('app.org_id', …, false)`. Destroy a dirty connection on release with pgx's `AfterRelease` hook in `OpenApp`/`OpenAppConfig` (held cursors, temp relations, a non-empty session `app.org_id`), with tests that each carrier is gone before the next caller. (review; QA)
+  5. `db_test.go:387`: the rewrite-rule check skips non-table relations; a non-SELECT rule on a reviewed `security_invoker` view runs with its owner's privileges and bypasses row-level security. Check every non-SELECT rule on any relation kind, with a view case. (review)
+- **Non-blocking** (ride along): delete the unused `AppPool.Acquire` (a raw `*pgxpool.Conn` can `Hijack()` out of the pool and any hook); extend the visible-character agreement test to a one-way check over every code point (`names.Clean` accepts ⇒ `name_has_visible_char` accepts); the refusal says "can SET ROLE to" for a membership that cannot, say "is a member of"; a people test that catches `CleanStaffID` reverting to the pre-0005 rule. (review; QA)
