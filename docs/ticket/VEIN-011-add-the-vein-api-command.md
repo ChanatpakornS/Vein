@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 11)
 acs: []
 deferred: []
 depends_on: [VEIN-001, VEIN-005]
-status: qa
+status: feedback
 ---
 
 # VEIN-011 — Add the vein-api command
@@ -80,6 +80,14 @@ None — enabler for VEIN-012.
 - **Coverage check:** PASS (no ACs). **Line coverage:** cmd/vein-api 93.1% (was 77.6%), db 88.6%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 73.8%, track 95.2%.
 - **Notes:** the 10s shutdown limit is untested (M18); a request whose headers finish after shutdown starts is closed without a response (standard `net/http` behaviour); each process test takes about 1s (race runtime exit delay).
 
+### Round 2 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (2411 passed, 0 skipped, 0 failed); `-race -count=10 ./cmd/vein-api/` exit 0, also alongside `-count=2 ./internal/...`; new and edited tests `-count=100` exit 0; coverage script exit 0; plan Step 2 smoke test printed every expected line
+- **Tests added:** commit `da44460`: `TestServeListensOnPort8080WhenVEIN_ADDRIsUnset` (`default_addr_acceptance_test.go`) proves `serve` uses the `:8080` default without binding it: when `serve` reads `VEIN_ADDR`, the test lowers the soft open-file limit to 0, the listen fails with EMFILE before binding, and the error's address is asserted to be `:8080`; the limit is restored when `serve` returns. In `main_acceptance_test.go`, the in-flight test and `waitServing` reuse `get` and the package `answer` and `signals` (shadowing removed), and the 100ms wait after `waitUntilRefused` is a non-blocking peek (review round 2 findings 4 and 5).
+- **Mutants:** all 20 round 1 mutants and M20 caught, including M18 (no shutdown timeout); `serve` reading raw `VEIN_ADDR` is now caught. "Cancel before `signal.Stop`" caught in 8 of 20 runs (QA counts it a residual risk; the second-signal behaviour itself is proved deterministically). Not Goal behaviours: `serve` passing 1h instead of `shutdownTimeout`; `return nil` instead of `serveResult(<-served)`.
+- **Scratch databases:** with decoys planted, only the two names over an hour old were dropped; `vein`, `vein_test`, an `internal/db`-style name, a fresh name and two malformed names were kept; nothing left after every run.
+- **Coverage check:** PASS (no ACs). **Line coverage:** cmd/vein-api 100.0%, db 88.6%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 73.8%, track 95.2%.
+
 ## Feedback
 
 ### Round 1 — 2026-10-04
@@ -93,3 +101,13 @@ None — enabler for VEIN-012.
   - `main.go:53`: `NotifyContext` cancels before `AfterFunc` runs `stop`, so a second signal in that window can be dropped; restore default handling before cancelling. (ride along)
   - `main_test.go:502`: scratch databases are dropped only in `t.Cleanup`, so a killed run leaves them; timestamp the names and drop stale ones. (ride along)
   - `main.go:70`: `unexpected argument %q after migrate` echoes the raw argument, which could print a pasted URL's password to logs. Deferred: QA's `TestTheProcessExitsOneWithTheReasonOnStderrWhenItRefuses` pins the message, and the URL is already in argv; recorded for the story review.
+
+### Round 2 — 2026-10-04
+
+- **Blocking:** all round 1 items confirmed fixed; three new findings:
+  1. `main.go:155-157`: when `Serve` fails before the context ends, `serveOn` returns without closing the connections it accepted, so their handlers run on and `serve`'s deferred `pool.Close()` waits for them. Defer `srv.Close()` once at the top (harmless after a clean `Shutdown`), drop the explicit `Close`, and test a listener that hands over one real connection and then fails `Accept`: the client sees EOF once `serveOn` returns. (review; correctness)
+  2. `main_test.go:924`: a scratch name with a timestamp near MaxInt64 overflows `time.Unix` and reads as stale, so it would be dropped with `FORCE`. Compare Unix seconds as integers, skip names dated in the future, add `vein_scratch_9223372036854775807_0123456789ab` to the filter's table, and restrict candidates to databases the admin role owns (`datdba`). (review; dropping data it does not own)
+  3. `main.go:61-66`: no test fixes that `signal.Stop` runs before `cancel`; the swapped-order mutant passes most runs. Make the release step a parameter (`notifyContextWith(release func(chan<- os.Signal))`) and test that it runs while the context is still live. (review; test passing for the wrong reason)
+- **Fixed by QA in the same round** (`da44460`): duplication and shadowing in `main_acceptance_test.go`; the 100ms sleep replaced by a non-blocking peek.
+- **Non-blocking** (ride along in round 3): `main.go:131`: `net.Listen` ignores `ctx`; use `net.ListenConfig.Listen(ctx, …)` as `go-standards` asks.
+- **To check in round 3:** QA's `TestServeListensOnPort8080WhenVEIN_ADDRIsUnset` lowers the process-wide open-file limit while `serve` runs; the package runs no parallel tests and the limit is restored, but the review should confirm nothing else in the process can be starved in that window.
