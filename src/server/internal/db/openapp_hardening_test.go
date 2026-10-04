@@ -37,6 +37,18 @@ func TestAC58OpenAppRefusesTheOwnerOfAForcedTable(t *testing.T) {
 		expectRefused(t, roleURL, "which owns a table with row-level security")
 	})
 
+	// The README promises any membership: one that grants neither the role's
+	// privileges nor SET ROLE today can be changed to grant both by whoever
+	// administers the role, without the app role reconnecting.
+	t.Run("AC-58/refuses a member of a superuser role granted WITH INHERIT FALSE, SET FALSE", func(t *testing.T) {
+		super := scratchRole(t, admin, "NOLOGIN SUPERUSER")
+		role, roleURL := scratchLoginRole(t, admin, adminURL, "")
+		if _, err := admin.Exec(ctx, "GRANT "+super+" TO "+role+" WITH INHERIT FALSE, SET FALSE"); err != nil {
+			t.Fatal(err)
+		}
+		expectRefused(t, roleURL, "which is a superuser")
+	})
+
 	t.Run("AC-58/treats a database with row-level security but no tenant_isolation policy as not migrated", func(t *testing.T) {
 		scratchAdmin, scratchURL := scratchDatabase(t, admin, adminURL)
 		if _, err := scratchAdmin.Exec(ctx, `

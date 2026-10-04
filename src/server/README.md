@@ -39,12 +39,14 @@ From another terminal, `curl localhost:8080/healthz` answers
 `vein-api` with no argument serves, and `vein-api migrate` migrates; it
 refuses any other argument. Serving never migrates. It connects through
 `db.OpenApp`, which refuses a role that row-level security does not
-restrict (a superuser, a role with `BYPASSRLS`, the owner of a table with
-row-level security, or a role that can `SET ROLE` to one of these), and a
-database in which no table has row-level security yet. `OpenApp` cannot
-tell whether every migration has run, so run `migrate` first. On SIGINT or
-SIGTERM the server stops accepting connections and waits up to 10 seconds
-for requests in flight; a second signal ends it at once.
+restrict: a superuser, a role with `BYPASSRLS`, the owner of any table
+with row-level security, forced or not, or a role that is a member of one
+of these in any way, a membership granted `WITH INHERIT FALSE` or
+`WITH SET FALSE` included. It also refuses a database with no
+`tenant_isolation` policy yet, which only a migrated one has. `OpenApp`
+cannot tell whether every migration has run, so run `migrate` first. On
+SIGINT or SIGTERM the server stops accepting connections and waits up to 10
+seconds for requests in flight; a second signal ends it at once.
 
 ### Without Docker
 
@@ -151,7 +153,7 @@ With Docker, `docker compose down -v` resets everything.
 |---|---|
 | `cmd/vein-api` | The server binary: serve (no argument) and `migrate` |
 | `internal/httpapi` | HTTP handlers; so far only `GET /healthz` |
-| `internal/db` | Connections (`Open`, `OpenApp`), `Migrate`, tenant scoping (`InOrg`), and the store helpers `CheckID`, `InSavepoint`, `ConstraintViolated` and `ErrNotFound` |
+| `internal/db` | Connections (`Open`, and `OpenApp` and `OpenAppConfig`, which return the checked `AppPool`), `Migrate`, tenant scoping (`InOrg`), and the store helpers `CheckID`, `InSavepoint`, `ConstraintViolated` and `ErrNotFound` |
 | `internal/db/migrations` | Forward-only SQL migrations, applied in name order |
 | `internal/names` | Cleaning and checking the names every store takes |
 | `internal/org` | Organisations, the unit tree, trading boundaries |
@@ -169,7 +171,8 @@ rules; where the code departs from one, the rule names the exception.
 
 **Tables.** In every tenant table:
 
-1. The column `org_id uuid NOT NULL DEFAULT current_org_id() REFERENCES orgs (id)`.
+1. The column `org_id uuid NOT NULL DEFAULT current_org_id() CONSTRAINT <table>_org_id_fkey REFERENCES orgs (id)`,
+   with the foreign key named, so a store can map its refusal.
    `current_org_id()` is the organisation `db.InOrg` set for the
    transaction, and NULL outside one. An entity's ID is
    `id uuid NOT NULL DEFAULT gen_random_uuid()`, never a number from a
@@ -196,6 +199,8 @@ rules; where the code departs from one, the rule names the exception.
 
    It is enabled, not forced, so the table's owner bypasses it. That is why
    the server connects as `vein_app` and `db.OpenApp` refuses the owner.
+   Forcing it would not be enough, since the owner can turn it off again,
+   so `OpenApp` refuses the owner of a forced table too.
 5. `vein_app` holds `SELECT`, `INSERT`, `UPDATE` and `DELETE`, from the
    default privileges in `0001_tenancy.sql`, which reach only tables that
    `vein`, the role that runs the migrations, creates in schema `public`.
@@ -205,7 +210,8 @@ rules; where the code departs from one, the rule names the exception.
    `security_invoker`; otherwise it reads tables as its owner. A trigger
    function names each table it reads, and `public.current_org_id()`, with
    their schema, so that nothing earlier in the session's `search_path`,
-   such as a temporary table, stands in for them. A trigger that refuses a
+   such as a temporary table, stands in for them, and sets
+   `search_path = pg_catalog, pg_temp`. A trigger that refuses a
    row is a `BEFORE` row trigger, which runs ahead of the key and
    foreign-key checks, so it refuses alike whichever ID the row names. A
    check that must wait for the end of the transaction is a deferred
@@ -214,25 +220,34 @@ rules; where the code departs from one, the rule names the exception.
    `persons_home_required` does.
 
 `TestAC58EveryTableHasTheTenantPolicy`, in `internal/db/db_test.go`,
-checks every table, view, materialized view, foreign table and function
-outside PostgreSQL's own schemas. It fails if `public.current_org_id()`
-does not exist; on a table that lacks row-level security or the policy of
-rule 4, has another permissive policy, or on which `vein_app` holds
-`TRUNCATE`, `REFERENCES` or `TRIGGER`; on a `SECURITY DEFINER` function;
-on a view, materialized view or foreign table missing from
+checks every table, view, materialized view, foreign table, key, rule and
+function outside PostgreSQL's own schemas, in one transaction. It fails if
+`public.current_org_id()` does not exist or differs from migration 0001's
+in body, result type, volatility, language, security, settings or owner;
+on a table that lacks row-level security or the policy of rule 4, or has
+another permissive policy; on a table on which `vein_app`, or any role it
+is a member of, holds `TRUNCATE`, `REFERENCES` or `TRIGGER`; on a unique
+index, primary key or foreign key of a tenant table that does not lead
+with, or carry, `org_id` (rules 2 and 3), unless listed in `reviewedKeys`;
+on a rewrite rule on any table; on a `SECURITY DEFINER` function; on a
+trigger function that does not set `search_path = pg_catalog, pg_temp`; on
+a view, materialized view or foreign table missing from
 `reviewedRelations`; on a listed view without `security_invoker`; and on a
-list entry naming a relation that does not exist. A materialized view or
-foreign table can carry neither `security_invoker` nor row-level security,
-so list one only if it holds no organisation's rows or `vein_app` cannot
-read it. A table that holds no organisation's data goes in
+list entry naming something that does not exist or, in `reviewedKeys`, a
+key that needs no review. A materialized view or foreign table can carry
+neither `security_invoker` nor row-level security, so list one only if it
+holds no organisation's rows or `vein_app` cannot read it. A table that holds no organisation's data goes in
 `nonTenantTables` instead, and its migration runs
 `REVOKE ALL ON <table> FROM vein_app`, because the default privileges of
 rule 5 grant `vein_app` DML on every table `vein` creates in `public`; the
-test fails if `vein_app` holds any privilege on it but `MAINTAIN`. Both
-lists are keyed `<schema>.<name>`, such as `public.schema_migrations`. The
-test does not check rules 1 to 3, that `vein_app` holds the privileges of
+test fails if `vein_app`, or any role it is a member of, holds any
+privilege on it but `MAINTAIN`. `nonTenantTables` and `reviewedRelations`
+are keyed `<schema>.<name>`, such as `public.schema_migrations`, and
+`reviewedKeys` `<schema>.<table>.<key>`. The test does not check rule 1,
+rule 2's exclusion constraints, that `vein_app` holds the privileges of
 rule 5 and not `MAINTAIN`, or rule 6's schema names and trigger
-conventions: review those, and every entry in either list.
+conventions beyond the pinned `search_path`: review those, and every entry
+in every list.
 
 **Migrations** are forward-only. `db.Migrate` runs each file in
 `internal/db/migrations` that `schema_migrations` does not list, in name
@@ -242,7 +257,10 @@ file again, so an edit to one reaches only the databases that have not
 applied it, such as a fresh clone's or one rebuilt by
 `docker compose down -v` or the reset above, which then differ from the
 rest with no error. Never edit a file a database may have applied: a fix
-is a new file, numbered after the last, such as `0005_<topic>.sql`. A file
+is a new file, numbered after the last, such as `0006_<topic>.sql`, and
+its SHA-256 goes into `migrationPins` in
+`internal/db/migration_pins_test.go`: `TestEmbeddedMigrationsMatchTheirPins`
+fails on an unpinned file, an edited one and a removed one. A file
 must not contain a top-level `BEGIN`, `START TRANSACTION`, `COMMIT`, `END`,
 `ROLLBACK`, `ABORT` or `PREPARE TRANSACTION`, which
 `TestEmbeddedMigrationsHaveNoTransactionControl` fails on (`BEGIN … END`
@@ -253,10 +271,14 @@ statement that cannot run in a transaction block, such as
 **Stores.**
 
 7. Query tenant tables only inside `db.InOrg`, through the `pgx.Tx` it
-   gives the store. Never set `org_id`, or compare it with an ID of your
-   own: the default fills it and the policy filters it. The exception is
-   `orgs.id`: `CreateOrg` sets it, and `org.lockOrg` writes it back
-   unchanged to lock the organisation's row.
+   gives the store. `InOrg` takes only a `*db.AppPool`, which only
+   `db.OpenApp` and `db.OpenAppConfig` make, so it never runs on the schema
+   owner's pool, and it refuses, with `db.ErrOpenCursor`, a connection that
+   still holds a cursor declared `WITH HOLD`, whose rows may be another
+   organisation's. Never declare one. Never set `org_id`, or compare it
+   with an ID of your own: the default fills it and the policy filters
+   it. The exception is `orgs.id`: `CreateOrg` sets it, and `org.lockOrg`
+   writes it back unchanged to lock the organisation's row.
 8. Check every ID with `db.CheckID` before any query. A malformed or nil
    UUID then returns `db.ErrNotFound` without reaching PostgreSQL, whose
    failed cast would abort the caller's transaction.
@@ -293,5 +315,8 @@ statement that cannot run in a transaction block, such as
     deferred trigger's refusal surfaces, may carry the row's values: log
     it, and never show it to a client.
 11. Clean every name with `names.Clean`. Each name column has the same
-    rules: the visible-character check from `0001_tenancy.sql` and
-    `char_length(name) <= 200` (`names.MaxLength`).
+    rules: `CHECK (public.name_has_visible_char(name))`, from
+    `0005_harden_tenancy.sql`, and `char_length(name) <= 200`
+    (`names.MaxLength`). Never replace `name_has_visible_char`: PostgreSQL
+    does not re-check rows when a function a check calls changes. A
+    stricter rule is a new function and new checks.
