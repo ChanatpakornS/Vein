@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 1)
 acs: [AC-58]
 deferred: [AC-58]
 depends_on: [VEIN-005]
-status: todo
+status: dev
 ---
 
 # VEIN-013 — Harden the tenant guard
