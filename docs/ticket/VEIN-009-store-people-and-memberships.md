@@ -51,6 +51,13 @@ Apply alongside this ticket (VEIN-008 round 3 review, recorded there):
   6. The testdb items carried in from VEIN-008.
 - **Not done:** QA's files kept their own scaffolds (updated by QA in `ec14280`); the database staff-ID check is looser than Go's; case-insensitive staff IDs and person editing are Plan 3.
 
+### Round 2
+
+- **Commits:** `1e2382b` VEIN-009 fix: refuse the nil UUID before the database, fail writes inside their savepoint, and pin the people trigger guards; `6c7e532` VEIN-009 refactor(testdb): share the error assertions and the dead-rollback transaction
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (people 95.4%, testdb 73.5%); `-count=3` exit 0; coverage script PASS (AC-03 324, AC-05 111, AC-58 401); `vein_test` recreated once
+- **Feedback addressed:** `CheckID` and `ValidOrgID` share a nil-UUID refusal; org's malformed-ID lists run on `testdb.NoDatabaseTx`; people's query-failure test fails `Create` and `AddSecondary` inside their savepoint (55P03, transaction still commits); `TestAC05ATemporaryTableCannotStandInForPersonsOrMemberships` (three committing cases) and more switch-off vectors; subtests use their own `t`; `persons_staff_id_one_word` refuses the format characters; `SQLState`, `Violated`, `RowLevelSecurityRefused`, `DescribeError`, `NoDatabaseError`, `NewDeadRollbackTx` in testdb
+- **Plan deviations:** org's old check had in fact accepted the nil UUID too (only `db.InOrg` refused it); `CheckID`'s error text is "malformed or nil ID"
+
 ## QA
 
 ### Round 1 — PASS
@@ -69,6 +76,20 @@ Apply alongside this ticket (VEIN-008 round 3 review, recorded there):
 - **Coverage check:** PASS (all three `partial`). **Line coverage:** db 88.5%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 71.2%, track 95.2%.
 - **Reported, not pinned:** `db.CheckID` accepts the nil UUID (pinned by the developer's `ids_test.go`); the database accepts format characters in staff IDs (pinned by `schema_test.go`); staff IDs are case-sensitive; NFC/NFD look-alikes untested.
 
+### Round 2 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0, 0 skipped; `-count=3` exit 0; coverage script exit 0; every round 2 item caught its break in scratch copies (nil UUID accepted, lock before the ID check, write errors read as duplicates, writes outside the savepoint, unqualified tables in the deferred check, app-owned trigger functions, the round 1 staff-ID check, weakened testdb helpers)
+- **Tests added:** commit `874721a`: the staff-ID test also writes the newly refused format characters at the ends of each range; the fail-closed home test uses its subtest's `t`; two comments corrected.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-03 | 324 results | pass |
+| AC-05 | 111 results | pass |
+| AC-58 | 401 results | pass |
+
+- **Coverage check:** PASS (all three `partial`). **Line coverage:** db 88.6%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 73.5%, track 95.2%.
+- **Notes:** `track/schema_test.go`'s length test still passes the parent's `t`; `DescribeError`'s test checks only `Detail`; names (not staff IDs) of only format characters pass (VEIN-013).
+
 ## Feedback
 
 ### Round 1 — 2026-10-04
@@ -83,3 +104,11 @@ Apply alongside this ticket (VEIN-008 round 3 review, recorded there):
   - Move the assertion helpers repeated across org, track and people tests (`describeError`, `rowLevelSecurityRefused`, `noDatabaseError`, `sqlState`, `violated`, `deadRollbackTx`) into testdb (developer-owned copies only).
   - Remove org's now-unused `waitUntilBlocked` alias.
 - **Recorded for Plan 3:** case-insensitive and normalised (NFC) staff IDs.
+
+### Round 2 — 2026-10-04
+
+- **Blocking** (all test code):
+  1. `track/track_test.go` `TestStoreReportsQueryFailuresAsThemselves` fails `track.Create` at `tx.Begin` with a cancelled context, so its write path never runs (the track twin of round 1 item 2); fail the ranks insert with a non-refusal error and assert it is reported as itself, the transaction commits, and the half-written track is gone. (review)
+  2. `track/schema_test.go` `TestTrackAndRankNamesHaveAMaximumLength` passes the parent's `t` into fixture helpers inside subtests. (review; QA)
+  3. `people/schema_test.go`'s static trigger check accepts `tgenabled <> 'D'`, which includes replica-only `'R'`; accept only `'O'` and `'A'`. (review)
+  4. `testdb.DescribeError` omits eight `PgError` fields that the AC-58 same-error comparisons rely on; render the whole error, and make its test fail when any field differs. (review; QA)
