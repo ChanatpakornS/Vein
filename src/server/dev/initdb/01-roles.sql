@@ -3,8 +3,8 @@
 -- the superuser vein and the database vein.
 -- vein (superuser, from POSTGRES_USER) owns the schema and runs migrations.
 -- vein_app is the role the server connects as; row-level security applies to it.
--- Both passwords are public: README.md, under Credentials, says where that is
--- safe and how to change them.
+-- Both passwords are public: src/server/README.md, under Credentials, says
+-- where that is safe and how to change them.
 CREATE ROLE vein_app LOGIN PASSWORD 'vein_app';
 -- UTF8 from template0, whatever the server's default encoding: the
 -- migrations' name checks call chr() on code points up to U+FEFF, which only

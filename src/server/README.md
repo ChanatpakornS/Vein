@@ -7,6 +7,10 @@ and the delivery sequence in
 
 ## Run it
 
+**Warning:** these steps create a PostgreSQL superuser, `vein`, whose
+password is public; read [Credentials](#credentials) before running any
+of them.
+
 Requires a machine only you use (see [Credentials](#credentials)), Go 1.25
 or newer, and PostgreSQL 16 or newer on `127.0.0.1:55432`. From Go 1.21 on, the default `GOTOOLCHAIN=auto` downloads the toolchain
 `go.mod` names if yours is older. Run every command from `src/server/`.
@@ -21,8 +25,6 @@ go test -race ./...
 
 Apply the migrations as the schema owner, then serve as the application
 role on `VEIN_ADDR`, which defaults to `:8080`.
-
-**Warning:** these URLs carry public passwords; read [Credentials](#credentials) first.
 
 ```sh
 export VEIN_MIGRATE_URL='postgres://vein:vein@localhost:55432/vein?sslmode=disable'
@@ -74,9 +76,13 @@ PGPASSWORD=vein psql -h 127.0.0.1 -p 55432 -U vein -d vein -v ON_ERROR_STOP=1 -f
 To stop that server, run `pg_ctl -D "$HOME/.vein-pg" stop`; to start it
 again, `pg_ctl -D "$HOME/.vein-pg" -l "$HOME/.vein-pg/server.log" start`.
 
-To use a server you already run on `127.0.0.1:55432` instead, which must
-also hold nothing else, run these as one of its superusers, then the
-`psql … -f dev/initdb/01-roles.sql` command from the block above:
+To use a server you already run on `127.0.0.1:55432` instead, it must
+hold nothing else and listen only on loopback: as one of its superusers,
+run `SHOW listen_addresses;`, which must print only `localhost` or
+loopback addresses, such as `127.0.0.1` or `::1`. If it prints anything
+else, create the server above or use Docker instead. Otherwise run these
+as one of its superusers, then the `psql … -f dev/initdb/01-roles.sql`
+command from the block above:
 
 ```sql
 CREATE ROLE vein SUPERUSER LOGIN PASSWORD 'vein';
@@ -118,8 +124,11 @@ the application role through `VEIN_TEST_APP_URL`, which defaults to
 `postgres://vein_app:vein_app@localhost:55432/vein_test?sslmode=disable`.
 Both must be `postgres://` or `postgresql://` URLs with a user, and the
 owner must be a superuser. Under Docker, `vein` keeps the image's default
-locale and only `vein_test` is C, so the tests check what depends on the
-locale, such as the order `track.List` returns, under C only.
+locale, en_US.utf8, and only `vein_test` is C, so the tests cannot catch
+behaviour that differs under the image's locale, such as the order in
+which `track.List` returns tracks by name. Its tests' order assertions use
+ASCII names that sort the same under C and en_US, so none of them checks
+an order that depends on the locale.
 
 Some tests create databases and roles named `vein_scratch_…`, superuser
 and `BYPASSRLS` roles among them, and drop each when the test ends. A
@@ -261,11 +270,12 @@ statement that cannot run in a transaction block, such as
     release the organisation's lock; `CreateOrg` runs a transaction of its
     own. A deferred constraint trigger (rule 6) runs at `COMMIT`, outside
     every savepoint, so its refusal fails the whole transaction; `db.InOrg`
-    returns it wrapped, and `db.ConstraintViolated` still matches it. A
-    store whose write such a trigger checks leaves the rows passing it when
-    its statement ends, as `people.Create` does by writing a person and
-    their home membership in one statement, or documents that the commit
-    may be refused.
+    returns it wrapped, and `db.ConstraintViolated` still matches it. No
+    store sees that refusal, so the caller of `db.InOrg` maps it, with
+    `db.ConstraintViolated`. A store whose write such a trigger checks
+    leaves the rows passing it when its statement ends, as `people.Create`
+    does by writing a person and their home membership in one statement,
+    or documents that the commit may be refused.
 
     Map every refusal a store expects to the package's own error with
     `db.ConstraintViolated`, which matches the constraint's name, so name
@@ -274,11 +284,14 @@ statement that cannot run in a transaction block, such as
     `CreateOrg` maps none, and passes its inserts' errors on, wrapped; and
     a serialization failure (SQLSTATE 40001), such as `lockOrg` meets at
     repeatable read or serializable once another transaction has committed
-    an edit to the organisation since the snapshot, is passed on, so that
-    the caller can retry the transaction, as `MoveUnit` documents. Every
-    error a store passes on unmapped, from `CreateOrg`, `lockOrg`, a read,
-    `db.InSavepoint` or a mapper's last arm, may carry the row's values:
-    log it, and never show it to a client.
+    an edit to the organisation since the snapshot, or a deadlock (SQLSTATE
+    40P01), such as a transaction re-scoped to another organisation
+    part-way may meet, is passed on, so that the caller can retry the
+    transaction, as `MoveUnit` documents for both. Every error a store or
+    `db.InOrg` returns unmapped, from `CreateOrg`, `lockOrg`, a read,
+    `db.InSavepoint`, a mapper's last arm or `InOrg`'s commit, where a
+    deferred trigger's refusal surfaces, may carry the row's values: log
+    it, and never show it to a client.
 11. Clean every name with `names.Clean`. Each name column has the same
     rules: the visible-character check from `0001_tenancy.sql` and
     `char_length(name) <= 200` (`names.MaxLength`).
