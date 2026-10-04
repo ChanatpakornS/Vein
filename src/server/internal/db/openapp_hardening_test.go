@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -46,7 +47,9 @@ func TestAC58OpenAppRefusesTheOwnerOfAForcedTable(t *testing.T) {
 		if _, err := admin.Exec(ctx, "GRANT "+super+" TO "+role+" WITH INHERIT FALSE, SET FALSE"); err != nil {
 			t.Fatal(err)
 		}
-		expectRefused(t, roleURL, "which is a superuser")
+		// The role cannot SET ROLE to super, so the refusal says only that
+		// it is a member.
+		expectRefused(t, roleURL, fmt.Sprintf("role %q is a member of %q, which is a superuser", role, super))
 	})
 
 	t.Run("AC-58/treats a database with row-level security but no tenant_isolation policy as not migrated", func(t *testing.T) {

@@ -230,13 +230,14 @@ func checkAppRole(ctx context.Context, pool *pgxpool.Pool) error {
 	if len(roles) == 0 {
 		return errors.New("check role: session role not found in pg_roles")
 	}
-	// describe names the role, and the role the session can become if that
-	// is another one.
+	// describe names the role, and the role it is a member of if that is
+	// another one. It does not say the session can become that role: a
+	// membership granted WITH SET FALSE cannot, today.
 	describe := func(r role, what string) error {
 		if r.session == r.member {
 			return fmt.Errorf("role %q %s: %w", r.session, what, ErrRoleBypassesRLS)
 		}
-		return fmt.Errorf("role %q can SET ROLE to %q, which %s: %w", r.session, r.member, what, ErrRoleBypassesRLS)
+		return fmt.Errorf("role %q is a member of %q, which %s: %w", r.session, r.member, what, ErrRoleBypassesRLS)
 	}
 	for _, r := range roles {
 		if r.super {
