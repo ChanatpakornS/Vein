@@ -1,10 +1,12 @@
+//go:build unix
+
 package main
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"os"
-	"sync"
 	"syscall"
 	"testing"
 
@@ -36,13 +38,15 @@ func TestServeListensOnPort8080WhenVEIN_ADDRIsUnset(t *testing.T) {
 	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &limit); err != nil {
 		t.Fatal(err)
 	}
-	var restoreOnce sync.Once
+	// restore puts the limit back on every call, since setting the same limit
+	// again is harmless, so no lowering is left in place, however many times
+	// the limit was lowered or restored before. If it fails, it stops the
+	// process: t.Fatal would end only this test, and with no file descriptor
+	// to make, no later test in the process could pass.
 	restore := func() {
-		restoreOnce.Do(func() {
-			if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &limit); err != nil {
-				t.Errorf("restore the open-file limit %+v: %v", limit, err)
-			}
-		})
+		if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &limit); err != nil {
+			panic(fmt.Sprintf("restore the open-file limit %+v: %v", limit, err))
+		}
 	}
 	t.Cleanup(restore)
 
