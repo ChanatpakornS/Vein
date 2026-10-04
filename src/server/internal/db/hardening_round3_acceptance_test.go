@@ -246,6 +246,14 @@ func TestAC58TheNextOrganisationSeesNoSessionStateTheLastOneLeft(t *testing.T) {
 			return err
 		}
 	}
+	// prepareAs prepares, through the transaction's connection, a statement
+	// named name whose text is A's ID.
+	prepareAs := func(name string) func(pgx.Tx, string) error {
+		return func(tx pgx.Tx, orgA string) error {
+			_, err := tx.Conn().Prepare(ctx, name, "SELECT '"+orgA+"'::text")
+			return err
+		}
+	}
 	carriers := []struct {
 		name  string
 		leave func(tx pgx.Tx, orgA string) error
@@ -265,10 +273,15 @@ func TestAC58TheNextOrganisationSeesNoSessionStateTheLastOneLeft(t *testing.T) {
 		{name: "AC-58/a statement prepared with SQL PREPARE under a name like pgx's own, whose text is A's ID",
 			leave: inA(`format('PREPARE stmtcache_` + strings.Repeat("0", 48) + ` AS SELECT %L::text', (SELECT id::text FROM public.orgs))`)},
 		{name: "AC-58/a statement prepared through the transaction's connection under the caller's name, whose text is A's ID",
-			leave: func(tx pgx.Tx, orgA string) error {
-				_, err := tx.Conn().Prepare(ctx, "leak", "SELECT '"+orgA+"'::text")
-				return err
-			}},
+			leave: prepareAs("leak")},
+		// The release check keeps only the exact names pgx gives its own
+		// statements, not names that merely start or end like them.
+		{name: "AC-58/a statement prepared through the transaction's connection under a name that starts like pgx's, whose text is A's ID",
+			leave: prepareAs("stmt_orgs")},
+		{name: "AC-58/a statement prepared through the transaction's connection under a pgx-like name with a suffix, whose text is A's ID",
+			leave: prepareAs("stmtcache_" + strings.Repeat("0", 48) + "_x")},
+		{name: "AC-58/a statement prepared through the transaction's connection under a pgx-like name with a prefix, whose text is A's ID",
+			leave: prepareAs("x_stmt_" + strings.Repeat("0", 48))},
 		{name: "AC-58/a role set for the session",
 			leave: func(tx pgx.Tx, _ string) error {
 				_, err := tx.Exec(ctx, "SET ROLE "+memberRole)
@@ -356,10 +369,12 @@ func TestAC58TheNextOrganisationSeesNoSessionStateTheLastOneLeft(t *testing.T) {
 // AC-58 (VEIN-013, QA round 3): the statements pgx prepares on its own, in
 // any of its query modes, with a statement cache that overflows, or under the
 // name pgx gives a statement prepared by its SQL, are no reason to destroy a
-// connection: a pool of one connection keeps the same backend across InOrg
-// commits and ordinary queries, through both constructors.
+// connection, nor is an advisory lock another session holds: a pool of one
+// connection keeps the same backend across InOrg commits and ordinary
+// queries, through both constructors.
 func TestAC58PgxOwnStatementsDoNotChurnTheConnection(t *testing.T) {
 	ctx := context.Background()
+	admin := testdb.Admin(t)
 	app := testdb.New(t)
 	appURL := parseURL(t, app.Config().ConnString())
 
@@ -371,10 +386,13 @@ func TestAC58PgxOwnStatementsDoNotChurnTheConnection(t *testing.T) {
 		// prepareBySQL prepares each InOrg's query through the transaction's
 		// connection with the query as its name, as pgx's Prepare allows.
 		prepareBySQL bool
+		// otherLock has another session hold an advisory lock throughout.
+		otherLock bool
 		// wantOwn is whether pgx leaves statements of its own on the
 		// connection, which the premise checks.
 		wantOwn bool
 	}{
+		{name: "the default mode while another session holds an advisory lock", otherLock: true, wantOwn: true},
 		{name: "the default mode, which caches prepared statements", wantOwn: true},
 		{name: "a statement cache of two, which overflows", params: url.Values{"statement_cache_capacity": {"2"}}, wantOwn: true},
 		{name: "cache_describe", params: url.Values{"default_query_exec_mode": {"cache_describe"}}},
@@ -414,6 +432,23 @@ func TestAC58PgxOwnStatementsDoNotChurnTheConnection(t *testing.T) {
 	for _, m := range modes {
 		for _, o := range openers {
 			t.Run("AC-58/"+o.name+" with "+m.name+" keeps the connection", func(t *testing.T) {
+				if m.otherLock {
+					holder, err := admin.Acquire(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					keys := [2]int32{rand.Int32N(1<<30) + 1, rand.Int32N(1<<30) + 1}
+					if _, err := holder.Exec(ctx, "SELECT pg_catalog.pg_advisory_lock($1, $2)", keys[0], keys[1]); err != nil {
+						holder.Release()
+						t.Fatal(err)
+					}
+					defer func() {
+						if _, err := holder.Exec(ctx, "SELECT pg_catalog.pg_advisory_unlock($1, $2)", keys[0], keys[1]); err != nil {
+							t.Error(err)
+						}
+						holder.Release()
+					}()
+				}
 				pool, err := o.open(m.params)
 				if err != nil {
 					t.Fatal(err)
@@ -468,6 +503,67 @@ func TestAC58PgxOwnStatementsDoNotChurnTheConnection(t *testing.T) {
 			})
 		}
 	}
+}
+
+// AC-58 (VEIN-013, QA round 3): the configuration's own AfterConnect runs on
+// every connection the pool opens, and a connection it fails is never lent:
+// opening fails with its error, and so does a call that needs a new
+// connection later, and InOrg never runs fn on one.
+func TestAC58AConnectionTheConfigurationsAfterConnectFailsIsNeverLent(t *testing.T) {
+	ctx := context.Background()
+	app := testdb.New(t)
+	errHook := errors.New("the configuration's own AfterConnect failed")
+	var failing atomic.Bool
+	cfg := app.Config()
+	cfg.MaxConns = 1
+	cfg.AfterConnect = func(context.Context, *pgx.Conn) error {
+		if failing.Load() {
+			return errHook
+		}
+		return nil
+	}
+
+	t.Run("AC-58/OpenAppConfig fails with the error of an AfterConnect that fails on its first connection", func(t *testing.T) {
+		failing.Store(true)
+		defer failing.Store(false)
+		pool, err := db.OpenAppConfig(ctx, cfg)
+		if err == nil {
+			pool.Close()
+		}
+		if !errors.Is(err, errHook) {
+			t.Errorf("OpenAppConfig = %v, want an error wrapping %q", err, errHook)
+		}
+	})
+
+	t.Run("AC-58/a later connection the AfterConnect fails fails the call that needed it, and InOrg never runs fn on it", func(t *testing.T) {
+		pool, err := db.OpenAppConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pool.Close()
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Conn().Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+		conn.Release()
+		failing.Store(true)
+		defer failing.Store(false)
+
+		if _, err := pool.Exec(ctx, "SELECT 1"); !errors.Is(err, errHook) {
+			t.Errorf("a statement on a new connection the AfterConnect failed: error = %v, want one wrapping %q", err, errHook)
+		}
+		ran := false
+		err = db.InOrg(ctx, pool, testdb.NewID(t, app), func(pgx.Tx) error {
+			ran = true
+			return nil
+		})
+		if ran || !errors.Is(err, errHook) {
+			t.Errorf("InOrg on a new connection the AfterConnect failed: fn ran %v, error %v; want fn not run, and an error wrapping %q", ran, err, errHook)
+		}
+	})
 }
 
 // withQuery returns u with q as its query, written so that pgx reads it.
