@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -33,5 +34,11 @@ func (p *AppPool) Acquire(ctx context.Context) (*pgxpool.Conn, error) { return p
 // destroys a connection released with session state, so that a test can show
 // the state would outlive the transaction, and reach InOrg's own defences.
 func OpenAppConfigWithoutReleaseCheck(ctx context.Context, cfg *pgxpool.Config) (*AppPool, error) {
-	return openApp(ctx, cfg.Copy(), false)
+	return openApp(ctx, cfg.Copy(), 0)
+}
+
+// OpenAppConfigWithReleaseTimeout is OpenAppConfig with timeout in place of
+// the release check's own, so that a test can make the check fail.
+func OpenAppConfigWithReleaseTimeout(ctx context.Context, cfg *pgxpool.Config, timeout time.Duration) (*AppPool, error) {
+	return openApp(ctx, cfg.Copy(), timeout)
 }

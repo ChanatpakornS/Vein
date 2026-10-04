@@ -8,16 +8,22 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// AppPool is a connection pool that OpenApp has checked: row-level security
-// restricts every role its sessions can act as. InOrg takes only an AppPool,
-// so a tenant transaction can never run on the schema owner's pool. It
-// destroys each connection released with state that outlives a transaction:
-// a cursor declared WITH HOLD, a temporary table or other temporary relation,
-// or app.org_id set for the session. Only OpenApp and OpenAppConfig make one;
-// the zero AppPool has no pool and must not be used.
+// AppPool is a connection pool whose every connection OpenApp's check has
+// accepted when the pool opened it: row-level security restricts every role
+// its session can act as. InOrg takes only an AppPool, so a tenant
+// transaction can never run on the schema owner's pool. It destroys each
+// connection released with the session state OpenApp lists: a cursor
+// declared WITH HOLD, a temporary relation, type or function, a LISTEN, a
+// session-level advisory lock, a statement prepared with SQL PREPARE or under
+// a name pgx did not give it, a role other than the ones the connection
+// started with, or app.org_id set for the session; it keeps one with other
+// custom settings set for the session. Only OpenApp and OpenAppConfig make
+// one; the zero AppPool has no pool and must not be used.
 //
 // It hands out no connection of its own, only transactions and statements,
-// so every connection it lends goes back through that check.
+// so every connection it lends goes back through that check. A transaction's
+// Conn is the connection itself: using it after the transaction ends, when
+// the connection may be another caller's, bypasses the check.
 type AppPool struct {
 	pool *pgxpool.Pool
 	// afterConnect and afterRelease are the AfterConnect and AfterRelease

@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -100,17 +101,23 @@ var ErrNotMigrated = errors.New("no tenant_isolation policy exists yet; run Migr
 // every connection it opens, not only the first, and closes one it refuses,
 // which fails the call that needed the connection with the refusal.
 //
-// The pool checks each connection released to it, within a short timeout,
-// and destroys one that still holds a cursor declared WITH HOLD, a temporary
-// table or other temporary relation, or app.org_id set for the session, or
-// that it cannot check, so that no state one transaction leaves reaches the
-// next caller.
+// The pool checks each connection released to it, within 2 seconds, and
+// destroys one that it cannot check, logging why, or that still holds any
+// of these: a cursor declared WITH HOLD; a temporary table or other
+// temporary relation, type or function; a LISTEN; a session-level advisory
+// lock; a statement prepared with SQL PREPARE, or under a name pgx does not
+// give the statements it prepares itself; a current or login role other
+// than the ones the connection started with; or app.org_id set for the
+// session. It does not see other custom settings set for the session, such
+// as SET app.note = …, which PostgreSQL does not list, nor what a statement
+// writes to a table. So, of what one transaction can leave on a connection,
+// only those reach the next caller.
 func OpenApp(ctx context.Context, url string) (*AppPool, error) {
 	cfg, err := parseConfig(url)
 	if err != nil {
 		return nil, err
 	}
-	return openApp(ctx, cfg, true)
+	return openApp(ctx, cfg, releaseCheckTimeout)
 }
 
 // OpenAppConfig is OpenApp for a pool configuration, such as one parsed from
@@ -136,21 +143,22 @@ func OpenAppConfig(ctx context.Context, cfg *pgxpool.Config) (*AppPool, error) {
 	}
 	// pgxpool keeps the configuration it is given and reads it again for
 	// every connection it opens, so it gets a copy no caller holds.
-	return openApp(ctx, cfg.Copy(), true)
+	return openApp(ctx, cfg.Copy(), releaseCheckTimeout)
 }
 
 // openApp opens a pool on cfg, which no caller may hold, and returns it as an
 // AppPool if checkAppRole accepts its first connection; otherwise it closes
 // it and returns the refusal. The pool runs checkAppRole on every connection
 // it opens, after cfg's own AfterConnect hook, if any (see
-// checkEachConnection). Unless releaseCheck is false, which only tests ask
-// for, the pool destroys each connection released with session state, once
-// cfg's own AfterRelease hook, if any, has run (see keepIfNoSessionState).
-func openApp(ctx context.Context, cfg *pgxpool.Config, releaseCheck bool) (*AppPool, error) {
+// checkEachConnection). The pool destroys each connection released with
+// session state, once cfg's own AfterRelease hook, if any, has run, checking
+// it within releaseTimeout (see keepIfNoSessionState); a zero releaseTimeout,
+// which only tests ask for, leaves that check out.
+func openApp(ctx context.Context, cfg *pgxpool.Config, releaseTimeout time.Duration) (*AppPool, error) {
 	app := &AppPool{afterConnect: cfg.AfterConnect, afterRelease: cfg.AfterRelease}
 	cfg.AfterConnect = checkEachConnection(app.afterConnect)
-	if releaseCheck {
-		cfg.AfterRelease = keepIfNoSessionState(app.afterRelease)
+	if releaseTimeout > 0 {
+		cfg.AfterRelease = keepIfNoSessionState(app.afterRelease, releaseTimeout)
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -180,49 +188,112 @@ func checkEachConnection(own func(context.Context, *pgx.Conn) error) func(contex
 		if err := checkAppRole(ctx, conn); err != nil {
 			return fmt.Errorf("check new connection: %w", err)
 		}
+		// The release check compares the connection's roles with these, the
+		// ones checkAppRole accepted: a configuration may start the session
+		// on a role other than its login role.
+		var roles sessionRoles
+		if err := conn.QueryRow(ctx, "SELECT current_user::text, session_user::text").Scan(&roles.current, &roles.session); err != nil {
+			return fmt.Errorf("check new connection: read its roles: %w", err)
+		}
+		conn.PgConn().CustomData()[sessionRolesKey] = roles
 		return nil
 	}
 }
 
-// releaseCheckTimeout bounds the query that checks a released connection.
+// sessionRoles are a connection's current role and login role.
+type sessionRoles struct{ current, session string }
+
+// sessionRolesKey is where checkEachConnection keeps a connection's
+// sessionRoles in its pgconn custom data.
+const sessionRolesKey = "github.com/ChanatpakornS/Vein/src/server/internal/db.sessionRoles"
+
+// releaseCheckTimeout bounds the query that checks a released connection in
+// the pools OpenApp and OpenAppConfig make.
 const releaseCheckTimeout = 2 * time.Second
 
-// sessionState selects whether a connection holds state that outlives the
-// transaction that made it, through which the next caller on the connection,
-// scoped or not, could read an organisation's rows: a cursor declared WITH
-// HOLD (outside a transaction, only such a cursor is open), a relation in the
-// session's temporary schema, such as a temporary table created ON COMMIT
-// PRESERVE ROWS, or app.org_id set for the session, which row-level security
-// then applies outside InOrg. InOrg sets app.org_id for its transaction
-// only, which leaves it empty afterwards.
+// sessionState selects whether a connection holds any of these, which
+// outlive the transaction that made them, given the current role ($1) and
+// login role ($2) the connection started with:
+//   - a cursor declared WITH HOLD (outside a transaction, only such a cursor
+//     is open), which hands out the rows it read;
+//   - a relation, type or function in the session's temporary schema, such
+//     as a temporary table created ON COMMIT PRESERVE ROWS, an enum type or
+//     domain, or a function, which may hold rows or values taken from them;
+//   - a channel the session listens on, whose name may be such a value;
+//   - a session-level advisory lock of this backend, which would keep other
+//     callers waiting;
+//   - a prepared statement made by SQL PREPARE, which pgx never sends, or
+//     one whose name is not one pgx gives the statements it prepares itself
+//     (stmtcache_ or stmt_ and 48 hex digits), such as one made through a
+//     transaction's Conn under a name of the caller's; either may return a
+//     value taken from rows;
+//   - a current role or login role other than those it started with, as
+//     SET ROLE leaves one, under which the next caller would run;
+//   - app.org_id set for the session, which row-level security then applies
+//     outside InOrg. InOrg sets it for its transaction only, which leaves it
+//     empty afterwards.
 //
-// Every name carries its schema: a session that puts pg_temp first on its
-// search_path finds a temporary view named pg_class before pg_catalog's.
+// It does not see a custom setting other than app.org_id set for the
+// session, such as SET app.note = …: PostgreSQL leaves custom settings out
+// of pg_settings and SHOW ALL, so no query can list them. Nor a row written
+// to a table, which is no session state.
+//
+// Every relation and function name carries its schema: a session that puts
+// pg_temp first on its search_path finds a temporary view named pg_class
+// before pg_catalog's, and functions in pg_temp are never found unqualified.
+// Operators, such as = and <>, resolve through search_path, which is safe
+// only while the app role can create nothing outside pg_temp, which
+// TestAC58EveryTableHasTheTenantPolicy checks.
 const sessionState = `
 	SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_cursors WHERE is_holdable)
 	    OR (pg_catalog.pg_my_temp_schema() <> 0
-	        AND EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE relnamespace = pg_catalog.pg_my_temp_schema()))
+	        AND (EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE relnamespace = pg_catalog.pg_my_temp_schema())
+	          OR EXISTS (SELECT 1 FROM pg_catalog.pg_type WHERE typnamespace = pg_catalog.pg_my_temp_schema())
+	          OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc WHERE pronamespace = pg_catalog.pg_my_temp_schema())))
+	    OR EXISTS (SELECT 1 FROM pg_catalog.pg_listening_channels())
+	    OR EXISTS (SELECT 1 FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND pid = pg_catalog.pg_backend_pid())
+	    OR EXISTS (SELECT 1 FROM pg_catalog.pg_prepared_statements
+	               WHERE from_sql OR name !~ '^stmt(cache)?_[0-9a-f]{48}$')
+	    OR current_user <> $1 OR session_user <> $2
 	    OR coalesce(pg_catalog.current_setting('app.org_id', true), '') <> ''`
 
 // keepIfNoSessionState returns a pgxpool AfterRelease hook that runs own,
 // the configuration's own hook, if any, first, and destroys the connection
 // if own returns false, without checking it. Otherwise it checks the
 // connection as own leaves it, and destroys one holding session state (see
-// sessionState), or one it cannot check within releaseCheckTimeout. pgxpool
-// keeps the connection from every other caller until the hook returns.
-func keepIfNoSessionState(own func(*pgx.Conn) bool) func(*pgx.Conn) bool {
+// sessionState), or one it cannot check within timeout; it logs why it
+// could not check one. pgxpool keeps the connection from every other caller
+// until the hook returns.
+func keepIfNoSessionState(own func(*pgx.Conn) bool, timeout time.Duration) func(*pgx.Conn) bool {
 	return func(conn *pgx.Conn) bool {
 		if own != nil && !own(conn) {
 			return false
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), releaseCheckTimeout)
-		defer cancel()
-		var dirty bool
-		if err := conn.QueryRow(ctx, sessionState).Scan(&dirty); err != nil || dirty {
+		dirty, err := hasSessionState(conn, timeout)
+		if err != nil {
+			// The hook has no context of its own.
+			slog.WarnContext(context.Background(), "db: could not check a released connection for session state, so the pool destroys it",
+				"pid", conn.PgConn().PID(), "err", err)
 			return false
 		}
-		return true
+		return !dirty
 	}
+}
+
+// hasSessionState reports whether conn holds session state (see
+// sessionState), asking within timeout.
+func hasSessionState(conn *pgx.Conn, timeout time.Duration) (bool, error) {
+	roles, ok := conn.PgConn().CustomData()[sessionRolesKey].(sessionRoles)
+	if !ok {
+		return false, errors.New("the connection has no record of the roles it started with")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	var dirty bool
+	if err := conn.QueryRow(ctx, sessionState, roles.current, roles.session).Scan(&dirty); err != nil {
+		return false, err
+	}
+	return dirty, nil
 }
 
 // appRoleCheck selects every role the session's login role and current role
