@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
@@ -456,7 +455,7 @@ func TestAC58UnitEditsTreatAnotherOrganisationsUnitAsMissing(t *testing.T) {
 				if !errors.Is(errOther, db.ErrNotFound) || !errors.Is(errNowhere, db.ErrNotFound) {
 					t.Errorf("errors = %v and %v, want ErrNotFound for both", errOther, errNowhere)
 				}
-				if o, n := describeError(errOther, other), describeError(errNowhere, nowhere); o != n {
+				if o, n := testdb.DescribeError(errOther, other), testdb.DescribeError(errNowhere, nowhere); o != n {
 					t.Errorf("the errors differ beyond the ID\nunit of org B: %s\nunit nowhere:  %s", o, n)
 				}
 			}
@@ -742,8 +741,7 @@ func TestAC01ConcurrentMovesCannotFormACycle(t *testing.T) {
 				return org.MoveUnit(ctx, tx, surgery.ID, medicine.ID)
 			})
 			err := org.MoveUnit(ctx, second, medicine.ID, ward.ID)
-			var pgErr *pgconn.PgError
-			if !errors.As(err, &pgErr) || pgErr.Code != "40001" {
+			if !testdb.SQLState(err, "40001") {
 				t.Errorf("second move: error = %v, want a serialization failure (40001)", err)
 			}
 		})
@@ -832,7 +830,7 @@ func TestAC01AnEditThenAMoveCannotDeadlockWithAConcurrentMove(t *testing.T) {
 					if secondErr == nil {
 						secondErr = second.Commit(ctx)
 					}
-					if sqlState(firstErr, "40P01") || sqlState(secondErr, "40P01") {
+					if testdb.SQLState(firstErr, "40P01") || testdb.SQLState(secondErr, "40P01") {
 						t.Fatalf("deadlock: first transaction %v; second %v", firstErr, secondErr)
 					}
 					if firstErr != nil {
@@ -841,7 +839,7 @@ func TestAC01AnEditThenAMoveCannotDeadlockWithAConcurrentMove(t *testing.T) {
 					if secondIso == pgx.ReadCommitted && secondErr != nil {
 						t.Errorf("second move: %v, want none", secondErr)
 					}
-					if secondIso != pgx.ReadCommitted && !sqlState(secondErr, "40001") {
+					if secondIso != pgx.ReadCommitted && !testdb.SQLState(secondErr, "40001") {
 						t.Errorf("second move: %v, want a serialization failure (40001)", secondErr)
 					}
 					if secondErr != nil {
@@ -994,7 +992,7 @@ func TestUnitEditsReportQueryFailuresAsThemselves(t *testing.T) {
 			}
 
 			err := edit(tx)
-			if !sqlState(err, "55P03") || errors.Is(err, db.ErrNotFound) {
+			if !testdb.SQLState(err, "55P03") || errors.Is(err, db.ErrNotFound) {
 				t.Errorf("error = %v, want the lock timeout (55P03) and not ErrNotFound", err)
 			}
 			// The lock was taken before the savepoint and the write failed
@@ -1004,7 +1002,7 @@ func TestUnitEditsReportQueryFailuresAsThemselves(t *testing.T) {
 				t.Errorf("after the failed write: GetUnit = %+v, %v; want %+v", got, err, ward)
 			}
 			probe := beginInOrg(t, pool, o.ID, pgx.ReadCommitted)
-			if _, err := probe.Exec(ctx, "SELECT 1 FROM orgs WHERE id = current_org_id() FOR UPDATE NOWAIT"); !sqlState(err, "55P03") {
+			if _, err := probe.Exec(ctx, "SELECT 1 FROM orgs WHERE id = current_org_id() FOR UPDATE NOWAIT"); !testdb.SQLState(err, "55P03") {
 				t.Errorf("another transaction locking the organisation: error = %v, want 55P03, as the edit's transaction holds the lock", err)
 			}
 		})
@@ -1091,12 +1089,6 @@ func unitsOf(t *testing.T, pool *pgxpool.Pool, orgID string) []org.Unit {
 		return err
 	})
 	return units
-}
-
-// sqlState reports whether err is a PostgreSQL error with the given SQLSTATE.
-func sqlState(err error, code string) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == code
 }
 
 // commitAfter runs edit in tx, then commits tx whatever edit returned, as a

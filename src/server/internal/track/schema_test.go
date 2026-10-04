@@ -11,7 +11,6 @@ import (
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/eligibility"
@@ -124,7 +123,7 @@ func TestEveryCodePointTheNameCheckRefusesIsBlankToNamesClean(t *testing.T) {
 			}
 			switch {
 			case insertErr == nil:
-			case violated(insertErr, "23514", "tracks_name_check"):
+			case testdb.Violated(insertErr, "23514", "tracks_name_check"):
 				refused = append(refused, c)
 			default:
 				return fmt.Errorf("U+%04X: %w", c, insertErr)
@@ -186,7 +185,7 @@ func TestTrackAndRankNamesHaveAMaximumLength(t *testing.T) {
 					t.Errorf("%d characters: error = %v, want none", names.MaxLength, err)
 				}
 				err = testdb.InOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error { return w.write(tx, longest+letter) })
-				if !violated(err, "23514", w.constraint) {
+				if !testdb.Violated(err, "23514", w.constraint) {
 					t.Errorf("%d characters: error = %v, want 23514 %s", names.MaxLength+1, err, w.constraint)
 				}
 			})
@@ -274,9 +273,9 @@ func TestAC03TheDatabaseKeepsEachLadderInOrder(t *testing.T) {
 			switch {
 			case tc.code == "" && err != nil:
 				t.Errorf("error = %v, want none", err)
-			case tc.code != "" && tc.constraint == "" && !sqlState(err, tc.code):
+			case tc.code != "" && tc.constraint == "" && !testdb.SQLState(err, tc.code):
 				t.Errorf("error = %v, want SQLSTATE %s", err, tc.code)
-			case tc.constraint != "" && !violated(err, tc.code, tc.constraint):
+			case tc.constraint != "" && !testdb.Violated(err, tc.code, tc.constraint):
 				t.Errorf("error = %v, want %s %s", err, tc.code, tc.constraint)
 			}
 		})
@@ -344,7 +343,7 @@ func TestAC03TrackAndRankIdentitiesNeverChange(t *testing.T) {
 	for _, tc := range changes {
 		t.Run(tc.name, func(t *testing.T) {
 			err := testdb.InOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error { return tc.run(t, tx, setUp(t, tx)) })
-			if !violated(err, "23514", tc.constraint) {
+			if !testdb.Violated(err, "23514", tc.constraint) {
 				t.Errorf("error = %v, want 23514 %s", err, tc.constraint)
 			}
 		})
@@ -397,7 +396,7 @@ func TestAC03TrackAndRankIdentitiesNeverChange(t *testing.T) {
 				_, err := tx.Exec(ctx, stmt)
 				return err
 			})
-			if !sqlState(err, "42501") {
+			if !testdb.SQLState(err, "42501") {
 				t.Errorf("%s: error = %v, want insufficient privilege (42501)", stmt, err)
 			}
 		}
@@ -476,11 +475,11 @@ func TestAC58TracksOfAnotherOrganisationCannotBeReachedOrProbed(t *testing.T) {
 		errOther := inA(func(tx pgx.Tx) error { return write(tx, others) })
 		errNone := inA(func(tx pgx.Tx) error { return write(tx, unused) })
 		for _, err := range []error{errOther, errNone} {
-			if !violated(err, code, constraint) {
+			if !testdb.Violated(err, code, constraint) {
 				t.Errorf("error = %v, want %s %s", err, code, constraint)
 			}
 		}
-		if other, none := describeError(errOther, others), describeError(errNone, unused); other != none {
+		if other, none := testdb.DescribeError(errOther, others), testdb.DescribeError(errNone, unused); other != none {
 			t.Errorf("the errors differ beyond the ID\nanother organisation's ID: %s\nunused ID:                 %s", other, none)
 		}
 	}
@@ -524,25 +523,25 @@ func TestAC58TracksOfAnotherOrganisationCannotBeReachedOrProbed(t *testing.T) {
 				_, err := tx.Exec(ctx, "INSERT INTO tracks (org_id, name) VALUES ($1, 'Pharmacy')", b.ID)
 				return err
 			},
-			want: rowLevelSecurityRefused, show: "a row-level security refusal (42501)"},
+			want: testdb.RowLevelSecurityRefused, show: "a row-level security refusal (42501)"},
 		{name: "AC-58/a rank cannot be inserted for another organisation, into its track",
 			run: func(t *testing.T, tx pgx.Tx) error {
 				_, err := tx.Exec(ctx, "INSERT INTO ranks (org_id, track_id, name, level) VALUES ($1, $2, 'Middle', 3)", b.ID, bTrack)
 				return err
 			},
-			want: rowLevelSecurityRefused, show: "a row-level security refusal (42501)"},
+			want: testdb.RowLevelSecurityRefused, show: "a row-level security refusal (42501)"},
 		{name: "AC-58/a track cannot be handed to another organisation",
 			run: func(t *testing.T, tx pgx.Tx) error {
 				_, err := tx.Exec(ctx, "UPDATE tracks SET org_id = $1 WHERE id = $2", b.ID, aNursing.ID)
 				return err
 			},
-			want: rowLevelSecurityRefused, show: "a row-level security refusal (42501)"},
+			want: testdb.RowLevelSecurityRefused, show: "a row-level security refusal (42501)"},
 		{name: "AC-58/a rank cannot be handed to another organisation",
 			run: func(t *testing.T, tx pgx.Tx) error {
 				_, err := tx.Exec(ctx, "UPDATE ranks SET org_id = $1 WHERE id = $2", b.ID, aNursing.Ranks[0].ID)
 				return err
 			},
-			want: rowLevelSecurityRefused, show: "a row-level security refusal (42501)"},
+			want: testdb.RowLevelSecurityRefused, show: "a row-level security refusal (42501)"},
 		// It writes nothing: no statement reaches a row, which it checks itself.
 		{name: "AC-58/another organisation's tracks and ranks cannot be read, renamed, reordered or deleted",
 			run: func(t *testing.T, tx pgx.Tx) error {
@@ -652,40 +651,4 @@ func insertRank(t *testing.T, tx pgx.Tx, trackID, name string, level int) string
 		t.Fatalf("insert rank %q: %v", name, err)
 	}
 	return id
-}
-
-// sqlState reports whether err is a PostgreSQL error with the given SQLSTATE.
-func sqlState(err error, code string) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == code
-}
-
-// violated reports whether err is a PostgreSQL error with the given SQLSTATE
-// raised by the named constraint.
-func violated(err error, code, constraint string) bool {
-	return sqlState(err, code) && db.ConstraintViolated(err, constraint)
-}
-
-// rowLevelSecurityRefused reports whether err is PostgreSQL refusing a row
-// under a row-level security policy. 42501 alone also means a missing
-// privilege, so the message must name row-level security.
-func rowLevelSecurityRefused(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "42501" && strings.Contains(pgErr.Message, "row-level security")
-}
-
-// describeError renders everything err tells its caller, with id replaced by
-// a placeholder, so two errors can be compared apart from the ID they name.
-func describeError(err error, id string) string {
-	if err == nil {
-		return "<nil>"
-	}
-	s := err.Error()
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		s = fmt.Sprintf("%s | code=%s severity=%s message=%q detail=%q hint=%q schema=%q table=%q column=%q constraint=%q where=%q",
-			s, pgErr.Code, pgErr.Severity, pgErr.Message, pgErr.Detail, pgErr.Hint,
-			pgErr.SchemaName, pgErr.TableName, pgErr.ColumnName, pgErr.ConstraintName, pgErr.Where)
-	}
-	return strings.ReplaceAll(strings.ToLower(s), strings.ToLower(id), "<id>")
 }

@@ -88,7 +88,7 @@ func TestAC03CreateChecksTheTrackRankAndHomeUnitInOrder(t *testing.T) {
 			if c.want == people.ErrRankNotInTrack && errors.Is(err, db.ErrNotFound) {
 				t.Errorf("error = %v, want the rank not in the track, not not found", err)
 			}
-			noDatabaseError(t, err)
+			testdb.NoDatabaseError(t, err)
 		})
 	}
 	if got := staffIDsOf(t, pool, f.org.ID); len(got) != 0 {
@@ -265,7 +265,7 @@ func TestRefusalsLeaveTheTransactionUsable(t *testing.T) {
 			if !errors.Is(err, c.want) {
 				t.Errorf("error = %v, want %v", err, c.want)
 			}
-			noDatabaseError(t, err)
+			testdb.NoDatabaseError(t, err)
 		})
 	}
 	if err := people.AddSecondary(ctx, tx, before.ID, f.ward5B.ID); err != nil {
@@ -345,7 +345,7 @@ func TestStoreReportsQueryFailuresAsThemselves(t *testing.T) {
 			}
 
 			err := w.call(tx)
-			if !sqlState(err, "55P03") {
+			if !testdb.SQLState(err, "55P03") {
 				t.Errorf("error = %v, want the lock timeout (SQLSTATE 55P03)", err)
 			}
 			notARefusal(t, err)
@@ -476,7 +476,7 @@ func TestAC05CreateOfOneStaffIDInTwoTransactionsStoresOne(t *testing.T) {
 	if !errors.Is(err, people.ErrDuplicateStaffID) {
 		t.Errorf("second Create: error = %v, want ErrDuplicateStaffID", err)
 	}
-	noDatabaseError(t, err)
+	testdb.NoDatabaseError(t, err)
 	if _, err := people.Create(ctx, second, f.rn("N002", f.ward5B.ID)); err != nil {
 		t.Fatalf("a Create after the refusal: %v", err)
 	}
@@ -526,20 +526,19 @@ func TestAC58AFailedSavepointRollbackIsNotReadAsARefusal(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			st := &rollbackState{}
-			tx := deadRollbackTx{Tx: testdb.BeginInOrg(t, pool, c.orgID, pgx.ReadCommitted), st: st}
+			tx := testdb.NewDeadRollbackTx(testdb.BeginInOrg(t, pool, c.orgID, pgx.ReadCommitted))
 			err := c.call(tx)
-			if st.fixtureErr != nil {
-				t.Fatalf("fixture: %v", st.fixtureErr)
+			if err := tx.FixtureErr(); err != nil {
+				t.Fatalf("fixture: %v", err)
 			}
-			if st.rollbacks != 1 {
-				t.Fatalf("savepoint rollbacks = %d, want 1: the call did not reach its write (error %v)", st.rollbacks, err)
+			if n := tx.Rollbacks(); n != 1 {
+				t.Fatalf("savepoint rollbacks = %d, want 1: the call did not reach its write (error %v)", n, err)
 			}
-			if !errors.Is(err, errRollback) {
+			if !errors.Is(err, testdb.ErrSavepointRollback) {
 				t.Errorf("error = %v, want the failed rollback", err)
 			}
 			notARefusal(t, err)
-			noDatabaseError(t, err)
+			testdb.NoDatabaseError(t, err)
 			if err != nil && !strings.Contains(err.Error(), c.writeErr.Error()) {
 				t.Errorf("error = %q, want the write's error, %q, in its text", err, c.writeErr)
 			}
@@ -548,47 +547,4 @@ func TestAC58AFailedSavepointRollbackIsNotReadAsARefusal(t *testing.T) {
 			}
 		})
 	}
-}
-
-var errRollback = errors.New("test: the savepoint could not be rolled back")
-
-// rollbackState is shared by a deadRollbackTx and the savepoints it begins.
-type rollbackState struct {
-	rollbacks  int   // savepoint rollbacks attempted
-	fixtureErr error // the fixture did not do what it says
-}
-
-// deadRollbackTx is a real transaction whose savepoints cannot be rolled
-// back: the savepoint closes the transaction's connection, then runs the real
-// ROLLBACK TO SAVEPOINT, which fails, as when the connection drops at that
-// moment. Everything else is the real transaction.
-type deadRollbackTx struct {
-	pgx.Tx
-	st *rollbackState
-}
-
-func (tx deadRollbackTx) Begin(ctx context.Context) (pgx.Tx, error) {
-	sp, err := tx.Tx.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return deadRollbackSavepoint{Tx: sp, st: tx.st}, nil
-}
-
-type deadRollbackSavepoint struct {
-	pgx.Tx
-	st *rollbackState
-}
-
-func (sp deadRollbackSavepoint) Rollback(ctx context.Context) error {
-	sp.st.rollbacks++
-	if err := sp.Tx.Conn().Close(ctx); err != nil {
-		sp.st.fixtureErr = fmt.Errorf("close the connection: %w", err)
-	}
-	err := sp.Tx.Rollback(ctx)
-	if err == nil {
-		sp.st.fixtureErr = errors.New("the savepoint rolled back on a closed connection")
-		return errRollback
-	}
-	return fmt.Errorf("%w: %w", errRollback, err)
 }

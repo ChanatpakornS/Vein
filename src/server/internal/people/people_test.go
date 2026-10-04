@@ -3,14 +3,11 @@ package people_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
@@ -145,7 +142,7 @@ func TestCreateErrors(t *testing.T) {
 			if !errors.Is(err, tt.want) {
 				t.Errorf("Create error = %v, want %v", err, tt.want)
 			}
-			noDatabaseError(t, err)
+			testdb.NoDatabaseError(t, err)
 		})
 	}
 	// Each refusal's transaction was committed, so anything a refused Create
@@ -175,7 +172,7 @@ func TestAC05AddSecondaryRejectsAnExistingMembership(t *testing.T) {
 			if !errors.Is(err, people.ErrAlreadyMember) {
 				t.Errorf("AddSecondary: error = %v, want ErrAlreadyMember", err)
 			}
-			noDatabaseError(t, err)
+			testdb.NoDatabaseError(t, err)
 			if err := tx.Commit(ctx); err != nil {
 				t.Fatalf("commit after the refusal: %v", err)
 			}
@@ -211,7 +208,7 @@ func TestAC58AnotherOrganisationsPersonIsNotFound(t *testing.T) {
 		_, err := people.Get(ctx, tx, unused)
 		return err
 	})
-	if describeError(err, nurse.ID) != describeError(errUnused, unused) {
+	if testdb.DescribeError(err, nurse.ID) != testdb.DescribeError(errUnused, unused) {
 		t.Errorf("the errors differ beyond the ID\nanother organisation's person: %v\nunused ID:                     %v", err, errUnused)
 	}
 }
@@ -260,28 +257,11 @@ func staffIDsOf(t *testing.T, pool *pgxpool.Pool, orgID string) []string {
 	return ids
 }
 
-// describeError renders everything err tells its caller, with id replaced by
-// a placeholder, so two errors can be compared apart from the ID they name.
-func describeError(err error, id string) string {
-	if err == nil {
-		return "<nil>"
-	}
-	s := err.Error()
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		s = fmt.Sprintf("%s | code=%s severity=%s message=%q detail=%q hint=%q schema=%q table=%q column=%q constraint=%q where=%q",
-			s, pgErr.Code, pgErr.Severity, pgErr.Message, pgErr.Detail, pgErr.Hint,
-			pgErr.SchemaName, pgErr.TableName, pgErr.ColumnName, pgErr.ConstraintName, pgErr.Where)
-	}
-	return strings.ReplaceAll(strings.ToLower(s), strings.ToLower(id), "<id>")
-}
-
-// noDatabaseError fails the test if err passes a PostgreSQL error on, whose
-// detail may repeat a row's values, such as a staff ID.
-func noDatabaseError(t *testing.T, err error) {
-	t.Helper()
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		t.Errorf("error %v passes the database's error on (SQLSTATE %s)", err, pgErr.Code)
-	}
-}
+// The shared assertions of testdb, under the names schema_acceptance_test.go
+// calls them by.
+var (
+	describeError           = testdb.DescribeError
+	rowLevelSecurityRefused = testdb.RowLevelSecurityRefused
+	sqlState                = testdb.SQLState
+	violated                = testdb.Violated
+)

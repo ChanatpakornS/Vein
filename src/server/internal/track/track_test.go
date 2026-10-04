@@ -93,7 +93,7 @@ func TestCreateErrors(t *testing.T) {
 			if !errors.Is(err, tt.want) {
 				t.Errorf("Create error = %v, want %v", err, tt.want)
 			}
-			noDatabaseError(t, err)
+			testdb.NoDatabaseError(t, err)
 		})
 	}
 	// Each refusal's transaction was committed, so anything a refused Create
@@ -150,7 +150,7 @@ func TestCreateRefusesAnInvalidName(t *testing.T) {
 				if !errors.Is(err, track.ErrInvalidName) || errors.Is(err, track.ErrEmptyName) {
 					t.Errorf("error = %v, want ErrInvalidName only", err)
 				}
-				noDatabaseError(t, err)
+				testdb.NoDatabaseError(t, err)
 				quoted := strconv.Quote(name)
 				if err != nil && (strings.Contains(err.Error(), name) || strings.Contains(err.Error(), quoted[1:len(quoted)-1])) {
 					t.Errorf("error %.80q quotes the name", err)
@@ -374,7 +374,7 @@ func TestAC58OutsideAnOrganisationNoTrackIsVisibleOrAdded(t *testing.T) {
 			if !errors.Is(err, db.ErrNotFound) {
 				t.Errorf("Create error = %v, want ErrNotFound", err)
 			}
-			noDatabaseError(t, err)
+			testdb.NoDatabaseError(t, err)
 			if _, err := tx.Exec(ctx, "SELECT 1"); err != nil {
 				t.Errorf("the transaction after the refusal: %v", err)
 			}
@@ -431,7 +431,7 @@ func TestCreateRefusalsLeaveTheTransactionUsable(t *testing.T) {
 			if !errors.Is(err, r.want) {
 				t.Errorf("error = %v, want %v", err, r.want)
 			}
-			noDatabaseError(t, err)
+			testdb.NoDatabaseError(t, err)
 		})
 	}
 	pharmacy, err := track.Create(ctx, tx, "Pharmacy", []string{"Pharmacist"})
@@ -479,7 +479,7 @@ func TestCreateUndoesTheTrackWhenItsRanksAreRefused(t *testing.T) {
 	if !errors.Is(err, track.ErrDuplicateRank) {
 		t.Errorf("error = %v, want ErrDuplicateRank", err)
 	}
-	noDatabaseError(t, err)
+	testdb.NoDatabaseError(t, err)
 	if err != nil && strings.Contains(err.Error(), "Secret Rank") {
 		t.Errorf("error %q repeats the database's detail", err)
 	}
@@ -517,16 +517,15 @@ func TestAC58AFailedSavepointRollbackIsNotReadAsARefusal(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			st := &rollbackState{}
-			tx := deadRollbackTx{Tx: testdb.BeginInOrg(t, pool, c.orgID, pgx.ReadCommitted), st: st}
+			tx := testdb.NewDeadRollbackTx(testdb.BeginInOrg(t, pool, c.orgID, pgx.ReadCommitted))
 			_, err := track.Create(ctx, tx, "Nursing", []string{"PN"})
-			if st.fixtureErr != nil {
-				t.Fatalf("fixture: %v", st.fixtureErr)
+			if err := tx.FixtureErr(); err != nil {
+				t.Fatalf("fixture: %v", err)
 			}
-			if st.rollbacks != 1 {
-				t.Fatalf("savepoint rollbacks = %d, want 1: Create did not reach its write (error %v)", st.rollbacks, err)
+			if n := tx.Rollbacks(); n != 1 {
+				t.Fatalf("savepoint rollbacks = %d, want 1: Create did not reach its write (error %v)", n, err)
 			}
-			if !errors.Is(err, errRollback) {
+			if !errors.Is(err, testdb.ErrSavepointRollback) {
 				t.Errorf("error = %v, want the failed rollback", err)
 			}
 			for _, refusal := range []error{
@@ -537,7 +536,7 @@ func TestAC58AFailedSavepointRollbackIsNotReadAsARefusal(t *testing.T) {
 					t.Errorf("error = %v reads as %q", err, refusal)
 				}
 			}
-			noDatabaseError(t, err)
+			testdb.NoDatabaseError(t, err)
 			if err != nil && !strings.Contains(err.Error(), c.writeErr) {
 				t.Errorf("error = %q, want the write's error, %q, in its text", err, c.writeErr)
 			}
@@ -645,7 +644,7 @@ func TestCreateOfOneNameInTwoTransactionsStoresOne(t *testing.T) {
 	if !errors.Is(err, track.ErrDuplicateName) {
 		t.Errorf("second Create: error = %v, want ErrDuplicateName", err)
 	}
-	noDatabaseError(t, err)
+	testdb.NoDatabaseError(t, err)
 	if _, err := track.Create(ctx, second, "Pharmacy", []string{"Pharmacist"}); err != nil {
 		t.Fatalf("a Create after the refusal: %v", err)
 	}
@@ -718,16 +717,6 @@ func containsTrack(tracks []track.Track, want track.Track) bool {
 	return false
 }
 
-// noDatabaseError fails the test if err passes a PostgreSQL error on, whose
-// detail may repeat a row's values.
-func noDatabaseError(t *testing.T, err error) {
-	t.Helper()
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		t.Errorf("error %v passes the database's error on (SQLSTATE %s)", err, pgErr.Code)
-	}
-}
-
 // injectTx is a real transaction whose savepoints refuse the statement that
 // inserts ranks with refusal, without running it. Everything else is the
 // real transaction.
@@ -770,46 +759,3 @@ func (tx injectTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Ro
 type errRow struct{ err error }
 
 func (r errRow) Scan(...any) error { return r.err }
-
-var errRollback = errors.New("test: the savepoint could not be rolled back")
-
-// rollbackState is shared by a deadRollbackTx and the savepoints it begins.
-type rollbackState struct {
-	rollbacks  int   // savepoint rollbacks attempted
-	fixtureErr error // the fixture did not do what it says
-}
-
-// deadRollbackTx is a real transaction whose savepoints cannot be rolled
-// back: the savepoint closes the transaction's connection, then runs the real
-// ROLLBACK TO SAVEPOINT, which fails, as when the connection drops at that
-// moment. Everything else is the real transaction.
-type deadRollbackTx struct {
-	pgx.Tx
-	st *rollbackState
-}
-
-func (tx deadRollbackTx) Begin(ctx context.Context) (pgx.Tx, error) {
-	sp, err := tx.Tx.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return deadRollbackSavepoint{Tx: sp, st: tx.st}, nil
-}
-
-type deadRollbackSavepoint struct {
-	pgx.Tx
-	st *rollbackState
-}
-
-func (sp deadRollbackSavepoint) Rollback(ctx context.Context) error {
-	sp.st.rollbacks++
-	if err := sp.Tx.Conn().Close(ctx); err != nil {
-		sp.st.fixtureErr = fmt.Errorf("close the connection: %w", err)
-	}
-	err := sp.Tx.Rollback(ctx)
-	if err == nil {
-		sp.st.fixtureErr = errors.New("the savepoint rolled back on a closed connection")
-		return errRollback
-	}
-	return fmt.Errorf("%w: %w", errRollback, err)
-}

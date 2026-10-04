@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
@@ -99,9 +98,9 @@ func TestAC58AnotherOrganisationsIDsReadExactlyAsUnusedOnes(t *testing.T) {
 					t.Errorf("error = %v, want ErrNotFound", err)
 				}
 				notARefusalBut(t, err, db.ErrNotFound)
-				noDatabaseError(t, err)
+				testdb.NoDatabaseError(t, err)
 			}
-			if other, none := describeError(errOther, c.others), describeError(errUnused, unused); other != none {
+			if other, none := testdb.DescribeError(errOther, c.others), testdb.DescribeError(errUnused, unused); other != none {
 				t.Errorf("the errors differ beyond the ID\nanother organisation's ID: %s\nunused ID:                 %s", other, none)
 			}
 		})
@@ -156,7 +155,7 @@ func TestAC58StaffIDsAreUniqueOnlyWithinAnOrganisation(t *testing.T) {
 		if !errors.Is(err, people.ErrDuplicateStaffID) {
 			t.Errorf("error = %v, want ErrDuplicateStaffID", err)
 		}
-		noDatabaseError(t, err)
+		testdb.NoDatabaseError(t, err)
 	})
 	if got := get(t, pool, b.org.ID, bNurse.ID); !reflect.DeepEqual(got, bNurse) {
 		t.Errorf("Hospital B's N001 = %+v, want unchanged: %+v", got, bNurse)
@@ -214,7 +213,7 @@ func TestAC58OutsideAnOrganisationNoPersonIsVisibleOrAdded(t *testing.T) {
 				if !errors.Is(err, db.ErrNotFound) {
 					t.Errorf("%s: error = %v, want ErrNotFound", name, err)
 				}
-				noDatabaseError(t, err)
+				testdb.NoDatabaseError(t, err)
 			}
 			if err := tx.Commit(ctx); err != nil {
 				t.Fatalf("commit after the refusals: %v", err)
@@ -271,11 +270,11 @@ func TestAC58PeopleOfAnotherOrganisationCannotBeReachedOrProbed(t *testing.T) {
 		errOther := inA(func(tx pgx.Tx) error { return write(t, tx, others) })
 		errNone := inA(func(tx pgx.Tx) error { return write(t, tx, unused) })
 		for _, err := range []error{errOther, errNone} {
-			if !slices.ContainsFunc(constraints, func(c string) bool { return violated(err, code, c) }) {
+			if !slices.ContainsFunc(constraints, func(c string) bool { return testdb.Violated(err, code, c) }) {
 				t.Errorf("error = %v, want %s by one of %v", err, code, constraints)
 			}
 		}
-		if other, none := describeError(errOther, others), describeError(errNone, unused); other != none {
+		if other, none := testdb.DescribeError(errOther, others), testdb.DescribeError(errNone, unused); other != none {
 			t.Errorf("the errors differ beyond the ID\nanother organisation's ID: %s\nunused ID:                 %s", other, none)
 		}
 	}
@@ -362,26 +361,26 @@ func TestAC58PeopleOfAnotherOrganisationCannotBeReachedOrProbed(t *testing.T) {
 					b.org.ID, b.nursing.ID, bRN)
 				return err
 			},
-			want: rowLevelSecurityRefused, show: "a row-level security refusal (42501)"},
+			want: testdb.RowLevelSecurityRefused, show: "a row-level security refusal (42501)"},
 		{name: "AC-58/a membership cannot be inserted for another organisation, of its person in its unit",
 			run: func(t *testing.T, tx pgx.Tx) error {
 				_, err := tx.Exec(ctx, "INSERT INTO memberships (org_id, person_id, unit_id, is_home) VALUES ($1, $2, $3, false)",
 					b.org.ID, bNurse.ID, b.org.RootUnitID)
 				return err
 			},
-			want: rowLevelSecurityRefused, show: "a row-level security refusal (42501)"},
+			want: testdb.RowLevelSecurityRefused, show: "a row-level security refusal (42501)"},
 		{name: "AC-58/a person cannot be handed to another organisation",
 			run: func(t *testing.T, tx pgx.Tx) error {
 				_, err := tx.Exec(ctx, "UPDATE persons SET org_id = $1 WHERE id = $2", b.org.ID, aPerson(t, tx))
 				return err
 			},
-			want: rowLevelSecurityRefused, show: "a row-level security refusal (42501)"},
+			want: testdb.RowLevelSecurityRefused, show: "a row-level security refusal (42501)"},
 		{name: "AC-58/a membership cannot be handed to another organisation",
 			run: func(t *testing.T, tx pgx.Tx) error {
 				_, err := tx.Exec(ctx, "UPDATE memberships SET org_id = $1 WHERE person_id = $2", b.org.ID, aPerson(t, tx))
 				return err
 			},
-			want: rowLevelSecurityRefused, show: "a row-level security refusal (42501)"},
+			want: testdb.RowLevelSecurityRefused, show: "a row-level security refusal (42501)"},
 		// It writes nothing: no statement reaches a row, which it checks itself.
 		{name: "AC-58/another organisation's people and memberships cannot be read, changed or deleted",
 			run: func(t *testing.T, tx pgx.Tx) error {
@@ -487,12 +486,4 @@ func notARefusalBut(t *testing.T, err, want error) {
 			t.Errorf("error = %v reads as %q too", err, r)
 		}
 	}
-}
-
-// rowLevelSecurityRefused reports whether err is PostgreSQL refusing a row
-// under a row-level security policy. 42501 alone also means a missing
-// privilege, so the message must name row-level security.
-func rowLevelSecurityRefused(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "42501" && strings.Contains(pgErr.Message, "row-level security")
 }

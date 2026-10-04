@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/names"
@@ -81,7 +80,7 @@ func TestPersonNamesAndStaffIDsHaveAMaximumLength(t *testing.T) {
 						t.Errorf("%d characters: error = %v, want none", col.max, err)
 					}
 					err = testdb.InOrgRolledBack(t, pool, f.org.ID, func(tx pgx.Tx) error { return write(t, tx, longest+letter) })
-					if !violated(err, "23514", col.constraint) {
+					if !testdb.Violated(err, "23514", col.constraint) {
 						t.Errorf("%d characters: error = %v, want 23514 %s", col.max+1, err, col.constraint)
 					}
 				})
@@ -209,9 +208,9 @@ func TestAC03APersonsRankIsOneOfTheirTracksRanks(t *testing.T) {
 			switch {
 			case tc.code == "" && err != nil:
 				t.Errorf("error = %v, want none", err)
-			case tc.code != "" && tc.constraint == "" && !sqlState(err, tc.code):
+			case tc.code != "" && tc.constraint == "" && !testdb.SQLState(err, tc.code):
 				t.Errorf("error = %v, want SQLSTATE %s", err, tc.code)
-			case tc.constraint != "" && !violated(err, tc.code, tc.constraint):
+			case tc.constraint != "" && !testdb.Violated(err, tc.code, tc.constraint):
 				t.Errorf("error = %v, want %s %s", err, tc.code, tc.constraint)
 			}
 		})
@@ -361,7 +360,7 @@ func TestAC05EachPersonHasExactlyOneHomeUnit(t *testing.T) {
 			if tc.constraint == "" && err != nil {
 				t.Errorf("error = %v, want the transaction committed", err)
 			}
-			if tc.constraint != "" && !violated(err, tc.code, tc.constraint) {
+			if tc.constraint != "" && !testdb.Violated(err, tc.code, tc.constraint) {
 				t.Errorf("error = %v, want %s %s", err, tc.code, tc.constraint)
 			}
 			if got := memberships(t, id); !slices.Equal(got, tc.want) {
@@ -385,7 +384,7 @@ func TestAC05EachPersonHasExactlyOneHomeUnit(t *testing.T) {
 			},
 		} {
 			err := db.InOrg(ctx, pool, f.org.ID, run)
-			if !violated(err, "23514", "persons_home_required") {
+			if !testdb.Violated(err, "23514", "persons_home_required") {
 				t.Errorf("%s: error = %v, want 23514 persons_home_required", what, err)
 			}
 		}
@@ -417,7 +416,7 @@ func TestAC05EachPersonHasExactlyOneHomeUnit(t *testing.T) {
 				_, err := tx.Exec(ctx, "SELECT set_config('app.org_id', $1, true)", other.org.ID)
 				return err
 			})
-			if !violated(err, "23514", "persons_home_required") {
+			if !testdb.Violated(err, "23514", "persons_home_required") {
 				t.Errorf("%s: error = %v, want 23514 persons_home_required", what, err)
 			}
 		}
@@ -483,7 +482,7 @@ func TestAC05PersonIDsNeverChange(t *testing.T) {
 			err := testdb.InOrgRolledBack(t, pool, f.org.ID, func(tx pgx.Tx) error {
 				return change(t, tx, insertPerson(t, tx, "N001", f.nursing.ID, rn, f.ward5A.ID))
 			})
-			if !violated(err, "23514", "persons_id_immutable") {
+			if !testdb.Violated(err, "23514", "persons_id_immutable") {
 				t.Errorf("error = %v, want 23514 persons_id_immutable", err)
 			}
 		})
@@ -621,7 +620,7 @@ func TestTheApplicationRoleCannotSwitchThePeopleTriggersOff(t *testing.T) {
 			_, err := tx.Exec(ctx, stmt)
 			return err
 		})
-		if !sqlState(err, "42501") || rowLevelSecurityRefused(err) {
+		if !testdb.SQLState(err, "42501") || testdb.RowLevelSecurityRefused(err) {
 			t.Errorf("%s: error = %v, want insufficient privilege (42501)", stmt, err)
 		}
 	}
@@ -706,7 +705,7 @@ func TestAC05ATemporaryTableCannotStandInForPersonsOrMemberships(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			err := db.InOrg(ctx, pool, f.org.ID, func(tx pgx.Tx) error { return c.run(t, tx) })
-			if !violated(err, "23514", "persons_home_required") {
+			if !testdb.Violated(err, "23514", "persons_home_required") {
 				t.Errorf("error = %v, want the commit refused: 23514 persons_home_required", err)
 			}
 		})
@@ -752,16 +751,4 @@ func insertBarePerson(t *testing.T, tx pgx.Tx, staffID, trackID, rankID string) 
 		t.Fatalf("insert person %s: %v", staffID, err)
 	}
 	return id
-}
-
-// sqlState reports whether err is a PostgreSQL error with the given SQLSTATE.
-func sqlState(err error, code string) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == code
-}
-
-// violated reports whether err is a PostgreSQL error with the given SQLSTATE
-// raised by the named constraint.
-func violated(err error, code, constraint string) bool {
-	return sqlState(err, code) && db.ConstraintViolated(err, constraint)
 }

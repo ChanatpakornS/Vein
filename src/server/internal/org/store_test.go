@@ -10,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
@@ -134,7 +133,7 @@ func TestAC01TheDatabaseKeepsTheRoot(t *testing.T) {
 
 	refusedAsTheRoot := func(t *testing.T, what string, err error) {
 		t.Helper()
-		if !violated(err, "23514", "units_keep_root") {
+		if !testdb.Violated(err, "23514", "units_keep_root") {
 			t.Errorf("%s: error = %v, want 23514 units_keep_root", what, err)
 		}
 	}
@@ -229,8 +228,7 @@ func TestAC01TheDatabaseKeepsTheRoot(t *testing.T) {
 				_, err := tx.Exec(ctx, stmt)
 				return err
 			})
-			var pgErr *pgconn.PgError
-			if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+			if !testdb.SQLState(err, "42501") {
 				t.Errorf("%s: error = %v, want insufficient privilege (42501)", stmt, err)
 			}
 		}
@@ -256,7 +254,7 @@ func TestAC01UnitIDsNeverChange(t *testing.T) {
 	)
 	refused := func(t *testing.T, what string, err error) {
 		t.Helper()
-		if !violated(err, "23514", "units_id_immutable") {
+		if !testdb.Violated(err, "23514", "units_id_immutable") {
 			t.Errorf("%s: error = %v, want 23514 units_id_immutable", what, err)
 		}
 	}
@@ -371,7 +369,7 @@ func TestAC01UnitIDsNeverChange(t *testing.T) {
 		for _, err := range []error{errOther, errUnused} {
 			refused(t, "change the root's ID", err)
 		}
-		if other, none := describeError(errOther, b.RootUnitID), describeError(errUnused, unused); other != none {
+		if other, none := testdb.DescribeError(errOther, b.RootUnitID), testdb.DescribeError(errUnused, unused); other != none {
 			t.Errorf("the errors differ beyond the ID\nID of org B's root: %s\nunused ID:          %s", other, none)
 		}
 	})
@@ -390,8 +388,7 @@ func TestAC01UnitIDsNeverChange(t *testing.T) {
 				_, err := tx.Exec(ctx, stmt)
 				return err
 			})
-			var pgErr *pgconn.PgError
-			if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+			if !testdb.SQLState(err, "42501") {
 				t.Errorf("%s: error = %v, want insufficient privilege (42501)", stmt, err)
 			}
 		}
@@ -528,7 +525,7 @@ func TestNamesInTheDatabaseHaveAMaximumLength(t *testing.T) {
 					_, err := tx.Exec(ctx, w.sql, w.arg, longest+letter)
 					return err
 				})
-				if !violated(err, "23514", w.constraint) {
+				if !testdb.Violated(err, "23514", w.constraint) {
 					t.Errorf("%d characters: error = %v, want 23514 %s", org.MaxNameLength+1, err, w.constraint)
 				}
 			})
@@ -714,14 +711,14 @@ func TestAC58UnitsOfAnotherOrganisationCannotBeChanged(t *testing.T) {
 				_, err := tx.Exec(ctx, "INSERT INTO units (org_id, parent_id, name) VALUES ($1, $2, 'Ward 5A')", b.ID, b.RootUnitID)
 				return err
 			},
-			want: rowLevelSecurityRefused,
+			want: testdb.RowLevelSecurityRefused,
 			show: "a row-level security refusal (42501)"},
 		{name: "AC-58/a unit cannot be handed to another organisation",
 			run: func(t *testing.T, tx pgx.Tx) error {
 				_, err := tx.Exec(ctx, "UPDATE units SET org_id = $1 WHERE id = $2", b.ID, a.RootUnitID)
 				return err
 			},
-			want: rowLevelSecurityRefused,
+			want: testdb.RowLevelSecurityRefused,
 			show: "a row-level security refusal (42501)"},
 		{name: "AC-58/another organisation's unit cannot be renamed, moved or deleted",
 			run: func(t *testing.T, tx pgx.Tx) error {
@@ -891,14 +888,10 @@ var (
 	beginInOrg = testdb.BeginInOrg
 	// backendPID returns the backend process ID of a transaction's connection.
 	backendPID = testdb.BackendPID
-	// waitUntilBlocked returns once a backend waits for a lock.
-	waitUntilBlocked = testdb.WaitUntilBlocked
+	// sqlState reports whether an error is PostgreSQL's with a given
+	// SQLSTATE.
+	sqlState = testdb.SQLState
+	// rowLevelSecurityRefused reports whether an error is PostgreSQL refusing
+	// a row under a row-level security policy.
+	rowLevelSecurityRefused = testdb.RowLevelSecurityRefused
 )
-
-// rowLevelSecurityRefused reports whether err is PostgreSQL refusing a row
-// under a row-level security policy. 42501 alone also means a missing
-// privilege, so the message must name row-level security.
-func rowLevelSecurityRefused(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "42501" && strings.Contains(pgErr.Message, "row-level security")
-}

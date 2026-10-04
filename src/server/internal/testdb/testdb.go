@@ -252,10 +252,7 @@ func EndContextWhileBlocked(t *testing.T, pool *pgxpool.Pool, holder, tx pgx.Tx,
 	if errors.Is(err, end.Other) {
 		t.Errorf("error = %v wraps %v too", err, end.Other)
 	}
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		t.Errorf("error = %v passes a database error on (SQLSTATE %s)", err, pgErr.Code)
-	}
+	NoDatabaseError(t, err)
 	return err
 }
 
