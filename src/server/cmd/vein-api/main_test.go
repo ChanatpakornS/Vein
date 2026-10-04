@@ -389,8 +389,93 @@ func TestServeOnClosesARequestThatOutlastsTheTimeout(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("serveOn = %v, want an error wrapping context.DeadlineExceeded", err)
 	}
+	expectClosedWithoutResponse(t, conn)
+}
 
-	// serveOn closed the connection before it returned, without a response.
+// If its listener fails while a handler runs, serveOn closes the connections
+// it accepted before it returns, so their requests are cancelled instead of
+// running on unseen while serve closes the pool they use.
+func TestServeOnClosesTheConnectionsItAcceptedWhenItsListenerFails(t *testing.T) {
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.DialTimeout("tcp", inner.Addr().String(), waitLimit)
+	if err != nil {
+		_ = inner.Close() // it made no connection to hand over
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() }) // already closed by the server, if the test passes
+	accepted, err := inner.Accept()
+	_ = inner.Close() // it only made the one connection the listener below hands over
+	if err != nil {
+		t.Fatal(err)
+	}
+	errAccept := errors.New("accept failed")
+	ln := newHandOverListener(accepted, errAccept)
+
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	ended := make(chan error, 1) // the request's context error once the handler ends
+	h := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+		case <-release: // only the end of the test releases it
+		}
+		ended <- r.Context().Err()
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		// The timeout is far past every wait below, so nothing here can come
+		// from a shutdown running out of time.
+		result <- serveOn(ctx, ln, h, time.Hour)
+	}()
+	t.Cleanup(func() { cancel(); awaitReturn(t, "serveOn", finished) })
+	t.Cleanup(func() { close(release) }) // runs first, so a handler left running ends
+
+	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: vein-api\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case err := <-result:
+		t.Fatalf("serveOn returned %v before the handler ran", err)
+	case <-time.After(waitLimit):
+		t.Fatalf("the handler did not run within %v", waitLimit)
+	}
+
+	ln.failAccept()
+	select {
+	case err := <-result:
+		if !errors.Is(err, errAccept) {
+			t.Fatalf("serveOn = %v, want an error wrapping %v", err, errAccept)
+		}
+	case <-time.After(waitLimit):
+		t.Fatalf("serveOn did not return within %v of its listener failing", waitLimit)
+	}
+	expectClosedWithoutResponse(t, conn)
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("the handler's request ended with %v, want context.Canceled", err)
+		}
+	case <-time.After(giveUpLimit):
+		t.Errorf("the handler still ran %v after serveOn returned, want its request cancelled", giveUpLimit)
+	}
+}
+
+// expectClosedWithoutResponse fails the test unless the server has closed
+// conn without sending anything on it. It waits up to giveUpLimit to read.
+func expectClosedWithoutResponse(t *testing.T, conn net.Conn) {
+	t.Helper()
 	if err := conn.SetReadDeadline(time.Now().Add(giveUpLimit)); err != nil {
 		t.Fatal(err)
 	}
@@ -507,6 +592,71 @@ func TestStoppingTheSignalContextRestoresTheDefaultHandling(t *testing.T) {
 	}
 }
 
+// notifyContext releases the signals before its context ends, whether stop
+// ends it or the first signal does, so no signal sent once the context has
+// ended reaches a channel no one reads. No real signal is sent: the test
+// gives notifyContextWith its own channel, and a release that holds until the
+// test has looked at the context.
+func TestNotifyContextReleasesTheSignalsWhileItsContextIsLive(t *testing.T) {
+	tests := []struct {
+		name string
+		end  func(sigc chan<- os.Signal, stop context.CancelFunc)
+	}{
+		// stop waits for release, which waits for the test, so it runs on
+		// its own goroutine.
+		{"stop called", func(_ chan<- os.Signal, stop context.CancelFunc) { go stop() }},
+		{"the first signal", func(sigc chan<- os.Signal, _ context.CancelFunc) { sigc <- syscall.SIGTERM }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			sigc := make(chan os.Signal, 1)
+			entered := make(chan chan<- os.Signal, 1) // the channel the first release got
+			proceed := make(chan struct{})
+			var proceedOnce sync.Once
+			letReleaseReturn := func() { proceedOnce.Do(func() { close(proceed) }) }
+			release := func(c chan<- os.Signal) {
+				select {
+				case entered <- c:
+				default: // a later call; the test looks at the first
+				}
+				<-proceed
+			}
+			ctx, stop := notifyContextWith(sigc, release)
+			t.Cleanup(stop)             // runs last, once release may return
+			t.Cleanup(letReleaseReturn) // so a failed test does not leave stop waiting
+
+			select {
+			case <-entered:
+				t.Fatal("release ran before the context was asked to end")
+			default:
+			}
+			tc.end(sigc, stop)
+
+			select {
+			case c := <-entered:
+				if c != sigc {
+					t.Errorf("release got the channel %v, want the one the signals arrive on, %v", c, sigc)
+				}
+			case <-time.After(waitLimit):
+				t.Fatalf("release did not run within %v", waitLimit)
+			}
+			// release has not returned yet, so the context must still be live.
+			if err := ctx.Err(); err != nil {
+				t.Errorf("ctx.Err() while release ran = %v, want nil: the context ended before the signals were released", err)
+			}
+			letReleaseReturn()
+			select {
+			case <-ctx.Done():
+			case <-time.After(waitLimit):
+				t.Fatalf("the context did not end within %v of release returning", waitLimit)
+			}
+			if err := ctx.Err(); !errors.Is(err, context.Canceled) {
+				t.Errorf("ctx.Err() once release returned = %v, want context.Canceled", err)
+			}
+		})
+	}
+}
+
 // main calls stop once run returns, perhaps while notifyContext calls it
 // on a signal.
 func TestNotifyContextStopEndsItsContextAndIsSafeToRepeat(t *testing.T) {
@@ -536,11 +686,14 @@ func TestStaleScratchDatabasesAreScratchDatabasesOverAnHourOld(t *testing.T) {
 	names := []string{
 		"vein", "vein_test", "postgres", "template0", "template1",
 		old,
+		scratch(now.Add(-scratchMaxAge)), // exactly an hour old, not over
 		scratch(now.Add(-scratchMaxAge + time.Minute)),
 		scratch(now),
-		scratch(now.Add(time.Hour)), // a clock set back since
+		scratch(now.Add(time.Minute)), // dated in the future
+		scratch(now.Add(time.Hour)),   // a clock set back since
 		ancient,
-		"vein_scratch_0123456789ab", // internal/db's, which carry no time
+		"vein_scratch_9223372036854775807_0123456789ab", // MaxInt64, which time.Unix overflows
+		"vein_scratch_0123456789ab",                     // internal/db's, which carry no time
 		"vein_scratch_1_0123456789ab_x",
 		"vein_scratch_1_0123456789AB",
 		"vein_scratch_1_0123456789a",
@@ -551,6 +704,28 @@ func TestStaleScratchDatabasesAreScratchDatabasesOverAnHourOld(t *testing.T) {
 	got := staleScratchDatabases(names, now)
 	if want := []string{old, ancient}; !slices.Equal(got, want) {
 		t.Errorf("staleScratchDatabases = %q, want %q", got, want)
+	}
+}
+
+// A stale scratch name is not enough: the cleanup drops only the databases
+// the admin role owns, never another role's, whatever its name.
+func TestDroppingStaleScratchDatabasesSparesThoseAnotherRoleOwns(t *testing.T) {
+	admin := testdb.Admin(t)
+	appRole := testdb.New(t).Config().ConnConfig.User
+	now := time.Now()
+	made := now.Add(-2 * scratchMaxAge).Unix()
+	// The admin's own database proves the cleanup reaches a stale name, so
+	// the other's survival is down to its owner alone.
+	own := plantScratchDatabase(t, admin, made, "")
+	others := plantScratchDatabase(t, admin, made, appRole)
+
+	dropStaleScratchDatabases(t, admin, now)
+
+	if databaseExists(t, admin, own) {
+		t.Errorf("the stale scratch database %s the admin owns is still there, want it dropped", own)
+	}
+	if !databaseExists(t, admin, others) {
+		t.Errorf("the stale scratch database %s %s owns was dropped, want it kept", others, appRole)
 	}
 }
 
@@ -814,6 +989,55 @@ func (l failingListener) Accept() (net.Conn, error) { return nil, l.err }
 func (l failingListener) Close() error              { return nil }
 func (l failingListener) Addr() net.Addr            { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)} }
 
+// handOverListener is a net.Listener whose first Accept hands over one
+// connection. Every later Accept waits until failAccept is called, and then
+// fails with err, or until the listener is closed.
+type handOverListener struct {
+	conns     chan net.Conn // holds the connection until the first Accept
+	err       error
+	fail      chan struct{} // closed by failAccept
+	failOnce  sync.Once
+	closed    chan struct{} // closed by Close
+	closeOnce sync.Once
+}
+
+func newHandOverListener(conn net.Conn, err error) *handOverListener {
+	l := &handOverListener{
+		conns:  make(chan net.Conn, 1),
+		err:    err,
+		fail:   make(chan struct{}),
+		closed: make(chan struct{}),
+	}
+	l.conns <- conn
+	return l
+}
+
+func (l *handOverListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	default:
+	}
+	select {
+	case <-l.fail:
+		return nil, l.err
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+// failAccept makes the Accept waiting now, and every later one, fail.
+func (l *handOverListener) failAccept() { l.failOnce.Do(func() { close(l.fail) }) }
+
+// Close ends a waiting Accept. It leaves the connection handed over alone,
+// as a net.Listener does.
+func (l *handOverListener) Close() error {
+	l.closeOnce.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *handOverListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)} }
+
 // answer is what an HTTP client got for a request.
 type answer struct {
 	status int
@@ -885,14 +1109,18 @@ func scratchDatabase(t *testing.T, admin *pgxpool.Pool) string {
 	return name
 }
 
-// dropStaleScratchDatabases drops, as admin, every scratch database
-// staleScratchDatabases finds stale at now. It only logs a failure to drop
-// one, since the test does not depend on it, and another test binary may be
-// dropping the same database.
+// dropStaleScratchDatabases drops, as admin, every scratch database admin
+// owns that staleScratchDatabases finds stale at now. It only logs a failure
+// to drop one, since the test does not depend on it, and another test binary
+// may be dropping the same database.
 func dropStaleScratchDatabases(t *testing.T, admin *pgxpool.Pool, now time.Time) {
 	t.Helper()
 	ctx := context.Background()
-	rows, err := admin.Query(ctx, "SELECT datname FROM pg_database WHERE starts_with(datname, 'vein_scratch_')")
+	// Only the databases admin owns: a name alone does not make a database
+	// one this cleanup may drop.
+	rows, err := admin.Query(ctx, `SELECT datname FROM pg_database
+		WHERE starts_with(datname, 'vein_scratch_')
+		AND datdba = (SELECT oid FROM pg_roles WHERE rolname = current_user)`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -909,8 +1137,12 @@ func dropStaleScratchDatabases(t *testing.T, admin *pgxpool.Pool, now time.Time)
 
 // staleScratchDatabases returns, in order, the names in names that
 // scratchDatabase gave more than scratchMaxAge before now. It never returns
-// a name of another form, such as vein or vein_test.
+// a name of another form, such as vein or vein_test, nor one dated after now.
 func staleScratchDatabases(names []string, now time.Time) []string {
+	// Unix seconds compared as integers: time.Unix overflows on a value near
+	// MaxInt64 and reads it as long past.
+	nowUnix := now.Unix()
+	cutoff := now.Add(-scratchMaxAge).Unix()
 	var stale []string
 	for _, name := range names {
 		m := scratchName.FindStringSubmatch(name)
@@ -921,11 +1153,50 @@ func staleScratchDatabases(names []string, now time.Time) []string {
 		if err != nil {
 			continue // too many digits for a Unix time, so not one of ours
 		}
-		if now.Sub(time.Unix(made, 0)) > scratchMaxAge {
+		if made > nowUnix {
+			continue // dated in the future, so no age can be told
+		}
+		if made < cutoff {
 			stale = append(stale, name)
 		}
 	}
 	return stale
+}
+
+// plantScratchDatabase creates, as admin, an empty database with a scratch
+// name dated made (Unix seconds), owned by owner, or by admin if owner is
+// empty. It drops the database when the test ends, and returns its name.
+func plantScratchDatabase(t *testing.T, admin *pgxpool.Pool, made int64, owner string) string {
+	t.Helper()
+	b := make([]byte, 6)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	name := fmt.Sprintf("vein_scratch_%d_%s", made, hex.EncodeToString(b))
+	// CREATE DATABASE takes no parameters; both names are quoted.
+	create := "CREATE DATABASE " + pgx.Identifier{name}.Sanitize()
+	if owner != "" {
+		create += " OWNER " + pgx.Identifier{owner}.Sanitize()
+	}
+	if _, err := admin.Exec(context.Background(), create); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
+			t.Errorf("drop planted scratch database %s: %v", name, err)
+		}
+	})
+	return name
+}
+
+// databaseExists reports whether a database called name exists.
+func databaseExists(t *testing.T, admin *pgxpool.Pool, name string) bool {
+	t.Helper()
+	var exists bool
+	if err := admin.QueryRow(context.Background(), "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	return exists
 }
 
 // withDatabase returns the connection URL raw with its database replaced by

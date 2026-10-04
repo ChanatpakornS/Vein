@@ -55,13 +55,22 @@ func main() {
 // signal ends the process at once instead of waiting for the shutdown. The
 // function is safe to call more than once, and at the same time as a signal.
 func notifyContext() (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithCancel(context.Background())
 	sigc := make(chan os.Signal, 1)
 	signal.Notify(sigc, os.Interrupt, syscall.SIGTERM)
+	// Once Stop returns no signal reaches sigc, so no signal sent after the
+	// context ends can be taken and dropped.
+	return notifyContextWith(sigc, signal.Stop)
+}
+
+// notifyContextWith returns a context that ends at the first value sigc
+// delivers, and a function that ends it. Both call release with sigc, and
+// wait for it to return, before the context ends. The function is safe to
+// call more than once, and at the same time as a value arrives; release must
+// be too.
+func notifyContextWith(sigc chan os.Signal, release func(chan<- os.Signal)) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
 	stop := func() {
-		// Once Stop returns no signal reaches sigc, so no signal sent after
-		// ctx ends can be taken and dropped.
-		signal.Stop(sigc)
+		release(sigc)
 		cancel()
 	}
 	go func() {
@@ -128,7 +137,8 @@ func serve(ctx context.Context, getenv func(string) string, ready func(addr stri
 	// waits for requests using it.
 	defer pool.Close()
 
-	ln, err := net.Listen("tcp", listenAddr(getenv))
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", listenAddr(getenv))
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
@@ -142,13 +152,19 @@ func serve(ctx context.Context, getenv func(string) string, ready func(addr stri
 // stops accepting connections and waits up to timeout for the requests in
 // flight; it returns nil once they are answered. If timeout passes first, it
 // closes their connections and returns an error wrapping
-// context.DeadlineExceeded. If serving fails before ctx ends, it returns that
-// failure.
+// context.DeadlineExceeded. If serving fails before ctx ends, it closes the
+// connections it accepted and returns that failure. It never returns with a
+// connection open.
 func serveOn(ctx context.Context, ln net.Listener, h http.Handler, timeout time.Duration) error {
 	srv := &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
+	// Close cuts off every connection still open as serveOn returns: those
+	// Serve accepted before it failed, or the requests in flight when the
+	// timeout passed. After a clean Shutdown none is left. Its error, from
+	// closing a listener already closed, adds nothing.
+	defer func() { _ = srv.Close() }()
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }() // Serve closes ln when it returns.
 
@@ -160,10 +176,8 @@ func serveOn(ctx context.Context, ln net.Listener, h http.Handler, timeout time.
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		// The timeout passed with requests still in flight. Close cuts them
-		// off; its own error, from closing listeners Shutdown has already
-		// closed, adds nothing.
-		_ = srv.Close()
+		// The timeout passed with requests still in flight; the deferred
+		// Close cuts them off.
 		return fmt.Errorf("shutdown: %w", err)
 	}
 	// Shutdown has made Serve return ErrServerClosed.
