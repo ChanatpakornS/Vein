@@ -38,6 +38,31 @@ func TestCleanTrimsBlankCharactersFromTheEnds(t *testing.T) {
 	}
 }
 
+// Trim removes from the ends what Clean removes, and nothing else: it checks
+// neither the length nor the encoding, so other identifiers, such as staff
+// IDs, can be trimmed the same way under rules of their own.
+func TestTrimRemovesWhatCleanTrims(t *testing.T) {
+	tests := map[string]struct{ in, want string }{
+		"ASCII whitespace":      {" \t\nN001\r\v\f", "N001"},
+		"every invisible space": {string(invisibleSpaces) + "RN" + string(invisibleSpaces), "RN"},
+		"inner spaces are kept": {"\u00a0N\u200b001 ", "N\u200b001"},
+		"blank":                 {string(invisibleSpaces) + " \t", ""},
+		"longer than names may be": {" " + strings.Repeat("a", names.MaxLength+1) + " ",
+			strings.Repeat("a", names.MaxLength+1)},
+		"not UTF-8 inside": {" a\xffb ", "a\xffb"},
+	}
+	for what, tt := range tests {
+		t.Run(what, func(t *testing.T) {
+			if got := names.Trim(tt.in); got != tt.want {
+				t.Errorf("Trim(%+q) = %+q, want %+q", tt.in, got, tt.want)
+			}
+			if cleaned, err := names.Clean(tt.in); err == nil && cleaned != names.Trim(tt.in) {
+				t.Errorf("Clean(%+q) = %+q, but Trim gives %+q", tt.in, cleaned, names.Trim(tt.in))
+			}
+		})
+	}
+}
+
 func TestCleanRefusesANameWithNoVisibleCharacter(t *testing.T) {
 	blank := []string{"", "  ", " \t\n\v\f\r", string(invisibleSpaces), strings.Repeat(" ", names.MaxLength+1)}
 	for _, r := range invisibleSpaces {
