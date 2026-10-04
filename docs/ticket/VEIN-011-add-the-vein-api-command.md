@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 11)
 acs: []
 deferred: []
 depends_on: [VEIN-001, VEIN-005]
-status: qa
+status: done
 ---
 
 # VEIN-011 — Add the vein-api command
@@ -100,6 +100,28 @@ None — enabler for VEIN-012.
 - **Scratch databases:** with decoys planted, only the two names over an hour old were dropped; `vein`, `vein_test`, an `internal/db`-style name, a fresh name and two malformed names were kept; nothing left after every run.
 - **Coverage check:** PASS (no ACs). **Line coverage:** cmd/vein-api 100.0%, db 88.6%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 73.8%, track 95.2%.
 
+### Round 3 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0 (also `GOOS=darwin` and `GOOS=windows` on cmd/vein-api); `go test -race -count=1 -cover ./...` exit 0 (2416 passed, 0 skipped, 0 failed); `-race -count=10 ./cmd/vein-api/` exit 0, also alongside `-count=3 ./internal/...`; the `:8080` test and the new tests `-count=100` exit 0; coverage script exit 0; plan Step 2 smoke test printed every expected line
+- **Tests changed:** commit `cf7be8c` (`default_addr_acceptance_test.go`): `restore` sets the saved limit on every call (no `sync.Once`), a failed restore panics so no later test starts with a zero limit, and the file builds only on `unix`. Proved with overlays: a forced restore failure now stops the run (the old file logged it and 20 later tests failed with EMFILE); a spent-`Once` scenario no longer leaks the zero limit. This was the round 3 review's correctness finding, fixed by the file's owner.
+- **Mutants:** 42 run; all round 1 mutants (including M18, M20) and D9 caught; the round 2 review's mutants caught: no `defer srv.Close()`, the old `time.Unix` comparison, no `datdba` restriction, and `cancel` before `release` (50 of 50 runs of each subtest, against 8 of 20 in round 2). Survivors, none a Goal behaviour: a 1h timeout in place of the constant; `return nil` in place of `serveResult(<-served)`; `Listen` given `context.Background()`; removing the redundant future-date skip.
+- **Scratch databases:** with 8 decoys planted, only the past-dated one owned by `vein` was dropped; the `vein_app`-owned, MaxInt64, future-dated, fresh, `internal/db`-style and malformed names were kept; nothing left after any run.
+
+| Goal behaviour | Result |
+|---|---|
+| Serves as `vein_app` from `VEIN_DATABASE_URL` on `VEIN_ADDR`; default `:8080` | pass |
+| Refuses the owner and an unmigrated database before it listens | pass |
+| Clean shutdown on SIGTERM and SIGINT, answering requests in flight; the limit cuts off requests that outlast it | pass |
+| A serve failure closes the connections already accepted | pass |
+| Signals released before the context ends; a second signal kills the process | pass |
+| Unknown or extra arguments refused, exit 1 with the reason on stderr | pass |
+| `migrate` runs as the owner from `VEIN_MIGRATE_URL` | pass |
+| No connection URL or password in errors | pass |
+| Scratch cleanup drops only past-dated databases the admin role owns | pass |
+
+- **Coverage check:** PASS (no ACs). **Line coverage:** cmd/vein-api 100.0%, db 88.6%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 73.8%, track 95.2%.
+- **Notes:** a killed run of `TestDroppingStaleScratchDatabasesSparesThoseAnotherRoleOwns` leaves its `vein_app`-owned database, which the cleanup skips by design.
+
 ## Feedback
 
 ### Round 1 — 2026-10-04
@@ -123,3 +145,13 @@ None — enabler for VEIN-012.
 - **Fixed by QA in the same round** (`da44460`): duplication and shadowing in `main_acceptance_test.go`; the 100ms sleep replaced by a non-blocking peek.
 - **Non-blocking** (ride along in round 3): `main.go:131`: `net.Listen` ignores `ctx`; use `net.ListenConfig.Listen(ctx, …)` as `go-standards` asks.
 - **To check in round 3:** QA's `TestServeListensOnPort8080WhenVEIN_ADDRIsUnset` lowers the process-wide open-file limit while `serve` runs; the package runs no parallel tests and the limit is restored, but the review should confirm nothing else in the process can be starved in that window.
+
+### Round 3 — 2026-10-04
+
+- **Blocking:** one, fixed in the same round. `default_addr_acceptance_test.go:39-47` (QA's file): the `sync.Once` in `restore` was spent by its first call and a failed restore only logged, so the open-file limit could stay at 0 for every later test; QA fixed it in `cf7be8c`. All round 2 fixes confirmed. The review found nothing in the open-file window that can be starved today (sequential tests, `MinConns` 0, netpoller and IP-stack caches warmed first, the limit is per process).
+- **Carried to Plan 2** (non-blocking; Plan 2 adds endpoints to this command):
+  - Inject the listener into `serve` (as `ready` is), so the default-address test needs no process-wide limit change and can also assert `serve` passes its own context to `Listen`. Today's test rests on unenforced assumptions (no parallel tests, `MinConns` 0, no first-use cache such as `time.Local` initialised inside the window), and `Setrlimit` clears Go's saved original limit for later child processes.
+  - Skip the SIGINT subtests when SIGINT was ignored at process start (`signal.Stop` restores the ignore), and qualify `notifyContext`'s doc to match.
+  - `serve`'s deferred `pool.Close()` waits for every acquired connection; after a timed-out shutdown that is bounded only because `healthz` honours `r.Context()`. Plan 2 handlers must honour the request context too, or bound the pool close.
+  - `unexpected argument %q after migrate` echoes the raw argument (deferred in round 1).
+- **Decision (gate waiver):** done in round 3, with the items above carried to Plan 2's system design.
