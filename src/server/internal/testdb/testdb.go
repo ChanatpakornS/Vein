@@ -7,6 +7,7 @@ package testdb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"sync"
 	"testing"
@@ -82,8 +83,15 @@ func InOrgRolledBack(t *testing.T, pool *pgxpool.Pool, orgID string, fn func(pgx
 // another transaction runs. It is rolled back when the test ends unless it
 // was committed. Its first statement, which scopes it, takes the snapshot
 // that repeatable read and serializable keep.
+//
+// Like db.InOrg, it refuses an orgID that cannot name an organisation, such
+// as "" or the nil UUID (see db.ValidOrgID): it fails the test before it
+// begins a transaction, which no organisation would scope.
 func BeginInOrg(t *testing.T, pool *pgxpool.Pool, orgID string, iso pgx.TxIsoLevel) pgx.Tx {
 	t.Helper()
+	if !db.ValidOrgID(orgID) {
+		t.Fatalf("BeginInOrg(%q): %v", orgID, db.ErrInvalidOrgID)
+	}
 	ctx := context.Background()
 	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: iso})
 	if err != nil {
@@ -118,32 +126,137 @@ func BackendPID(t *testing.T, tx pgx.Tx) int32 {
 	return pid
 }
 
+// waitLimit bounds each wait of the helpers below: for a backend to wait for
+// a lock, and for a call to return once its context has ended.
+var waitLimit = 30 * time.Second
+
 // WaitUntilBlocked returns once backend pid waits for a lock. It fails the
 // test if done delivers first, as the call it waits on then took no lock that
 // another transaction held, or if pid has not waited within 30 seconds.
+//
+// Where the transaction that holds the lock is known, use WaitUntilBlockedBy,
+// which also proves pid waits for that transaction and not another.
 func WaitUntilBlocked(t *testing.T, pool *pgxpool.Pool, pid int32, done <-chan error) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	waitUntil(t, pool, done, "a lock",
+		"SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock')", pid)
+}
+
+// WaitUntilBlockedBy returns once backend pid waits for a lock that backend
+// holder holds, as pg_blocking_pids reports. It fails the test if done
+// delivers first, as the call it waits on then never waited for holder, or
+// if pid has not waited for holder within 30 seconds.
+func WaitUntilBlockedBy(t *testing.T, pool *pgxpool.Pool, pid, holder int32, done <-chan error) {
+	t.Helper()
+	waitUntil(t, pool, done, fmt.Sprintf("a lock backend %d holds", holder),
+		"SELECT $2::int4 = ANY (pg_blocking_pids($1))", pid, holder)
+}
+
+// waitUntil polls query, which reports whether a backend waits for what, on
+// pool until it reports true. It fails the test if done delivers first, or if
+// waitLimit passes; the limit bounds each poll too, so a pool with no free
+// connection fails the test instead of hanging it.
+func waitUntil(t *testing.T, pool *pgxpool.Pool, done <-chan error, what, query string, args ...any) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	defer cancel()
 	for {
 		select {
 		case err := <-done:
-			t.Fatalf("the call finished (error %v) without waiting for a lock", err)
+			t.Fatalf("the call finished (error %v) without waiting for %s", err, what)
 		default:
 		}
 		var waiting bool
-		if err := pool.QueryRow(context.Background(),
-			"SELECT coalesce(wait_event_type = 'Lock', false) FROM pg_stat_activity WHERE pid = $1", pid,
-		).Scan(&waiting); err != nil {
-			t.Fatalf("pg_stat_activity: %v", err)
+		if err := pool.QueryRow(ctx, query, args...).Scan(&waiting); err != nil {
+			if ctx.Err() != nil {
+				t.Fatalf("the call did not wait for %s within %v (polling: %v)", what, waitLimit, err)
+			}
+			t.Fatalf("poll whether the call waits for %s: %v", what, err)
 		}
 		if waiting {
 			return
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("the call did not wait for a lock within 30 seconds")
+		select {
+		case err := <-done:
+			t.Fatalf("the call finished (error %v) without waiting for %s", err, what)
+		case <-ctx.Done():
+			t.Fatalf("the call did not wait for %s within %v", what, waitLimit)
+		case <-time.After(5 * time.Millisecond):
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// A ContextEnd is a way the context of a call that waits for a lock ends.
+type ContextEnd struct {
+	// Name says how the context ends, for a subtest's name.
+	Name string
+	// Timeout, if not zero, is the deadline the context gets when the call
+	// starts, which passes while the call waits. Zero means the context is
+	// cancelled once the call waits.
+	Timeout time.Duration
+	// Err is the context error the call's error must wrap, and Other the
+	// other one, which it must not.
+	Err, Other error
+}
+
+// ContextEnds returns the two ways a waiting call's context ends, in this
+// order: it is cancelled once the call waits, and its 2-second deadline
+// passes while the call waits.
+func ContextEnds() []ContextEnd {
+	return []ContextEnd{
+		{Name: "cancelled while it waits", Err: context.Canceled, Other: context.DeadlineExceeded},
+		{Name: "past its deadline while it waits", Timeout: 2 * time.Second, Err: context.DeadlineExceeded, Other: context.Canceled},
+	}
+}
+
+// EndContextWhileBlocked runs call in a goroutine with a context that ends as
+// end says while call waits for a lock holder holds, and returns call's
+// error. tx is the transaction call runs in. When a context ends during a
+// statement, pgx closes the connection, so a store's savepoint cannot be
+// rolled back; this is the case it sets up.
+//
+// It fails the test if call does not wait for holder (see
+// WaitUntilBlockedBy), if call does not return within 30 seconds of its
+// context ending, if tx's connection is still open after call returns, as
+// then this is not the case under test, if call's error does not wrap end.Err
+// or wraps end.Other, and if it passes a PostgreSQL error on, whose detail may
+// repeat a row's values. The caller checks the rest, such as that the error
+// reads as none of its package's refusals.
+func EndContextWhileBlocked(t *testing.T, pool *pgxpool.Pool, holder, tx pgx.Tx, end ContextEnd, call func(ctx context.Context) error) error {
+	t.Helper()
+	pid, holderPID := BackendPID(t, tx), BackendPID(t, holder)
+	ctx, cancel := context.WithCancel(context.Background())
+	if end.Timeout > 0 {
+		ctx, cancel = context.WithTimeout(context.Background(), end.Timeout)
+	}
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- call(ctx) }()
+	WaitUntilBlockedBy(t, pool, pid, holderPID, done)
+	if end.Timeout == 0 {
+		cancel()
+	}
+
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(end.Timeout + waitLimit):
+		t.Fatalf("the call did not return within %v of its context ending", waitLimit)
+	}
+	if !tx.Conn().IsClosed() {
+		t.Fatalf("error = %v, but the connection is open: a savepoint could still be rolled back, so this is not the case under test", err)
+	}
+	if !errors.Is(err, end.Err) {
+		t.Errorf("error = %v, want it to wrap %v", err, end.Err)
+	}
+	if errors.Is(err, end.Other) {
+		t.Errorf("error = %v wraps %v too", err, end.Other)
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		t.Errorf("error = %v passes a database error on (SQLSTATE %s)", err, pgErr.Code)
+	}
+	return err
 }
 
 // ErrNoDatabase is what a NoDatabaseTx returns from each call that would

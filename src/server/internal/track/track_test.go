@@ -585,15 +585,8 @@ func TestAC03ACreateWhoseContextEndsWhileItWaitsReportsTheContext(t *testing.T) 
 	pool := testdb.New(t)
 	o := createOrg(t, pool, "Hospital")
 
-	for _, c := range []struct {
-		name      string
-		timeout   time.Duration // 0: cancelled once the write waits
-		want, not error
-	}{
-		{"AC-03/cancelled while it waits", 0, context.Canceled, context.DeadlineExceeded},
-		{"AC-03/past its deadline while it waits", 2 * time.Second, context.DeadlineExceeded, context.Canceled},
-	} {
-		t.Run(c.name, func(t *testing.T) {
+	for _, end := range testdb.ContextEnds() {
+		t.Run("AC-03/"+end.Name, func(t *testing.T) {
 			// The holder's uncommitted Nursing makes the write wait to learn
 			// whether the name is taken. It is rolled back when the test ends.
 			holder := testdb.BeginInOrg(t, pool, o.ID, pgx.ReadCommitted)
@@ -601,35 +594,12 @@ func TestAC03ACreateWhoseContextEndsWhileItWaitsReportsTheContext(t *testing.T) 
 				t.Fatalf("the holder's Create: %v", err)
 			}
 			tx := testdb.BeginInOrg(t, pool, o.ID, pgx.ReadCommitted)
-			pid := testdb.BackendPID(t, tx)
-
-			ctx, cancel := context.WithCancel(context.Background())
-			if c.timeout > 0 {
-				ctx, cancel = context.WithTimeout(context.Background(), c.timeout)
-			}
-			defer cancel()
-			done := make(chan error, 1)
-			go func() {
+			// EndContextWhileBlocked checks the context's error, the closed
+			// connection and that no database error is passed on.
+			err := testdb.EndContextWhileBlocked(t, pool, holder, tx, end, func(ctx context.Context) error {
 				_, err := track.Create(ctx, tx, "Nursing", []string{"RN"})
-				done <- err
-			}()
-			testdb.WaitUntilBlocked(t, pool, pid, done)
-			if c.timeout == 0 {
-				cancel()
-			}
-
-			var err error
-			select {
-			case err = <-done:
-			case <-time.After(30 * time.Second):
-				t.Fatal("the Create did not return")
-			}
-			if !tx.Conn().IsClosed() {
-				t.Fatalf("error = %v, but the connection is open: the savepoint could be rolled back, so this is not the case under test", err)
-			}
-			if !errors.Is(err, c.want) || errors.Is(err, c.not) {
-				t.Errorf("error = %v, want it to wrap %v only", err, c.want)
-			}
+				return err
+			})
 			for _, refusal := range []error{
 				track.ErrDuplicateName, track.ErrDuplicateRank, track.ErrNoRanks, track.ErrEmptyName,
 				track.ErrInvalidName, db.ErrNotFound, pgx.ErrNoRows,
@@ -638,7 +608,6 @@ func TestAC03ACreateWhoseContextEndsWhileItWaitsReportsTheContext(t *testing.T) 
 					t.Errorf("error = %v reads as %q", err, refusal)
 				}
 			}
-			noDatabaseError(t, err)
 		})
 	}
 }
@@ -656,13 +625,13 @@ func TestCreateOfOneNameInTwoTransactionsStoresOne(t *testing.T) {
 		t.Fatalf("first Create: %v", err)
 	}
 	second := testdb.BeginInOrg(t, pool, o.ID, pgx.ReadCommitted)
-	pid := testdb.BackendPID(t, second)
+	pid, firstPID := testdb.BackendPID(t, second), testdb.BackendPID(t, first)
 	done := make(chan error, 1)
 	go func() {
 		_, err := track.Create(ctx, second, "Nursing", []string{"Charge"})
 		done <- err
 	}()
-	testdb.WaitUntilBlocked(t, pool, pid, done)
+	testdb.WaitUntilBlockedBy(t, pool, pid, firstPID, done)
 	if err := first.Commit(ctx); err != nil {
 		t.Fatalf("commit the first: %v", err)
 	}

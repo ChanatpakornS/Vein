@@ -212,30 +212,17 @@ func TestInSavepointReportsAContextThatEndsWhileTheWriteWaits(t *testing.T) {
 		return err
 	})
 
-	for _, c := range []struct {
-		name      string
-		timeout   time.Duration // 0: cancelled once the write waits
-		want, not error
-	}{
-		{"cancelled", 0, context.Canceled, context.DeadlineExceeded},
-		{"past its deadline", 2 * time.Second, context.DeadlineExceeded, context.Canceled},
-	} {
-		t.Run(c.name, func(t *testing.T) {
+	for _, end := range testdb.ContextEnds() {
+		t.Run(end.Name, func(t *testing.T) {
 			holder := testdb.BeginInOrg(t, pool, id, pgx.ReadCommitted)
 			if _, err := holder.Exec(context.Background(), "SELECT 1 FROM orgs WHERE id = $1 FOR UPDATE", id); err != nil {
 				t.Fatalf("lock the organisation's row: %v", err)
 			}
 			tx := testdb.BeginInOrg(t, pool, id, pgx.ReadCommitted)
-			pid := testdb.BackendPID(t, tx)
-
-			ctx, cancel := context.WithCancel(context.Background())
-			if c.timeout > 0 {
-				ctx, cancel = context.WithTimeout(context.Background(), c.timeout)
-			}
-			defer cancel()
-			done := make(chan error, 1)
-			go func() {
-				done <- db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
+			// EndContextWhileBlocked checks the context's error, the closed
+			// connection and that no database error is passed on.
+			err := testdb.EndContextWhileBlocked(t, pool, holder, tx, end, func(ctx context.Context) error {
+				return db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
 					if _, err := sp.Exec(ctx, "UPDATE orgs SET name = 'Inside' WHERE id = $1", id); err != nil {
 						// Only the text of the database's error is kept, so
 						// any context error that matches is InSavepoint's.
@@ -243,30 +230,9 @@ func TestInSavepointReportsAContextThatEndsWhileTheWriteWaits(t *testing.T) {
 					}
 					return nil
 				})
-			}()
-			testdb.WaitUntilBlocked(t, pool, pid, done)
-			if c.timeout == 0 {
-				cancel()
-			}
-
-			var err error
-			select {
-			case err = <-done:
-			case <-time.After(30 * time.Second):
-				t.Fatal("the write did not return")
-			}
-			if !tx.Conn().IsClosed() {
-				t.Fatalf("error = %v, but the connection is open: the savepoint could be rolled back, so this is not the case under test", err)
-			}
-			if !errors.Is(err, c.want) || errors.Is(err, c.not) {
-				t.Errorf("error = %v, want it to wrap %v only", err, c.want)
-			}
+			})
 			if errors.Is(err, errRefused) {
 				t.Errorf("error = %v, want the write's error not matchable", err)
-			}
-			var leaked *pgconn.PgError
-			if errors.As(err, &leaked) {
-				t.Errorf("error = %v passes a database error on: %v", err, leaked)
 			}
 		})
 	}
