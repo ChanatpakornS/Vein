@@ -91,9 +91,20 @@ func OpenApp(ctx context.Context, url string) (*AppPool, error) {
 }
 
 // OpenAppConfig is OpenApp for a pool configuration, such as one parsed from
-// a URL and then given a smaller MaxConns. It makes the same checks.
+// a URL and then given a smaller MaxConns. It makes the same checks. The pool
+// keeps a copy of cfg, so a change the caller makes to cfg afterwards, such
+// as another user, never reaches the connections the pool opens later.
+//
+// The checks run on one connection, so the configuration's hooks, which run
+// for every connection, such as BeforeConnect and AfterConnect, must not
+// change the role or the server a connection reaches.
 func OpenAppConfig(ctx context.Context, cfg *pgxpool.Config) (*AppPool, error) {
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if cfg == nil {
+		return nil, errors.New("open database: no pool configuration")
+	}
+	// pgxpool keeps the configuration it is given and reads it again for
+	// every connection it opens, so it gets a copy no caller holds.
+	pool, err := pgxpool.NewWithConfig(ctx, cfg.Copy())
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -117,8 +128,11 @@ func checked(ctx context.Context, pool *pgxpool.Pool) (*AppPool, error) {
 // checkAppRole returns an error wrapping ErrRoleBypassesRLS if pool's
 // sessions can act as a role row-level security does not restrict, one
 // wrapping ErrNotMigrated if that cannot be told yet, and nil otherwise.
-// Every connection in a pool uses the same settings, so one connection
-// answers for all.
+// One connection answers for all: the pools OpenApp and OpenAppConfig make
+// hold a configuration no caller can change (OpenApp parses its own, and
+// OpenAppConfig copies the caller's), so every connection such a pool opens
+// uses the settings this one did, as long as the configuration's own hooks
+// do not change them (see OpenAppConfig).
 func checkAppRole(ctx context.Context, pool *pgxpool.Pool) error {
 	// A session can SET ROLE to every role its login role is a member of,
 	// and takes on that role's SUPERUSER and BYPASSRLS attributes, which are
