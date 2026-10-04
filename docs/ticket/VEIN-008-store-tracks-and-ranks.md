@@ -24,7 +24,7 @@ status: feedback
 
 ## Design notes
 
-`0003_tracks.sql`; `UNIQUE (track_id, id)` enables VEIN-009's rank-in-track foreign key. Editing and reordering ranks come in Plan 3.
+`0003_tracks.sql`; `UNIQUE (org_id, track_id, id)` enables VEIN-009's rank-in-track foreign key (corrected from the plan's `(track_id, id)` in round 1). Editing and reordering ranks come in Plan 3.
 
 ## Implementation
 
@@ -40,6 +40,13 @@ status: feedback
   4. `Create` inserts through `orgs WHERE id = current_org_id()` (no scope → `db.ErrNotFound`), writes all ranks in one statement in one savepoint, refuses duplicate rank names in Go, and maps every reachable constraint to a sentinel.
   5. `List` uses a LEFT JOIN, so a track with no ranks is still listed.
 - **Not done:** the database does not require levels 1..n without gaps; `ranks_level_unique` is not deferrable (Plan 3 reordering); no ID-taking `track` function yet; the UUID check stays in org until VEIN-009 needs it.
+
+### Round 2
+
+- **Commits:** `3166ad5` VEIN-008 fix: keep a context error matchable after a failed savepoint rollback, and make the track tests able to fail
+- **Checks:** context tests failed first ("conn closed"); `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0; `-count=3` exit 0; coverage script PASS (AC-03 258, AC-58 350); `vein_test` recreated once; three mutations caught
+- **Feedback addressed:** `db.InSavepoint` returns `roll back to savepoint after <write>: <ctx.Err()>: <rollback error>` (tested on fakes and on real waits through track and all four unit edits); the tests that could not fail now commit before checking or were corrected; `TestCreateRefusesAnInvalidName` runs on `noDatabaseTx`; levels from `eligibility.LowestRankLevel` (sent as an array); a Unicode test (Z, Cc, Cf) ties `tracks_name_check` to `names.Clean`; `tracks_org_id_fkey` named explicitly
+- **Not done:** the Unicode test checks one direction; `ranks_org_id_fkey` keeps PostgreSQL's default name
 
 ## QA
 
@@ -57,6 +64,18 @@ status: feedback
 - **Coverage check:** PASS (both `partial`). **Line coverage:** db 88.2%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.7%, testdb 64.3%, track 95.2%.
 - **Gaps reported:** level gaps and a lowest rank above 1 are accepted by the database; names of only U+00AD or U+200C–U+200F pass (and `names.Clean` keeps them); names are case-sensitive; the ticket's design note says `UNIQUE (track_id, id)` but the migration correctly has `(org_id, track_id, id)`.
 
+### Round 2 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0; `-count=3` on track, org, db exit 0 (5397 pass, 0 skip); QA's earlier files pass unchanged; coverage script exit 0; six mutations caught (round 1 `savepoint.go`, unmapped `tracks_org_id_fkey`, U+FEFF or length check removed from `names.Clean`, levels one too high, a refused Create leaving a track)
+- **Tests added:** commit `e354d68`: `internal/track/track_round2_acceptance_test.go` — a Create whose context ends reports the context; a Create whose organisation is deleted meanwhile finds it not found; every name the database finds blank `Create` refuses itself (all code points checked: 29, all blank to `names.Clean`); ranks run upward from `LowestRankLevel`. `internal/org/units_context_acceptance_test.go` — an edit whose context ends reports the context wherever it waits.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-03 | 273 results | pass |
+| AC-58 | 351 results | pass |
+
+- **Coverage check:** PASS (both `partial`). **Line coverage:** db 88.4%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.7%, testdb 64.3%, track 95.2%.
+
 ## Feedback
 
 ### Round 1 — 2026-10-04
@@ -70,3 +89,12 @@ status: feedback
   - Add a schema test that every code point the database check refuses as a whole name is one `names.Clean` trims.
   - Name the organisation foreign key `tracks_org_id_fkey` explicitly (0003 amended in place, `vein_test` recreated) and assert it exists.
 - **Recorded for Plan 3** (rank editing): levels 1..n without gaps and a lowest rank of 1 (eligibility relies on it); a deferrable level unique for reordering; case-insensitive names. The extra invisible characters stay with VEIN-013.
+
+### Round 2 — 2026-10-04
+
+- **Blocking:**
+  1. `org/units_test.go` `TestAC01UnitEditsApplyTheNameRules` claims names are refused before any statement runs, but four of its cases are refused by the database too (mapped to the same sentinels), so deleting `names.Clean` from `AddUnit`/`RenameUnit` would leave it green. Wrap only the call under test in a transaction that fails if it reaches the database, as the track test now does. (review; tests passing for the wrong reason)
+  2. `track_test.go` compares two `gen_random_uuid()` values for the "Senior in both tracks" case; assert the stored names and levels instead. (review; same class as round 1 item 2)
+- **Non-blocking** (applied in round 3):
+  - `schema_test.go`: committed cases depend on each other and on source order, and the closing check fails under `-run` subsets; let each committing case prove its own commit and keep only the "B unchanged" check after the loop.
+  - Move the test-database helpers repeated in `db`, `org` and `track` tests (`beginInOrg`, `backendPID`, lock-wait loop, `newID`, `inOrgRolledBack`, the no-database transaction wrapper) into `testdb`.
