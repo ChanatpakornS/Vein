@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 12)
 acs: []
 deferred: []
 depends_on: [VEIN-001, VEIN-002, VEIN-003, VEIN-004, VEIN-005, VEIN-006, VEIN-007, VEIN-008, VEIN-009, VEIN-010, VEIN-011]
-status: qa
+status: feedback
 ---
 
 # VEIN-012 — Write the server README and verify the plan
@@ -68,6 +68,23 @@ Enabler that closes Plan 1. The coverage step reads these ticket files' `acs` an
 - **Blocking:** (1) the migrations rule forbids `BEGIN`, which every migration since 0002 uses inside PL/pgSQL bodies, and omits the other refused statements; (2) the existing-server path and `dev/initdb/01-roles.sql` create databases with template1's encoding, so a SQL_ASCII server sets up and migrates cleanly, then fails every insert with a name check.
 - **Plan staleness (noted):** Task 12 Step 2 expects `[no test files]` for `cmd/vein-api` and `testdb`, and omits `names`.
 
+### Round 2 — PASS
+
+- **Commands:** README reset, then `gofmt -l .` empty, `go vet ./...` exit 0, cold `go test -race -count=1 -json ./...` nine packages `ok`, 2,416 passed, 0 failed, 0 skipped; plan coverage check exit 0; on a `--locale=C --encoding=SQL_ASCII` cluster the existing-server SQL plus `01-roles.sql` gave UTF8 databases, `go test ./internal/org/` passed (1,046, failed in round 1) and so did the full suite, while the old statement still gave SQL_ASCII; default-locale and ICU-default clusters gave UTF8 libc-C databases and passed; the no-Docker block (port changed) gave the documented cluster and the full suite passed, also with `postgresql://` URLs; stop/start lines win over a decoy `PGDATA`; `vein-api` behaved as documented; Docker not run (no daemon).
+- **Tests added:** none.
+
+| Goal item | Result |
+|---|---|
+| Suite passes with `-race` from a cold `vein_test` | pass |
+| Plan coverage check passes | pass |
+| README: running with and without Docker (Docker not run) | pass |
+| README: layout | pass |
+| README: tenancy rules | pass |
+
+- **Coverage check:** PASS (`pass 2 · partial 6 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0`). **Line coverage:** cmd/vein-api 100.0%, db 88.6%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 73.8%, track 95.2%.
+- **Non-blocking notes:** rule 10 does not set aside `lockOrg`'s serialization failure (40001, documented as expected by `MoveUnit`), and its "log it, never show it" covers only `CreateOrg` and the last arms, not `lockOrg`, reads or `InSavepoint`; "editing one changes nothing" holds only where the file already ran; the existing-server block hard-codes the public superuser password on a server that may hold other data, and no command sets new passwords; the guard paragraph omits two failure modes (a list entry naming a missing relation; a missing `public.current_org_id()`) and PostgreSQL 17's `MAINTAIN`; default privileges reach only tables the owner creates in `public`.
+- **Plan, not edited:** the plan's Task 12 reset command lacks `ENCODING 'UTF8' … TEMPLATE template0`.
+
 ## Feedback
 
 ### Round 1 — 2026-10-04
@@ -86,3 +103,12 @@ Enabler that closes Plan 1. The coverage step reads these ticket files' `acs` an
   11. Test database (line ~88): the tests create scratch databases and roles (some BYPASSRLS), drop them when they end, and drop stale `vein_scratch_*` databases the admin owns; nothing sweeps a killed run's roles; use a server you can lose. (review)
 - **Non-blocking** (ride along): rule 7's exception for `orgs.id` (`CreateOrg` sets it; `lockOrg` updates it in place); rule 2 should cover exclusion constraints; materialized views and foreign tables cannot carry `security_invoker` or row-level security, so say what makes one acceptable in `reviewedRelations`; `postgresql://` URLs are accepted; toolchain download needs Go 1.21 or newer; `schema_migrations` records names without `.sql`. (QA)
 - **Carried to Plan 2:** `CreateOrg` wraps the PostgreSQL error (`insert organisation: %w`) instead of mapping it; the HTTP layer must never show such an error. (QA)
+
+### Round 2 — 2026-10-04
+
+- **Blocking:** all 11 round 1 items confirmed; new:
+  1. Migrations (lines ~206-207): "editing one changes nothing" is false; an edit reaches every database that has not applied the file (a fresh clone, `docker compose down -v`, the reset, CI), which then differs from the rest with no error. (review; QA)
+  2. Rule 10 (lines ~229-240): (a) a deferred constraint trigger (rule 6) refuses at COMMIT, outside any savepoint, and fails the whole transaction; `db.InOrg` returns it wrapped and `db.ConstraintViolated` matches it, so a store whose write such a trigger checks must make the write pass in the same statement (as `people.Create` does) or document the commit-time refusal; (b) set aside `lockOrg`'s serialization failure (40001), which `MoveUnit` documents as expected; (c) "log it, never show it to a client" applies to every unmapped error, including `lockOrg`, reads and `InSavepoint`. (review; QA)
+  3. Credentials (lines ~26-27, 55-59, 70-71, 81-87): state the exposure (any account on the machine can reach the public superuser on 127.0.0.1:55432 and run programs as the account running the server), require a machine only you use, give the commands to set new passwords (`\password vein`, `\password vein_app`, or `ALTER ROLE … PASSWORD`) and the four URL variables, put a one-line warning above the quick-start exports, and stop the existing-server block contradicting "holds nothing else". (review; QA; security)
+  4. Line ~81-82: "the last command above" points at `pg_ctl … start`, not the `01-roles.sql` command; name it. (review; failing instruction)
+- **Non-blocking** (ride along): under Docker `vein` keeps the image's locale while `vein_test` is C, so the tests check ordering under C only; the guard paragraph should add its two other failure modes (a list entry naming a missing relation; a missing `public.current_org_id()`) and PostgreSQL 17's `MAINTAIN`; default privileges reach only tables the owner creates in `public`. (review; QA)
