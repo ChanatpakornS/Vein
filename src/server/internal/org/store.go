@@ -40,9 +40,9 @@ const unitColumns = "id::text, COALESCE(parent_id::text, ''), name, is_trading_b
 // root takes the organisation's name and is a trading boundary. The name is
 // trimmed of whitespace and invisible spaces at both ends; if no visible
 // character is left (see names.Visible), CreateOrg returns an error wrapping
-// ErrEmptyName. A name with a NUL
-// byte, one that is not valid UTF-8, or one longer than MaxNameLength once
-// trimmed returns an error wrapping ErrInvalidName.
+// ErrEmptyName. A name with a NUL byte, one that is not valid UTF-8, or one
+// longer than MaxNameLength once trimmed returns an error wrapping
+// ErrInvalidName.
 func CreateOrg(ctx context.Context, pool *db.AppPool, name string) (Org, error) {
 	name, err := names.Clean(name)
 	if err != nil {
