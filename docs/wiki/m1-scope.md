@@ -26,7 +26,7 @@ with acceptance criteria is in
 [2026-10-03-vein-m1-design.md](../stories/2026-10-03-vein-m1-design.md).
 Delivery runs as nine plans: see the
 [roadmap](../plans/2026-10-03-vein-m1-roadmap.md). Plan 1 (foundation) is
-written. Each plan is delivered through the
+done (VEIN-001–VEIN-012, 2026-10-04). Each plan is delivered through the
 [delivery workflow](delivery-workflow.md); M1 has one story gate, after
 Plan 9.
 

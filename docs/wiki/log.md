@@ -87,3 +87,13 @@ Format defined in [`../index.md`](../index.md).
   the waiver of human gates for the rest of the M1 story).
 - Changed wiki page: `delivery-workflow.md` (M1 gate waiver).
 - Index: no change.
+
+## 2026-10-04 — Plan 1 done
+
+- Ingested: no new raw material. Plan 1 (foundation) delivered as
+  VEIN-001–VEIN-012; the server README (`src/server/README.md`) now holds
+  the tenancy rules every later migration and store follows.
+- Plan coverage: AC-23 and AC-24 `pass`; AC-01, AC-02, AC-03, AC-05, AC-22
+  and AC-58 `partial`, their remaining parts deferred to Plans 2, 3 and 7.
+- Changed wiki page: `m1-scope.md` (Plan 1 done).
+- Index: no change.

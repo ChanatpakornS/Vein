@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 12)
 acs: []
 deferred: []
 depends_on: [VEIN-001, VEIN-002, VEIN-003, VEIN-004, VEIN-005, VEIN-006, VEIN-007, VEIN-008, VEIN-009, VEIN-010, VEIN-011]
-status: qa
+status: done
 ---
 
 # VEIN-012 — Write the server README and verify the plan
@@ -108,6 +108,13 @@ Enabler that closes Plan 1. The coverage step reads these ticket files' `acs` an
 - **Changed claims:** edited-migration drift, rule 10's commit-time refusal, 40001 and "never shown" scope, the credential exposure, the guard paragraph, `MAINTAIN`, the default-privileges scope and the Docker locale note each checked against the code (file:line in the QA report).
 - **Coverage check:** PASS (`pass 2 · partial 6 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0`). **Line coverage:** cmd/vein-api 100.0%, db 88.6%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 73.8%, track 95.2%.
 - **Wording nits:** "never shown" should include errors `db.InOrg` returns itself; `SET CONSTRAINTS … IMMEDIATE` moves a deferred check; default privileges also reach views; no `docker compose exec` form for `\password`; the guard's "no tenant tables found" failure; two phrasing nits.
+
+### Round 4 — PASS (bounded fix)
+
+- **Commands:** throwaway clusters with `listen_addresses='*'` and `127.0.0.1` print `*` and `127.0.0.1`, so the README's test tells them apart; a `vein_test` under `en_US.UTF-8` passes the track tests and the full suite; README reset, `gofmt -l .` empty, `go vet ./...` exit 0, cold `go test -race -count=1 -json ./...` nine packages `ok`, 2,416 passed, 0 failed, 0 skipped; `docker compose config -q` exit 0; plan and ticket coverage checks exit 0; `81d7c3f` touches only the README and `01-roles.sql`.
+- **All five changes correct** against the code: the loopback precondition; the caller of `db.InOrg` mapping a deferred refusal (`db.go:191-192`, `200-206`, `people/schema_test.go:386-388`); 40P01 beside 40001 (`units.go:116-126`); "never shown" covering every unmapped error `InOrg` returns; the locale note; the single warning under `## Run it`; the `01-roles.sql` path.
+- **Coverage check:** PASS (`pass 2 · partial 6 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0`). **Line coverage:** cmd/vein-api 100.0%, db 88.6%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 73.8%, track 95.2%.
+- **Notes:** `MoveUnit`'s retry advice is attached to 40001 only (retrying after 40P01 is still right); `CreateOrg` is both a store and a caller of `InOrg`, and no deferred trigger exists on `orgs` or `units` today; the image's `en_US.utf8` is unverified (no Docker daemon); the port clash on fallback is recorded.
 
 ## Feedback
 
