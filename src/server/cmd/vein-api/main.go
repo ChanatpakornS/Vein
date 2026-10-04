@@ -34,6 +34,9 @@ import (
 // its context ends.
 const shutdownTimeout = 10 * time.Second
 
+// defaultAddr is the address serve listens on when VEIN_ADDR is unset.
+const defaultAddr = ":8080"
+
 func main() {
 	ctx, stop := notifyContext()
 	err := run(ctx, os.Args[1:], os.Getenv)
@@ -47,12 +50,27 @@ func main() {
 }
 
 // notifyContext returns a context that ends at the first SIGINT or SIGTERM,
-// and a function that releases it. Once that signal arrives it restores the
-// default handling, so a second signal ends the process at once instead of
-// waiting for the shutdown.
+// and a function that ends it and releases the signals. Both restore the
+// default handling of the signals before the context ends, so a second
+// signal ends the process at once instead of waiting for the shutdown. The
+// function is safe to call more than once, and at the same time as a signal.
 func notifyContext() (context.Context, context.CancelFunc) {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	context.AfterFunc(ctx, stop)
+	ctx, cancel := context.WithCancel(context.Background())
+	sigc := make(chan os.Signal, 1)
+	signal.Notify(sigc, os.Interrupt, syscall.SIGTERM)
+	stop := func() {
+		// Once Stop returns no signal reaches sigc, so no signal sent after
+		// ctx ends can be taken and dropped.
+		signal.Stop(sigc)
+		cancel()
+	}
+	go func() {
+		select {
+		case <-sigc:
+		case <-ctx.Done():
+		}
+		stop()
+	}()
 	return ctx, stop
 }
 
@@ -89,9 +107,10 @@ func migrate(ctx context.Context, getenv func(string) string) error {
 	return db.Migrate(ctx, pool)
 }
 
-// serve serves the API on VEIN_ADDR, connecting as the application role from
-// VEIN_DATABASE_URL, until ctx ends; then it shuts down within
-// shutdownTimeout. It returns nil after a clean shutdown.
+// serve serves the API on the address listenAddr gives, connecting as the
+// application role from VEIN_DATABASE_URL, until ctx ends; then it shuts
+// down within shutdownTimeout (see serveOn). It returns nil after a clean
+// shutdown.
 //
 // If ready is not nil, serve calls it with the address it listens on before
 // it accepts connections, so a test can find the port the system picked for
@@ -105,22 +124,29 @@ func serve(ctx context.Context, getenv func(string) string, ready func(addr stri
 	if err != nil {
 		return err
 	}
+	// Deferred before serveOn runs, so the pool outlives the shutdown that
+	// waits for requests using it.
 	defer pool.Close()
 
-	addr := getenv("VEIN_ADDR")
-	if addr == "" {
-		addr = ":8080"
-	}
-	ln, err := net.Listen("tcp", addr)
+	ln, err := net.Listen("tcp", listenAddr(getenv))
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
 	if ready != nil {
 		ready(ln.Addr().String())
 	}
+	return serveOn(ctx, ln, httpapi.New(pool), shutdownTimeout)
+}
 
+// serveOn serves h on ln until ctx ends, and closes ln. Once ctx ends it
+// stops accepting connections and waits up to timeout for the requests in
+// flight; it returns nil once they are answered. If timeout passes first, it
+// closes their connections and returns an error wrapping
+// context.DeadlineExceeded. If serving fails before ctx ends, it returns that
+// failure.
+func serveOn(ctx context.Context, ln net.Listener, h http.Handler, timeout time.Duration) error {
 	srv := &http.Server{
-		Handler:           httpapi.New(pool),
+		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	served := make(chan error, 1)
@@ -131,7 +157,7 @@ func serve(ctx context.Context, getenv func(string) string, ready func(addr stri
 		return serveResult(err)
 	case <-ctx.Done():
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		// The timeout passed with requests still in flight. Close cuts them
@@ -144,7 +170,16 @@ func serve(ctx context.Context, getenv func(string) string, ready func(addr stri
 	return serveResult(<-served)
 }
 
-// serveResult turns the error http.Server.Serve returned into serve's
+// listenAddr returns the address VEIN_ADDR names, or defaultAddr if getenv
+// reports it unset or empty.
+func listenAddr(getenv func(string) string) string {
+	if addr := getenv("VEIN_ADDR"); addr != "" {
+		return addr
+	}
+	return defaultAddr
+}
+
+// serveResult turns the error http.Server.Serve returned into serveOn's
 // result. ErrServerClosed means the server was shut down, which is no
 // failure.
 func serveResult(err error) error {
