@@ -2,6 +2,7 @@ package eligibility_test
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"slices"
 	"strconv"
@@ -24,31 +25,42 @@ type storedOrg struct {
 	nursing track.Track
 }
 
-// storeAC24Org stores the AC-24 tree (ac24Units) and a Nursing track whose
-// second rank is RN in a new organisation.
+// storeAC24Org stores the AC-24 tree (ac24Units) and a Nursing track in a new
+// organisation, and fails the test unless the track's ladder is PN, RN at
+// rnLevel, Senior RN, so s.nursing.Ranks[1] is the RN rank.
 func storeAC24Org(t *testing.T, pool *pgxpool.Pool) storedOrg {
 	t.Helper()
 	ctx := context.Background()
 	o, err := org.CreateOrg(ctx, pool, "Hospital")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("create the AC-24 organisation: %v", err)
 	}
 	s := storedOrg{id: o.ID, unitIDs: map[string]string{"hospital": o.RootUnitID}}
 	testdb.InOrg(t, pool, o.ID, func(tx pgx.Tx) error {
 		for _, u := range ac24Units {
 			created, err := org.AddUnit(ctx, tx, s.unitIDs[u.parent], u.name)
 			if err != nil {
-				return err
+				return fmt.Errorf("add AC-24 unit %s under %s: %w", u.key, u.parent, err)
 			}
 			if err := org.SetBoundary(ctx, tx, created.ID, u.boundary); err != nil {
-				return err
+				return fmt.Errorf("set the boundary mark of AC-24 unit %s to %t: %w", u.key, u.boundary, err)
 			}
 			s.unitIDs[u.key] = created.ID
 		}
 		var err error
-		s.nursing, err = track.Create(ctx, tx, "Nursing", []string{"PN", "RN", "Senior RN"})
-		return err
+		if s.nursing, err = track.Create(ctx, tx, "Nursing", []string{"PN", "RN", "Senior RN"}); err != nil {
+			return fmt.Errorf("create the Nursing track: %w", err)
+		}
+		return nil
 	})
+
+	rankNames := make([]string, 0, len(s.nursing.Ranks))
+	for _, r := range s.nursing.Ranks {
+		rankNames = append(rankNames, r.Name)
+	}
+	if !slices.Equal(rankNames, []string{"PN", "RN", "Senior RN"}) || s.nursing.Ranks[1].Level != rnLevel {
+		t.Fatalf("stored Nursing ranks = %+v, want PN, RN at level %d, Senior RN", s.nursing.Ranks, rnLevel)
+	}
 	return s
 }
 
@@ -91,15 +103,17 @@ func (s storedOrg) addRN(t *testing.T, pool *pgxpool.Pool, name, home string, se
 			HomeUnitID: want.HomeUnitID,
 		})
 		if err != nil {
-			return err
+			return fmt.Errorf("store RN %s with home unit %s: %w", name, home, err)
 		}
-		for _, unitID := range want.SecondaryUnitIDs {
-			if err := people.AddSecondary(ctx, tx, p.ID, unitID); err != nil {
-				return err
+		for _, key := range secondary { // each key was checked by s.unit above
+			if err := people.AddSecondary(ctx, tx, p.ID, s.unitIDs[key]); err != nil {
+				return fmt.Errorf("add %s's secondary membership in %s: %w", name, key, err)
 			}
 		}
-		got, err = people.Get(ctx, tx, p.ID)
-		return err
+		if got, err = people.Get(ctx, tx, p.ID); err != nil {
+			return fmt.Errorf("read RN %s back: %w", name, err)
+		}
+		return nil
 	})
 	want.ID = got.ID
 	if got.ID == "" || !reflect.DeepEqual(got, want) {
@@ -120,10 +134,12 @@ func (s storedOrg) load(t *testing.T, pool *pgxpool.Pool, stored people.Person) 
 	testdb.InOrg(t, pool, s.id, func(tx pgx.Tx) error {
 		var err error
 		if tree, err = org.LoadTree(ctx, tx); err != nil {
-			return err
+			return fmt.Errorf("load the AC-24 tree: %w", err)
 		}
-		p, err = people.Get(ctx, tx, stored.ID)
-		return err
+		if p, err = people.Get(ctx, tx, stored.ID); err != nil {
+			return fmt.Errorf("load %s: %w", stored.Name, err)
+		}
+		return nil
 	})
 
 	wantRoot := org.Unit{ID: s.unit(t, "hospital"), Name: "Hospital", Boundary: true}
@@ -202,14 +218,14 @@ func assertResult(t *testing.T, got eligibility.Result, refusal []eligibility.Fa
 // TestAC24AgainstPostgres checks every AC-24 reference scenario against the
 // stored organisation, loaded back from PostgreSQL for each scenario.
 func TestAC24AgainstPostgres(t *testing.T) {
+	if len(ac24Cases) != 8 {
+		t.Fatalf("ac24Cases has %d scenarios, want the story's 8", len(ac24Cases))
+	}
 	pool := testdb.New(t)
 	s := storeAC24Org(t, pool)
 	stored := make(map[string]people.Person, len(ac24Homes))
 	for name, home := range ac24Homes {
 		stored[name] = s.addRN(t, pool, name, home)
-	}
-	if len(stored) != 3 {
-		t.Fatalf("stored %d AC-24 people, want Ann, Cat and Dee", len(stored))
 	}
 
 	// The failures behind each refusal, with the story's reasons: "above her
@@ -222,10 +238,8 @@ func TestAC24AgainstPostgres(t *testing.T) {
 		{"Dee", "ward-3a"}: {s.boundaryFailure(t, "surgery", "surgery", "ward-3a")},
 	}
 
-	ran := 0
 	for _, tc := range ac24Cases {
-		t.Run(tc.person+" books "+tc.shiftUnit, func(t *testing.T) {
-			ran++
+		t.Run("AC-24/"+tc.person+" books "+tc.shiftUnit, func(t *testing.T) {
 			var refusal []eligibility.Failure
 			if !tc.allowed {
 				refusal = refusals[scenario{tc.person, tc.shiftUnit}]
@@ -246,9 +260,6 @@ func TestAC24AgainstPostgres(t *testing.T) {
 			}
 			assertResult(t, got, refusal)
 		})
-	}
-	if ran != 8 {
-		t.Errorf("ran %d AC-24 scenarios, want the story's 8", ran)
 	}
 }
 
