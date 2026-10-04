@@ -23,9 +23,14 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 	admin := testdb.Admin(t)
 	appRole := currentUser(t, testdb.New(t))
 	ctx := context.Background()
+	var database string
+	if err := admin.QueryRow(ctx, "SELECT current_database()::text").Scan(&database); err != nil {
+		t.Fatal(err)
+	}
 
-	// In setup, {s} is a scratch name and {app} the app role. A nil map
-	// means the guard's own allowlist; allowlist keys are schema.name.
+	// In setup, {s} is a scratch name, {app} the app role and {db} the
+	// database's name. A nil map means the guard's own allowlist; allowlist
+	// keys are schema.name.
 	const tenantTable = `CREATE TABLE {s} (org_id uuid NOT NULL DEFAULT current_org_id());
 		ALTER TABLE {s} ENABLE ROW LEVEL SECURITY;`
 	const isolatedTable = tenantTable + `
@@ -308,6 +313,28 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 			reviewedKeys: map[string]bool{"public.{s}.{s}_code_unique": true},
 			leakFrom:     "{s}_code_unique"},
 
+		// VEIN-013: the app role can create nothing outside pg_temp, so that
+		// no function or operator of its own can stand ahead of pg_catalog's
+		// on a search_path, nor a schema named after it ahead of public.
+		{name: "AC-58/flags CREATE on an own schema for the app role",
+			setup:    "CREATE SCHEMA {s}; GRANT CREATE ON SCHEMA {s} TO {app};",
+			leakFrom: "schema {s}"},
+		{name: "AC-58/flags an own schema the app role owns",
+			setup:    "CREATE SCHEMA {s} AUTHORIZATION {app};",
+			leakFrom: "schema {s}"},
+		{name: "AC-58/flags CREATE on an own schema granted to a role the app role is a member of, WITH INHERIT FALSE, SET FALSE",
+			setup: `CREATE SCHEMA {s}; CREATE ROLE {s}_role NOLOGIN;
+				GRANT CREATE ON SCHEMA {s} TO {s}_role;
+				GRANT {s}_role TO {app} WITH INHERIT FALSE, SET FALSE;`,
+			leakFrom: "schema {s}"},
+		{name: "AC-58/flags CREATE on the database granted to a role the app role is a member of",
+			setup: `CREATE ROLE {s}_role NOLOGIN;
+				DO $$ BEGIN EXECUTE format('GRANT CREATE ON DATABASE %I TO {s}_role', current_database()); END $$;
+				GRANT {s}_role TO {app} WITH INHERIT FALSE;`,
+			leakFrom: "database {db}"},
+		{name: "AC-58/passes an own schema the app role may only use",
+			setup: "CREATE SCHEMA {s}; GRANT USAGE ON SCHEMA {s} TO {app};"},
+
 		// VEIN-013: trigger functions pin search_path.
 		{name: "AC-58/flags a trigger function that does not pin search_path",
 			setup: isolatedTable + `CREATE FUNCTION {s}_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
@@ -343,7 +370,7 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			scratch := "guard_scratch_" + randomSuffix(t)
-			expand := strings.NewReplacer("{s}", scratch, "{app}", pgx.Identifier{appRole}.Sanitize()).Replace
+			expand := strings.NewReplacer("{s}", scratch, "{app}", pgx.Identifier{appRole}.Sanitize(), "{db}", database).Replace
 			lists := realGuardLists
 			if tc.orgs != nil {
 				lists.orgs = expandKeys(tc.orgs, expand)

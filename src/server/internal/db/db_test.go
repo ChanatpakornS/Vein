@@ -160,9 +160,11 @@ type catalog interface {
 // pg_toast and each session's pg_temp_N.
 const ownSchemas = `n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_'`
 
-// appRoles selects, as m, every role the app role ($1) can act as: itself,
-// and every role it is a member of, with or without inheritance, since it can
-// SET ROLE to each. has_table_privilege counts PUBLIC's grants for each.
+// appRoles selects, as m, every role the app role ($1) is a member of, with
+// or without inheritance, and itself: it can SET ROLE to most of them (not
+// one granted WITH SET FALSE, which whoever administers the role can change
+// without the app role reconnecting). has_table_privilege counts PUBLIC's
+// grants for each.
 const appRoles = `SELECT m.oid FROM pg_roles m WHERE pg_has_role($1::name, m.oid, 'MEMBER')`
 
 // pinnedSearchPath is the search_path every trigger function sets: the
@@ -205,7 +207,12 @@ func tenantLeaks(t *testing.T, q catalog, appRole string, nonTenant, reviewed ma
 // public.current_org_id() must be the function migration 0001 made. A
 // SECURITY DEFINER function runs as its owner, whom row-level security does
 // not restrict, so none may exist, and every trigger function pins its
-// search_path.
+// search_path. No role the app role can act as may hold CREATE on an own
+// schema, or own one, or hold CREATE on the database, so the app role can
+// create nothing outside pg_temp, where no function or operator is found
+// unqualified: none of its own can stand ahead of pg_catalog's on a
+// search_path that names pg_catalog later, and no schema named after it
+// ahead of public on the default "$user", public.
 func guardLeaks(t *testing.T, q catalog, appRole string, lists guardLists) (leaks []string, tenantTables int) {
 	t.Helper()
 	ctx := context.Background()
@@ -435,6 +442,21 @@ func guardLeaks(t *testing.T, q catalog, appRole string, lists guardLists) (leak
 		ORDER BY 1`, pinnedSearchPath) {
 		leaks = append(leaks, fmt.Sprintf("trigger function %s does not set %s, so a session's temporary objects may stand in for those it names",
 			fn, pinnedSearchPath))
+	}
+
+	// has_schema_privilege and has_database_privilege count ownership and
+	// PUBLIC's grants. TEMPORARY on the database creates only in pg_temp.
+	for _, where := range collect(`
+		SELECT 'schema ' || n.nspname
+		FROM pg_namespace n
+		WHERE `+ownSchemas+`
+		  AND EXISTS (SELECT 1 FROM (`+appRoles+`) m WHERE has_schema_privilege(m.oid, n.oid, 'CREATE'))
+		UNION ALL
+		SELECT 'database ' || current_database()
+		WHERE EXISTS (SELECT 1 FROM (`+appRoles+`) m WHERE has_database_privilege(m.oid, current_database(), 'CREATE'))
+		ORDER BY 1`, appRole) {
+		leaks = append(leaks, fmt.Sprintf("%s: role %s, or a role it is a member of, holds CREATE on it, so it could create a function "+
+			"or operator that a search_path finds ahead of pg_catalog's; want none", where, appRole))
 	}
 	return leaks, tenantTables
 }
