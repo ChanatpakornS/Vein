@@ -49,6 +49,9 @@ func TestAC58ThePoolDestroysAConnectionLeftWithSessionState(t *testing.T) {
 	}
 	// lockKeys are random, so that no other test holds the same lock.
 	lockKeys := []int32{rand.Int32(), rand.Int32()}
+	// pgxLikeName has the shape of the names pgx gives the statements it
+	// caches, but is the name of none: no SHA-256 starts with 24 zero bytes.
+	pgxLikeName := "stmtcache_" + strings.Repeat("0", 48)
 
 	carriers := []struct {
 		name string
@@ -135,6 +138,17 @@ func TestAC58ThePoolDestroysAConnectionLeftWithSessionState(t *testing.T) {
 				return err
 			},
 			read: "EXECUTE leak",
+			gone: "26000"}, // invalid_sql_statement_name
+		// pgx names the statements it caches stmtcache_ and 48 hex digits;
+		// SQL PREPARE can take such a name too.
+		{name: "AC-58/a statement prepared with SQL PREPARE under a name like those pgx gives its own",
+			leave: func(tx pgx.Tx, _ string) error {
+				_, err := tx.Exec(ctx, `DO $$ BEGIN
+					EXECUTE format('PREPARE `+pgxLikeName+` AS SELECT %L::text', (SELECT id::text FROM public.orgs));
+					END $$`)
+				return err
+			},
+			read: "EXECUTE " + pgxLikeName,
 			gone: "26000"}, // invalid_sql_statement_name
 		// pgx runs a statement it has prepared under a name when it is given
 		// that name in place of SQL.
