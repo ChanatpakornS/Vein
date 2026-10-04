@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 12)
 acs: []
 deferred: []
 depends_on: [VEIN-001, VEIN-002, VEIN-003, VEIN-004, VEIN-005, VEIN-006, VEIN-007, VEIN-008, VEIN-009, VEIN-010, VEIN-011]
-status: feedback
+status: qa
 ---
 
 # VEIN-012 — Write the server README and verify the plan
@@ -56,6 +56,14 @@ Enabler that closes Plan 1. The coverage step reads these ticket files' `acs` an
 - **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` nine packages `ok`; plan coverage check `pass 2 · partial 6 · … · Check: PASS`; on a throwaway cluster the no-Docker block, the password-change block (old passwords then refused, SCRAM hashes stored, nothing in the log), the reset with the new password, the full suite through the test URLs with a new password containing `@` and `/` (percent-encoded), and `vein-api migrate`/serve with the new URLs all worked; the existing-server SQL plus the named `01-roles.sql` command gave UTF8 databases on a SQL_ASCII cluster; clusters removed, main server's passwords unchanged
 - **Feedback addressed:** an edit to an applied migration reaches only databases that have not applied it, which then drift silently, so never edit a file any database may have applied; rule 10 covers the deferred trigger refusing at COMMIT (wrapped by `db.InOrg`, matched by `db.ConstraintViolated`; stores leave the rows passing when their statement ends, as `people.Create` does, or document the commit-time refusal), sets aside serialization failures (40001, e.g. `lockOrg`'s) for the caller to retry, and says every unmapped error (`CreateOrg`, `lockOrg`, reads, `db.InSavepoint`, last arms) is logged, never shown; a Credentials section states the exposure (anyone on the machine can log in as `vein` and run programs through `COPY … TO PROGRAM`), requires a machine only you use, gives `\password` for both roles and the four URL variables, and warns above the quick-start; the existing-server path names the `01-roles.sql` command; ride-alongs: Docker locale note, the guard's two other failure modes, `MAINTAIN` (not checked by the test; PostgreSQL 16 lacks it), default privileges limited to tables `vein` creates in `public`
 - **Not done:** Docker not run; `MAINTAIN` checked only as far as PostgreSQL 16 allows; `CreateOrg`'s error mapping carried to Plan 2
+
+### Round 4 — bounded final fix (gate waiver)
+
+- **Commits:** `81d7c3f` VEIN-012 fix(docs): require loopback for an existing server, widen the never-shown rule, and correct the locale note
+- **Files:** `src/server/README.md`; `src/server/dev/initdb/01-roles.sql` (comment only); no Go file changed
+- **Checks:** `docker compose config -q` exit 0; `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` nine packages `ok`; plan coverage check `pass 2 · partial 6 · … · Check: PASS`
+- **Fixed:** the existing-server path requires a server holding nothing else and listening only on loopback (`SHOW listen_addresses;`), else the no-Docker cluster or Docker; rule 10 has the caller of `db.InOrg` map a deferred refusal with `db.ConstraintViolated`, sets 40P01 beside 40001, and applies "log it, never show it" to every error a store or `db.InOrg` returns unmapped; the Docker locale note says the tests cannot catch an order that differs under the image's `en_US.utf8` (the order assertions use ASCII names); the public-password warning sits under `## Run it`, before any command, with the later duplicate removed; `01-roles.sql` names `src/server/README.md`
+- **Not done:** the fallback from an existing server to the no-Docker cluster or Docker would collide on port 55432 until that server stops (nothing exposed; outside the five items); the other round 3 lesser items, as decided
 
 ## QA
 
