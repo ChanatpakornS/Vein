@@ -2,6 +2,10 @@
 -- without a parent; it takes the organisation's name and is always a trading
 -- boundary (AC-02).
 --
+-- A unit keeps its ID for life (units_id_immutable below), so a stored
+-- reference to a unit, such as the root's ID the application keeps for its
+-- organisation, always names the unit it named.
+--
 -- Every key includes org_id. A key on id alone would let one organisation
 -- learn from a duplicate-key error that another has a unit with a given ID;
 -- with (org_id, id), the same ID in another organisation is another key. A
@@ -43,13 +47,16 @@ ALTER TABLE orgs ADD CONSTRAINT orgs_name_length CHECK (char_length(name) <= 200
 -- At most one root per organisation.
 CREATE UNIQUE INDEX units_one_root ON units (org_id) WHERE parent_id IS NULL;
 
--- And at least one, once created: the root is the organisation, so it can
--- be neither deleted nor given a parent. A BEFORE trigger runs ahead of the
--- units_parent_fk check, so the refusal is the same whichever parent is
--- named. The function is SECURITY INVOKER and reads no table: row-level
--- security has already limited the rows it sees to the caller's
--- organisation. The schema owner owns it, so the application role can
--- neither replace, drop nor disable it.
+-- Two BEFORE row triggers follow, units_keep_root and units_id_immutable.
+-- Each runs ahead of the units_parent_fk and units_pkey checks, so its
+-- refusal is the same whichever unit is named, in this organisation, in
+-- another or nowhere. Each function is SECURITY INVOKER and reads no table:
+-- row-level security has already limited the rows it sees to the caller's
+-- organisation. The schema owner owns them, so the application role can
+-- neither replace, drop nor disable them.
+
+-- units_keep_root keeps at least one root, once created: the root is the
+-- organisation, so it can be neither deleted nor given a parent.
 CREATE FUNCTION units_keep_root() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -69,6 +76,29 @@ $$;
 CREATE TRIGGER units_keep_root
     BEFORE DELETE OR UPDATE OF parent_id ON units
     FOR EACH ROW EXECUTE FUNCTION units_keep_root();
+
+-- units_id_immutable: no unit, root or not, takes another ID. Otherwise the
+-- root could be given a new ID, alone or with its children re-pointed in the
+-- same statement, and the root's ID the application keeps would name no
+-- unit; the same holds for any other reference to a unit. The trigger fires
+-- on every UPDATE, not only UPDATE OF id, so it compares the values whichever
+-- way the row changed; writing the same ID back is not a change.
+CREATE FUNCTION units_id_immutable() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.id <> OLD.id THEN
+        RAISE EXCEPTION 'the ID of a unit cannot change'
+            USING ERRCODE = 'check_violation', CONSTRAINT = 'units_id_immutable',
+                  SCHEMA = TG_TABLE_SCHEMA, TABLE = TG_TABLE_NAME;
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER units_id_immutable
+    BEFORE UPDATE ON units
+    FOR EACH ROW EXECUTE FUNCTION units_id_immutable();
 
 ALTER TABLE units ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON units

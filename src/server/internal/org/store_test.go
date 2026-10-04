@@ -237,6 +237,177 @@ func TestAC01TheDatabaseKeepsTheRoot(t *testing.T) {
 	})
 }
 
+// AC-01: a unit's ID never changes, so Org.RootUnitID, and every other
+// reference to a unit, keeps naming the unit it named. units_id_immutable
+// refuses any UPDATE that gives a unit, root or not, another ID.
+func TestAC01UnitIDsNeverChange(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	o := createOrg(t, pool, "Hospital")
+	b := createOrg(t, pool, "Hospital B")
+
+	const (
+		// $1 is the unit's ID, $2 the ID it would take.
+		changeAlone        = "UPDATE units SET id = $2 WHERE id = $1"
+		changeWithChildren = `UPDATE units
+			SET id = CASE WHEN id = $1 THEN $2::uuid ELSE id END,
+			    parent_id = CASE WHEN parent_id = $1 THEN $2::uuid ELSE parent_id END
+			WHERE id = $1 OR parent_id = $1`
+	)
+	refused := func(t *testing.T, what string, err error) {
+		t.Helper()
+		if !violated(err, "23514", "units_id_immutable") {
+			t.Errorf("%s: error = %v, want 23514 units_id_immutable", what, err)
+		}
+	}
+
+	changes := []struct {
+		name string
+		sql  string
+		unit func(t *testing.T, tx pgx.Tx) string // the unit whose ID the case changes
+	}{
+		{"AC-01/a childless root's ID cannot change", changeAlone,
+			func(*testing.T, pgx.Tx) string { return o.RootUnitID }},
+		{"AC-01/a root's ID cannot change with its children re-pointed in the same statement", changeWithChildren,
+			func(t *testing.T, tx pgx.Tx) string {
+				insertUnit(t, tx, o.RootUnitID, "Surgery")
+				insertUnit(t, tx, o.RootUnitID, "Medicine")
+				return o.RootUnitID
+			}},
+		{"AC-01/a childless unit's ID below the root cannot change", changeAlone,
+			func(t *testing.T, tx pgx.Tx) string { return insertUnit(t, tx, o.RootUnitID, "Ward 5A") }},
+		{"AC-01/a unit's ID below the root cannot change with its children re-pointed in the same statement", changeWithChildren,
+			func(t *testing.T, tx pgx.Tx) string {
+				surgery := insertUnit(t, tx, o.RootUnitID, "Surgery")
+				insertUnit(t, tx, surgery, "Ward 5A")
+				return surgery
+			}},
+	}
+	for _, tc := range changes {
+		t.Run(tc.name, func(t *testing.T) {
+			err := inOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error {
+				_, err := tx.Exec(ctx, tc.sql, tc.unit(t, tx), newOrgID(t, pool))
+				return err
+			})
+			refused(t, "change the ID", err)
+		})
+	}
+
+	forms := []struct {
+		name string
+		run  func(t *testing.T, tx pgx.Tx) error
+	}{
+		{"AC-01/MERGE cannot change a unit's ID", func(t *testing.T, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, "MERGE INTO units u USING (SELECT $1::uuid AS id) s ON u.id = s.id WHEN MATCHED THEN UPDATE SET id = $2",
+				o.RootUnitID, newOrgID(t, pool))
+			return err
+		}},
+		{"AC-01/an upsert cannot change a unit's ID", func(t *testing.T, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx,
+				"INSERT INTO units (id, name, is_trading_boundary) VALUES ($1, 'Upsert', true) ON CONFLICT (org_id, id) DO UPDATE SET id = $2",
+				o.RootUnitID, newOrgID(t, pool))
+			return err
+		}},
+		{"AC-01/a unit's ID cannot change through a view", func(t *testing.T, tx pgx.Tx) error {
+			// A temporary view, created in this transaction and rolled back with it.
+			if _, err := tx.Exec(ctx, "CREATE TEMP VIEW units_seen_through AS SELECT * FROM units"); err != nil {
+				t.Fatalf("premise: create a temporary view: %v", err)
+			}
+			_, err := tx.Exec(ctx, "UPDATE units_seen_through SET id = $2 WHERE id = $1",
+				insertUnit(t, tx, o.RootUnitID, "Ward 5A"), newOrgID(t, pool))
+			return err
+		}},
+		{"AC-01/every unit's ID cannot change at once", func(t *testing.T, tx pgx.Tx) error {
+			insertUnit(t, tx, insertUnit(t, tx, o.RootUnitID, "Surgery"), "Ward 5A")
+			_, err := tx.Exec(ctx, "UPDATE units SET id = gen_random_uuid()")
+			return err
+		}},
+	}
+	for _, tc := range forms {
+		t.Run(tc.name, func(t *testing.T) {
+			err := inOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error { return tc.run(t, tx) })
+			refused(t, "change the ID", err)
+		})
+	}
+
+	t.Run("AC-01/a unit's ID can be written back unchanged", func(t *testing.T) {
+		err := inOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error {
+			for _, unit := range []string{o.RootUnitID, insertUnit(t, tx, o.RootUnitID, "Ward 5A")} {
+				for _, stmt := range []struct {
+					sql  string
+					args []any
+				}{
+					{"UPDATE units SET id = id WHERE id = $1", []any{unit}},
+					{changeAlone, []any{unit, unit}},
+					// The same UUID written in upper case: the value is compared, not the text.
+					{"UPDATE units SET id = upper($2)::uuid, name = name || ' (renamed)' WHERE id = $1", []any{unit, unit}},
+					{changeWithChildren, []any{unit, unit}},
+				} {
+					tag, err := tx.Exec(ctx, stmt.sql, stmt.args...)
+					if err != nil {
+						return fmt.Errorf("%s: %w", stmt.sql, err)
+					}
+					if tag.RowsAffected() < 1 {
+						t.Errorf("%s changed no row", stmt.sql)
+					}
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Errorf("write the same ID back: error = %v, want none", err)
+		}
+	})
+
+	t.Run("AC-58/an ID changed to another organisation's unit ID is refused as one changed to an unused ID", func(t *testing.T) {
+		unused := newOrgID(t, pool)
+		change := func(to string) error {
+			return inOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error {
+				_, err := tx.Exec(ctx, changeAlone, o.RootUnitID, to)
+				return err
+			})
+		}
+		errOther, errUnused := change(b.RootUnitID), change(unused)
+		for _, err := range []error{errOther, errUnused} {
+			refused(t, "change the root's ID", err)
+		}
+		if other, none := describeError(errOther, b.RootUnitID), describeError(errUnused, unused); other != none {
+			t.Errorf("the errors differ beyond the ID\nID of org B's root: %s\nunused ID:          %s", other, none)
+		}
+	})
+
+	t.Run("AC-01/the application role cannot switch units_id_immutable off", func(t *testing.T) {
+		for _, stmt := range []string{
+			"ALTER TABLE units DISABLE TRIGGER units_id_immutable",
+			"DROP TRIGGER units_id_immutable ON units",
+			"ALTER TRIGGER units_id_immutable ON units RENAME TO units_id_mutable",
+			"DROP FUNCTION units_id_immutable() CASCADE",
+			"ALTER FUNCTION units_id_immutable() RENAME TO units_id_mutable",
+			"ALTER FUNCTION units_id_immutable() OWNER TO CURRENT_USER",
+			"CREATE OR REPLACE FUNCTION units_id_immutable() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$",
+		} {
+			err := inOrgRolledBack(t, pool, o.ID, func(tx pgx.Tx) error {
+				_, err := tx.Exec(ctx, stmt)
+				return err
+			})
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+				t.Errorf("%s: error = %v, want insufficient privilege (42501)", stmt, err)
+			}
+		}
+	})
+
+	for _, each := range []org.Org{o, b} {
+		testdb.InOrg(t, pool, each.ID, func(tx pgx.Tx) error {
+			tree, err := org.LoadTree(ctx, tx)
+			if err == nil && tree.Root().ID != each.RootUnitID {
+				t.Errorf("root of %s after every attempt = %+v, want unit %s", each.Name, tree.Root(), each.RootUnitID)
+			}
+			return err
+		})
+	}
+}
+
 // invisibleSpaces are the characters beyond ASCII whitespace that the name
 // checks of migrations 0001 and 0002 treat as blank.
 var invisibleSpaces = []rune{
