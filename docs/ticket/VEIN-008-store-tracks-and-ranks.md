@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 8)
 acs: [AC-03, AC-58]
 deferred: [AC-03, AC-58]
 depends_on: [VEIN-006]
-status: feedback
+status: done
 ---
 
 # VEIN-008 — Store tracks and ranks
@@ -48,6 +48,12 @@ status: feedback
 - **Feedback addressed:** `db.InSavepoint` returns `roll back to savepoint after <write>: <ctx.Err()>: <rollback error>` (tested on fakes and on real waits through track and all four unit edits); the tests that could not fail now commit before checking or were corrected; `TestCreateRefusesAnInvalidName` runs on `noDatabaseTx`; levels from `eligibility.LowestRankLevel` (sent as an array); a Unicode test (Z, Cc, Cf) ties `tracks_name_check` to `names.Clean`; `tracks_org_id_fkey` named explicitly
 - **Not done:** the Unicode test checks one direction; `ranks_org_id_fkey` keeps PostgreSQL's default name
 
+### Round 3
+
+- **Commits:** `6ce1cbc` VEIN-008 refactor(testdb): move the shared test-database helpers into testdb; `4be1501` VEIN-008 fix: prove unit names are refused before the database, assert stored ranks, and let each schema case prove its own commit
+- **Checks:** tests only, no production code; `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0; `-count=3` exit 0; schema subsets pass; coverage script PASS (AC-03 273, AC-58 351); the old name-rules test missed 4 of 6 cases with `names.Clean` removed, the new one catches all 6 for both add and rename
+- **Plan deviations:** one-line aliases of the testdb helpers kept in `org` and `db` tests for QA's files; the ID-reuse schema case runs in its own organisation; the name-rules test no longer checks transaction usability on the refused path (the database is never reached)
+
 ## QA
 
 ### Round 1 — PASS
@@ -76,6 +82,19 @@ status: feedback
 
 - **Coverage check:** PASS (both `partial`). **Line coverage:** db 88.4%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.7%, testdb 64.3%, track 95.2%.
 
+### Round 3 — PASS
+
+- **Commands:** no production or QA file changed in `bcf6479..4be1501`; `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (1943 pass, 0 skip); `-count=3` on track, org, db, testdb exit 0 (5436 pass); three `-shuffle=on` runs exit 0; 11 single-subtest and mixed schema subsets exit 0; coverage script exit 0; twelve breaks in scratch copies and throwaway databases each caught
+- **Tests added:** `internal/testdb/testdb_qa_acceptance_test.go`, commit `4b7cfa3`: `WaitUntilBlocked` fails a test whose call did not wait for a lock; `BeginInOrg` takes its snapshot when it scopes the transaction (three isolation levels); `NoDatabaseTx` lets no other method return.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-03 | 284 results | pass |
+| AC-58 | 351 results | pass |
+
+- **Coverage check:** PASS (both `partial`). **Line coverage:** db 88.4%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.7%, testdb 67.5%, track 95.2%.
+- **Notes:** `testdb.BeginInOrg` does not check the organisation ID as `db.InOrg` does.
+
 ## Feedback
 
 ### Round 1 — 2026-10-04
@@ -98,3 +117,9 @@ status: feedback
 - **Non-blocking** (applied in round 3):
   - `schema_test.go`: committed cases depend on each other and on source order, and the closing check fails under `-run` subsets; let each committing case prove its own commit and keep only the "B unchanged" check after the loop.
   - Move the test-database helpers repeated in `db`, `org` and `track` tests (`beginInOrg`, `backendPID`, lock-wait loop, `newID`, `inOrgRolledBack`, the no-database transaction wrapper) into `testdb`.
+
+### Round 3 — 2026-10-04
+
+- **Review:** no product defects; five test-support findings: testdb's "rolled back when the test ends" check cannot fail; `WaitUntilBlocked`'s 30-second bound runs its poll on `context.Background()`, so it can hang on a small pool; it accepts any lock wait, not the holder's (add `WaitUntilBlockedBy` with `pg_blocking_pids`); `BeginInOrg` accepts `""` and the nil UUID; the "end the context while the call waits" scaffold is repeated three times (move into testdb).
+- **Decision** (orchestrator, under the M1 gate waiver): non-blocking for this ticket — none changes product behaviour. Carried into VEIN-009, which uses these helpers most.
+- **Status:** done after three rounds.

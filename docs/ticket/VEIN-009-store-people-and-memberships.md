@@ -27,6 +27,14 @@ status: todo
 
 `0004_people.sql`: rank-in-track foreign key and one-home index; code in `internal/people`.
 
+## Carried in from VEIN-008 (test support)
+
+Apply alongside this ticket (VEIN-008 round 3 review, recorded there):
+- `testdb.BeginInOrg` fails fast on `""` and the nil UUID, as `db.InOrg` does.
+- `testdb.WaitUntilBlocked` polls under a 30-second deadline context; add `WaitUntilBlockedBy(t, pool, pid, holder, done)` using `pg_blocking_pids`, and use it where the holder is known.
+- testdb's "rolled back when the test ends" self-test checks the backend is no longer `idle in transaction`.
+- One `testdb.EndContextWhileBlocked` helper replaces the repeated cancel-while-blocked scaffold in `db`, `org` and `track` tests.
+
 ## Implementation
 
 Pending.
