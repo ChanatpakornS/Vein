@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 12)
 acs: []
 deferred: []
 depends_on: [VEIN-001, VEIN-002, VEIN-003, VEIN-004, VEIN-005, VEIN-006, VEIN-007, VEIN-008, VEIN-009, VEIN-010, VEIN-011]
-status: feedback
+status: qa
 ---
 
 # VEIN-012 — Write the server README and verify the plan
@@ -48,6 +48,14 @@ Enabler that closes Plan 1. The coverage step reads these ticket files' `acs` an
 - **Feedback addressed:** every blocking item and ride-along, each cited to the code: top-level transaction control only (dollar-quoted `BEGIN … END` allowed; `TestEmbeddedMigrationsHaveNoTransactionControl` named; applied files never re-run or checked); `ENCODING 'UTF8' LOCALE_PROVIDER libc LOCALE 'C' TEMPLATE template0` in `01-roles.sql`, the existing-server SQL and the reset command; rules name their exceptions (`org.lockOrg` is the one write outside a savepoint; `CreateOrg` maps none of its insert errors; an unmapped refusal is a bug, and no unmapped error is shown to a client); public local-only credentials, with new passwords and the four URL variables elsewhere; `pg_ctl -D` explicit; `OpenApp` refuses only a database with no row-level security yet; rule 6's schema names and trigger conventions; what `tenantLeaks` checks and does not; UUID IDs, never a sequence; non-tenant tables keyed `<schema>.<name>` with `REVOKE ALL … FROM vein_app`; what the tests create and drop
 - **Plan deviations:** `LOCALE_PROVIDER libc` added (on an ICU-default server `LOCALE 'C'` alone made an ICU database with a warning); the no-Docker block uses a plain `VEIN_PG` variable with `-D` everywhere instead of exporting `PGDATA`; the main server's `vein_test` now has locale C after the README reset
 - **Not done:** the Docker path is not run (no daemon), so the postgres:17 image's handling of the new `CREATE DATABASE` is untested there; mapping `CreateOrg`'s errors is carried to Plan 2
+
+### Round 3
+
+- **Commits:** `56e33ce` VEIN-012 fix(docs): state the credential exposure, the commit-time refusal and the edited-migration drift
+- **Files:** `src/server/README.md`; `src/server/dev/initdb/01-roles.sql` (two comment lines pointing at the README's Credentials section; statements unchanged)
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` nine packages `ok`; plan coverage check `pass 2 · partial 6 · … · Check: PASS`; on a throwaway cluster the no-Docker block, the password-change block (old passwords then refused, SCRAM hashes stored, nothing in the log), the reset with the new password, the full suite through the test URLs with a new password containing `@` and `/` (percent-encoded), and `vein-api migrate`/serve with the new URLs all worked; the existing-server SQL plus the named `01-roles.sql` command gave UTF8 databases on a SQL_ASCII cluster; clusters removed, main server's passwords unchanged
+- **Feedback addressed:** an edit to an applied migration reaches only databases that have not applied it, which then drift silently, so never edit a file any database may have applied; rule 10 covers the deferred trigger refusing at COMMIT (wrapped by `db.InOrg`, matched by `db.ConstraintViolated`; stores leave the rows passing when their statement ends, as `people.Create` does, or document the commit-time refusal), sets aside serialization failures (40001, e.g. `lockOrg`'s) for the caller to retry, and says every unmapped error (`CreateOrg`, `lockOrg`, reads, `db.InSavepoint`, last arms) is logged, never shown; a Credentials section states the exposure (anyone on the machine can log in as `vein` and run programs through `COPY … TO PROGRAM`), requires a machine only you use, gives `\password` for both roles and the four URL variables, and warns above the quick-start; the existing-server path names the `01-roles.sql` command; ride-alongs: Docker locale note, the guard's two other failure modes, `MAINTAIN` (not checked by the test; PostgreSQL 16 lacks it), default privileges limited to tables `vein` creates in `public`
+- **Not done:** Docker not run; `MAINTAIN` checked only as far as PostgreSQL 16 allows; `CreateOrg`'s error mapping carried to Plan 2
 
 ## QA
 
