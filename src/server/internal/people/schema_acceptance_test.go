@@ -211,16 +211,18 @@ func TestAC05TheHomeCheckFailsClosedOnceTheTransactionLeavesTheOrganisation(t *t
 	homeIn5A := []q9Membership{{f.ward5A.ID, true}}
 
 	scopes := map[string]string{"no organisation": "", "an organisation that does not exist": testdb.NewID(t, pool)}
-	writes := map[string]func(tx pgx.Tx) error{
-		"a new person with their home unit": func(tx pgx.Tx) error {
+	// Each write takes the subtest's t, so a fixture failure fails that
+	// subtest.
+	writes := map[string]func(t *testing.T, tx pgx.Tx) error{
+		"a new person with their home unit": func(t *testing.T, tx pgx.Tx) error {
 			insertPerson(t, tx, "Z001", f.nursing.ID, rn, f.ward5A.ID)
 			return nil
 		},
-		"a deleted home membership": func(tx pgx.Tx) error {
+		"a deleted home membership": func(_ *testing.T, tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, "DELETE FROM memberships WHERE person_id = $1", id)
 			return err
 		},
-		"a home membership made secondary": func(tx pgx.Tx) error {
+		"a home membership made secondary": func(_ *testing.T, tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, "UPDATE memberships SET is_home = false WHERE person_id = $1", id)
 			return err
 		},
@@ -229,7 +231,7 @@ func TestAC05TheHomeCheckFailsClosedOnceTheTransactionLeavesTheOrganisation(t *t
 		for what, write := range writes {
 			t.Run(fmt.Sprintf("AC-05/%s, then scoped to %s, cannot commit", what, scope), func(t *testing.T) {
 				err := db.InOrg(ctx, pool, f.org.ID, func(tx pgx.Tx) error {
-					if err := write(tx); err != nil {
+					if err := write(t, tx); err != nil {
 						return err
 					}
 					_, err := tx.Exec(ctx, "SELECT set_config('app.org_id', $1, true)", scopeID)
@@ -622,10 +624,10 @@ func TestAC05AStaffIDCannotChangeToOneTheOrganisationUses(t *testing.T) {
 }
 
 // AC-05: whether a person is added or changed, the database refuses a
-// missing or empty staff ID, one that is only blank, and one with a blank or
-// control character anywhere in it: first, inside or last; and a missing
-// name, or one that is only blank. It accepts the same staff ID and name
-// without those characters, and a name with a blank inside.
+// missing or empty staff ID, one that is only blank, and one with a blank,
+// control or listed format character anywhere in it: first, inside or last;
+// and a missing name, or one that is only blank. It accepts the same staff ID
+// and name without those characters, and a name with a blank inside.
 func TestAC05TheDatabaseRefusesBlankStaffIDsAndNames(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
@@ -634,13 +636,18 @@ func TestAC05TheDatabaseRefusesBlankStaffIDsAndNames(t *testing.T) {
 
 	// The characters migration 0004 says no staff ID may hold anywhere and
 	// that no name may consist of: ASCII whitespace and the other blanks of the
-	// name checks. Format characters it lets through, such as U+200C, are
-	// left out on purpose.
+	// name checks.
 	blanks := []rune{' ', '\t', '\n', '\v', '\f', '\r', 0x85, 0xA0, 0x1680, 0x180E, 0x2000, 0x2005, 0x200A,
 		0x200B, 0x2028, 0x2029, 0x202F, 0x205F, 0x2060, 0x3000, 0xFEFF}
-	// The control characters persons_staff_id_one_word also refuses. A name
-	// may hold them; Go refuses them in a name's own rules, not the database.
+	// The control characters persons_staff_id_one_word also refuses. They are
+	// not blank, so the name checks let a name hold them.
 	controls := []rune{0x01, 0x08, 0x1B, 0x1F, 0x7F, 0x80, 0x9F}
+	// The invisible format characters persons_staff_id_one_word also refuses,
+	// with the ends of each range the migration lists: U+00AD, U+200C to
+	// U+200F, U+202A to U+202E, U+2061 to U+2064 and U+2066 to U+206F. They
+	// are not blank either. The format characters the migration leaves to
+	// CleanStaffID, such as U+061C, are left out.
+	formats := []rune{0xAD, 0x200C, 0x200D, 0x200E, 0x200F, 0x202A, 0x202E, 0x2061, 0x2064, 0x2066, 0x2069, 0x206F}
 
 	type attempt struct {
 		what           string
@@ -656,7 +663,7 @@ func TestAC05TheDatabaseRefusesBlankStaffIDsAndNames(t *testing.T) {
 		attempt{what: "an empty staff ID", staffID: "", name: "Nurse Ann", code: "23514", constraints: []string{"persons_staff_id_check"}},
 		attempt{what: "a staff ID of every blank", staffID: string(blanks), name: "Nurse Ann", code: "23514", constraints: staffIDChecks},
 	)
-	for _, c := range append(slices.Clone(blanks), controls...) {
+	for _, c := range slices.Concat(blanks, controls, formats) {
 		s := string(c)
 		for _, at := range []struct{ where, id string }{
 			{"alone", s}, {"twice", s + s}, {"first", s + "N001"}, {"inside", "N0" + s + "01"}, {"last", "N001" + s},

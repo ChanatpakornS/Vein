@@ -204,8 +204,9 @@ func TestAC58AMalformedOrganisationSettingFailsRatherThanMatchingRows(t *testing
 		}
 	}
 
-	// Only db.InOrg's validation rejects the nil UUID; the database takes it
-	// as an organisation that owns nothing.
+	// Only the Go checks reject the nil UUID (db.ValidOrgID, which db.InOrg
+	// applies, and db.CheckID); the database takes it as an organisation that
+	// owns nothing.
 	t.Run("AC-58/the nil UUID passes the database and matches no row", func(t *testing.T) {
 		var all, byKey int
 		err := rolledBack(t, app, func(tx pgx.Tx) error {
