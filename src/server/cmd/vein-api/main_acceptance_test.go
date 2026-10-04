@@ -25,12 +25,22 @@ const mainChildEnv = "VEIN_API_TEST_MAIN_CHILD"
 
 // Shutting down cleanly means a request the server is already handling is
 // answered before serve returns. The request is kept in flight by holding
-// back the database traffic of its /healthz ping until shutdown has begun.
+// back its /healthz ping on the way to the database until shutdown has begun.
+//
+// The gate holds back only the ping. The pool also sends queries of its own
+// in the background, such as the check it runs on each connection released
+// to it, which may still be running from the ping OpenApp makes; holding one
+// of those back would report the request in flight before it reached the
+// server.
 func TestServeAnswersARequestInFlightBeforeItReturns(t *testing.T) {
 	appURL := parseURL(t, testdb.New(t).Config().ConnString())
-	gate := newDBGate(t, appURL.Host)
+	gate := newDBGate(t, appURL.Host, pingQuery)
 	viaGate := *appURL
 	viaGate.Host = gate.addr()
+	// The gate reads what the pool sends, which TLS would hide.
+	q := viaGate.Query()
+	q.Set("sslmode", "disable")
+	viaGate.RawQuery = q.Encode()
 	addr, stop, done := startServe(t, envOf(map[string]string{
 		"VEIN_DATABASE_URL": viaGate.String(),
 		"VEIN_ADDR":         "127.0.0.1:0",
@@ -327,11 +337,17 @@ func waitUntilRefused(t *testing.T, addr string) {
 	}
 }
 
-// dbGate is a TCP proxy to the database that can hold back what clients send,
-// to keep a query in flight for as long as a test needs.
+// pingQuery is the message pgx sends the database to ping it: a simple
+// Query message, 'Q' and its length 12, which counts itself, then the query
+// "-- ping" ending in a zero byte.
+var pingQuery = append([]byte{'Q', 0, 0, 0, 12}, "-- ping\x00"...)
+
+// dbGate is a TCP proxy to the database that can hold back a message a client
+// sends, to keep a query in flight for as long as a test needs.
 type dbGate struct {
 	ln     net.Listener
 	target string
+	msg    []byte // the message the gate holds back while it holds
 	wg     sync.WaitGroup
 
 	mu       sync.Mutex
@@ -342,15 +358,18 @@ type dbGate struct {
 	released chan struct{} // closed to let held bytes through
 }
 
-// newDBGate starts a dbGate to target, which forwards everything until hold
-// is called. It stops when the test ends.
-func newDBGate(t *testing.T, target string) *dbGate {
+// newDBGate starts a dbGate to target that can hold back msg, which forwards
+// everything until hold is called. It stops when the test ends.
+func newDBGate(t *testing.T, target string, msg []byte) *dbGate {
 	t.Helper()
+	if len(msg) == 0 {
+		t.Fatal("newDBGate: no message to hold back")
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := &dbGate{ln: ln, target: target, held: make(chan struct{}), released: make(chan struct{})}
+	g := &dbGate{ln: ln, target: target, msg: msg, held: make(chan struct{}), released: make(chan struct{})}
 	g.wg.Add(1)
 	go g.accept()
 	t.Cleanup(func() {
@@ -372,7 +391,9 @@ func newDBGate(t *testing.T, target string) *dbGate {
 
 func (g *dbGate) addr() string { return g.ln.Addr().String() }
 
-// hold makes the gate hold back what clients send from now on.
+// hold makes the gate hold back, from now on, the bytes that complete its
+// message on a client's connection, and so everything that client sends
+// after them. It forwards all else.
 func (g *dbGate) hold() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -430,8 +451,8 @@ func (g *dbGate) accept() {
 	}
 }
 
-// forward copies what the client src sends to the server dst, holding it back
-// while the gate holds.
+// forward copies what the client src sends to the server dst, holding back
+// the bytes that complete the message the gate holds, while it holds.
 func (g *dbGate) forward(dst, src net.Conn) {
 	defer g.wg.Done()
 	defer func() {
@@ -439,13 +460,19 @@ func (g *dbGate) forward(dst, src net.Conn) {
 		_ = src.Close()
 	}()
 	buf := make([]byte, 32<<10)
+	// tail is the last bytes src sent, one fewer than the message has: enough
+	// to find a message split across reads, too few to hold a whole one that
+	// went through already.
+	var tail []byte
 	for {
 		n, err := src.Read(buf)
 		if n > 0 {
-			g.wait()
+			seen := append(slices.Clone(tail), buf[:n]...)
+			g.wait(seen)
 			if _, err := dst.Write(buf[:n]); err != nil {
 				return
 			}
+			tail = slices.Clone(seen[len(seen)-min(len(seen), len(g.msg)-1):])
 		}
 		if err != nil {
 			return
@@ -453,11 +480,12 @@ func (g *dbGate) forward(dst, src net.Conn) {
 	}
 }
 
-// wait returns at once unless the gate holds; then it reports the hold and
-// returns once the gate releases.
-func (g *dbGate) wait() {
+// wait returns at once unless the gate holds and seen, the end of what a
+// client sent, completes its message; then it reports the hold and returns
+// once the gate releases.
+func (g *dbGate) wait(seen []byte) {
 	g.mu.Lock()
-	if !g.holding {
+	if !g.holding || !bytes.Contains(seen, g.msg) {
 		g.mu.Unlock()
 		return
 	}
