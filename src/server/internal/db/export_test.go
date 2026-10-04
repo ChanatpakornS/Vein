@@ -20,6 +20,10 @@ var Migrations = migrations
 // which a test finds among the statements a connection runs.
 const AppRoleCheck = appRoleCheck
 
+// SessionState is the statement that checks a released connection, which a
+// test finds among the statements a connection runs.
+const SessionState = sessionState
+
 // Acquire takes a connection from the pool, for a test that must hold one;
 // release it when done. AppPool has no Acquire outside tests: a connection
 // taken out of the pool could be hijacked past the pool's release check.

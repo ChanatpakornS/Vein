@@ -115,8 +115,9 @@ func OpenApp(ctx context.Context, url string) (*AppPool, error) {
 
 // OpenAppConfig is OpenApp for a pool configuration, such as one parsed from
 // a URL and then given a smaller MaxConns. It makes the same checks, and its
-// pool checks released connections as OpenApp's does; cfg's own AfterRelease
-// hook, if any, runs after that check, on connections it keeps. The pool
+// pool checks released connections as OpenApp's does. cfg's own AfterRelease
+// hook, if any, runs first: a connection it refuses is destroyed unchecked,
+// and one it would keep is still checked, as the hook left it. The pool
 // keeps a copy of cfg, so a change the caller makes to cfg afterwards, such
 // as another user, never reaches the connections the pool opens later.
 //
@@ -143,8 +144,8 @@ func OpenAppConfig(ctx context.Context, cfg *pgxpool.Config) (*AppPool, error) {
 // it and returns the refusal. The pool runs checkAppRole on every connection
 // it opens, after cfg's own AfterConnect hook, if any (see
 // checkEachConnection). Unless releaseCheck is false, which only tests ask
-// for, the pool destroys each connection released with session state (see
-// keepIfNoSessionState), before cfg's own AfterRelease hook, if any, runs.
+// for, the pool destroys each connection released with session state, once
+// cfg's own AfterRelease hook, if any, has run (see keepIfNoSessionState).
 func openApp(ctx context.Context, cfg *pgxpool.Config, releaseCheck bool) (*AppPool, error) {
 	app := &AppPool{afterConnect: cfg.AfterConnect, afterRelease: cfg.AfterRelease}
 	cfg.AfterConnect = checkEachConnection(app.afterConnect)
@@ -203,20 +204,24 @@ const sessionState = `
 	        AND EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE relnamespace = pg_catalog.pg_my_temp_schema()))
 	    OR coalesce(pg_catalog.current_setting('app.org_id', true), '') <> ''`
 
-// keepIfNoSessionState returns a pgxpool AfterRelease hook that destroys a
-// released connection holding session state (see sessionState), or one it
-// cannot check within releaseCheckTimeout, and otherwise returns what next,
-// the configuration's own hook, returns, or true if there is none. pgxpool
+// keepIfNoSessionState returns a pgxpool AfterRelease hook that runs own,
+// the configuration's own hook, if any, first, and destroys the connection
+// if own returns false, without checking it. Otherwise it checks the
+// connection as own leaves it, and destroys one holding session state (see
+// sessionState), or one it cannot check within releaseCheckTimeout. pgxpool
 // keeps the connection from every other caller until the hook returns.
-func keepIfNoSessionState(next func(*pgx.Conn) bool) func(*pgx.Conn) bool {
+func keepIfNoSessionState(own func(*pgx.Conn) bool) func(*pgx.Conn) bool {
 	return func(conn *pgx.Conn) bool {
+		if own != nil && !own(conn) {
+			return false
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), releaseCheckTimeout)
 		defer cancel()
 		var dirty bool
 		if err := conn.QueryRow(ctx, sessionState).Scan(&dirty); err != nil || dirty {
 			return false
 		}
-		return next == nil || next(conn)
+		return true
 	}
 }
 

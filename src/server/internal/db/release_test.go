@@ -3,9 +3,10 @@ package db_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -162,8 +163,9 @@ func TestAC58ThePoolDestroysAConnectionLeftWithSessionState(t *testing.T) {
 }
 
 // AC-58 (VEIN-013): the release check keeps a connection only when it can
-// tell the connection is clean, and leaves the configuration's own
-// AfterRelease hook in place.
+// tell the connection is clean, and runs after the configuration's own
+// AfterRelease hook, which can refuse a connection but not keep one the
+// check refuses.
 func TestAC58TheReleaseCheckKeepsOnlyAConnectionItFindsClean(t *testing.T) {
 	ctx := context.Background()
 	admin := testdb.Admin(t)
@@ -211,34 +213,98 @@ func TestAC58TheReleaseCheckKeepsOnlyAConnectionItFindsClean(t *testing.T) {
 		}
 	})
 
-	t.Run("AC-58/the configuration's own AfterRelease hook runs after the check", func(t *testing.T) {
-		released := make(chan struct{}, 16)
-		cfg := app.Config()
-		cfg.AfterRelease = func(*pgx.Conn) bool {
-			select {
-			case released <- struct{}{}:
-			default:
+	// The configuration's own hook runs first, and the check after it, on the
+	// connection as the hook leaves it; a connection the hook refuses is
+	// destroyed without the check. Each case has a pool of one connection: the
+	// statement under test holds it, so every earlier release has returned
+	// when it reads the counter, and the barrier after it can take the
+	// connection, or a new one in its place, only once the hooks of that one
+	// release have returned.
+	const ownHook = "the configuration's own AfterRelease"
+	ownHookCases := []struct {
+		name string
+		own  bool   // what the configuration's own hook returns
+		stmt string // the statement under test, which leaves the connection clean or not
+		// check is whether the check runs after the own hook, and kept
+		// whether the connection is lent again.
+		check, kept bool
+	}{
+		{name: "AC-58/an own hook that returns true on a connection left with app.org_id set for the session is overruled, and the connection destroyed",
+			own: true, stmt: "SELECT pg_catalog.set_config('app.org_id', pg_catalog.gen_random_uuid()::text, false)", check: true},
+		{name: "AC-58/an own hook that returns false has the connection destroyed, and the check does not run",
+			own: false, stmt: "SELECT 1"},
+		{name: "AC-58/an own hook that returns true on a clean connection has it kept, on the same backend across two statements",
+			own: true, stmt: "SELECT 1", check: true, kept: true},
+	}
+	for _, tc := range ownHookCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var log eventLog
+			var calls atomic.Int64
+			var verdict atomic.Bool
+			verdict.Store(true)
+			cfg := app.Config()
+			cfg.MaxConns = 1
+			cfg.ConnConfig.Tracer = &log
+			cfg.AfterRelease = func(conn *pgx.Conn) bool {
+				calls.Add(1)
+				log.add(conn, ownHook)
+				return verdict.Load()
 			}
-			return true
-		}
-		pool, err := db.OpenAppConfig(ctx, cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer pool.Close()
-		// Discard what the checks at opening released.
-		for len(released) > 0 {
-			<-released
-		}
-		if _, err := pool.Exec(ctx, "SELECT 1"); err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case <-released:
-		case <-time.After(10 * time.Second):
-			t.Fatal("the configuration's AfterRelease hook did not run within 10s of a release")
-		}
-	})
+			pool, err := db.OpenAppConfig(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+
+			conn, err := pool.Acquire(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := calls.Load()
+			var pid int32
+			if err := conn.QueryRow(ctx, "SELECT pg_catalog.pg_backend_pid()").Scan(&pid); err != nil {
+				t.Fatal(err)
+			}
+			verdict.Store(tc.own)
+			if _, err := conn.Exec(ctx, tc.stmt); err != nil {
+				t.Fatal(err)
+			}
+			conn.Release()
+
+			barrier, err := pool.Acquire(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer barrier.Release()
+			released := calls.Load() - before
+			events, ok := after(log.of(uint32(pid)), tc.stmt)
+			verdict.Store(true)
+			var nextPID int32
+			if err := barrier.QueryRow(ctx, "SELECT pg_catalog.pg_backend_pid()").Scan(&nextPID); err != nil {
+				t.Fatal(err)
+			}
+
+			if !ok {
+				t.Fatalf("premise: the statement under test is not among those backend %d ran", pid)
+			}
+			if released != 1 {
+				t.Errorf("the configuration's own hook ran %d times for the one release, want once", released)
+			}
+			want := []string{ownHook}
+			if tc.check {
+				want = append(want, db.SessionState)
+			}
+			if !slices.Equal(events, want) {
+				t.Errorf("after the statement, backend %d ran %q, want %q", pid, events, want)
+			}
+			switch {
+			case tc.kept && nextPID != pid:
+				t.Errorf("the next statement ran on backend %d, want %d, the connection the release kept", nextPID, pid)
+			case !tc.kept && nextPID == pid:
+				t.Errorf("the next statement ran on backend %d, the connection released; want it destroyed", nextPID)
+			}
+		})
+	}
 
 	t.Run("AC-58/Config leaves the release check out, so a pool opened from it checks once", func(t *testing.T) {
 		// testdb.New opens its pool from a URL, whose configuration has no
