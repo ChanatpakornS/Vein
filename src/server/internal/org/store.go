@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -24,17 +25,28 @@ type Org struct {
 // ErrEmptyName reports a name with no visible character.
 var ErrEmptyName = errors.New("name is required")
 
+// ErrInvalidName reports a name that cannot be stored: one with a NUL byte,
+// one that is not valid UTF-8, or one longer than MaxNameLength characters.
+var ErrInvalidName = errors.New("invalid name")
+
+// MaxNameLength is the most characters (Unicode code points) an organisation
+// or unit name may have once trimmed. Migration 0002 caps orgs.name and
+// units.name at the same number, in orgs_name_length and units_name_length.
+const MaxNameLength = 200
+
 // unitColumns are the columns scanUnit reads, in its order.
 const unitColumns = "id::text, COALESCE(parent_id::text, ''), name, is_trading_boundary"
 
 // CreateOrg creates an organisation and its root unit in one transaction. The
 // root takes the organisation's name and is a trading boundary. The name is
 // trimmed of whitespace and invisible spaces at both ends; if nothing is
-// left, CreateOrg returns ErrEmptyName.
+// left, CreateOrg returns an error wrapping ErrEmptyName. A name with a NUL
+// byte, one that is not valid UTF-8, or one longer than MaxNameLength once
+// trimmed returns an error wrapping ErrInvalidName.
 func CreateOrg(ctx context.Context, pool *pgxpool.Pool, name string) (Org, error) {
-	name = trimName(name)
-	if name == "" {
-		return Org{}, ErrEmptyName
+	name, err := cleanName(name)
+	if err != nil {
+		return Org{}, fmt.Errorf("create organisation: %w", err)
 	}
 	// The ID comes first: InOrg scopes the transaction to it, and the orgs
 	// policy accepts only the row whose ID is the transaction's organisation.
@@ -43,7 +55,7 @@ func CreateOrg(ctx context.Context, pool *pgxpool.Pool, name string) (Org, error
 		return Org{}, fmt.Errorf("create organisation: generate ID: %w", err)
 	}
 	o := Org{ID: id, Name: name}
-	err := db.InOrg(ctx, pool, id, func(tx pgx.Tx) error {
+	err = db.InOrg(ctx, pool, id, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx,
 			"INSERT INTO orgs (id, name) VALUES ($1, $2) RETURNING time_zone", id, name,
 		).Scan(&o.TimeZone); err != nil {
@@ -67,9 +79,10 @@ func CreateOrg(ctx context.Context, pool *pgxpool.Pool, name string) (Org, error
 // an error wrapping db.ErrNotFound.
 func GetUnit(ctx context.Context, tx pgx.Tx, id string) (Unit, error) {
 	// PostgreSQL would fail to cast a malformed ID and abort tx, so answer
-	// here: such an ID names no unit.
+	// here: such an ID names no unit. The error does not quote the ID, which
+	// may be any caller's text, of any length.
 	if !isUUID(id) {
-		return Unit{}, fmt.Errorf("unit %q: %w", id, db.ErrNotFound)
+		return Unit{}, fmt.Errorf("unit: malformed ID: %w", db.ErrNotFound)
 	}
 	u, err := scanUnit(tx.QueryRow(ctx, "SELECT "+unitColumns+" FROM units WHERE id = $1", id))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -108,6 +121,27 @@ func scanUnit(row pgx.Row) (Unit, error) {
 	var u Unit
 	err := row.Scan(&u.ID, &u.ParentID, &u.Name, &u.Boundary)
 	return u, err
+}
+
+// cleanName returns name trimmed (see trimName), or an error: ErrEmptyName if
+// nothing is left, and one wrapping ErrInvalidName if PostgreSQL cannot store
+// name as text, which holds no NUL byte and only valid UTF-8, or if it is
+// longer than MaxNameLength once trimmed. No error quotes the name.
+func cleanName(name string) (string, error) {
+	switch {
+	case !utf8.ValidString(name):
+		return "", fmt.Errorf("name is not valid UTF-8: %w", ErrInvalidName)
+	case strings.IndexByte(name, 0) >= 0:
+		return "", fmt.Errorf("name contains a NUL character: %w", ErrInvalidName)
+	}
+	name = trimName(name)
+	if name == "" {
+		return "", ErrEmptyName
+	}
+	if utf8.RuneCountInString(name) > MaxNameLength {
+		return "", fmt.Errorf("name is longer than %d characters: %w", MaxNameLength, ErrInvalidName)
+	}
+	return name, nil
 }
 
 // trimName removes from both ends of name every character the name checks in
