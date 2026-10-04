@@ -39,7 +39,7 @@ func AddUnit(ctx context.Context, tx pgx.Tx, parentID, name string) (Unit, error
 	if err != nil {
 		return Unit{}, fmt.Errorf("add unit: %w", err)
 	}
-	if err := checkUnitID(parentID); err != nil {
+	if err := db.CheckID(parentID); err != nil {
 		return Unit{}, fmt.Errorf("add unit: parent unit: %w", err)
 	}
 	if err := lockOrg(ctx, tx); errors.Is(err, db.ErrNotFound) {
@@ -82,7 +82,7 @@ func RenameUnit(ctx context.Context, tx pgx.Tx, id, name string) error {
 	if err != nil {
 		return fmt.Errorf("rename unit: %w", err)
 	}
-	if err := checkUnitID(id); err != nil {
+	if err := db.CheckID(id); err != nil {
 		return fmt.Errorf("rename unit: %w", err)
 	}
 	if err := lockOrg(ctx, tx); errors.Is(err, db.ErrNotFound) {
@@ -125,10 +125,10 @@ func RenameUnit(ctx context.Context, tx pgx.Tx, id, name string) error {
 // serialization error (SQLSTATE 40001) instead of working on a stale tree;
 // retry the transaction.
 func MoveUnit(ctx context.Context, tx pgx.Tx, id, newParentID string) error {
-	if err := checkUnitID(id); err != nil {
+	if err := db.CheckID(id); err != nil {
 		return fmt.Errorf("move unit: %w", err)
 	}
-	if err := checkUnitID(newParentID); err != nil {
+	if err := db.CheckID(newParentID); err != nil {
 		return fmt.Errorf("move unit: new parent: %w", err)
 	}
 	// The tree holds IDs as PostgreSQL writes them, in lower case.
@@ -166,7 +166,7 @@ func MoveUnit(ctx context.Context, tx pgx.Tx, id, newParentID string) error {
 // kept. Like every unit edit, SetBoundary first takes the organisation's lock;
 // see MoveUnit for what that means for concurrent edits.
 func SetBoundary(ctx context.Context, tx pgx.Tx, id string, boundary bool) error {
-	if err := checkUnitID(id); err != nil {
+	if err := db.CheckID(id); err != nil {
 		return fmt.Errorf("set boundary: %w", err)
 	}
 	if err := lockOrg(ctx, tx); errors.Is(err, db.ErrNotFound) {

@@ -78,7 +78,7 @@ func CreateOrg(ctx context.Context, pool *pgxpool.Pool, name string) (Org, error
 // another organisation, an unknown ID and an ID that is not a UUID all return
 // an error wrapping db.ErrNotFound.
 func GetUnit(ctx context.Context, tx pgx.Tx, id string) (Unit, error) {
-	if err := checkUnitID(id); err != nil {
+	if err := db.CheckID(id); err != nil {
 		return Unit{}, fmt.Errorf("unit: %w", err)
 	}
 	u, err := scanUnit(tx.QueryRow(ctx, "SELECT "+unitColumns+" FROM units WHERE id = $1", id))
@@ -118,37 +118,4 @@ func scanUnit(row pgx.Row) (Unit, error) {
 	var u Unit
 	err := row.Scan(&u.ID, &u.ParentID, &u.Name, &u.Boundary)
 	return u, err
-}
-
-// checkUnitID returns nil if id is a UUID in canonical text form (see isUUID),
-// and otherwise an error wrapping db.ErrNotFound, because such an ID names no
-// unit. It answers without asking PostgreSQL, whose failure to cast the ID
-// would abort the caller's transaction, and its error does not quote the ID,
-// which may be any caller's text, of any length.
-func checkUnitID(id string) error {
-	if !isUUID(id) {
-		return fmt.Errorf("malformed ID: %w", db.ErrNotFound)
-	}
-	return nil
-}
-
-// isUUID reports whether s is a UUID in canonical text form: 8-4-4-4-12 hex
-// digits in either case.
-func isUUID(s string) bool {
-	if len(s) != 36 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case i == 8 || i == 13 || i == 18 || i == 23:
-			if c != '-' {
-				return false
-			}
-		case '0' <= c && c <= '9', 'a' <= c && c <= 'f', 'A' <= c && c <= 'F':
-		default:
-			return false
-		}
-	}
-	return true
 }

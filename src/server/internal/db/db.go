@@ -160,15 +160,16 @@ func checkAppRole(ctx context.Context, pool *pgxpool.Pool) error {
 // security limits every statement in fn to that organisation's rows, and new
 // rows get its ID by default. The scope ends with the transaction.
 //
-// orgID must be a UUID in its canonical form; anything else returns
-// ErrInvalidOrgID without starting a transaction. If fn returns an error, the
+// orgID must be a UUID in its canonical form other than the nil UUID (see
+// ValidOrgID); anything else returns ErrInvalidOrgID without starting a
+// transaction. If fn returns an error, the
 // transaction is rolled back and that error is returned unchanged; otherwise
 // it is committed.
 func InOrg(ctx context.Context, pool *pgxpool.Pool, orgID string, fn func(pgx.Tx) error) error {
 	// A missing or malformed ID would leave app.org_id empty or unparsable,
 	// so fn would run without an organisation instead of failing here. The
 	// error does not quote the ID, because it may be any caller's text.
-	if !validOrgID(orgID) {
+	if !ValidOrgID(orgID) {
 		return fmt.Errorf("organisation transaction: %w", ErrInvalidOrgID)
 	}
 	tx, err := pool.Begin(ctx)
@@ -191,32 +192,6 @@ func InOrg(ctx context.Context, pool *pgxpool.Pool, orgID string, fn func(pgx.Tx
 		return fmt.Errorf("organisation transaction: commit: %w", err)
 	}
 	return nil
-}
-
-// validOrgID reports whether id is a UUID in canonical text form, 8-4-4-4-12
-// hex digits in either case, other than the nil UUID. The nil UUID is the
-// zero value of a UUID: it marks an ID that was never set, not an
-// organisation.
-func validOrgID(id string) bool {
-	if len(id) != 36 {
-		return false
-	}
-	nonZero := false
-	for i := 0; i < len(id); i++ {
-		c := id[i]
-		switch {
-		case i == 8 || i == 13 || i == 18 || i == 23:
-			if c != '-' {
-				return false
-			}
-		case c == '0':
-		case '1' <= c && c <= '9', 'a' <= c && c <= 'f', 'A' <= c && c <= 'F':
-			nonZero = true
-		default:
-			return false
-		}
-	}
-	return nonZero
 }
 
 // ConstraintViolated reports whether err was raised by the named constraint or

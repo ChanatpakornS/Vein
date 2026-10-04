@@ -1,0 +1,47 @@
+package db
+
+import "fmt"
+
+// CheckID returns nil if id is a UUID in canonical text form, 8-4-4-4-12 hex
+// digits in either case, and otherwise an error wrapping ErrNotFound, because
+// such an ID names no row. Stores check every ID they are given this way
+// before they send it to PostgreSQL, whose failure to cast it would abort the
+// caller's transaction. The error does not quote the ID, which may be any
+// caller's text, of any length.
+//
+// The nil UUID passes: it is a UUID, and nothing stops a row from having it.
+func CheckID(id string) error {
+	if !isUUID(id) {
+		return fmt.Errorf("malformed ID: %w", ErrNotFound)
+	}
+	return nil
+}
+
+// ValidOrgID reports whether id can name the organisation InOrg scopes a
+// transaction to: a UUID in canonical text form, in either case, other than
+// the nil UUID. The nil UUID is the zero value of a UUID: it marks an ID that
+// was never set, not an organisation.
+func ValidOrgID(id string) bool {
+	return isUUID(id) && id != "00000000-0000-0000-0000-000000000000"
+}
+
+// isUUID reports whether s is a UUID in canonical text form: 8-4-4-4-12 hex
+// digits in either case.
+func isUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case i == 8 || i == 13 || i == 18 || i == 23:
+			if c != '-' {
+				return false
+			}
+		case '0' <= c && c <= '9', 'a' <= c && c <= 'f', 'A' <= c && c <= 'F':
+		default:
+			return false
+		}
+	}
+	return true
+}
