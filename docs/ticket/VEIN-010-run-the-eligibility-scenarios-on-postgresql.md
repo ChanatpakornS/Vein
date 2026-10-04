@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-1-foundation.md (Task 10)
 acs: [AC-23, AC-24]
 deferred: []
 depends_on: [VEIN-003, VEIN-009]
-status: qa
+status: feedback
 ---
 
 # VEIN-010 — Run the eligibility scenarios on PostgreSQL
@@ -46,8 +46,29 @@ Test code only (`acceptance_test.go`), including the step that flips expectation
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0; `go test -count=1 -v ./...` 0 skipped, 0 failed; `-race -count=3` on eligibility exit 0; coverage script exit 0
+- **Tests added:** commit `c61d33f`, `internal/eligibility/memberships_postgres_acceptance_test.go`, `TestAC23EverySecondaryMembershipAgainstPostgres`: a person with two stored secondaries, each alone allowing a shift no other membership allows. Added because a `people.get` keeping only the first secondary passed every eligibility test.
+- **Breaks caught (scratch copies):** 22 production and 22 test-side mutations (boundary flags ignored on load, secondaries not stored or loaded, home-only evaluation, merged scopes, swapped shift units, wrong expected failures, shared-fixture flips), each failing for the reason claimed. Not caught: a shift sent to a different unit with the same allowed result; QA does not count it as a defect, since `rnShift` maps keys to IDs `load` has already checked.
+- **Story match:** the 8 AC-24 rows, people, units, results and the story's refusal reasons match exactly (Ann → Surgery: level only; Cat and Dee → Ward 3A: boundary only).
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-23 | `TestAC23SecondaryMembershipAgainstPostgres` (5), `TestAC23EverySecondaryMembershipAgainstPostgres` (3, QA), in-memory tests | pass |
+| AC-24 | `TestAC24AgainstPostgres` (8), in-memory tests | pass |
+
+- **Coverage check:** PASS (AC-23 22 tests, AC-24 27 tests, 0 skipped). **Line coverage:** db 88.6%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 73.8%, track 95.2%.
+- **Notes:** the `ran != 8` guard fails the parent whenever `-run` selects some subtests; AC-24 subtest names lack an `AC-24/` prefix (still counted through the function name); unmarking Medicine as a boundary passes every AC-24 row (only the AC-23 cases catch it; the fixture matches the story).
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-04
+
+- **Blocking:**
+  1. `acceptance_test.go:225`: `ran` counts subtests entered, so `go test -run 'TestAC24AgainstPostgres/Ann_books_surgery'` fails the parent with "ran 1 AC-24 scenarios" although the subtest passed, and the counter would race under `t.Parallel()`. Assert `len(ac24Cases) == 8` before the loop and drop the counter. (review; QA)
+  2. `acceptance_test.go:40, 44, 50, 94, 98, 102`: setup errors are returned bare, and the stores never quote names, so a failure cannot say which unit or person failed. Wrap each with the fixture key or name. (review; error handling)
+- **Non-blocking** (ride along in round 2):
+  - `acceptance_test.go:75, 90`: `s.nursing.Ranks[1]` is indexed unchecked; check once in `storeAC24Org` that the ladder is PN, RN at `rnLevel`, Senior RN.
+  - `acceptance_test.go:211`: `len(stored) != 3` compares the fixture with itself and cannot fail; remove it.
+  - Prefix the AC-24 subtest names with `AC-24/`. (QA)
