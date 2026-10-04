@@ -15,7 +15,10 @@ import (
 // so it must catch each kind of schema object that would show one
 // organisation's rows to another, and pass the safe ones. Each case creates
 // its objects in an admin transaction that is always rolled back, so no
-// other test or package ever sees them.
+// other test or package ever sees them. No case adds a key, foreign key or
+// trigger to a shared table such as orgs, or points a foreign key at one:
+// that would lock the table against other packages' tests until the
+// rollback. The cases build those on scratch tables.
 func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 	admin := testdb.Admin(t)
 	appRole := currentUser(t, testdb.New(t))
@@ -35,13 +38,23 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 		CREATE POLICY tenant_isolation ON {s}_parent USING (org_id = current_org_id()) WITH CHECK (org_id = current_org_id());
 		ALTER TABLE {s}_parent ADD CONSTRAINT {s}_parent_org_id_id_key UNIQUE (org_id, id), ADD CONSTRAINT {s}_parent_id_key UNIQUE (id);`
 	reviewedParentKey := map[string]bool{"public.{s}_parent.{s}_parent_id_key": true}
+	// orgsTable is a scratch organisations table, {s}_orgs, whose tenant
+	// column is id, as orgs' is. A case that lists it in orgs can point a
+	// foreign key at an organisation without touching the shared orgs table:
+	// a foreign key locks the table it references, and other packages' tests
+	// write to orgs while this one runs.
+	const orgsTable = `CREATE TABLE {s}_orgs (id uuid NOT NULL DEFAULT current_org_id() PRIMARY KEY);
+		ALTER TABLE {s}_orgs ENABLE ROW LEVEL SECURITY;
+		CREATE POLICY tenant_isolation ON {s}_orgs USING (id = current_org_id()) WITH CHECK (id = current_org_id());`
+	scratchOrgs := map[string]bool{"public.orgs": true, "public.{s}_orgs": true}
 	tests := []struct {
 		name         string
 		setup        string
 		nonTenant    map[string]bool
 		reviewed     map[string]bool
 		reviewedKeys map[string]bool
-		leakFrom     string // the object every leak must name, or "" for none
+		orgs         map[string]bool // the organisations tables; nil means the guard's own
+		leakFrom     string          // the object every leak must name, or "" for none
 	}{
 		{name: "AC-58/flags a view over orgs",
 			setup:    "CREATE VIEW {s} AS SELECT * FROM orgs",
@@ -259,9 +272,15 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 				ADD CONSTRAINT {s}_parent_fk FOREIGN KEY (parent_id, org_id) REFERENCES {s}_parent (org_id, id);`,
 			reviewedKeys: reviewedParentKey,
 			leakFrom:     "{s}_parent_fk"},
-		{name: "AC-58/flags a foreign key to orgs on a column other than org_id",
-			setup:    isolatedTable + "ALTER TABLE {s} ADD COLUMN other_org uuid, ADD CONSTRAINT {s}_other_org_fk FOREIGN KEY (other_org) REFERENCES orgs (id);",
+		{name: "AC-58/flags a foreign key to an organisations table on a column other than org_id",
+			setup: isolatedTable + orgsTable + `ALTER TABLE {s} ADD COLUMN other_org uuid,
+				ADD CONSTRAINT {s}_other_org_fk FOREIGN KEY (other_org) REFERENCES {s}_orgs (id);`,
+			orgs:     scratchOrgs,
 			leakFrom: "{s}_other_org_fk"},
+		{name: "AC-58/passes a foreign key from org_id to an organisations table",
+			setup: isolatedTable + orgsTable + `ALTER TABLE {s}
+				ADD CONSTRAINT {s}_org_id_fkey FOREIGN KEY (org_id) REFERENCES {s}_orgs (id);`,
+			orgs: scratchOrgs},
 		{name: "AC-58/passes keys that lead with org_id and foreign keys composite with it",
 			setup: isolatedTable + parentTable + `ALTER TABLE {s} ADD COLUMN code text, ADD COLUMN parent_id uuid,
 				ADD CONSTRAINT {s}_code_unique UNIQUE (org_id, code),
@@ -315,7 +334,10 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			scratch := "guard_scratch_" + randomSuffix(t)
 			expand := strings.NewReplacer("{s}", scratch, "{app}", pgx.Identifier{appRole}.Sanitize()).Replace
-			lists := guardAllowlists
+			lists := realGuardLists
+			if tc.orgs != nil {
+				lists.orgs = expandKeys(tc.orgs, expand)
+			}
 			if tc.nonTenant != nil {
 				lists.nonTenant = expandKeys(tc.nonTenant, expand)
 			}

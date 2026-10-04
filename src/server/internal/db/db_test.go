@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -109,13 +111,19 @@ var reviewedRelations = map[string]bool{}
 // there are none yet.
 var reviewedKeys = map[string]bool{}
 
-// allowlists are the reviewed exceptions guardLeaks accepts.
-type allowlists struct {
-	nonTenant, reviewed, reviewedKeys map[string]bool
+// organisationTables are the tables whose tenant column is id, not org_id,
+// keyed schema.name: each row is an organisation.
+var organisationTables = map[string]bool{"public.orgs": true}
+
+// guardLists are what guardLeaks takes as given: the reviewed exceptions,
+// and the organisations tables. A guard case may list a scratch table among
+// the organisations tables, so that it need not change the shared orgs.
+type guardLists struct {
+	nonTenant, reviewed, reviewedKeys, orgs map[string]bool
 }
 
-// guardAllowlists are the allowlists above, which the real guard uses.
-var guardAllowlists = allowlists{nonTenant: nonTenantTables, reviewed: reviewedRelations, reviewedKeys: reviewedKeys}
+// realGuardLists are the lists above, which the real guard uses.
+var realGuardLists = guardLists{nonTenant: nonTenantTables, reviewed: reviewedRelations, reviewedKeys: reviewedKeys, orgs: organisationTables}
 
 // AC-58: a table without row-level security would show every organisation's
 // rows, so every table the migrations create must carry the tenant policy.
@@ -127,7 +135,7 @@ func TestAC58EveryTableHasTheTenantPolicy(t *testing.T) {
 	admin := testdb.Admin(t)
 	appRole := currentUser(t, testdb.New(t))
 	err := rolledBack(t, admin, func(tx pgx.Tx) error {
-		leaks, tenantTables := guardLeaks(t, tx, appRole, guardAllowlists)
+		leaks, tenantTables := guardLeaks(t, tx, appRole, realGuardLists)
 		for _, leak := range leaks {
 			t.Error(leak)
 		}
@@ -168,21 +176,22 @@ const currentOrgIDSource = " SELECT NULLIF(current_setting('app.org_id', true), 
 // policyCommands names the commands pg_policy.polcmd stands for.
 var policyCommands = map[string]string{"*": "ALL", "r": "SELECT", "a": "INSERT", "w": "UPDATE", "d": "DELETE"}
 
-// tenantLeaks is guardLeaks with the real reviewedKeys, for the cases that
-// replace only the other two allowlists.
+// tenantLeaks is guardLeaks with the real reviewedKeys and organisations
+// tables, for the cases that replace only the other two allowlists.
 func tenantLeaks(t *testing.T, q catalog, appRole string, nonTenant, reviewed map[string]bool) (leaks []string, tenantTables int) {
 	t.Helper()
-	return guardLeaks(t, q, appRole, allowlists{nonTenant: nonTenant, reviewed: reviewed, reviewedKeys: reviewedKeys})
+	return guardLeaks(t, q, appRole, guardLists{nonTenant: nonTenant, reviewed: reviewed, reviewedKeys: reviewedKeys, orgs: organisationTables})
 }
 
 // guardLeaks returns each way the objects in the database's own schemas (see
 // ownSchemas) could show one organisation's rows to another, and the number
 // of tenant tables it checked. appRole is the role the server connects as;
-// lists holds the reviewed exceptions.
+// lists holds the reviewed exceptions and the organisations tables.
 //
 // A tenant table needs row-level security on and a permissive
 // tenant_isolation policy for all commands whose USING and WITH CHECK both
-// compare the tenant column (org_id; for orgs, id) with current_org_id().
+// compare the tenant column (org_id; for an organisations table, id) with
+// current_org_id().
 // Any other permissive policy is ORed with it, so none may exist; restrictive
 // ones are ANDed with it and may. No role the app role can act as may hold
 // TRUNCATE, REFERENCES or TRIGGER on a tenant table, because row-level
@@ -196,7 +205,7 @@ func tenantLeaks(t *testing.T, q catalog, appRole string, nonTenant, reviewed ma
 // SECURITY DEFINER function runs as its owner, whom row-level security does
 // not restrict, so none may exist, and every trigger function pins its
 // search_path.
-func guardLeaks(t *testing.T, q catalog, appRole string, lists allowlists) (leaks []string, tenantTables int) {
+func guardLeaks(t *testing.T, q catalog, appRole string, lists guardLists) (leaks []string, tenantTables int) {
 	t.Helper()
 	ctx := context.Background()
 	// collect returns the one text column sql selects.
@@ -309,7 +318,7 @@ func guardLeaks(t *testing.T, q catalog, appRole string, lists allowlists) (leak
 		default:
 			tenantTables++
 			column := "org_id"
-			if r.name == "public.orgs" {
+			if lists.orgs[r.name] {
 				column = "id"
 			}
 			want := fmt.Sprintf("(%s = %s)", column, currentOrgID)
@@ -341,12 +350,14 @@ func guardLeaks(t *testing.T, q catalog, appRole string, lists allowlists) (leak
 
 	// tenantTable selects, as c in n, a regular or partitioned table in an
 	// own schema that is not on the non-tenant allowlist ($1); tenantColumn
-	// is its tenant column's name.
-	nonTenant := make([]string, 0, len(lists.nonTenant))
-	for name := range lists.nonTenant {
-		nonTenant = append(nonTenant, name)
-	}
-	const tenantColumn = `CASE WHEN c.oid = to_regclass('public.orgs') THEN 'id' ELSE 'org_id' END`
+	// is its tenant column's name, id for an organisations table ($2), and
+	// referencedColumn the tenant column of the table foreign key con
+	// references.
+	const tenantColumn = `CASE WHEN n.nspname || '.' || c.relname = ANY ($2) THEN 'id' ELSE 'org_id' END`
+	const referencedColumn = `CASE WHEN (SELECT rn.nspname || '.' || rc.relname FROM pg_class rc
+	                                     JOIN pg_namespace rn ON rn.oid = rc.relnamespace
+	                                     WHERE rc.oid = con.confrelid) = ANY ($2)
+	                               THEN 'id' ELSE 'org_id' END`
 	const tenantTable = `c.relkind IN ('r', 'p') AND ` + ownSchemas + ` AND NOT (n.nspname || '.' || c.relname = ANY ($1))`
 
 	// Keys: a unique index (primary keys and unique constraints have one)
@@ -369,9 +380,8 @@ func guardLeaks(t *testing.T, q catalog, appRole string, lists allowlists) (leak
 		  AND NOT EXISTS (
 		      SELECT 1 FROM unnest(con.conkey, con.confkey) AS k(col, ref)
 		      WHERE (SELECT a.attname FROM pg_attribute a WHERE a.attrelid = con.conrelid AND a.attnum = k.col) = `+tenantColumn+`
-		        AND (SELECT a.attname FROM pg_attribute a WHERE a.attrelid = con.confrelid AND a.attnum = k.ref)
-		            = CASE WHEN con.confrelid = to_regclass('public.orgs') THEN 'id' ELSE 'org_id' END)
-		ORDER BY 1`, nonTenant) {
+		        AND (SELECT a.attname FROM pg_attribute a WHERE a.attrelid = con.confrelid AND a.attnum = k.ref) = `+referencedColumn+`)
+		ORDER BY 1`, listed(lists.nonTenant), listed(lists.orgs)) {
 		seen[key] = true
 		if !lists.reviewedKeys[key] {
 			leaks = append(leaks, fmt.Sprintf("key %s does not lead with, or carry, the tenant column, so it may reach or reveal "+
@@ -422,6 +432,13 @@ func guardLeaks(t *testing.T, q catalog, appRole string, lists allowlists) (leak
 			fn, pinnedSearchPath))
 	}
 	return leaks, tenantTables
+}
+
+// listed returns the names m lists, never as a nil slice: pgx sends nil as
+// NULL, and x = ANY (NULL) is NULL for every x, so NOT of it would match
+// nothing.
+func listed(m map[string]bool) []string {
+	return slices.AppendSeq(make([]string, 0, len(m)), maps.Keys(m))
 }
 
 // newOrgID returns a fresh organisation ID with no row behind it. It is
