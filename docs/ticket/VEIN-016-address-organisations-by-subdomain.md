@@ -28,6 +28,15 @@ Every organisation has a slug, its subdomain, and `org.IDBySlug` finds an organi
 - `org.Create` and `org.Insert` map every refusal (VEIN-012 carry-over: `CreateOrg` passed PostgreSQL errors on).
 - Full steps and verified code: the plan, Task 4.
 
+## Carried in from VEIN-013 (pool hardening)
+
+Non-blocking items from VEIN-013's final review (see that ticket's Feedback, Round 4):
+- Refuse `ShouldPing` in `db.OpenAppConfig` (pgxpool hands it the lent connection after the release check), and refuse or document a `ConnConfig.Tracer` implementing `pgxpool.AcquireTracer`; correct the `AppPool` comment and the README.
+- The connect-deadline test must assert `0 < left <= ConnectCheckTimeout`; the non-positive-timeout test must assert the refusal's text.
+- Delete the organisation rows `internal/db/inorg_cursor_test.go` commits (QA cleans its own round 2–3 tests in the QA step).
+- Docs: ordinary session settings (`search_path`, `application_name`, `statement_timeout`) are unchecked too; a timed-out connect check fails with `context.DeadlineExceeded`.
+- Name the login role in the refusal's text when it is the role refused; sort statement names with `COLLATE "C"` in `release_test.go`.
+
 ## Implementation
 
 Pending.

@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 1)
 acs: [AC-58]
 deferred: [AC-58]
 depends_on: [VEIN-005]
-status: qa
+status: done
 ---
 
 # VEIN-013 — Harden the tenant guard
@@ -130,6 +130,23 @@ From VEIN-005 rounds 2 and 3 (see that ticket's QA and Feedback sections):
 - **Coverage check:** FAIL (AC-58: 589 pass, 3 fail). **Line coverage:** cmd/vein-api 100.0%, db 89.6%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 74.5%, track 95.2%.
 - **Notes:** pgx's cached statements keep their SQL in `pg_prepared_statements`, so an ID pasted into SQL instead of passed as a parameter would be visible there; `serveOn` returning before `Serve` (X5) still survives.
 
+### Round 4 — PASS (bounded fix)
+
+QA's run was cut off by a container restart after its probes, mutations and regressions; the orchestrator ran the remaining official checks from QA's notes.
+
+- **Tests added:** commit `39452e9`, `internal/db/hardening_round4_acceptance_test.go`: near-pgx statement names (trailing space, upper-case hex, NFC name on NFD text, 63-byte truncation, 1 MiB text) × both constructors with a premise; a 1 MiB pgx-cached statement kept; the login role found with `track_activities = off` (a plain login opens; a superuser behind `SET SESSION AUTHORIZATION` is refused, also inside an open transaction); the connect check gives up at ~5 s; a startup `-c app.org_id` and `AfterConnect` carriers refused.
+- **Probes:** `track_activities = off` keeps the backend's own row with `usesysid`; startup `-c role=` and per-role settings leave `session_user` as the owner (caught); `session_authorization` is ignored at startup and in `ALTER ROLE … SET`; every near-pgx statement name is destroyed and every exact one kept; the connect-state check refuses SQL `PREPARE`, advisory locks, held cursors, temporary functions and enums, a session `app.org_id`, a local organisation in an open transaction, caller-named statements and startup `app.org_id`; the deadline fails at 5.009 s wrapping `DeadlineExceeded`; the test-only constructors are unreachable from other packages; `CREATE` granted on `pg_catalog` or `information_schema` fails the real guard.
+- **Mutations:** 12 of 12 killed (timeout 1 h, old regex, `lower(name)`, prefix match, NFC normalisation, `rtrim`, no login role, no connect-state check, state filter on the login row, `PrepareConn` refusal off, timeout 0 accepted, deadline on the caller's hook).
+- **Regressions:** rounds 1–3 QA tests pass under `-race`; the in-flight test passes `-count=50`; the sql-tester script passes 1054 cases.
+- **Official runs (orchestrator):** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 three times; `go test -count=1 ./internal/...` exit 0 three times; `-race -count=3 ./internal/db/` exit 0; `-race -json`: 2689 passed, 0 failed, 0 skipped; no scratch databases left.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-58 | 649 tests | pass |
+
+- **Coverage check:** PASS. **Line coverage:** cmd/vein-api 100.0%, db 90.0%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 97.6%, people 95.4%, testdb 73.9%, track 95.2%.
+- **Notes (non-blocking):** a caller's `ShouldPing` can run SQL on the lent connection after the release check (a `set_config('app.org_id', …, false)` there makes unscoped reads outside `InOrg` see that organisation; `InOrg` for another organisation sees nothing), the same class as `PrepareConn`, reachable only from a caller-written config; the db package's other tests still leave 18 organisation rows per run and QA's round 3 tests 147.
+
 ## Feedback
 
 ### Round 1 — 2026-10-04
@@ -160,3 +177,15 @@ From VEIN-005 rounds 2 and 3 (see that ticket's QA and Feedback sections):
   3. `connect_check_test.go:98-115`: the "no owner backend stays open" loop has no premise that its filter can see an owner backend; assert it sees one while the premise pool is open. (review)
 - **Lesser** (review): `PrepareConn` and `BeforeAcquire` run after the release check; a caller's `AfterConnect` can leave session state for the first caller; the connect-time check has no deadline; a non-positive release timeout silently turns the check off; the baseline-after-hook claim has no test; release tests commit organisation rows nothing removes; the CREATE check's schema filter skips `pg_catalog`. Docs omit temporary operators, collations and text-search objects from the unchecked list. (review; QA)
 - **Decision (gate waiver, after round 3):** one bounded final fix: the three blocking items, plus refusing `PrepareConn`/`BeforeAcquire`, re-checking session state after the caller's `AfterConnect`, a deadline on the connect check, refusing a non-positive timeout (a separate unexported constructor for the test-only variant), the baseline-after-hook test, test-row cleanup, the CREATE check over every non-temporary schema, and the unchecked list in the docs. Verified by a focused QA check and a focused review of the fix; no further round after that.
+
+### Round 4 — 2026-10-05
+
+- **Blocking:** none. QA PASS; every round 3 item confirmed by the review against pgx v5.11, puddle and PostgreSQL 16.
+- **Carried to VEIN-016** (it already changes the guard and the README):
+  - Refuse `ShouldPing` in `OpenAppConfig` (pgxpool hands it the lent connection after the release check), and refuse or document a `ConnConfig.Tracer` implementing `pgxpool.AcquireTracer`; correct the `AppPool` comment and README. (review; QA; correctness risk, caller-written config only)
+  - The deadline test accepts any deadline and the non-positive-timeout test any error: assert `0 < left <= ConnectCheckTimeout` and the refusal's text. (review)
+  - Delete the organisation rows `inorg_cursor_test.go` and QA's round 2–3 tests commit. (review; QA)
+  - Docs: ordinary session settings (`search_path`, `application_name`, `statement_timeout`) are also unchecked; a timed-out connect check fails with `context.DeadlineExceeded`, not the refusal. (review)
+  - Name the login role in the refusal's text when it is the one refused. (review)
+  - Sort statement names with `COLLATE "C"` in `release_test.go:524`. (review)
+- **Decision (gate waiver):** done after the bounded fix; the items above ride with VEIN-016.
