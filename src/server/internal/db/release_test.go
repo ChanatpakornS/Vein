@@ -218,6 +218,7 @@ func TestAC58ThePoolDestroysAConnectionLeftWithSessionState(t *testing.T) {
 
 		var o outcome
 		o.orgA = testdb.NewID(t, pool)
+		deleteOrgWhenDone(t, admin, o.orgA)
 		testdb.InOrg(t, pool, o.orgA, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, "INSERT INTO orgs (id, name) VALUES ($1, 'A')", o.orgA); err != nil {
 				return err
@@ -436,6 +437,7 @@ func TestAC58TheReleaseCheckKeepsOnlyAConnectionItFindsClean(t *testing.T) {
 // same backend, across an InOrg and two ordinary queries.
 func TestAC58TheReleaseCheckKeepsAConnectionOrdinaryUseLeaves(t *testing.T) {
 	ctx := context.Background()
+	admin := testdb.Admin(t)
 	app := testdb.New(t)
 	for _, o := range appOpeners(t, app) {
 		t.Run("AC-58/"+o.name+" keeps the connection after an InOrg commit and ordinary queries", func(t *testing.T) {
@@ -448,6 +450,7 @@ func TestAC58TheReleaseCheckKeepsAConnectionOrdinaryUseLeaves(t *testing.T) {
 			defer pool.Close()
 
 			orgID := testdb.NewID(t, pool)
+			deleteOrgWhenDone(t, admin, orgID)
 			var inOrgPID int32
 			testdb.InOrg(t, pool, orgID, func(tx pgx.Tx) error {
 				inOrgPID = testdb.BackendPID(t, tx)
