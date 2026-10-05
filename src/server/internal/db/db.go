@@ -100,9 +100,9 @@ var ErrNotMigrated = errors.New("no tenant_isolation policy exists yet; run Migr
 // or WITH SET FALSE included, since the session can SET ROLE to most of them
 // and the check does not tell which. It refuses the owner of any table with
 // row-level security, forced or not, since an owner can turn it off. The
-// pool runs the check on every connection it opens, not only the first, and
-// closes one it refuses, which fails the call that needed the connection
-// with the refusal.
+// pool runs the check on every connection it opens, not only the first,
+// within 5 seconds, and closes one it refuses or cannot check in time, which
+// fails the call that needed the connection with the refusal.
 //
 // The pool checks each connection released to it, within 2 seconds, and
 // destroys one that it cannot check, logging why, or that still holds any
@@ -214,8 +214,9 @@ func startAppPool(ctx context.Context, cfg *pgxpool.Config, afterRelease func(*p
 // configuration's own hook, if any, and then, on the connection own leaves,
 // checkAppRole, records the connection's roles for the release check, and
 // refuses it with errStateAtConnect if it holds session state (see
-// sessionState). pgxpool closes a connection the hook returns an error for,
-// and the acquire that needed it fails with that error.
+// sessionState), all within connectCheckTimeout. pgxpool closes a connection
+// the hook returns an error for, and the acquire that needed it fails with
+// that error.
 func checkEachConnection(own func(context.Context, *pgx.Conn) error) func(context.Context, *pgx.Conn) error {
 	return func(ctx context.Context, conn *pgx.Conn) error {
 		if own != nil {
@@ -223,6 +224,11 @@ func checkEachConnection(own func(context.Context, *pgx.Conn) error) func(contex
 				return err
 			}
 		}
+		// pgxpool goes on opening a connection after the acquire that asked
+		// for it gives up, so the checks get a deadline of their own; own
+		// keeps the context pgxpool gave it.
+		ctx, cancel := context.WithTimeout(ctx, connectCheckTimeout)
+		defer cancel()
 		if err := checkAppRole(ctx, conn); err != nil {
 			return fmt.Errorf("check new connection: %w", err)
 		}
@@ -261,6 +267,11 @@ const sessionRolesKey = "github.com/ChanatpakornS/Vein/src/server/internal/db.se
 // releaseCheckTimeout bounds the query that checks a released connection in
 // the pools OpenApp and OpenAppConfig make.
 const releaseCheckTimeout = 2 * time.Second
+
+// connectCheckTimeout bounds the queries that check a new connection, once
+// the configuration's own AfterConnect hook has run (see
+// checkEachConnection).
+const connectCheckTimeout = 5 * time.Second
 
 // sessionState selects whether a connection holds any of these, which
 // outlive the transaction that made them, given the current role ($1) and

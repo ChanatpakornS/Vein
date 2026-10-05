@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -352,3 +353,93 @@ func TestAC58ThePoolRefusesAConnectionItsAfterConnectLeftSessionStateOn(t *testi
 		}
 	})
 }
+
+// AC-58 (VEIN-013): the checks the pool runs on a new connection have a
+// deadline, so that a server that does not answer them cannot hold for ever
+// the caller who needed the connection. The configuration's own AfterConnect
+// runs first, with the context the pool gives it, to which the pool adds no
+// deadline.
+func TestAC58TheConnectCheckHasADeadlineButNotTheConfigurationsAfterConnect(t *testing.T) {
+	ctx := context.Background()
+	app := testdb.New(t)
+	const own = "the configuration's own AfterConnect"
+	// first is the first statement the test runs on the pool.
+	const first = "SELECT pg_catalog.pg_backend_pid() AS first_after_opening"
+	var log deadlineLog
+	cfg := app.Config()
+	cfg.MaxConns = 1
+	cfg.ConnConfig.Tracer = &log
+	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		log.add(ctx, conn, own)
+		return nil
+	}
+	pool, err := db.OpenAppConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	var pid uint32
+	if err := pool.QueryRow(ctx, first).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+
+	events := log.of(pid)
+	end := slices.IndexFunc(events, func(e deadlineEvent) bool { return e.what == first })
+	if len(events) == 0 || events[0].what != own || end < 0 {
+		t.Fatalf("premise: backend %d ran %v; want %s first, and later the test's first statement", pid, events, own)
+	}
+	if events[0].deadline {
+		t.Errorf("the pool gave %s a context with a deadline; want none of its own", own)
+	}
+	checks := events[1:end]
+	if !slices.ContainsFunc(checks, func(e deadlineEvent) bool { return e.what == db.AppRoleCheck }) {
+		t.Fatalf("premise: the role check is not among the statements backend %d ran after %s: %v", pid, own, checks)
+	}
+	for _, e := range checks {
+		if !e.deadline {
+			t.Errorf("backend %d ran the check %q with no deadline", pid, e.what)
+		}
+	}
+}
+
+// deadlineLog records, as a pool's pgx.QueryTracer, each statement a
+// connection starts, with whether its context has a deadline, and the hooks
+// a test adds, under the backend PID of the connection.
+type deadlineLog struct {
+	mu     sync.Mutex
+	events map[uint32][]deadlineEvent
+}
+
+type deadlineEvent struct {
+	what     string
+	deadline bool
+}
+
+// add records what under conn's backend PID, with whether ctx has a
+// deadline.
+func (l *deadlineLog) add(ctx context.Context, conn *pgx.Conn, what string) {
+	_, deadline := ctx.Deadline()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.events == nil {
+		l.events = map[uint32][]deadlineEvent{}
+	}
+	pid := conn.PgConn().PID()
+	l.events[pid] = append(l.events[pid], deadlineEvent{what: what, deadline: deadline})
+}
+
+// of returns, in order, what was recorded under backend pid.
+func (l *deadlineLog) of(pid uint32) []deadlineEvent {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.events[pid])
+}
+
+// TraceQueryStart records the statement's SQL.
+func (l *deadlineLog) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	l.add(ctx, conn, data.SQL)
+	return ctx
+}
+
+// TraceQueryEnd records nothing.
+func (l *deadlineLog) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
