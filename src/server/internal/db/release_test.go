@@ -614,6 +614,48 @@ func TestAC58TheReleaseCheckComparesTheRoleWithTheOneTheConnectionStartedWith(t 
 	}
 }
 
+// AC-58 (VEIN-013): the release check takes the roles a connection has once
+// the configuration's own AfterConnect has run as the ones it started with,
+// so a hook that runs SET ROLE starts each connection on that role, and the
+// pool keeps the connection while it stays on it.
+func TestAC58TheReleaseCheckTakesTheRolesTheConfigurationsAfterConnectLeaves(t *testing.T) {
+	ctx := context.Background()
+	admin := testdb.Admin(t)
+	app := testdb.New(t)
+	startRole := scratchRole(t, admin, "NOLOGIN")
+	if _, err := admin.Exec(ctx, "GRANT "+startRole+" TO "+pgx.Identifier{currentUser(t, app)}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("AC-58/an AfterConnect that runs SET ROLE has the connection kept on that role, on the same backend across two statements", func(t *testing.T) {
+		cfg := app.Config()
+		cfg.MaxConns = 1
+		cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+			_, err := conn.Exec(ctx, "SET ROLE "+startRole)
+			return err
+		}
+		pool, err := db.OpenAppConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pool.Close()
+
+		var pids [2]int32
+		var roles [2]string
+		for i := range pids {
+			if err := pool.QueryRow(ctx, "SELECT pg_catalog.pg_backend_pid(), current_user::text").Scan(&pids[i], &roles[i]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if roles[0] != startRole || roles[1] != startRole {
+			t.Fatalf("premise: the statements ran as %q and %q, want %q, the role the AfterConnect set", roles[0], roles[1], startRole)
+		}
+		if pids[0] != pids[1] {
+			t.Errorf("the two statements ran on backends %d and %d; want the connection kept, on one backend", pids[0], pids[1])
+		}
+	})
+}
+
 // AC-58 (VEIN-013): a release check that fails, such as one that does not
 // finish within its timeout, destroys the connection and is logged, with the
 // connection's backend PID and the error; a check that finds the connection
