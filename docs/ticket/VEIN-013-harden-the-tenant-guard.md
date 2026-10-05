@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 1)
 acs: [AC-58]
 deferred: [AC-58]
 depends_on: [VEIN-005]
-status: feedback
+status: qa
 ---
 
 # VEIN-013 — Harden the tenant guard
@@ -72,6 +72,13 @@ From VEIN-005 rounds 2 and 3 (see that ticket's QA and Feedback sections):
   - Ride-alongs: failed checks logged with `slog`, not dirty results; per-pool timeout settable for tests; the guard flags CREATE on or ownership of an own schema and CREATE on the database for the app role and its member roles; `sessionState` comment on operators; "most roles"; README hook constraint and `tx.Conn()` note.
 - **Plan deviations:** `checkAppRole` takes `*pgx.Conn` with schema-qualified catalogs; a refusal at open now reads `open app database: check new connection: …` (`errors.Is` unchanged); the release check costs ~0.4–0.8 ms per release.
 - **Not done:** custom session settings other than `app.org_id`; temporary operators, collations and text-search objects; QA's flaky test.
+
+### Round 4 — bounded final fix (gate waiver)
+
+- **Commits:** `e1d6ec3` fix(db): refuse a connection whose login role bypasses row-level security; `1144a96` fix(db): keep a prepared statement only under the name pgx derives from its text; `9076ede` test(db): show the owner-backend count sees an owner backend before relying on it seeing none; `19e882f` fix(db): refuse a configuration with PrepareConn or BeforeAcquire; `46b3a4d` fix(db): refuse a release check timeout that is not positive; `40f6aac` fix(db): refuse a new connection the configuration's AfterConnect left session state on; `087dacf` fix(db): put a deadline on the checks of a new connection; `bb09e62` test(db): the release check takes the roles a caller's AfterConnect leaves as the baseline; `33d8330` test(db): delete the organisation rows the release tests commit; `4537ac8` test(db): check CREATE on every schema but pg_toast and the temporary ones; `ebd5387` docs(db): list temporary operators, collations and text-search objects as unchecked (all prefixed `VEIN-013`)
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 three times (db 89.6%); `go test -count=1 ./internal/...` exit 0 three times; `-race -count=3 ./internal/db/` exit 0; coverage script PASS (AC-58 618 pass)
+- **Fixed:** the login role (`pg_stat_activity.usesysid` for the backend) and its member roles are checked with the session and current roles, failing closed when not found; QA's `TestAC58AnAppPoolRefusesAConnectionTheOwnerLoggedIn` passes unchanged. A protocol-level statement is kept only under pgx v5.11's exact derivation from its SQL (`stmtcache_`/`stmt_` + the first 24 bytes of its SHA-256 in hex), with carrier and kept (non-ASCII) cases; cheaper than the old regex (513 statements: 3.64 → 1.01 ms per release). The owner-backend test asserts its filter sees an owner backend first. `PrepareConn`/`BeforeAcquire` are refused. The session-state check runs once at connect, after the caller's `AfterConnect` and the baseline, refusing a dirty connection (also for startup parameters). The connect-time checks share a 5 s deadline. A non-positive release timeout is refused (the no-check variant is the unexported `openAppWithoutReleaseCheck`). Baseline-after-hook test; test rows cleaned up (44 before, 0 now); the CREATE check covers every schema but `pg_toast*`/`pg_temp*`; the docs list temporary operators, collations and text-search objects as unchecked.
+- **Not done:** the "login role not found" refusal has no test (PostgreSQL cannot hide a backend's own row); a value pasted into SQL that pgx prepares stays visible in `pg_prepared_statements` (the docs say to pass every value as a parameter).
 
 ## QA
 
