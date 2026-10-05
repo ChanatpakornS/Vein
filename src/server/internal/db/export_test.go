@@ -25,6 +25,10 @@ const AppRoleCheck = appRoleCheck
 // test finds among the statements a connection runs.
 const SessionState = sessionState
 
+// ErrStateAtConnect is the error a pool refuses a new connection with when
+// the configuration's AfterConnect left session state on it.
+var ErrStateAtConnect = errStateAtConnect
+
 // Acquire takes a connection from the pool, for a test that must hold one;
 // release it when done. AppPool has no Acquire outside tests: a connection
 // taken out of the pool could be hijacked past the pool's release check.

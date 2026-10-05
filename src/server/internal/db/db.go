@@ -141,8 +141,9 @@ func OpenApp(ctx context.Context, url string) (*AppPool, error) {
 // and AfterConnect, and its DialFunc and fallbacks, must still not change the
 // role or the server a connection reaches. The release check takes the roles
 // a connection has once cfg's AfterConnect has run as the ones it started
-// with; any other session state that hook leaves, such as a LISTEN, gets the
-// connection destroyed at its first release.
+// with. The pool then checks the new connection for the session state the
+// release check looks for, and refuses one cfg's AfterConnect left any on,
+// such as a LISTEN, as it refuses a role.
 func OpenAppConfig(ctx context.Context, cfg *pgxpool.Config) (*AppPool, error) {
 	if cfg == nil {
 		return nil, errors.New("open database: no pool configuration")
@@ -210,9 +211,11 @@ func startAppPool(ctx context.Context, cfg *pgxpool.Config, afterRelease func(*p
 }
 
 // checkEachConnection returns a pgxpool AfterConnect hook that runs own, the
-// configuration's own hook, if any, and then checkAppRole on the connection
-// own leaves. pgxpool closes a connection the hook returns an error for, and
-// the acquire that needed it fails with that error.
+// configuration's own hook, if any, and then, on the connection own leaves,
+// checkAppRole, records the connection's roles for the release check, and
+// refuses it with errStateAtConnect if it holds session state (see
+// sessionState). pgxpool closes a connection the hook returns an error for,
+// and the acquire that needed it fails with that error.
 func checkEachConnection(own func(context.Context, *pgx.Conn) error) func(context.Context, *pgx.Conn) error {
 	return func(ctx context.Context, conn *pgx.Conn) error {
 		if own != nil {
@@ -231,9 +234,22 @@ func checkEachConnection(own func(context.Context, *pgx.Conn) error) func(contex
 			return fmt.Errorf("check new connection: read its roles: %w", err)
 		}
 		conn.PgConn().CustomData()[sessionRolesKey] = roles
+		// Session state own left, such as app.org_id set for the session,
+		// would reach the first caller before any release check ran.
+		dirty, err := querySessionState(ctx, conn, roles)
+		if err != nil {
+			return fmt.Errorf("check new connection: %w", err)
+		}
+		if dirty {
+			return fmt.Errorf("check new connection: %w", errStateAtConnect)
+		}
 		return nil
 	}
 }
+
+// errStateAtConnect reports a new connection that holds session state (see
+// sessionState) once the configuration's own AfterConnect hook has run.
+var errStateAtConnect = errors.New("the connection holds session state once the configuration's AfterConnect has run")
 
 // sessionRoles are a connection's current role and session role.
 type sessionRoles struct{ current, session string }
@@ -330,6 +346,12 @@ func hasSessionState(conn *pgx.Conn, timeout time.Duration) (bool, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	return querySessionState(ctx, conn, roles)
+}
+
+// querySessionState reports whether conn holds session state (see
+// sessionState), given the roles it started with.
+func querySessionState(ctx context.Context, conn *pgx.Conn, roles sessionRoles) (bool, error) {
 	var dirty bool
 	if err := conn.QueryRow(ctx, sessionState, roles.current, roles.session).Scan(&dirty); err != nil {
 		return false, err

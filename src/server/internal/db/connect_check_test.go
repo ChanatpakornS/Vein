@@ -240,3 +240,115 @@ func TestAC58ThePoolChecksEveryConnectionItOpens(t *testing.T) {
 		}
 	})
 }
+
+// AC-58 (VEIN-013): the configuration's own AfterConnect runs on each new
+// connection before any caller has it, so session state it leaves would
+// reach the first caller before any release check ran. Once the hook has
+// run and the pool has recorded the roles the connection starts with, the
+// pool checks the connection for session state, as the release check does,
+// and refuses one that holds some: opening fails, and so does a call that
+// needs such a connection later, whose unscoped read never sees the
+// organisation the hook set for the session.
+func TestAC58ThePoolRefusesAConnectionItsAfterConnectLeftSessionStateOn(t *testing.T) {
+	ctx := context.Background()
+	admin := testdb.Admin(t)
+	app := testdb.New(t)
+
+	// orgID's row is what app.org_id set for the session shows a caller
+	// outside InOrg.
+	orgID := testdb.NewID(t, app)
+	deleteOrgWhenDone(t, admin, orgID)
+	testdb.InOrg(t, app, orgID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "INSERT INTO orgs (id, name) VALUES ($1, 'A')", orgID)
+		return err
+	})
+	// orgID is a UUID, so it can stand in the statement as a literal.
+	setOrg := "SELECT pg_catalog.set_config('app.org_id', '" + orgID + "', false)"
+	const unscoped = "SELECT id::text FROM orgs"
+	leave := func(stmt string) func(context.Context, *pgx.Conn) error {
+		return func(ctx context.Context, conn *pgx.Conn) error {
+			_, err := conn.Exec(ctx, stmt)
+			return err
+		}
+	}
+
+	// The premise: a plain pool whose AfterConnect sets app.org_id shows its
+	// first caller, outside InOrg, that organisation's row.
+	cfg := app.Config()
+	cfg.AfterConnect = leave(setOrg)
+	plain, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen string
+	err = plain.QueryRow(ctx, unscoped).Scan(&seen)
+	plain.Close()
+	if err != nil || seen != orgID {
+		t.Fatalf("premise: a plain pool's first caller read %q (error %v), want organisation %s, which its AfterConnect set", seen, err, orgID)
+	}
+
+	for _, tc := range []struct{ name, stmt string }{
+		{"AC-58/OpenAppConfig refuses a first connection its AfterConnect left with app.org_id set for the session", setOrg},
+		{"AC-58/OpenAppConfig refuses a first connection its AfterConnect left with a temporary table", "CREATE TEMP TABLE leak (id text)"},
+		{"AC-58/OpenAppConfig refuses a first connection its AfterConnect left listening on a channel", "LISTEN leak"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := app.Config()
+			cfg.AfterConnect = leave(tc.stmt)
+			pool, err := db.OpenAppConfig(ctx, cfg)
+			if err == nil {
+				var seen string
+				readErr := pool.QueryRow(ctx, unscoped).Scan(&seen)
+				pool.Close()
+				t.Fatalf("OpenAppConfig accepted a connection its AfterConnect left with %q; a caller outside InOrg then read %q (error %v)",
+					tc.stmt, seen, readErr)
+			}
+			if !errors.Is(err, db.ErrStateAtConnect) {
+				t.Errorf("OpenAppConfig = %v, want an error wrapping %v", err, db.ErrStateAtConnect)
+			}
+		})
+	}
+
+	t.Run("AC-58/a later connection its AfterConnect leaves with app.org_id set for the session fails the call that needed it, and InOrg never runs fn on it", func(t *testing.T) {
+		var leaving atomic.Bool
+		cfg := app.Config()
+		cfg.MaxConns = 1
+		cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+			if leaving.Load() {
+				return leave(setOrg)(ctx, conn)
+			}
+			return nil
+		}
+		pool, err := db.OpenAppConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pool.Close()
+		// Close the pool's one connection, so that the next caller needs a
+		// new one, which the hook now leaves with app.org_id set.
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Conn().Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+		conn.Release()
+		leaving.Store(true)
+
+		var seen string
+		if err := pool.QueryRow(ctx, unscoped).Scan(&seen); !errors.Is(err, db.ErrStateAtConnect) {
+			t.Errorf("a caller outside InOrg on a new connection the hook left with app.org_id read %q, error %v; want an error wrapping %v",
+				seen, err, db.ErrStateAtConnect)
+		}
+		ran := false
+		err = db.InOrg(ctx, pool, testdb.NewID(t, app), func(pgx.Tx) error {
+			ran = true
+			return nil
+		})
+		if ran || !errors.Is(err, db.ErrStateAtConnect) {
+			t.Errorf("InOrg on a new connection the hook left with app.org_id: fn ran %v, error %v; want fn not run, and an error wrapping %v",
+				ran, err, db.ErrStateAtConnect)
+		}
+	})
+}
