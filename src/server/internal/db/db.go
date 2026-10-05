@@ -112,8 +112,9 @@ var ErrNotMigrated = errors.New("no tenant_isolation policy exists yet; run Migr
 // one pgx derives from the statement's own text for the statements it
 // prepares itself; a current or session role other than the ones the
 // connection started with; or app.org_id set for the session. It does not
-// see another custom setting set for the session, such
-// as SET app.note = …, which PostgreSQL does not list, so that reaches the
+// see another custom setting set for the session, such as SET app.note = …,
+// which PostgreSQL does not list, nor a temporary operator, collation or
+// text-search object, which it does not look for; each of these reaches the
 // next caller on the connection.
 func OpenApp(ctx context.Context, url string) (*AppPool, error) {
 	cfg, err := parseConfig(url)
@@ -301,8 +302,11 @@ const connectCheckTimeout = 5 * time.Second
 //
 // It does not see a custom setting other than app.org_id set for the
 // session, such as SET app.note = …: PostgreSQL leaves custom settings out
-// of pg_settings and SHOW ALL, so no query can list them. Nor a row written
-// to a table, which is no session state.
+// of pg_settings and SHOW ALL, so no query can list them. Nor a temporary
+// operator, collation or text-search object, such as a configuration or
+// dictionary, which leaves no relation, type or function in the temporary
+// schema and which it does not look for. Nor a row written to a table,
+// which is no session state.
 //
 // Every relation and function name carries its schema: a session that puts
 // pg_temp first on its search_path finds a temporary view named pg_class

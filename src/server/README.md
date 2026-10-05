@@ -323,7 +323,9 @@ statement that cannot run in a transaction block, such as
 
    It does not find any other custom setting set for the session, such as
    `SET app.note = …`: PostgreSQL does not list custom settings, so no
-   query can. A plain `InOrg` commit, and ordinary queries, leave none of
+   query can. Nor does it look for a temporary operator, collation or
+   text-search object, such as a text-search configuration or dictionary.
+   A plain `InOrg` commit, and ordinary queries, leave none of
    these, and the connection is kept. `AppPool` lends no connection of its
    own, only transactions and statements, so none goes back past the check;
    but the `pgx.Tx` a transaction gives has `Conn()`, the connection itself:
@@ -331,7 +333,8 @@ statement that cannot run in a transaction block, such as
    be another caller's. Should a connection with a held cursor reach
    `InOrg` anyway, `InOrg` closes every such cursor and returns
    `db.ErrOpenCursor`. Never leave any of the state above on a connection,
-   nor a custom setting set for the session. Never set `org_id`, or compare it
+   nor a custom setting set for the session, nor a temporary operator,
+   collation or text-search object. Never set `org_id`, or compare it
    with an ID of your own: the default fills it and the policy filters
    it. The exception is `orgs.id`: `CreateOrg` sets it, and `org.lockOrg`
    writes it back unchanged to lock the organisation's row.
