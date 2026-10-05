@@ -249,7 +249,8 @@ on a rewrite rule on any table, view or other relation, other than a
 view's own `SELECT` rule, since a rule's actions run as the relation's
 owner, even on a view with `security_invoker`; on a `SECURITY DEFINER` function; on a
 trigger function that does not set `search_path = pg_catalog, pg_temp`; on
-a schema outside PostgreSQL's own that `vein_app`, or any role it is a
+any schema but `pg_toast` and the temporary schemas, `pg_catalog` and
+`information_schema` included, that `vein_app`, or any role it is a
 member of, owns or holds `CREATE` on, and on `CREATE` on the database
 (the `TEMPORARY` privilege, which creates only in `pg_temp`, is fine), so
 that no function or operator of `vein_app`'s can stand ahead of

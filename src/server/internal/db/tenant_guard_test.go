@@ -334,6 +334,17 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 			leakFrom: "database {db}"},
 		{name: "AC-58/passes an own schema the app role may only use",
 			setup: "CREATE SCHEMA {s}; GRANT USAGE ON SCHEMA {s} TO {app};"},
+		// pg_catalog and information_schema are on every search_path, so
+		// CREATE on either is checked too; only pg_toast and the temporary
+		// schemas are not.
+		{name: "AC-58/flags CREATE on pg_catalog granted to a role the app role is a member of",
+			setup: `CREATE ROLE {s}_role NOLOGIN;
+				GRANT CREATE ON SCHEMA pg_catalog TO {s}_role;
+				GRANT {s}_role TO {app} WITH INHERIT FALSE;`,
+			leakFrom: "schema pg_catalog"},
+		{name: "AC-58/flags CREATE on information_schema granted to the app role",
+			setup:    "GRANT CREATE ON SCHEMA information_schema TO {app};",
+			leakFrom: "schema information_schema"},
 
 		// VEIN-013: trigger functions pin search_path.
 		{name: "AC-58/flags a trigger function that does not pin search_path",
