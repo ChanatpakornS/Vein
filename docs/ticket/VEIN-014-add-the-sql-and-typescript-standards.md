@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 2)
 acs: []
 deferred: []
 depends_on: []
-status: todo
+status: dev
 ---
 
 # VEIN-014 — Add the SQL and TypeScript standards
