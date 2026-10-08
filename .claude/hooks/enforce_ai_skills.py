@@ -74,7 +74,10 @@ def main():
         return
 
     state_dir = Path(tempfile.gettempdir()) / "claude-ai-skill-hook" / session_id
-    marker = state_dir / (skill_path.stem + ".loaded")
+    # Every skill file is named SKILL.md, so the marker is keyed by the
+    # skill's path, not the file's stem; otherwise the first skill loaded
+    # would mark every other one as loaded too.
+    marker = state_dir / (skill_rel.replace("/", "__") + ".loaded")
 
     if marker.exists():
         # Already loaded this session -- short reminder, no need to resend
