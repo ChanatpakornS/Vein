@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 10)
 acs: [AC-09, AC-58]
 deferred: [AC-09, AC-58]
 depends_on: [VEIN-021]
-status: dev
+status: qa
 ---
 
 # VEIN-022 — Sign in over the JSON API
@@ -33,7 +33,13 @@ status: dev
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `e96b400` feat(httpapi): JSON API with the organisation from the host, sessions and sign-in (prefixed `VEIN-022`)
+- **Files:** `internal/httpapi/api.go`, `errors.go`, `routes.go`, `openapi.json`, `fixture_test.go`, `session_test.go`, `dispatch_test.go` (new); `cmd/vein-api/serve_api_test.go` (new), `cmd/vein-api/main.go` (`serve` uses `httpapi.NewServer(serverDeps(pool, getenv))`)
+- **Checks:** red steps failed as the plan expects; six mutations each failed only their subtest (refusals not kept in `signIn`, `signInWithCode`, `setPassword`; `no_session` not clearing the cookie; the `authorize` check removed; the host not lowercased); `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0 (12 packages; QA's `healthz` and serve tests unchanged); coverage script `--ticket VEIN-022 --check` PASS (AC-09 67 tests, AC-58 963).
+- **Plan deviations:** `setPassword` passes `now`; a wrong current password answers `wrong_password` and commits, `LockedError` answers 429 `locked` with `until` and commits, `ErrNoSession` answers 401 `no_session`, clears the cookie and commits; extra tests ("wrong current passwords count toward the lock and are kept", "wrong codes count toward the lock and are kept", `TestAC09SetPasswordOnAnEndedSessionAnswersNoSession`); the host is already lowercased whole in `orgOf`.
+- **Not done:** cookies are `Secure` unless the base domain is exactly `localhost` (a mixed-case `LOCALHOST` gets `Secure`); test runs leave organisation rows; the browser part of AC-09 is VEIN-026's, role-checked endpoints VEIN-023's.
 
 ## QA
 
