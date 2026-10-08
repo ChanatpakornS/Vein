@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 10)
 acs: [AC-09, AC-58]
 deferred: [AC-09, AC-58]
 depends_on: [VEIN-021]
-status: feedback
+status: done
 ---
 
 # VEIN-022 — Sign in over the JSON API
@@ -41,6 +41,16 @@ status: feedback
 - **Plan deviations:** `setPassword` passes `now`; a wrong current password answers `wrong_password` and commits, `LockedError` answers 429 `locked` with `until` and commits, `ErrNoSession` answers 401 `no_session`, clears the cookie and commits; extra tests ("wrong current passwords count toward the lock and are kept", "wrong codes count toward the lock and are kept", `TestAC09SetPasswordOnAnEndedSessionAnswersNoSession`); the host is already lowercased whole in `orgOf`.
 - **Not done:** cookies are `Secure` unless the base domain is exactly `localhost` (a mixed-case `LOCALHOST` gets `Secure`); test runs leave organisation rows; the browser part of AC-09 is VEIN-026's, role-checked endpoints VEIN-023's.
 
+### Round 2
+
+- **Commits:** `4ee8318` VEIN-022 fix: read bodies before the transaction, bound slow clients, validate the base domain
+- **Files:** `internal/httpapi/api.go`, `errors.go`, `routes.go`, `openapi.json`, `session_test.go`, `body_test.go` (new); `cmd/vein-api/main.go`, `createorg.go`, `serve_api_test.go`
+- **Fixes:** (1) each body route names its type (`bodyOf[T]`) and the dispatcher reads and decodes it before `db.InOrg`, under a per-request read deadline (`Deps.BodyTimeout`, 10s); the server sets `ReadHeaderTimeout` 5s, `ReadTimeout` 30s, `IdleTimeout` 60s (`TestASlowBodyHoldsNoDatabaseConnection`). (2) 413 `payload_too_large` for an oversize body, 400 for malformed JSON, other read errors a logged 500 (`TestDecodeTellsTheBodysRefusalsApart`). (3) an expired deadline is logged, a cancelled request is not. (4) `VEIN_BASE_DOMAIN` is trimmed, lowercased, one trailing dot dropped, and refused at startup unless it is a bare domain; `localhost` is compared after normalising (`TestTheBaseDomainIsABareDomain`, `TestABadBaseDomainIsRefusedAtStartup`).
+- **Ride-alongs:** `Sec-Fetch-Site: same-site` on an unsafe request answers `bad_origin`; the host loses one trailing dot; the `/api/` catch-all sets `no-store`; `openapi.json` lists 400 and 413 on body routes and 429 on `setPassword` (`TestTheContractListsTheBodysRefusals`).
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0; coverage `--ticket VEIN-022 --check` PASS. QA's tests unchanged.
+- **Plan deviations:** on a body route a malformed body answers 400 before the session is checked, so a signed-out client sending a bad body to `setPassword` gets 400, not 401. A body read that hits the deadline answers a logged 500, not 408.
+- **Not done:** `httpapi.NewServer` only lowercases `BaseDomain` and relies on `cmd/vein-api` to validate it.
+
 ## QA
 
 ### Round 1 — PASS
@@ -67,3 +77,9 @@ status: feedback
   3. `api.go:332-336`: a 503 for an expired deadline is never logged; log `DeadlineExceeded` (not `Canceled`). (review)
   4. `api.go:71`, `createorg.go:189-193`: `VEIN_BASE_DOMAIN` is lowercased but not validated, so `localhost:8080`, a leading or trailing dot or `Localhost` makes every request 404 or turns on `Secure` over plain HTTP with no log. Normalise it, refuse a value that is not a bare domain at startup, and compare with `localhost` after normalising. (review; QA)
 - **Non-blocking** (ride along): refuse `Sec-Fetch-Site: same-site` for unsafe requests too, since sibling subdomains are other organisations (QA); trim one trailing dot from the host (review; QA); the `/api/` catch-all sets `Cache-Control: no-store` (review); `openapi.json` lists 429 for `setPassword`, and 413 once added (review). Left: the full response list in the contract and a status-code parity test; the `__Host-` cookie prefix (Plan 6, with HTTPS); staff ID case sensitivity (a product question for Plan 3's people import).
+
+### Round 2 — 2026-10-08
+
+- **Checked by the orchestrator** (no QA rerun; QA's tests unchanged): `gofmt -l .` empty, `go vet ./...` exit 0, `go test -race -count=1 ./internal/httpapi/ ./cmd/vein-api/` ok, coverage `--ticket VEIN-022 --check` PASS (AC-09, AC-58 pass).
+- **Blocking:** none. All four round 1 items fixed, with the ride-alongs.
+- **Non-blocking** (left): the full response list in the contract and a status-code parity test; the `__Host-` cookie prefix (Plan 6); staff ID case sensitivity (asked of the product owner); `NewServer` trusts its caller to validate `BaseDomain`.
