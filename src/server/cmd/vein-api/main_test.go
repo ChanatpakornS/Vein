@@ -275,22 +275,51 @@ func TestServeAnswersHealthzUntilItsContextIsCancelled(t *testing.T) {
 }
 
 func TestListenAddrIsVEIN_ADDROrPort8080(t *testing.T) {
+	dev := "http://127.0.0.1:3000"
 	tests := []struct {
-		name string
-		env  map[string]string
-		want string
+		name   string
+		env    map[string]string
+		want   string
+		refuse bool
 	}{
-		{"VEIN_ADDR unset", nil, ":8080"},
-		{"VEIN_ADDR empty", map[string]string{"VEIN_ADDR": ""}, ":8080"},
-		{"VEIN_ADDR a port", map[string]string{"VEIN_ADDR": ":9090"}, ":9090"},
-		{"VEIN_ADDR a host and port", map[string]string{"VEIN_ADDR": "127.0.0.1:0"}, "127.0.0.1:0"},
+		{"VEIN_ADDR unset", nil, ":8080", false},
+		{"VEIN_ADDR empty", map[string]string{"VEIN_ADDR": ""}, ":8080", false},
+		{"VEIN_ADDR a port", map[string]string{"VEIN_ADDR": ":9090"}, ":9090", false},
+		{"VEIN_ADDR a host and port", map[string]string{"VEIN_ADDR": "127.0.0.1:0"}, "127.0.0.1:0", false},
+		// The dev proxy passes requests to a dev server that runs any code
+		// it is sent, so vein-api is then reachable from this machine only.
+		{"the dev proxy, VEIN_ADDR unset", map[string]string{"VEIN_WEB_DEV_URL": dev}, "127.0.0.1:8080", false},
+		{"the dev proxy on 127.0.0.1", map[string]string{"VEIN_WEB_DEV_URL": dev, "VEIN_ADDR": "127.0.0.1:9090"}, "127.0.0.1:9090", false},
+		{"the dev proxy on localhost", map[string]string{"VEIN_WEB_DEV_URL": dev, "VEIN_ADDR": "localhost:9090"}, "localhost:9090", false},
+		{"the dev proxy on [::1]", map[string]string{"VEIN_WEB_DEV_URL": dev, "VEIN_ADDR": "[::1]:9090"}, "[::1]:9090", false},
+		{"the dev proxy on every interface", map[string]string{"VEIN_WEB_DEV_URL": dev, "VEIN_ADDR": ":8080"}, "", true},
+		{"the dev proxy on 0.0.0.0", map[string]string{"VEIN_WEB_DEV_URL": dev, "VEIN_ADDR": "0.0.0.0:8080"}, "", true},
+		{"the dev proxy on another address", map[string]string{"VEIN_WEB_DEV_URL": dev, "VEIN_ADDR": "192.168.1.5:8080"}, "", true},
+		{"the dev proxy on no address", map[string]string{"VEIN_WEB_DEV_URL": dev, "VEIN_ADDR": "8080"}, "", true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := listenAddr(envOf(tc.env)); got != tc.want {
-				t.Errorf("listenAddr = %q, want %q", got, tc.want)
+			got, err := listenAddr(envOf(tc.env))
+			switch {
+			case tc.refuse && (err == nil || !strings.Contains(err.Error(), "VEIN_ADDR")):
+				t.Errorf("listenAddr = %q, %v; want an error naming VEIN_ADDR", got, err)
+			case !tc.refuse && (err != nil || got != tc.want):
+				t.Errorf("listenAddr = %q, %v; want %q", got, err, tc.want)
 			}
 		})
+	}
+}
+
+// serve refuses a listen address off this machine with the dev proxy
+// before it connects to the database.
+func TestServeRefusesTheDevProxyOnEveryInterface(t *testing.T) {
+	err := serve(context.Background(), envOf(map[string]string{
+		"VEIN_WEB_DEV_URL":  "http://127.0.0.1:3000",
+		"VEIN_ADDR":         ":8080",
+		"VEIN_DATABASE_URL": "postgres://nobody@127.0.0.1:1/none",
+	}), nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "VEIN_ADDR") {
+		t.Errorf("serve = %v, want an error naming VEIN_ADDR", err)
 	}
 }
 

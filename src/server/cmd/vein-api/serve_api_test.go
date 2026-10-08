@@ -116,6 +116,11 @@ func TestServerDepsReadsTheApp(t *testing.T) {
 		{"a dev address that is not one", map[string]string{"VEIN_WEB_DEV_URL": "127.0.0.1:3000"}, false, "VEIN_WEB_DEV_URL"},
 		{"a dev address with a path", map[string]string{"VEIN_WEB_DEV_URL": "http://127.0.0.1:3000/app"}, false, "VEIN_WEB_DEV_URL"},
 		{"the dev server off localhost", map[string]string{"VEIN_WEB_DEV_URL": "http://127.0.0.1:3000", "VEIN_BASE_DOMAIN": "vein.example"}, false, "development only"},
+		{"the dev server at localhost", map[string]string{"VEIN_WEB_DEV_URL": "http://localhost:3000"}, true, ""},
+		{"the dev server at [::1]", map[string]string{"VEIN_WEB_DEV_URL": "http://[::1]:3000"}, true, ""},
+		{"the dev server on another machine", map[string]string{"VEIN_WEB_DEV_URL": "http://192.168.1.5:3000"}, false, "this machine"},
+		{"the dev server at a name", map[string]string{"VEIN_WEB_DEV_URL": "http://dev.example:3000"}, false, "this machine"},
+		{"the dev server at a name under localhost", map[string]string{"VEIN_WEB_DEV_URL": "http://localhost.evil.example:3000"}, false, "this machine"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d, err := serverDeps(nil, envOf(tc.env))

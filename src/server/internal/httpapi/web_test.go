@@ -1,11 +1,17 @@
 package httpapi
 
 import (
+	"bytes"
+	"errors"
 	"io"
+	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/fstest"
 
@@ -33,6 +39,11 @@ var exported = fstest.MapFS{
 	"404.html":                            {Data: []byte(`<!DOCTYPE html><html lang="th"><script>` + bootstrap + `</script>not found</html>`)},
 	"_next/static/chunks/app.js":          {Data: []byte(`console.log("vein")`)},
 	"_next/static/chunks/app.css":         {Data: []byte(`body{}`)},
+	"_not-found.html":                     {Data: []byte(`<!DOCTYPE html><html lang="th"><script>` + bootstrap + `</script>not found</html>`)},
+	".well-known/security.txt":            {Data: []byte(`Contact: mailto:security@vein.example`)},
+	".env":                                {Data: []byte(`SECRET=1`)},
+	"assets/.hidden/x.txt":                {Data: []byte(`hidden`)},
+	"pipe":                                {Mode: fs.ModeNamedPipe},
 	"favicon.ico":                         {Data: []byte{0, 0, 1, 0}},
 }
 
@@ -73,7 +84,10 @@ func TestTheAppIsServedBesideTheAPI(t *testing.T) {
 		{"a built script, kept for a year", "/_next/static/chunks/app.js", 200, `console.log("vein")`, "public, max-age=31536000, immutable", contentSecurityPolicy(nil)},
 		{"another file is itself", "/favicon.ico", 200, "\x00\x00\x01\x00", "no-cache", contentSecurityPolicy(nil)},
 		{"an unknown path is the 404 page", "/nothing/here", 404, "<!DOCTYPE html>", "no-cache", pageCSP},
-		{"an unknown script too", "/_next/static/chunks/gone.js", 404, "<!DOCTYPE html>", "no-cache", pageCSP},
+		{"an unknown built file is a bare 404, not a page", "/_next/static/chunks/gone.js", 404, "", "no-cache", contentSecurityPolicy(nil)},
+		{"the 404 page by name is still not found", "/404", 404, "<!DOCTYPE html>", "no-cache", pageCSP},
+		{"its file name too", "/404.html", 404, "<!DOCTYPE html>", "no-cache", pageCSP},
+		{"Next's own name for it too", "/_not-found", 404, "<!DOCTYPE html>", "no-cache", pageCSP},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := send(http.MethodGet, tc.target, nil)
@@ -214,5 +228,96 @@ func TestTheDevProxyKeepsTheHost(t *testing.T) {
 	dev.Close()
 	if rec := get("/"); rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "pnpm dev") {
 		t.Errorf("GET / with the dev server down = %d %q, want 502 saying to run pnpm dev", rec.Code, rec.Body.String())
+	}
+}
+
+// failingFS answers an open or stat of favicon.ico, or of any path under
+// it, with err, as the operating system does for paths it cannot resolve
+// or a file the server's user may not read.
+type failingFS struct {
+	fs.FS
+	err error
+}
+
+func (f failingFS) Open(name string) (fs.File, error) {
+	if strings.HasPrefix(name, "favicon.ico") {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: f.err}
+	}
+	return f.FS.Open(name)
+}
+
+// A path that names nothing in the build is the 404 page, whatever error
+// the file system gives for it; only a build the server may not read is
+// its own fault, logged and answered 503. Hidden files and anything that
+// is not a regular file are never served.
+func TestTheAppAnswersNotFoundForWhatItCannotServe(t *testing.T) {
+	get := func(h http.Handler, target string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		return rec
+	}
+	for _, err := range []error{syscall.ENOTDIR, syscall.ENAMETOOLONG, syscall.EINVAL, syscall.ELOOP, errors.New("odd")} {
+		t.Run(err.Error(), func(t *testing.T) {
+			var logged bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+			web, nerr := NewWebApp(failingFS{exported, err})
+			if nerr != nil {
+				t.Fatal(nerr)
+			}
+			if rec := get(web, "/favicon.ico/x"); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "not found") {
+				t.Errorf("GET with open error %v = %d %q, want the 404 page", err, rec.Code, rec.Body.String())
+			}
+			if strings.Contains(logged.String(), "level=ERROR") {
+				t.Errorf("open error %v logged at ERROR: %s", err, logged.String())
+			}
+		})
+	}
+	t.Run("a build the server may not read", func(t *testing.T) {
+		web, err := NewWebApp(failingFS{exported, fs.ErrPermission})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec := get(web, "/favicon.ico"); rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("GET /favicon.ico unreadable = %d, want 503", rec.Code)
+		}
+	})
+	web, err := NewWebApp(exported)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"/.env", "/assets/.hidden/x.txt", "/pipe"} {
+		if rec := get(web, target); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "not found") {
+			t.Errorf("GET %s = %d %q, want the 404 page", target, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := get(web, "/.well-known/security.txt"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Contact") {
+		t.Errorf("GET /.well-known/security.txt = %d %q, want the file", rec.Code, rec.Body.String())
+	}
+}
+
+// Only JavaScript is hashed into the policy, and a script element ends at
+// any closing tag the browser accepts.
+func TestScriptHashesTakeOnlyInlineJavaScript(t *testing.T) {
+	hash := func(s string) string {
+		return scriptHashes([]byte("<script>" + s + "</script>"))[0]
+	}
+	for _, tc := range []struct {
+		name, html string
+		want       []string
+	}{
+		{"a closing tag with a space", `<script>self.a=1</script >`, []string{hash("self.a=1")}},
+		{"a closing tag with a slash", `<script>self.a=1</script/>`, []string{hash("self.a=1")}},
+		{"a module", `<script type="module">self.a=1</script>`, []string{hash("self.a=1")}},
+		{"a JavaScript type", `<script type='text/javascript'>self.a=1</script>`, []string{hash("self.a=1")}},
+		{"JSON data", `<script type="application/json">{"a":1}</script>`, nil},
+		{"an unquoted data type", `<script type=application/ld+json>{"a":1}</script>`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := scriptHashes([]byte(tc.html)); !slices.Equal(got, tc.want) {
+				t.Errorf("scriptHashes(%q) = %q, want %q", tc.html, got, tc.want)
+			}
+		})
 	}
 }

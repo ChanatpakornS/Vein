@@ -1,7 +1,10 @@
 {
   "app": { "loading": "Loading…" },
   "language": { "th": "ไทย", "en": "English", "label": "Language" },
-  "org": { "notFound": "No hospital uses this address. Check the web address." },
+  "org": {
+    "notFound": "No hospital uses this address. Check the web address.",
+    "unavailable": "Vein cannot be reached right now. Please try again."
+  },
   "home": { "welcome": "Welcome to {{org}}" },
   "notFound": { "title": "Page not found", "home": "Back to the home page" },
   "error": {

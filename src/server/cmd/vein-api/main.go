@@ -10,8 +10,11 @@
 //	                  linking uses the LINE Login channel in
 //	                  VEIN_LINE_CHANNEL_ID and VEIN_LINE_CHANNEL_SECRET, if set;
 //	                  the app is served from VEIN_WEB_DIR (src/web/out after
-//	                  pnpm build) or, in development, proxied to the Next dev
-//	                  server at VEIN_WEB_DEV_URL, if either is set
+//	                  pnpm build, read at startup, so restart after a
+//	                  rebuild) or, in development, proxied to the Next dev
+//	                  server on this machine at VEIN_WEB_DEV_URL, if either
+//	                  is set; with the dev proxy, VEIN_ADDR must be a
+//	                  loopback address and defaults to 127.0.0.1:8080
 //	vein-api migrate  apply the database migrations, connecting as the
 //	                  schema owner from VEIN_MIGRATE_URL
 //	vein-api create-org -name N -slug S -admin-staff-id ID -admin-name A [-track T] [-rank R]
@@ -54,6 +57,10 @@ const shutdownTimeout = 10 * time.Second
 
 // defaultAddr is the address serve listens on when VEIN_ADDR is unset.
 const defaultAddr = ":8080"
+
+// defaultDevAddr is the address serve listens on when VEIN_ADDR is unset
+// and the dev proxy is on: this machine only.
+const defaultDevAddr = "127.0.0.1:8080"
 
 func main() {
 	ctx, stop := notifyContext()
@@ -177,6 +184,10 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
+	addr, err := listenAddr(getenv)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
 	url, err := requireEnv(getenv, "VEIN_DATABASE_URL")
 	if err != nil {
 		return err
@@ -190,7 +201,7 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 	// waits for requests using it.
 	defer pool.Close()
 
-	ln, err := listen(ctx, "tcp", listenAddr(getenv))
+	ln, err := listen(ctx, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
@@ -237,8 +248,10 @@ func serverDeps(pool *db.AppPool, getenv func(string) string) (httpapi.Deps, err
 // read now, or, in development, a proxy to the Next dev server at
 // VEIN_WEB_DEV_URL; nil, serving no app, when neither is set. It returns an
 // error if both are set, if VEIN_WEB_DIR is not a build of the app, or if
-// VEIN_WEB_DEV_URL is not a plain http or https address or is set with a
-// base domain other than localhost: the dev server is for development only.
+// VEIN_WEB_DEV_URL is not a plain http or https address on this machine
+// (see loopbackHost) or is set with a base domain other than localhost: the
+// dev server is for development only. The build is read once, so a new one
+// is served only after a restart.
 func webApp(getenv func(string) string, domain string) (http.Handler, error) {
 	dir := strings.TrimSpace(getenv("VEIN_WEB_DIR"))
 	dev := strings.TrimSpace(getenv("VEIN_WEB_DEV_URL"))
@@ -256,6 +269,9 @@ func webApp(getenv func(string) string, domain string) (http.Handler, error) {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
 			(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 			return nil, errors.New("VEIN_WEB_DEV_URL must be the dev server's address, such as http://127.0.0.1:3000")
+		}
+		if !loopbackHost(u.Hostname()) {
+			return nil, errors.New("VEIN_WEB_DEV_URL must be a dev server on this machine: localhost, 127.0.0.1 or [::1]")
 		}
 		if domain != defaultBaseDomain {
 			return nil, errors.New("VEIN_WEB_DEV_URL is for development only; it needs VEIN_BASE_DOMAIN unset or localhost")
@@ -319,12 +335,35 @@ func newHTTPServer(h http.Handler) *http.Server {
 }
 
 // listenAddr returns the address VEIN_ADDR names, or defaultAddr if getenv
-// reports it unset or empty.
-func listenAddr(getenv func(string) string) string {
-	if addr := getenv("VEIN_ADDR"); addr != "" {
-		return addr
+// reports it unset or empty. With the dev proxy on (VEIN_WEB_DEV_URL set),
+// it defaults to defaultDevAddr instead, and returns an error if VEIN_ADDR
+// is not a loopback address: the Next dev server runs whatever code it is
+// sent, so it must not be reachable from another machine.
+func listenAddr(getenv func(string) string) (string, error) {
+	addr := getenv("VEIN_ADDR")
+	if strings.TrimSpace(getenv("VEIN_WEB_DEV_URL")) == "" {
+		if addr == "" {
+			return defaultAddr, nil
+		}
+		return addr, nil
 	}
-	return defaultAddr
+	if addr == "" {
+		return defaultDevAddr, nil
+	}
+	if host, _, err := net.SplitHostPort(addr); err != nil || !loopbackHost(host) {
+		return "", errors.New("VEIN_ADDR must be a loopback address, such as 127.0.0.1:8080, while VEIN_WEB_DEV_URL is set")
+	}
+	return addr, nil
+}
+
+// loopbackHost reports whether host, from a URL or a listen address, is
+// this machine by name or loopback address: localhost, 127.0.0.1 or ::1.
+func loopbackHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
 }
 
 // serveResult turns the error http.Server.Serve returned into serveOn's

@@ -22,16 +22,32 @@ void i18n.use(initReactI18next).init({
   interpolation: { escapeValue: false }, // React escapes what it renders
 });
 
-// setLanguage switches the app to language and keeps the choice.
+// setLanguage switches the app to language and keeps the choice, where
+// this browser lets it: LINE's in-app browser and Safari may refuse
+// storage, and the switch must work there all the same.
 export function setLanguage(language: Language): void {
-  localStorage.setItem(storageKey, language);
   void i18n.changeLanguage(language);
   document.documentElement.lang = language;
+  try {
+    localStorage.setItem(storageKey, language);
+  } catch {
+    // Storage is blocked; the choice lasts until the page is left.
+  }
+}
+
+// storedLanguage is the language kept in this browser, or null if none is
+// or storage is blocked.
+function storedLanguage(): string | null {
+  try {
+    return localStorage.getItem(storageKey);
+  } catch {
+    return null;
+  }
 }
 
 // applyStoredLanguage switches to the language kept in this browser, if any.
 export function applyStoredLanguage(): void {
-  if (localStorage.getItem(storageKey) === 'en') {
+  if (storedLanguage() === 'en') {
     setLanguage('en');
   }
 }

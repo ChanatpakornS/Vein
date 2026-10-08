@@ -7,12 +7,14 @@ import { useOrg } from '../api/queries';
 import { languages, setLanguage } from '../i18n';
 
 // Frame is every screen's frame: the hospital's name and the language
-// choice above the screen, and a notice when no hospital uses this address.
+// choice above the screen, and a notice when no hospital uses this address
+// or Vein cannot be reached.
 // It fits a 360 px screen (AC-12).
 export function Frame({ children }: { children: ReactNode }) {
   const { t, i18n } = useTranslation();
   const org = useOrg();
   const notFound = org.error instanceof ApiError && org.error.code === 'not_found';
+  const notice = org.isError ? (notFound ? 'org.notFound' : 'org.unavailable') : null;
   return (
     <div className="mx-auto flex min-h-screen max-w-md flex-col px-4">
       <header className="flex items-center justify-between gap-2 py-3">
@@ -33,9 +35,9 @@ export function Frame({ children }: { children: ReactNode }) {
           ))}
         </nav>
       </header>
-      {notFound && (
+      {notice && (
         <p role="alert" className="mb-4 rounded bg-amber-100 p-3">
-          {t('org.notFound')}
+          {t(notice)}
         </p>
       )}
       <main className="flex-1">{children}</main>

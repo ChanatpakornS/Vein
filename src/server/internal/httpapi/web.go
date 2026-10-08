@@ -39,13 +39,42 @@ type webPage struct {
 	csp string
 }
 
-// inlineScript matches a script element and its content. React escapes
-// "<" in every attribute value and text it renders, and Next escapes
-// "</script" inside the scripts it writes, so a match is one element.
-var inlineScript = regexp.MustCompile(`(?is)<script\b([^>]*)>(.*?)</script\s*>`)
+// inlineScript matches a script element and its content, which ends, as in
+// a browser, at the first "</script" followed by a space, "/" or ">". React
+// escapes "<" in every attribute value and text it renders, and Next
+// escapes "</script" inside the scripts it writes, so a match is one
+// element.
+var inlineScript = regexp.MustCompile(`(?is)<script\b([^>]*)>(.*?)</script[\s/>]`)
 
 // hasSrc matches a script element's src attribute.
 var hasSrc = regexp.MustCompile(`(?i)\ssrc\s*=`)
+
+// scriptType matches a script element's type attribute, quoted or not.
+var scriptType = regexp.MustCompile(`(?i)\stype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))`)
+
+// javaScriptTypes are the type attributes, lower-cased and trimmed, with
+// which a browser runs a script element's text: the JavaScript MIME types
+// HTML lists, and module. Any other type is data, which the policy need
+// not allow.
+var javaScriptTypes = map[string]bool{
+	"": true, "module": true,
+	"application/ecmascript": true, "application/javascript": true, "application/x-ecmascript": true,
+	"application/x-javascript": true, "text/ecmascript": true, "text/javascript": true,
+	"text/javascript1.0": true, "text/javascript1.1": true, "text/javascript1.2": true,
+	"text/javascript1.3": true, "text/javascript1.4": true, "text/javascript1.5": true,
+	"text/jscript": true, "text/livescript": true, "text/x-ecmascript": true, "text/x-javascript": true,
+}
+
+// runsAsJavaScript reports whether a script element with attrs runs its
+// text as JavaScript, by its type attribute.
+func runsAsJavaScript(attrs []byte) bool {
+	m := scriptType.FindSubmatch(attrs)
+	if m == nil {
+		return true
+	}
+	t := string(m[1]) + string(m[2]) + string(m[3])
+	return javaScriptTypes[strings.ToLower(strings.TrimSpace(t))]
+}
 
 // contentSecurityPolicy returns the policy for a page whose inline scripts
 // have the given CSP hashes: scripts from this origin and those inline
@@ -64,12 +93,13 @@ func contentSecurityPolicy(scriptHashes []string) string {
 }
 
 // scriptHashes returns the CSP hashes of html's inline scripts, sorted and
-// without repeats. A browser hashes a script's text after turning each CR LF
+// without repeats; scripts with a src, and data scripts such as
+// application/json, are left out. A browser hashes a script's text after turning each CR LF
 // and lone CR into LF, so the hash is taken the same way.
 func scriptHashes(html []byte) []string {
 	var hashes []string
 	for _, m := range inlineScript.FindAllSubmatch(html, -1) {
-		if hasSrc.Match(m[1]) {
+		if hasSrc.Match(m[1]) || !runsAsJavaScript(m[1]) {
 			continue
 		}
 		text := bytes.ReplaceAll(bytes.ReplaceAll(m[2], []byte("\r\n"), []byte("\n")), []byte("\r"), []byte("\n"))
@@ -83,16 +113,19 @@ func scriptHashes(html []byte) []string {
 // NewWebApp returns the handler that serves the app's static export from
 // files, for GET and HEAD; any other method answers 405. A path is served,
 // in this order, as the page <path>.html or <path>/index.html ("/" is
-// index.html), as the file it names, or as 404.html with status 404. Files
-// under _next/static/ have content-hashed names, so browsers keep them for a
-// year; everything else is sent with no-cache, so a new build is seen as
-// soon as the server restarts with it. Every response carries the security
-// headers, and every page the Content-Security-Policy for its own inline
-// scripts.
+// index.html), as the regular file it names, or as 404.html with status
+// 404. The not-found page asked for by name (/404, /404.html, /_not-found)
+// has status 404 too. A path with a hidden segment, one starting with ".",
+// names nothing, except under /.well-known/. A missing file under _next/,
+// which only a script or style element asks for, is a 404 with no body.
+// Files under _next/static/ have content-hashed names, so browsers keep
+// them for a year; everything else is sent with no-cache. Every response
+// carries the security headers, and every page the Content-Security-Policy
+// for its own inline scripts.
 //
-// NewWebApp reads every HTML file once, now. It returns an error if files
-// has no index.html or no 404.html, which every `next build` with output
-// 'export' writes.
+// NewWebApp reads every HTML file once, now, so a new build is served only
+// once the server restarts. It returns an error if files has no index.html
+// or no 404.html, which every `next build` with output 'export' writes.
 func NewWebApp(files fs.FS) (http.Handler, error) {
 	a := &webApp{files: files, pages: map[string]webPage{}}
 	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
@@ -101,6 +134,9 @@ func NewWebApp(files fs.FS) (http.Handler, error) {
 		}
 		if d.IsDir() || path.Ext(name) != ".html" {
 			return nil
+		}
+		if info, err := fs.Stat(files, name); err != nil || !info.Mode().IsRegular() {
+			return nil // not a page: a link to nothing, or no regular file
 		}
 		body, err := fs.ReadFile(files, name)
 		if err != nil {
@@ -135,16 +171,53 @@ func (a *webApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = "index"
 	}
+	notFound := a.pages["404.html"]
+	if hidden(name) {
+		a.servePage(w, r, http.StatusNotFound, notFound)
+		return
+	}
 	for _, page := range []string{name + ".html", name + "/index.html", name} {
 		if p, ok := a.pages[page]; ok {
-			a.servePage(w, r, http.StatusOK, p)
+			status := http.StatusOK
+			if notFoundPages[page] {
+				status, p = http.StatusNotFound, notFound
+			}
+			a.servePage(w, r, status, p)
 			return
 		}
 	}
-	if a.serveFile(w, r, name) {
-		return
+	switch a.serveFile(w, r, name) {
+	case fileServed:
+	case fileMissing:
+		if strings.HasPrefix(name, "_next/") {
+			// A script or style element asked for it; a page would be
+			// read as neither.
+			h.Set("Content-Security-Policy", contentSecurityPolicy(nil))
+			h.Set("Cache-Control", "no-cache")
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		a.servePage(w, r, http.StatusNotFound, notFound)
+	default:
+		a.servePage(w, r, http.StatusNotFound, notFound)
 	}
-	a.servePage(w, r, http.StatusNotFound, a.pages["404.html"])
+}
+
+// notFoundPages are the export's names for its not-found page, which is
+// never served with status 200.
+var notFoundPages = map[string]bool{
+	"404.html": true, "404/index.html": true, "_not-found.html": true, "_not-found/index.html": true,
+}
+
+// hidden reports whether the cleaned path name has a segment starting with
+// ".", other than .well-known: no such file is part of the app.
+func hidden(name string) bool {
+	for seg := range strings.SplitSeq(name, "/") {
+		if strings.HasPrefix(seg, ".") && seg != ".well-known" {
+			return true
+		}
+	}
+	return false
 }
 
 // servePage sends page p with status.
@@ -166,30 +239,40 @@ func (a *webApp) servePage(w http.ResponseWriter, r *http.Request, status int, p
 	}
 }
 
-// serveFile sends the file name, if it exists, and reports whether it
-// answered.
-func (a *webApp) serveFile(w http.ResponseWriter, r *http.Request, name string) bool {
-	f, err := a.files.Open(name)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrInvalid) {
-		return false
-	}
+// fileResult is what serveFile did.
+type fileResult int
+
+const (
+	fileServed     fileResult = iota // it answered, with the file or a 503
+	fileMissing                      // nothing has the name
+	fileNotRegular                   // the name is a directory or another non-regular file
+)
+
+// serveFile sends the regular file name, if there is one. Any error
+// resolving the name means there is none (ENOTDIR, ENAMETOOLONG and EINVAL
+// among them, which any client can cause), except a permission error: the
+// build is unreadable, which is logged and answered 503.
+func (a *webApp) serveFile(w http.ResponseWriter, r *http.Request, name string) fileResult {
+	// Stat first, so a FIFO or device is never opened.
+	info, err := fs.Stat(a.files, name)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "web: open the app's file", "name", name, "err", err)
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
-		return true
+		return a.fileError(w, r, name, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fileNotRegular
+	}
+	f, err := a.files.Open(name)
+	if err != nil {
+		return a.fileError(w, r, name, err)
 	}
 	defer func() { _ = f.Close() }() // read-only; a close error loses nothing
-	info, err := f.Stat()
-	if err != nil || info.IsDir() {
-		return false
-	}
 	content, ok := f.(io.ReadSeeker)
 	if !ok {
 		b, err := io.ReadAll(f)
 		if err != nil {
 			slog.ErrorContext(r.Context(), "web: read the app's file", "name", name, "err", err)
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
-			return true
+			return fileServed
 		}
 		content = bytes.NewReader(b)
 	}
@@ -201,7 +284,19 @@ func (a *webApp) serveFile(w http.ResponseWriter, r *http.Request, name string) 
 		h.Set("Cache-Control", "no-cache")
 	}
 	http.ServeContent(w, r, name, info.ModTime(), content)
-	return true
+	return fileServed
+}
+
+// fileError answers err from finding or opening the file name: a
+// permission error is logged and answered 503; any other means the file is
+// missing.
+func (a *webApp) fileError(w http.ResponseWriter, r *http.Request, name string, err error) fileResult {
+	if !errors.Is(err, fs.ErrPermission) {
+		return fileMissing
+	}
+	slog.ErrorContext(r.Context(), "web: the app's file cannot be read", "name", name, "err", err)
+	http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	return fileServed
 }
 
 // NewWebDevProxy returns the handler that, in development, passes every

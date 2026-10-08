@@ -32,12 +32,29 @@ export class ApiError extends Error {
   }
 }
 
-// unwrap returns a call's data, or throws its refusal as an ApiError.
-export function unwrap<T>(result: { data?: T; error?: unknown; response: Response }): T {
-  if (result.data !== undefined) {
-    return result.data;
+// A Result is what the client returns for a call.
+type Result<T> = { data?: T; error?: unknown; response: Response };
+
+// unwrap returns a call's data, or throws its refusal as an ApiError. A
+// reply is a success by its status, so a 2xx without the body the call
+// promises is an ApiError too ('unknown'); calls answered with no body use
+// unwrapEmpty.
+export function unwrap<T>(result: Result<T>): T {
+  if (!result.response.ok) {
+    throw toApiError(result.response, result.error);
   }
-  throw toApiError(result.response, result.error);
+  if (result.data === undefined) {
+    throw new ApiError(result.response.status, 'unknown');
+  }
+  return result.data;
+}
+
+// unwrapEmpty checks a call answered with no body, such as sign-out's 204,
+// and throws its refusal as an ApiError.
+export function unwrapEmpty(result: Result<unknown>): void {
+  if (!result.response.ok) {
+    throw toApiError(result.response, result.error);
+  }
 }
 
 // toApiError reads the API's error body, {"error":{"code","params"}}.
