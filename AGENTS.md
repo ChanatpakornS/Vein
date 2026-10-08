@@ -42,6 +42,9 @@ Before editing a file, load the standards for its type and follow them:
 | File pattern | Load this context |
 |--------------|-------------------|
 | `*.go` | `.claude/skills/go-standards/SKILL.md` |
+| `*.sql` | `.claude/skills/sql-standards/SKILL.md` |
+| `*.ts` | `.claude/skills/typescript-standards/SKILL.md` |
+| `*.tsx` | `.claude/skills/typescript-standards/SKILL.md` |
 
 Rules:
 

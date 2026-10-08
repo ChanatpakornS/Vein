@@ -21,9 +21,11 @@ it builds on real code instead of guesses.
 - **pgx v5:** driver and connection pool, with hand-written SQL and no ORM.
 - **Embedded SQL migrations:** forward-only, applied by a small migrator in
   `internal/db`, so no migration tool is needed.
-- **React + TypeScript on Vite:** the staff and admin app, from Plan 2.
-  Proposed libraries, confirmed when Plan 2 is written: React Router,
-  TanStack Query, react-i18next, Tailwind CSS, Vitest and Testing Library.
+- **React + TypeScript on Vite:** the staff and admin app, from Plan 2,
+  with React Router, TanStack Query, react-i18next, Tailwind CSS, Vitest
+  and Testing Library, ESLint and Prettier, and openapi-typescript with
+  openapi-fetch for the typed API client (confirmed in Plan 2; versions
+  pinned in `src/web/package.json`).
 - **Later plans:**
   - excelize for Excel import and export (Plans 3, 4 and 9);
   - LINE Messaging API and LINE Login (Plans 5 and 9; LIFF optional);
@@ -77,9 +79,9 @@ it builds on real code instead of guesses.
 - **Frontend:** lives in `src/web`. In production the Go binary serves it,
   so it runs on the same origin as the JSON API under `/api/v1`, with no
   CORS.
-- **Standards:** `AGENTS.md` has standards for `.go` only. Plan 2 should add
-  TypeScript standards before the first `.ts` file. `.sql` files follow the
-  tenancy rules in `src/server/README.md`.
+- **Standards:** `AGENTS.md` maps `.go`, `.sql`, `.ts` and `.tsx` files to
+  their standards in `.claude/skills/` (Plan 2). The SQL standards point at
+  the tenancy rules in `src/server/README.md`, which stay canonical.
 
 ## Plan sequence
 
