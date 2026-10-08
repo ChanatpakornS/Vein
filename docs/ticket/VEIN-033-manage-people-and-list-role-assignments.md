@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 6)
 acs: [AC-05, AC-06]
 deferred: [AC-05, AC-06]
 depends_on: [VEIN-032]
-status: qa
+status: feedback
 ---
 
 # VEIN-033 — Manage people and list role assignments
@@ -40,8 +40,23 @@ Admins list people, add and remove secondary units, and deactivate or reactivate
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (15 packages, 0 skipped); new tests `-count=3` exit 0; coverage `--ticket VEIN-033 --check` PASS.
+- **Tests added:** commit `e57d930`, `internal/httpapi/vein033_acceptance_test.go`: `TestAC05QAPeopleAreListedWithinTheCallersScope`, `TestAC06QARoleAssignmentsAreListedWithinTheCallersScope`, `TestAC05QASecondaryMembershipsAreAddedAndRemoved`, `TestAC05QADeactivatingEndsSessionsAndReactivatingRestoresSignIn`, `TestAC05QATheLastOrgAdminCannotBeDeactivated`, `TestAC05QAConcurrentDeactivationsKeepAnOrgAdmin`, `TestAC06QADeactivatingAndReactivatingNeedCover`, `TestAC58QAPeopleManagementStaysInItsOrganisation`.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-05 | people listed, secondary units, deactivate and reactivate, last Org Admin (also concurrent) | pass |
+| AC-06 | assignments and people listed per unit, membership permissions per unit, cover check both ways | pass |
+
+- **Line coverage:** httpapi 89.7%, people 91.5%, auth 84.3%, rbac 79.2%; others unchanged.
+- **Notes:** `GET /people` lists people by home unit only; deactivating an inactive person answers 200 and records nothing; a losing concurrent deactivation answers 409 or 401.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-08
+
+- **Blocking:**
+  1. `auth/store.go:372`, `httpapi/people.go:280-289`: a sign-in racing a deactivation can insert a session after `EndSessions`, and a later reactivation revives it. Sign-in (password and code) locks the person row too (`FOR SHARE OF p`) so it waits for a deactivation and re-reads `active`; a deactivation request ends the person's sessions even when the state did not change (still no audit event). (review)
+- **Non-blocking** (ride along): list handlers read the rows before loading the tree, so a unit created in between cannot turn the list into a 500 (`people.go:164-176`, `roles.go:265-275`); the reactivation cover check runs only when the state changed, so a no-op answers 200 as the contract says (`people.go:258-278`). Left: both lists read the whole organisation and filter in Go, with no limit (scope in SQL or pagination later, pilot sizes are small); membership changes are audited under the home unit only (as the plan says and QA's tests assert).
