@@ -42,7 +42,7 @@ func AddUnit(ctx context.Context, tx pgx.Tx, parentID, name string) (Unit, error
 	if err := db.CheckID(parentID); err != nil {
 		return Unit{}, fmt.Errorf("add unit: parent unit: %w", err)
 	}
-	if err := lockOrg(ctx, tx); errors.Is(err, db.ErrNotFound) {
+	if err := LockOrg(ctx, tx); errors.Is(err, db.ErrNotFound) {
 		return Unit{}, fmt.Errorf("add unit: parent unit %q: %w", parentID, err)
 	} else if err != nil {
 		return Unit{}, fmt.Errorf("add unit: %w", err)
@@ -85,7 +85,7 @@ func RenameUnit(ctx context.Context, tx pgx.Tx, id, name string) error {
 	if err := db.CheckID(id); err != nil {
 		return fmt.Errorf("rename unit: %w", err)
 	}
-	if err := lockOrg(ctx, tx); errors.Is(err, db.ErrNotFound) {
+	if err := LockOrg(ctx, tx); errors.Is(err, db.ErrNotFound) {
 		return fmt.Errorf("rename unit %q: %w", id, err)
 	} else if err != nil {
 		return fmt.Errorf("rename unit: %w", err)
@@ -136,7 +136,7 @@ func MoveUnit(ctx context.Context, tx pgx.Tx, id, newParentID string) error {
 
 	// Two moves each checked against a tree without the other could together
 	// form a cycle, so the check needs the lock.
-	if err := lockOrg(ctx, tx); errors.Is(err, db.ErrNotFound) {
+	if err := LockOrg(ctx, tx); errors.Is(err, db.ErrNotFound) {
 		return fmt.Errorf("move unit %q: %w", id, err)
 	} else if err != nil {
 		return fmt.Errorf("move unit: %w", err)
@@ -158,6 +158,80 @@ func MoveUnit(ctx context.Context, tx pgx.Tx, id, newParentID string) error {
 	return nil
 }
 
+// UnitChange is a change to a unit: each field that is not nil is changed.
+type UnitChange struct {
+	Name     *string
+	ParentID *string // the new parent, for a move with the unit's subtree
+	Boundary *bool
+}
+
+// UpdateUnit applies ch to unit id in the organisation tx is scoped to, in one
+// statement, and returns the unit as it then is (AC-01, AC-02). The name is
+// cleaned and checked as AddUnit does, and a move checked as MoveUnit does,
+// against the tree as it stands once UpdateUnit holds the organisation's
+// lock. Because the fields change together, a name need only be free under
+// the parent the unit ends up under. A change with no field set changes
+// nothing and returns the unit. The errors are those of RenameUnit, MoveUnit
+// and SetBoundary; every refusal leaves tx usable, with the unit unchanged
+// and what tx did before kept.
+func UpdateUnit(ctx context.Context, tx pgx.Tx, id string, ch UnitChange) (Unit, error) {
+	if err := db.CheckID(id); err != nil {
+		return Unit{}, fmt.Errorf("update unit: %w", err)
+	}
+	id = strings.ToLower(id)
+	var name, parentID *string
+	if ch.Name != nil {
+		n, err := names.Clean(*ch.Name)
+		if err != nil {
+			return Unit{}, fmt.Errorf("update unit: %w", err)
+		}
+		name = &n
+	}
+	if ch.ParentID != nil {
+		if err := db.CheckID(*ch.ParentID); err != nil {
+			return Unit{}, fmt.Errorf("update unit: new parent: %w", err)
+		}
+		p := strings.ToLower(*ch.ParentID)
+		parentID = &p
+	}
+	if err := LockOrg(ctx, tx); errors.Is(err, db.ErrNotFound) {
+		return Unit{}, fmt.Errorf("update unit %q: %w", id, err)
+	} else if err != nil {
+		return Unit{}, fmt.Errorf("update unit: %w", err)
+	}
+	if parentID != nil {
+		tree, err := LoadTree(ctx, tx)
+		if err != nil {
+			return Unit{}, fmt.Errorf("update unit: %w", err)
+		}
+		if err := tree.CheckMove(id, *parentID); errors.Is(err, ErrUnknownUnit) {
+			return Unit{}, fmt.Errorf("update unit: %w: %w", db.ErrNotFound, err)
+		} else if err != nil {
+			return Unit{}, fmt.Errorf("update unit: %w", err)
+		}
+	}
+	var u Unit
+	err := db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		var err error
+		u, err = scanUnit(sp.QueryRow(ctx, `
+			UPDATE units SET name = coalesce($2, name), parent_id = coalesce($3::uuid, parent_id),
+			                 is_trading_boundary = coalesce($4, is_trading_boundary)
+			WHERE id = $1 RETURNING `+unitColumns,
+			id, name, parentID, ch.Boundary))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return db.ErrNotFound
+		}
+		if err != nil {
+			return unitWriteError(err)
+		}
+		return nil
+	})
+	if err != nil {
+		return Unit{}, fmt.Errorf("update unit %q: %w", id, err)
+	}
+	return u, nil
+}
+
 // SetBoundary marks unit id as a trading boundary, or unmarks it, in the
 // organisation tx is scoped to (AC-02). Unmarking the root returns an error
 // wrapping ErrRootBoundary, because the root is always a boundary. A unit that
@@ -169,7 +243,7 @@ func SetBoundary(ctx context.Context, tx pgx.Tx, id string, boundary bool) error
 	if err := db.CheckID(id); err != nil {
 		return fmt.Errorf("set boundary: %w", err)
 	}
-	if err := lockOrg(ctx, tx); errors.Is(err, db.ErrNotFound) {
+	if err := LockOrg(ctx, tx); errors.Is(err, db.ErrNotFound) {
 		return fmt.Errorf("set boundary on unit %q: %w", id, err)
 	} else if err != nil {
 		return fmt.Errorf("set boundary: %w", err)
@@ -180,19 +254,24 @@ func SetBoundary(ctx context.Context, tx pgx.Tx, id string, boundary bool) error
 	return nil
 }
 
-// lockOrg takes the organisation's lock for tx: it writes the row of the
+// LockOrg takes the organisation's lock for tx: it writes the row of the
 // organisation tx is scoped to, unchanged, so that the row stays locked until
 // tx ends. A write, not SELECT ... FOR UPDATE: under repeatable read and
 // serializable, a row lock lets through a transaction whose snapshot predates
 // an edit committed since, while writing a row that another transaction
-// wrote since the snapshot fails with a serialization error. lockOrg returns
+// wrote since the snapshot fails with a serialization error. LockOrg returns
 // db.ErrNotFound itself if no organisation scopes tx, or tx names one that
 // does not exist: tx then sees no unit, so the unit an edit names is not
 // found. Any other error says the lock failed.
 //
 // The edits take the lock outside the savepoint their write runs in, so a
 // refused write, which rolls back only that savepoint, does not release it.
-func lockOrg(ctx context.Context, tx pgx.Tx) error {
+//
+// Every unit edit takes the lock itself. A caller takes it first when it
+// reads the tree to decide whether to edit, as an authorisation check does,
+// so that it decides on the tree the edit will change; taking it again in
+// the same transaction is harmless.
+func LockOrg(ctx context.Context, tx pgx.Tx) error {
 	tag, err := tx.Exec(ctx, "UPDATE orgs SET id = id WHERE id = current_org_id()")
 	if err != nil {
 		return fmt.Errorf("lock organisation: %w", err)

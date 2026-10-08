@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -45,6 +46,12 @@ type newUnitBody struct {
 // org.manage at the parent.
 func createUnit(c *call) (int, any, error) {
 	in := c.body.(*newUnitBody)
+	if in.ParentID == "" {
+		return 0, nil, errBadRequest
+	}
+	if err := c.lockTree(); err != nil {
+		return 0, nil, err
+	}
 	if err := c.authorize(in.ParentID); err != nil {
 		return 0, nil, err
 	}
@@ -59,21 +66,48 @@ func createUnit(c *call) (int, any, error) {
 	return http.StatusCreated, unitOf(u), nil
 }
 
-// unitChangeBody is a change to a unit: each field set is changed.
+// unitChangeBody is a change to a unit: each field set is changed. A field
+// sent as null is refused, as is an empty parentId: neither names a change.
 type unitChangeBody struct {
 	Name     *string `json:"name"`
 	ParentID *string `json:"parentId"`
 	Boundary *bool   `json:"boundary"`
 }
 
+// UnmarshalJSON decodes a change as the server decodes any body, with no
+// unknown field, and refuses a field sent as null, which a pointer field
+// would otherwise read as absent.
+func (b *unitChangeBody) UnmarshalJSON(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for _, v := range fields {
+		if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+			return errBadRequest
+		}
+	}
+	type plain unitChangeBody // without this method
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	return dec.Decode((*plain)(b))
+}
+
 // updateUnit renames a unit, moves it with its subtree, or marks or unmarks
 // it as a trading boundary (AC-01, AC-02). It needs org.manage at the unit
-// and, for a move, at the new parent too. The changes apply together or not
-// at all.
+// and, for a move, at the old parent and the new one too. The changes apply
+// together, in one write, or not at all; a change that changes nothing is
+// not audited.
 func updateUnit(c *call) (int, any, error) {
 	in := c.body.(*unitChangeBody)
 	if in.Name == nil && in.ParentID == nil && in.Boundary == nil {
 		return 0, nil, errBadRequest
+	}
+	if in.ParentID != nil && *in.ParentID == "" {
+		return 0, nil, errBadRequest
+	}
+	if err := c.lockTree(); err != nil {
+		return 0, nil, err
 	}
 	before, err := org.GetUnit(c.ctx, c.tx, c.r.PathValue("id"))
 	if err != nil {
@@ -83,34 +117,39 @@ func updateUnit(c *call) (int, any, error) {
 		return 0, nil, err
 	}
 	if in.ParentID != nil {
+		// The root has no parent; UpdateUnit refuses to move it.
+		if before.ParentID != "" {
+			if err := c.authorize(before.ParentID); err != nil {
+				return 0, nil, err
+			}
+		}
 		if err := c.authorize(*in.ParentID); err != nil {
 			return 0, nil, err
 		}
 	}
-	if in.Name != nil {
-		if err := org.RenameUnit(c.ctx, c.tx, before.ID, *in.Name); err != nil {
-			return 0, nil, err
-		}
-	}
-	if in.ParentID != nil {
-		if err := org.MoveUnit(c.ctx, c.tx, before.ID, *in.ParentID); err != nil {
-			return 0, nil, err
-		}
-	}
-	if in.Boundary != nil {
-		if err := org.SetBoundary(c.ctx, c.tx, before.ID, *in.Boundary); err != nil {
-			return 0, nil, err
-		}
-	}
-	after, err := org.GetUnit(c.ctx, c.tx, before.ID)
+	after, err := org.UpdateUnit(c.ctx, c.tx, before.ID, org.UnitChange{Name: in.Name, ParentID: in.ParentID, Boundary: in.Boundary})
 	if err != nil {
 		return 0, nil, err
+	}
+	if after == before {
+		return http.StatusOK, unitOf(after), nil
 	}
 	if err := c.record(audit.Event{Action: "unit.updated", TargetType: "unit", TargetID: after.ID, TargetLabel: after.Name,
 		ScopeUnitID: after.ID, Before: unitValues(before), After: unitValues(after)}); err != nil {
 		return 0, nil, err
 	}
 	return http.StatusOK, unitOf(after), nil
+}
+
+// lockTree takes the organisation's lock before a structure write reads the
+// tree it authorises against, so that no concurrent edit changes the tree
+// between the check and the write, and drops any tree read before.
+func (c *call) lockTree() error {
+	if err := org.LockOrg(c.ctx, c.tx); err != nil {
+		return err
+	}
+	c.tree = nil
+	return nil
 }
 
 // unitValues are a unit's fields as an audit event's flat values.

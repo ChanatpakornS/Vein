@@ -197,7 +197,7 @@
         "operationId": "updateUnit",
         "x-vein-access": "permitted",
         "x-vein-permission": "org.manage",
-        "summary": "Rename a unit, move it with its subtree, or mark or unmark it as a trading boundary (AC-01, AC-02); needs org.manage at the unit and, to move it, at the new parent. The root cannot move and is always a boundary (409).",
+        "summary": "Rename a unit, move it with its subtree, or mark or unmark it as a trading boundary (AC-01, AC-02); needs org.manage at the unit and, to move it, at its old parent and the new one. The changes apply together, so a new name need only be free under the parent the unit ends up under. The root cannot move and is always a boundary (409). A change that changes nothing records no audit event.",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnitChange" } } } },
         "responses": {
@@ -234,6 +234,7 @@
           "400": { "$ref": "#/components/responses/Error" },
           "401": { "$ref": "#/components/responses/Error" },
           "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
           "409": { "$ref": "#/components/responses/Error" },
           "413": { "$ref": "#/components/responses/Error" },
           "422": { "$ref": "#/components/responses/Error" }
@@ -423,7 +424,7 @@
       },
       "UnitChange": {
         "type": "object",
-        "description": "Each field present is changed; at least one is required.",
+        "description": "Each field present is changed; at least one is required. A field sent as null, or an empty parentId, is a bad request (400).",
         "additionalProperties": false,
         "properties": {
           "name": { "type": "string" },

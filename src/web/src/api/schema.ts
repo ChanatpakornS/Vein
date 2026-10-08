@@ -170,7 +170,7 @@ export interface paths {
     delete?: never;
     options?: never;
     head?: never;
-    /** Rename a unit, move it with its subtree, or mark or unmark it as a trading boundary (AC-01, AC-02); needs org.manage at the unit and, to move it, at the new parent. The root cannot move and is always a boundary (409). */
+    /** Rename a unit, move it with its subtree, or mark or unmark it as a trading boundary (AC-01, AC-02); needs org.manage at the unit and, to move it, at its old parent and the new one. The changes apply together, so a new name need only be free under the parent the unit ends up under. The root cannot move and is always a boundary (409). A change that changes nothing records no audit event. */
     patch: operations['updateUnit'];
     trace?: never;
   };
@@ -341,7 +341,7 @@ export interface components {
       parentId: string;
       name: string;
     };
-    /** @description Each field present is changed; at least one is required. */
+    /** @description Each field present is changed; at least one is required. A field sent as null, or an empty parentId, is a bad request (400). */
     UnitChange: {
       name?: string;
       /** Format: uuid */
@@ -781,6 +781,7 @@ export interface operations {
       400: components['responses']['Error'];
       401: components['responses']['Error'];
       403: components['responses']['Error'];
+      404: components['responses']['Error'];
       409: components['responses']['Error'];
       413: components['responses']['Error'];
       422: components['responses']['Error'];
