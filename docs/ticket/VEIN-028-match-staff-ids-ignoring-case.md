@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 1)
 acs: [AC-05]
 deferred: [AC-05]
 depends_on: [VEIN-027]
-status: todo
+status: dev
 ---
 
 # VEIN-028 — Match staff IDs ignoring case
