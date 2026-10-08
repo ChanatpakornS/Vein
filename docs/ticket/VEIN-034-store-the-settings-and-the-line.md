@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 7)
 acs: [AC-08]
 deferred: [AC-08]
 depends_on: [VEIN-033]
-status: qa
+status: feedback
 ---
 
 # VEIN-034 — Store the settings and the LINE channel
@@ -40,8 +40,24 @@ An Org Admin sets the trade cutoff and default language and connects the organis
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (15 packages, 0 skipped); coverage `--ticket VEIN-034 --check` PASS (AC-08 196 tests).
+- **Tests added:** commit `ffd1ef7`: `internal/db/testdata/migration0013_cases.sql`, `migration0013_qa_acceptance_test.go` (`TestAC08AC58Migration0013Cases`, the sql-tester's 28 cases); `internal/httpapi/vein034_acceptance_test.go`: `TestAC08WhoMayManageTheSettings`, `TestAC08TheTradeCutoffAndTheDefaultLanguage`, `TestAC08ConnectingLINENeverAnswersTheSecretOrToken`, `TestAC08LINEChannelValidation`, `TestAC08LINENoOpsAreNotAudited`, `TestAC08LinkingUsesTheOrganisationsChannelWithTheEnvFallback`, `TestAC08LinkingWithoutAServerChannel`, `TestAC58SettingsAndLINEChannelAreTheOrganisationsOwn`.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-08 | migration cases, who may manage settings, cutoff and language, secret never answered/audited/logged, channel validation, no-op audits, the organisation's channel with the env fallback | pass |
+| AC-58 | migration RLS and privilege cases, settings and channel per organisation | pass |
+
+- **Line coverage:** httpapi 88.7%, line 80.7%, org 94.6%; others unchanged.
+- **Notes:** a channel change while someone is partway through linking sends them to the failed page; secrets are plaintext as the product default says; an Org Admin below the root is refused settings.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-08
+
+- **Blocking:**
+  1. `settings.go:129,161,179`: existing LINE links survive a change of login channel, so an organisation can hold user IDs from another provider and later pushes reach no one. When the login channel ID changes (a stored channel replacing the environment one, a different ID, or a disconnect), delete the organisation's `line_links` in the same transaction and record the count (`linksCleared`) in the event's `After`. A new secret or token for the same ID keeps the links. (review; default 6 in `docs/raw/2026-10-08-plan-3-open-questions-defaults.md`)
+  2. `settings.go:82,118-133,154,161`: settings and channel writes read their before-values without a lock, so concurrent writes record a wrong `Before`, skip an audit or audit a disconnect twice. Lock the organisation's row (`SELECT … FROM orgs WHERE id = current_org_id() FOR UPDATE`) before reading, and make disconnect `DELETE … RETURNING login_channel_id`, recording nothing when no row went. (review)
+- **Non-blocking** (ride along): record which credentials changed (`credentialsChanged`, names only) when the secret or token is replaced; `SaveChannel` maps a check violation to `ErrInvalidChannel` and wraps other database errors without their detail, so a failing row never reaches the log (`line/channel.go:62`); a database error resolving the provider on the callback logs and redirects to the failed page (`line.go:63`); when the code exchange fails, log whether the channel changed since the link started. Left: binding a link request to its channel (needs a column; it fails safe); an Org Admin below the root is refused settings (settings belong to the whole organisation).
