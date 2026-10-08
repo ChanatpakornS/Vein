@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 5)
 acs: [AC-05, AC-06]
 deferred: [AC-05, AC-06]
 depends_on: [VEIN-030, VEIN-031]
-status: qa
+status: feedback
 ---
 
 # VEIN-032 — Import people over the API
@@ -40,8 +40,24 @@ status: qa
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (15 packages, 0 skipped); coverage `--ticket VEIN-032 --check` PASS.
+- **Tests added:** commit `5fa8ab1`, `internal/httpapi/vein032_acceptance_test.go` (real workbooks): `TestAC05QAAProblemAnywhereImportsNothing`, `TestAC05QAStaffIDsIgnoreCaseAndReimportIsIdempotent`, `TestAC05QAEachPersonHasExactlyOneHome`, `TestAC05QAAnImportNeverChangesActiveState`, `TestAC05QAAnImportIsAudited`, `TestAC05QAUnreadableAndOversizeUploads`, `TestAC06QAAnImportNeedsPeopleManage`, `TestAC06QAAnImportIsCheckedPerHomeUnit`, `TestAC06QAAnImportStaysInItsOrganisation`.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-05 | the six `TestAC05QA*` tests and the developer's import tests in httpapi and people | pass |
+| AC-06 | the three `TestAC06QA*` tests, `TestAC06AnImportIsCheckedAtEveryHomeUnit`, `TestAC06AnImportIsCheckedAtANewHomeUnit` | pass |
+
+- **Line coverage:** httpapi 89.7%, people 94.4%, audit 83.3%, staffimport 92.3%; others unchanged.
+- **Notes:** the workbook is parsed before the session is checked; unchanged rows need no permission (they affect nothing); a refused row shows that a staff ID exists elsewhere in the organisation.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-08
+
+- **Blocking:**
+  1. `api.go:196-211`, `people.go:30-33`: the workbook is parsed before the session is looked up, so anonymous POSTs spend parse CPU and memory before their 401. Refuse a request with no session cookie before `prepare`, and bound concurrent `prepare` calls with a small semaphore that gives up when the request context ends. Fix the "3 MiB" comment (base64 plus the envelope). (review; QA note)
+  2. `people.go:101-102`: a move is audited only under the new home unit, so the old unit's subtree never sees the person leave. On a move, also record the event scoped to the old home unit. (review)
+- **Non-blocking** (ride along): `import.go:114-117` return a clear error when no id comes back for a staff ID instead of inserting `''`; `PlanImport` locks the rows it plans from (`FOR UPDATE OF p, m`); map `people.ErrAlreadyMember` (409 `already_member`) and `people.ErrRankNotInTrack` (422 `rank_not_in_track`) in `errors.go`. Left: unchanged rows are not authorised (they change nothing; QA agrees); a refused row reveals that a staff ID exists.
