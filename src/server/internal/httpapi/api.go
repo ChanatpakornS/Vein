@@ -87,6 +87,9 @@ type server struct {
 	// prepareSlots holds a token for each body being prepared, so at most
 	// maxPrepares are prepared at once.
 	prepareSlots chan struct{}
+	// channelOf reads the organisation's own LINE channel: line.GetChannel,
+	// which a test may replace to make the read fail.
+	channelOf func(ctx context.Context, tx pgx.Tx) (line.Channel, error)
 }
 
 // ServeHTTP answers r with the route its method and path match.
@@ -107,7 +110,8 @@ func newServer(d Deps, table []route) *server {
 	}
 	d.BaseDomain = strings.ToLower(d.BaseDomain)
 	mux := http.NewServeMux()
-	s := &server{Deps: d, routes: table, mux: mux, prepareSlots: make(chan struct{}, maxPrepares)}
+	s := &server{Deps: d, routes: table, mux: mux, prepareSlots: make(chan struct{}, maxPrepares),
+		channelOf: line.GetChannel}
 	mux.HandleFunc("GET /healthz", healthz(d.Pool))
 	for i := range table {
 		rt := &table[i]

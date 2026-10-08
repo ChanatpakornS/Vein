@@ -52,6 +52,22 @@ func GetSettings(ctx context.Context, tx pgx.Tx) (Settings, error) {
 	return s, nil
 }
 
+// LockSettings locks the row of the organisation tx is scoped to until tx
+// ends, so that a change to its settings or LINE channel reads the values
+// it replaces with no other change in between. An organisation that does
+// not exist returns an error wrapping db.ErrNotFound.
+func LockSettings(ctx context.Context, tx pgx.Tx) error {
+	var one int
+	err := tx.QueryRow(ctx, "SELECT 1 FROM orgs WHERE id = current_org_id() FOR UPDATE").Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("settings: %w", db.ErrNotFound)
+	}
+	if err != nil {
+		return fmt.Errorf("lock settings: %w", err)
+	}
+	return nil
+}
+
 // UpdateSettings sets the settings of the organisation tx is scoped to. A
 // cutoff outside 1 to MaxTradeCutoffHours returns ErrInvalidCutoff, and a
 // language not in Languages ErrInvalidLanguage, before the database is

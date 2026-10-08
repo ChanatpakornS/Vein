@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -37,7 +38,7 @@ func startLineLink(c *call) (int, any, error) {
 	if !in.Consent {
 		return 0, nil, errConsentRequired
 	}
-	provider, err := c.lineProvider()
+	provider, _, err := c.lineProvider()
 	if err != nil {
 		return 0, nil, err
 	}
@@ -57,12 +58,14 @@ func startLineLink(c *call) (int, any, error) {
 // LINE confirm the code; then links the person in a new transaction. A
 // failure between the two leaves the state used, which is safe. Every
 // outcome sends the browser back to the app's LINE page; a failure's cause
-// goes to the log.
+// goes to the log, a failure to read the organisation's channel included.
 func finishLineLink(c *call) (int, any, error) {
 	q := c.r.URL.Query()
-	provider, err := c.lineProvider()
+	provider, own, err := c.lineProvider()
 	if err != nil {
-		return 0, nil, err
+		slog.ErrorContext(c.ctx, "api: could not read the organisation's LINE channel",
+			"route", c.route.path, "person", c.principal.PersonID, "err", err)
+		return back(lineFailed)
 	}
 	if provider == nil {
 		return back(lineFailed)
@@ -81,7 +84,15 @@ func finishLineLink(c *call) (int, any, error) {
 	if q.Get("error") != "" || q.Get("code") == "" {
 		return back(lineCancelled)
 	}
-	c.after = func() (int, any, error) { return c.confirmLink(provider, req, q.Get("code")) }
+	// Whether the organisation's channel changed after the person
+	// consented, which makes LINE refuse a code issued for the old one. A
+	// link request names no channel, so with the server's channel, which
+	// may follow a disconnect, it is unknown.
+	changed := "unknown"
+	if own != nil {
+		changed = strconv.FormatBool(own.ConnectedAt.After(req.ConsentedAt))
+	}
+	c.after = func() (int, any, error) { return c.confirmLink(provider, changed, req, q.Get("code")) }
 	return back(lineFailed) // replaced by after's answer
 }
 
@@ -90,11 +101,13 @@ func back(to string) (int, any, error) { return http.StatusSeeOther, redirect{lo
 
 // confirmLink has LINE turn code into the person's LINE user ID, with no
 // transaction held, then links them under the consent req records and
-// audits it in a transaction of its own.
-func (c *call) confirmLink(provider line.Provider, req line.Request, code string) (int, any, error) {
+// audits it in a transaction of its own. channelChanged, for the log, says
+// whether the organisation's channel changed since the person consented.
+func (c *call) confirmLink(provider line.Provider, channelChanged string, req line.Request, code string) (int, any, error) {
 	userID, err := provider.UserID(c.ctx, code, c.lineRedirectURI())
 	if err != nil {
-		slog.WarnContext(c.ctx, "api: LINE did not confirm a link", "route", c.route.path, "person", req.PersonID, "err", err)
+		slog.WarnContext(c.ctx, "api: LINE did not confirm a link", "route", c.route.path, "person", req.PersonID,
+			"channelChanged", channelChanged, "err", err)
 		return back(lineFailed)
 	}
 	taken := false

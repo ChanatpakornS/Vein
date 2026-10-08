@@ -3,6 +3,7 @@ package line_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -44,15 +45,15 @@ func TestAC08AnOrganisationConnectsItsLINEChannel(t *testing.T) {
 		if _, err := line.GetChannel(ctx, tx); !errors.Is(err, line.ErrNoChannel) {
 			t.Errorf("AC-58: B sees a channel: %v", err)
 		}
-		if removed, err := line.RemoveChannel(ctx, tx); err != nil || removed {
+		if _, removed, err := line.RemoveChannel(ctx, tx); err != nil || removed {
 			t.Errorf("AC-58: B removed %v, %v; want nothing", removed, err)
 		}
 		return nil
 	})
 	testdb.InOrg(t, pool, a.org.ID, func(tx pgx.Tx) error {
-		removed, err := line.RemoveChannel(ctx, tx)
-		if err == nil && !removed {
-			t.Error("A's channel was not removed")
+		id, removed, err := line.RemoveChannel(ctx, tx)
+		if err == nil && (!removed || id != "1650000001") {
+			t.Errorf("RemoveChannel = %q, %v; want A's channel 1650000001 removed", id, removed)
 		}
 		return err
 	})
@@ -71,4 +72,38 @@ func TestAC08AnOrganisationConnectsItsLINEChannel(t *testing.T) {
 			return nil
 		})
 	}
+}
+
+// AC-08: clearing the links removes every link of the organisation, and
+// only its own.
+func TestAC08ClearLinksRemovesTheOrganisationsLinks(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	a, b := newSignedIn(t, pool), newSignedIn(t, pool)
+	link := func(s signedIn, n int) {
+		testdb.InOrg(t, pool, s.org.ID, func(tx pgx.Tx) error {
+			for i, id := range []string{s.ann.ID, s.bee.ID} {
+				if _, err := line.Link(ctx, tx, id, fmt.Sprintf("U%032x", n+i), t0, t0); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	link(a, 1)
+	link(b, 1)
+	testdb.InOrg(t, pool, a.org.ID, func(tx pgx.Tx) error {
+		n, err := line.ClearLinks(ctx, tx)
+		if err == nil && n != 2 {
+			t.Errorf("ClearLinks = %d, want 2", n)
+		}
+		return err
+	})
+	testdb.InOrg(t, pool, b.org.ID, func(tx pgx.Tx) error {
+		linked, err := line.Linked(ctx, tx, b.ann.ID)
+		if err == nil && !linked {
+			t.Error("AC-58: clearing A's links cleared B's")
+		}
+		return err
+	})
 }

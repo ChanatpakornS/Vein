@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 )
@@ -47,6 +48,18 @@ func SaveChannel(ctx context.Context, tx pgx.Tx, ch Channel) error {
 		len(ch.MessagingToken) < 20 || len(ch.MessagingToken) > 1000 {
 		return fmt.Errorf("save LINE channel: %w", ErrInvalidChannel)
 	}
+	return saveChannel(ctx, tx, ch)
+}
+
+// channelFormats are the constraints of migration 0013 that refuse a
+// malformed channel.
+var channelFormats = []string{"line_channels_login_id_format", "line_channels_login_secret_format", "line_channels_token_format"}
+
+// saveChannel writes ch, unchecked, in a savepoint. The database's refusal
+// of a field returns ErrInvalidChannel; any other database error is
+// returned by its code alone, since its detail may quote the row, secret
+// and token included.
+func saveChannel(ctx context.Context, tx pgx.Tx, ch Channel) error {
 	return db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
 		_, err := sp.Exec(ctx, `
 			INSERT INTO line_channels (login_channel_id, login_channel_secret, messaging_access_token, connected_at)
@@ -55,13 +68,22 @@ func SaveChannel(ctx context.Context, tx pgx.Tx, ch Channel) error {
 			    login_channel_secret = EXCLUDED.login_channel_secret,
 			    messaging_access_token = EXCLUDED.messaging_access_token, connected_at = EXCLUDED.connected_at`,
 			ch.LoginChannelID, ch.LoginChannelSecret, ch.MessagingToken, ch.ConnectedAt)
+		if err == nil {
+			return nil
+		}
 		if db.ConstraintViolated(err, "line_channels_org_id_fkey") {
 			return fmt.Errorf("save LINE channel: organisation: %w", db.ErrNotFound)
 		}
-		if err != nil {
-			return fmt.Errorf("save LINE channel: %w", err)
+		for _, c := range channelFormats {
+			if db.ConstraintViolated(err, c) {
+				return fmt.Errorf("save LINE channel: %s: %w", c, ErrInvalidChannel)
+			}
 		}
-		return nil
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			return fmt.Errorf("save LINE channel: database error %s", pgErr.Code)
+		}
+		return fmt.Errorf("save LINE channel: %w", err)
 	})
 }
 
@@ -81,12 +103,16 @@ func GetChannel(ctx context.Context, tx pgx.Tx) (Channel, error) {
 	return ch, nil
 }
 
-// RemoveChannel disconnects the organisation tx is scoped to from LINE and
-// reports whether it was connected.
-func RemoveChannel(ctx context.Context, tx pgx.Tx) (bool, error) {
-	tag, err := tx.Exec(ctx, "DELETE FROM line_channels")
-	if err != nil {
-		return false, fmt.Errorf("remove LINE channel: %w", err)
+// RemoveChannel disconnects the organisation tx is scoped to from LINE. It
+// returns the login channel ID it was connected with and true, or false if
+// it was not connected.
+func RemoveChannel(ctx context.Context, tx pgx.Tx) (loginChannelID string, removed bool, err error) {
+	err = tx.QueryRow(ctx, "DELETE FROM line_channels RETURNING login_channel_id").Scan(&loginChannelID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
 	}
-	return tag.RowsAffected() > 0, nil
+	if err != nil {
+		return "", false, fmt.Errorf("remove LINE channel: %w", err)
+	}
+	return loginChannelID, true, nil
 }
