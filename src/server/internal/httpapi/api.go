@@ -35,6 +35,10 @@ const maxBodyBytes = 64 << 10
 // Deps.BodyTimeout is zero.
 const defaultBodyTimeout = 10 * time.Second
 
+// maxPrepares is how many request bodies may be prepared, such as an
+// uploaded workbook read, at once; a request waits for a turn.
+const maxPrepares = 4
+
 // sessionCookie is the name of the cookie that holds the session token.
 const sessionCookie = "vein_session"
 
@@ -75,9 +79,16 @@ func NewServer(d Deps) http.Handler {
 type server struct {
 	Deps
 	routes []route
+	mux    *http.ServeMux
+	// prepareSlots holds a token for each body being prepared, so at most
+	// maxPrepares are prepared at once.
+	prepareSlots chan struct{}
 }
 
-func newServer(d Deps, table []route) http.Handler {
+// ServeHTTP answers r with the route its method and path match.
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
+
+func newServer(d Deps, table []route) *server {
 	if d.Pool == nil || d.BaseDomain == "" {
 		panic("httpapi.NewServer: Pool and BaseDomain are required")
 	}
@@ -88,8 +99,8 @@ func newServer(d Deps, table []route) http.Handler {
 		d.BodyTimeout = defaultBodyTimeout
 	}
 	d.BaseDomain = strings.ToLower(d.BaseDomain)
-	s := &server{Deps: d, routes: table}
 	mux := http.NewServeMux()
+	s := &server{Deps: d, routes: table, mux: mux, prepareSlots: make(chan struct{}, maxPrepares)}
 	mux.HandleFunc("GET /healthz", healthz(d.Pool))
 	for i := range table {
 		rt := &table[i]
@@ -107,7 +118,7 @@ func newServer(d Deps, table []route) http.Handler {
 		// HEAD itself.
 		mux.Handle("/", d.Web)
 	}
-	return mux
+	return s
 }
 
 // access says who may call a route.
@@ -197,6 +208,15 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
 		// Read the whole body before taking a database connection, so a
 		// client that sends it slowly holds none.
 		c.body = rt.body()
+		p, prepares := c.body.(preparer)
+		if prepares && rt.access != public {
+			// Preparing costs CPU and memory, so a caller with no session
+			// at all is refused first, as run would refuse them.
+			if _, err := r.Cookie(sessionCookie); err != nil {
+				writeError(w, errNoSession)
+				return
+			}
+		}
 		limit := rt.maxBody
 		if limit == 0 {
 			limit = maxBodyBytes
@@ -205,8 +225,11 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
 			s.fail(ctx, w, r, rt, err)
 			return
 		}
-		if p, ok := c.body.(preparer); ok {
-			p.prepare()
+		if prepares {
+			if err := s.prepare(ctx, p); err != nil {
+				s.fail(ctx, w, r, rt, err)
+				return
+			}
 		}
 	}
 	c.now = s.Now()
@@ -356,6 +379,19 @@ func (c *call) authorizeAnywhere() error {
 // holds no database connection. The handler reports any failure of it, once
 // it has checked the caller's access.
 type preparer interface{ prepare() }
+
+// prepare runs p.prepare once one of the maxPrepares slots is free. A
+// request whose ctx ends while it waits returns an error wrapping ctx's.
+func (s *server) prepare(ctx context.Context, p preparer) error {
+	select {
+	case s.prepareSlots <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("wait to prepare the request body: %w", ctx.Err())
+	}
+	defer func() { <-s.prepareSlots }()
+	p.prepare()
+	return nil
+}
 
 // decode reads r's body, a JSON object, into v, within BodyTimeout. A body
 // over limit bytes returns errPayloadTooLarge; one that is not a single JSON

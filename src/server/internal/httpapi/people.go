@@ -10,8 +10,9 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/track"
 )
 
-// maxImportBytes bounds an import's body: an .xlsx of up to 3 MiB in
-// base64, far more than 5,000 people take.
+// maxImportBytes bounds an import's whole body, the JSON envelope with the
+// .xlsx in base64, which grows it by a third: a file of just under 3 MiB,
+// far more than 5,000 people take.
 const maxImportBytes = 4 << 20
 
 type importBody struct {

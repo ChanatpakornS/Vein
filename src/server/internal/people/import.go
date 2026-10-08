@@ -30,12 +30,14 @@ type Update struct {
 // PlanImport returns what importing list into the organisation tx is
 // scoped to will do. The entries are clean and their IDs the organisation's
 // own, as staffimport.Resolve returns them, with no staff ID twice; nothing
-// is written.
+// is written. It locks every person it reads, and their home membership,
+// until tx ends, so no concurrent change is lost to a plan made before it.
 func PlanImport(ctx context.Context, tx pgx.Tx, list []NewPerson) (Import, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT p.id::text, p.staff_id, p.name, p.track_id::text, p.rank_id::text, m.unit_id::text
 		FROM persons p
-		JOIN memberships m ON m.org_id = p.org_id AND m.person_id = p.id AND m.is_home`)
+		JOIN memberships m ON m.org_id = p.org_id AND m.person_id = p.id AND m.is_home
+		FOR UPDATE OF p, m`)
 	if err != nil {
 		return Import{}, fmt.Errorf("plan import: %w", err)
 	}
@@ -111,14 +113,29 @@ func insertAll(ctx context.Context, tx pgx.Tx, list []NewPerson) ([]string, erro
 	if _, err := pgx.ForEachRow(rows, []any{&staffID, &id}, func() error { idOf[staffID] = id; return nil }); err != nil {
 		return nil, writeError(err)
 	}
-	ids := make([]string, len(list))
-	for i, p := range list {
-		ids[i] = idOf[p.StaffID]
+	ids, err := idsInOrder(list, idOf)
+	if err != nil {
+		return nil, err
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO memberships (person_id, unit_id, is_home)
 		SELECT person_id, unit_id, true FROM unnest($1::uuid[], $2::uuid[]) AS m(person_id, unit_id)`, ids, homes); err != nil {
 		return nil, writeError(err)
+	}
+	return ids, nil
+}
+
+// idsInOrder returns the ID idOf holds for each entry of list, by staff ID,
+// in list's order. An entry with none returns an error, which names its
+// place in list and not its staff ID.
+func idsInOrder(list []NewPerson, idOf map[string]string) ([]string, error) {
+	ids := make([]string, len(list))
+	for i, p := range list {
+		id, ok := idOf[p.StaffID]
+		if !ok {
+			return nil, fmt.Errorf("insert people: no ID returned for entry %d of %d", i+1, len(list))
+		}
+		ids[i] = id
 	}
 	return ids, nil
 }

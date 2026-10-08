@@ -162,3 +162,46 @@ func TestAC05AnImportLeavesWhetherAPersonIsActive(t *testing.T) {
 		t.Errorf("Ann = %+v, want moved and renamed, still inactive", a)
 	}
 }
+
+// AC-05: the people an import plans from are locked until it commits, so a
+// concurrent change to one of them, or to their home membership, waits
+// instead of being overwritten by a plan made before it.
+func TestAC05PlanImportLocksThePeopleItReads(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	f := newFixture(t, pool)
+	var annID string
+	testdb.InOrg(t, pool, f.org.ID, func(tx pgx.Tx) error {
+		a, err := people.Create(ctx, tx, f.rn("N001", f.ward5A.ID))
+		annID = a.ID
+		return err
+	})
+	for _, c := range []struct{ name, sql string }{
+		{"AC-05/the person's row", "UPDATE persons SET name = 'Elsewhere' WHERE id = $1"},
+		{"AC-05/the person's home membership", "UPDATE memberships SET unit_id = unit_id WHERE person_id = $1 AND is_home"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			importer := testdb.BeginInOrg(t, pool, f.org.ID, pgx.ReadCommitted)
+			if _, err := people.PlanImport(ctx, importer, []people.NewPerson{f.rn("N001", f.ward5B.ID)}); err != nil {
+				t.Fatal(err)
+			}
+			other := testdb.BeginInOrg(t, pool, f.org.ID, pgx.ReadCommitted)
+			pid := testdb.BackendPID(t, other)
+			done := make(chan error, 1)
+			go func() {
+				_, err := other.Exec(ctx, c.sql, annID)
+				done <- err
+			}()
+			testdb.WaitUntilBlockedBy(t, pool, pid, testdb.BackendPID(t, importer), done)
+			if err := importer.Rollback(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if err := other.Rollback(ctx); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
