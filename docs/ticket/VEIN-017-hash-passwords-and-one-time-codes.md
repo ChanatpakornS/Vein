@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 5)
 acs: [AC-09]
 deferred: [AC-09]
 depends_on: []
-status: todo
+status: dev
 ---
 
 # VEIN-017 — Hash passwords and one-time codes
