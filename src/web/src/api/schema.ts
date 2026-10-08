@@ -95,7 +95,8 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    get?: never;
+    /** The assignments at the units where the caller holds roles.manage, by unit, then staff ID (AC-06) */
+    get: operations['listAssignments'];
     put?: never;
     /** Give a person a role at a unit and its subtree (AC-06); needs roles.manage and every permission of the role there */
     post: operations['assignRole'];
@@ -117,6 +118,74 @@ export interface paths {
     post?: never;
     /** Remove an assignment (AC-06); needs roles.manage and every permission of its role at its unit */
     delete: operations['unassignRole'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/people': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The people at home in units where the caller holds people.manage, by staff ID (AC-05) */
+    get: operations['listPeople'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/people/{id}/memberships': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Give a person a secondary unit (AC-05); needs people.manage at their home unit and at the unit */
+    post: operations['addMembership'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/people/{id}/memberships/{unitId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** End a secondary membership (AC-05); needs people.manage at the person's home unit and at the unit. The home unit cannot be removed (409 home_membership). Takes no body. */
+    delete: operations['removeMembership'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/people/{id}/active': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Deactivate or reactivate a person (AC-05); needs people.manage at their home unit and every permission of each of their roles at its unit (AC-06), for a reactivation those of the roles they get back. Setting the state they already have changes nothing. Deactivating ends their sessions; the last Org Admin cannot be deactivated (409 last_org_admin). */
+    put: operations['setPersonActive'];
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -463,6 +532,38 @@ export interface components {
         | 'unit_unknown'
         | 'unit_ambiguous';
     };
+    PersonDetail: {
+      /** Format: uuid */
+      id: string;
+      staffId: string;
+      name: string;
+      /** Format: uuid */
+      trackId: string;
+      /** Format: uuid */
+      rankId: string;
+      /** Format: uuid */
+      homeUnitId: string;
+      secondaryUnitIds: string[];
+      active: boolean;
+    };
+    NewMembership: {
+      /** Format: uuid */
+      unitId: string;
+    };
+    SetActive: {
+      active: boolean;
+    };
+    ListedAssignment: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      personId: string;
+      /** Format: uuid */
+      unitId: string;
+      role: components['schemas']['RoleRef'];
+      staffId: string;
+      personName: string;
+    };
     StartLineLink: {
       /** @description Must be true: the person agreed to link LINE. */
       consent: boolean;
@@ -666,6 +767,28 @@ export interface operations {
       422: components['responses']['Error'];
     };
   };
+  listAssignments: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The assignments */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ListedAssignment'][];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+    };
+  };
   assignRole: {
     parameters: {
       query?: never;
@@ -719,6 +842,119 @@ export interface operations {
       403: components['responses']['Error'];
       404: components['responses']['Error'];
       409: components['responses']['Error'];
+    };
+  };
+  listPeople: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The people */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PersonDetail'][];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+    };
+  };
+  addMembership: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['NewMembership'];
+      };
+    };
+    responses: {
+      /** @description The person */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PersonDetail'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+    };
+  };
+  removeMembership: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        unitId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The person */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PersonDetail'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+    };
+  };
+  setPersonActive: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetActive'];
+      };
+    };
+    responses: {
+      /** @description The person */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PersonDetail'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
     };
   };
   importPeople: {

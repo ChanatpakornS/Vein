@@ -3,9 +3,13 @@ package httpapi
 import (
 	"bytes"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/audit"
+	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
+	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 	"github.com/ChanatpakornS/Vein/src/server/internal/staffimport"
 	"github.com/ChanatpakornS/Vein/src/server/internal/track"
 )
@@ -128,4 +132,195 @@ func importInvalid(problems []staffimport.Problem) *apiError {
 func personValues(p people.NewPerson) map[string]string {
 	return map[string]string{"staffId": p.StaffID, "name": p.Name, "trackId": p.TrackID, "rankId": p.RankID,
 		"homeUnitId": p.HomeUnitID}
+}
+
+// personListBody is a person as the people screen shows them.
+type personListBody struct {
+	ID               string   `json:"id"`
+	StaffID          string   `json:"staffId"`
+	Name             string   `json:"name"`
+	TrackID          string   `json:"trackId"`
+	RankID           string   `json:"rankId"`
+	HomeUnitID       string   `json:"homeUnitId"`
+	SecondaryUnitIDs []string `json:"secondaryUnitIds"`
+	Active           bool     `json:"active"`
+}
+
+func personListOf(p people.Person) personListBody {
+	secondary := p.SecondaryUnitIDs
+	if secondary == nil {
+		secondary = []string{}
+	}
+	return personListBody{ID: p.ID, StaffID: p.StaffID, Name: p.Name, TrackID: p.TrackID, RankID: p.RankID,
+		HomeUnitID: p.HomeUnitID, SecondaryUnitIDs: secondary, Active: p.Active}
+}
+
+// listPeople returns, by staff ID, the people whose home unit the caller
+// holds people.manage at (AC-05).
+func listPeople(c *call) (int, any, error) {
+	if err := c.authorizeAnywhere(); err != nil {
+		return 0, nil, err
+	}
+	tree, err := c.loadTree()
+	if err != nil {
+		return 0, nil, err
+	}
+	all, err := people.List(c.ctx, c.tx)
+	if err != nil {
+		return 0, nil, err
+	}
+	out := []personListBody{}
+	for _, p := range all {
+		ok, err := c.grants.Allows(tree, rbac.ManagePeople, p.HomeUnitID)
+		if err != nil {
+			return 0, nil, err
+		}
+		if ok {
+			out = append(out, personListOf(p))
+		}
+	}
+	return http.StatusOK, out, nil
+}
+
+type membershipBody struct {
+	UnitID string `json:"unitId"`
+}
+
+// addMembership gives a person a secondary unit (AC-05). It needs
+// people.manage at the person's home unit and at the new unit.
+func addMembership(c *call) (int, any, error) {
+	in := c.body.(*membershipBody)
+	p, err := c.managedPerson()
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := c.authorize(in.UnitID); err != nil {
+		return 0, nil, err
+	}
+	if err := people.AddSecondary(c.ctx, c.tx, p.ID, in.UnitID); err != nil {
+		return 0, nil, err
+	}
+	return c.membershipChanged("person.membership_added", p, nil, map[string]string{"unitId": strings.ToLower(in.UnitID)})
+}
+
+// removeMembership ends a secondary membership (AC-05). It needs
+// people.manage at the person's home unit and at the unit; the home
+// membership cannot be removed.
+func removeMembership(c *call) (int, any, error) {
+	p, err := c.managedPerson()
+	if err != nil {
+		return 0, nil, err
+	}
+	unitID := c.r.PathValue("unitId")
+	if err := c.authorize(unitID); err != nil {
+		return 0, nil, err
+	}
+	if err := people.RemoveSecondary(c.ctx, c.tx, p.ID, unitID); err != nil {
+		return 0, nil, err
+	}
+	return c.membershipChanged("person.membership_removed", p, map[string]string{"unitId": strings.ToLower(unitID)}, nil)
+}
+
+// membershipChanged records a membership change of person p under their
+// home unit and answers the person as they are now.
+func (c *call) membershipChanged(action string, p people.Person, before, after map[string]string) (int, any, error) {
+	if err := c.record(audit.Event{Action: action, TargetType: "person", TargetID: p.ID, TargetLabel: p.Name,
+		ScopeUnitID: p.HomeUnitID, Before: before, After: after}); err != nil {
+		return 0, nil, err
+	}
+	now, err := people.Get(c.ctx, c.tx, p.ID)
+	if err != nil {
+		return 0, nil, err
+	}
+	return http.StatusOK, personListOf(now), nil
+}
+
+type activeBody struct {
+	Active *bool `json:"active"`
+}
+
+// setPersonActive deactivates or reactivates a person (AC-05). It needs
+// people.manage at their home unit and, like an invite, every permission of
+// each of their roles at its unit (AC-06): for a reactivation, of the roles
+// they get back. Deactivating ends their sessions, and is refused for the
+// organisation's last Org Admin. Setting the state a person already has
+// changes nothing and is not audited.
+func setPersonActive(c *call) (int, any, error) {
+	in := c.body.(*activeBody)
+	if in.Active == nil {
+		return 0, nil, errBadRequest
+	}
+	active := *in.Active
+	p, err := c.managedPerson()
+	if err != nil {
+		return 0, nil, err
+	}
+	if !active {
+		// An inactive person holds no permission, so the cover is checked
+		// while they still hold theirs.
+		if err := c.checkCoversPerson(p.ID); err != nil {
+			return 0, nil, err
+		}
+		if err := rbac.CheckNotLastOrgAdmin(c.ctx, c.tx, p.ID); err != nil {
+			return 0, nil, err
+		}
+	}
+	changed, err := people.SetActive(c.ctx, c.tx, p.ID, active)
+	if err != nil {
+		return 0, nil, err
+	}
+	if active {
+		// Only now, active in this transaction, do they hold their roles'
+		// permissions; a refusal rolls the reactivation back.
+		if err := c.checkCoversPerson(p.ID); err != nil {
+			return 0, nil, err
+		}
+	}
+	p.Active = active
+	if !changed {
+		return http.StatusOK, personListOf(p), nil
+	}
+	action := "person.reactivated"
+	if !active {
+		action = "person.deactivated"
+		if err := auth.EndSessions(c.ctx, c.tx, p.ID); err != nil {
+			return 0, nil, err
+		}
+	}
+	if err := c.record(audit.Event{Action: action, TargetType: "person", TargetID: p.ID, TargetLabel: p.Name,
+		ScopeUnitID: p.HomeUnitID, Before: map[string]string{"active": strconv.FormatBool(!active)},
+		After: map[string]string{"active": strconv.FormatBool(active)}}); err != nil {
+		return 0, nil, err
+	}
+	return http.StatusOK, personListOf(p), nil
+}
+
+// managedPerson takes the tree lock, as every people write does, then finds
+// the person the path names and authorizes the call at their home unit.
+func (c *call) managedPerson() (people.Person, error) {
+	if err := c.lockTree(); err != nil {
+		return people.Person{}, err
+	}
+	p, err := people.Get(c.ctx, c.tx, c.r.PathValue("id"))
+	if err != nil {
+		return people.Person{}, err
+	}
+	if err := c.authorize(p.HomeUnitID); err != nil {
+		return people.Person{}, err
+	}
+	return p, nil
+}
+
+// checkCoversPerson refuses, with rbac.ErrEscalation, acting on a person
+// who holds a permission the caller lacks where they hold it (AC-06).
+func (c *call) checkCoversPerson(personID string) error {
+	held, err := rbac.GrantsOf(c.ctx, c.tx, personID)
+	if err != nil {
+		return err
+	}
+	tree, err := c.loadTree()
+	if err != nil {
+		return err
+	}
+	return c.grants.CheckCovers(tree, held)
 }

@@ -113,6 +113,17 @@
       }
     },
     "/role-assignments": {
+      "get": {
+        "operationId": "listAssignments",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "roles.manage",
+        "summary": "The assignments at the units where the caller holds roles.manage, by unit, then staff ID (AC-06)",
+        "responses": {
+          "200": { "description": "The assignments", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/ListedAssignment" } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      },
       "post": {
         "operationId": "assignRole",
         "x-vein-access": "permitted",
@@ -144,6 +155,76 @@
           "403": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/people": {
+      "get": {
+        "operationId": "listPeople",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "people.manage",
+        "summary": "The people at home in units where the caller holds people.manage, by staff ID (AC-05)",
+        "responses": {
+          "200": { "description": "The people", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/PersonDetail" } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/people/{id}/memberships": {
+      "post": {
+        "operationId": "addMembership",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "people.manage",
+        "summary": "Give a person a secondary unit (AC-05); needs people.manage at their home unit and at the unit",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NewMembership" } } } },
+        "responses": {
+          "200": { "description": "The person", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PersonDetail" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/people/{id}/memberships/{unitId}": {
+      "delete": {
+        "operationId": "removeMembership",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "people.manage",
+        "summary": "End a secondary membership (AC-05); needs people.manage at the person's home unit and at the unit. The home unit cannot be removed (409 home_membership). Takes no body.",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "unitId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "The person", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PersonDetail" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/people/{id}/active": {
+      "put": {
+        "operationId": "setPersonActive",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "people.manage",
+        "summary": "Deactivate or reactivate a person (AC-05); needs people.manage at their home unit and every permission of each of their roles at its unit (AC-06), for a reactivation those of the roles they get back. Setting the state they already have changes nothing. Deactivating ends their sessions; the last Org Admin cannot be deactivated (409 last_org_admin).",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SetActive" } } } },
+        "responses": {
+          "200": { "description": "The person", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PersonDetail" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -553,6 +634,44 @@
           "line": { "type": "integer" },
           "column": { "type": "string", "enum": ["staffId", "name", "track", "rank", "homeUnit"] },
           "code": { "type": "string", "enum": ["staff_id_missing", "staff_id_invalid", "staff_id_repeated", "name_missing", "name_invalid", "track_unknown", "rank_unknown", "unit_unknown", "unit_ambiguous"] }
+        }
+      },
+      "PersonDetail": {
+        "type": "object",
+        "required": ["id", "staffId", "name", "trackId", "rankId", "homeUnitId", "secondaryUnitIds", "active"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "staffId": { "type": "string" },
+          "name": { "type": "string" },
+          "trackId": { "type": "string", "format": "uuid" },
+          "rankId": { "type": "string", "format": "uuid" },
+          "homeUnitId": { "type": "string", "format": "uuid" },
+          "secondaryUnitIds": { "type": "array", "items": { "type": "string", "format": "uuid" } },
+          "active": { "type": "boolean" }
+        }
+      },
+      "NewMembership": {
+        "type": "object",
+        "required": ["unitId"],
+        "additionalProperties": false,
+        "properties": { "unitId": { "type": "string", "format": "uuid" } }
+      },
+      "SetActive": {
+        "type": "object",
+        "required": ["active"],
+        "additionalProperties": false,
+        "properties": { "active": { "type": "boolean" } }
+      },
+      "ListedAssignment": {
+        "type": "object",
+        "required": ["id", "personId", "unitId", "role", "staffId", "personName"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "personId": { "type": "string", "format": "uuid" },
+          "unitId": { "type": "string", "format": "uuid" },
+          "role": { "$ref": "#/components/schemas/RoleRef" },
+          "staffId": { "type": "string" },
+          "personName": { "type": "string" }
         }
       },
       "StartLineLink": {

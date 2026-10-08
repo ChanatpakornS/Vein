@@ -314,6 +314,20 @@ func SignOut(ctx context.Context, tx pgx.Tx, sessionID string) error {
 	return nil
 }
 
+// EndSessions ends every session of person personID in the organisation tx
+// is scoped to, as deactivating them does (AC-05), so reactivating them later
+// brings none back. Like SignOut, it is not an error that there are none, or
+// that personID names no one.
+func EndSessions(ctx context.Context, tx pgx.Tx, personID string) error {
+	if err := db.CheckID(personID); err != nil {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE person_id = $1", personID); err != nil {
+		return fmt.Errorf("end sessions: %w", err)
+	}
+	return nil
+}
+
 // credentialsRow is a person's credentials, locked for a sign-in.
 type credentialsRow struct {
 	personID      string

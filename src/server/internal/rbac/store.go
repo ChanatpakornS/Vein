@@ -417,6 +417,39 @@ func GrantsOf(ctx context.Context, tx pgx.Tx, personID string) (Grants, error) {
 	return grants, nil
 }
 
+// Listed is an assignment with its person's staff ID and name, as a list of
+// assignments shows it.
+type Listed struct {
+	Assignment
+	StaffID, PersonName string
+}
+
+// ListAssignments returns every assignment of the organisation tx is scoped
+// to, by unit, then the person's staff ID (AC-06). A transaction that no
+// organisation scopes sees none.
+func ListAssignments(ctx context.Context, tx pgx.Tx) ([]Listed, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT ra.id::text, ra.person_id::text, ra.unit_id::text, coalesce(ra.builtin_role, ''), coalesce(ra.role_id::text, ''),
+		       p.staff_id, p.name
+		FROM role_assignments ra
+		JOIN persons p ON p.org_id = ra.org_id AND p.id = ra.person_id
+		ORDER BY ra.unit_id, p.staff_id, ra.id`)
+	if err != nil {
+		return nil, fmt.Errorf("list assignments: %w", err)
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Listed, error) {
+		var l Listed
+		var builtin string
+		err := row.Scan(&l.ID, &l.PersonID, &l.UnitID, &builtin, &l.Role.CustomID, &l.StaffID, &l.PersonName)
+		l.Role.Builtin = BuiltinRole(builtin)
+		return l, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list assignments: %w", err)
+	}
+	return list, nil
+}
+
 // assignmentColumns are the columns scanAssignment reads, in its order.
 const assignmentColumns = "id::text, person_id::text, unit_id::text, coalesce(builtin_role, ''), coalesce(role_id::text, '')"
 

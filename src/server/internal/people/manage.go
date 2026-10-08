@@ -1,0 +1,111 @@
+package people
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+)
+
+// ErrHomeMembership reports removing a person's home membership, which
+// every person keeps (AC-05); an import or a new home replaces it.
+var ErrHomeMembership = errors.New("a person's home unit cannot be removed")
+
+// List returns every person of the organisation tx is scoped to, by staff
+// ID, each as Get returns them. A transaction that no organisation scopes
+// sees no one.
+func List(ctx context.Context, tx pgx.Tx) ([]Person, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT p.id::text, p.staff_id, p.name, p.track_id::text, p.rank_id::text, r.level, p.active,
+		       coalesce(h.unit_id::text, ''),
+		       coalesce(array_agg(s.unit_id::text ORDER BY s.unit_id) FILTER (WHERE s.unit_id IS NOT NULL), '{}')
+		FROM persons p
+		JOIN ranks r ON r.org_id = p.org_id AND r.track_id = p.track_id AND r.id = p.rank_id
+		LEFT JOIN memberships h ON h.org_id = p.org_id AND h.person_id = p.id AND h.is_home
+		LEFT JOIN memberships s ON s.org_id = p.org_id AND s.person_id = p.id AND NOT s.is_home
+		GROUP BY p.id, p.staff_id, p.name, p.track_id, p.rank_id, r.level, p.active, h.unit_id
+		ORDER BY p.staff_id, p.id`)
+	if err != nil {
+		return nil, fmt.Errorf("list people: %w", err)
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Person, error) {
+		var p Person
+		err := row.Scan(&p.ID, &p.StaffID, &p.Name, &p.TrackID, &p.RankID, &p.RankLevel, &p.Active, &p.HomeUnitID, &p.SecondaryUnitIDs)
+		if len(p.SecondaryUnitIDs) == 0 {
+			p.SecondaryUnitIDs = nil
+		}
+		return p, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list people: %w", err)
+	}
+	return list, nil
+}
+
+// RemoveSecondary ends person personID's secondary membership of unit
+// unitID (AC-05). A person, unit or membership that is not the
+// organisation's, whether another organisation's, one that exists nowhere or
+// an ID that is not a UUID, returns an error wrapping db.ErrNotFound, and the
+// person's home unit one wrapping ErrHomeMembership. Malformed IDs are found
+// before the database is reached.
+func RemoveSecondary(ctx context.Context, tx pgx.Tx, personID, unitID string) error {
+	if err := db.CheckID(personID); err != nil {
+		return fmt.Errorf("remove secondary unit: person: %w", err)
+	}
+	if err := db.CheckID(unitID); err != nil {
+		return fmt.Errorf("remove secondary unit: unit: %w", err)
+	}
+	// The membership's is_home before the delete: nil if there is none. The
+	// subquery reads the statement's snapshot, so it sees a deleted row too.
+	var home *bool
+	err := tx.QueryRow(ctx, `
+		WITH gone AS (
+			DELETE FROM memberships WHERE person_id = $1::uuid AND unit_id = $2::uuid AND NOT is_home RETURNING is_home
+		)
+		SELECT coalesce((SELECT is_home FROM gone),
+		                (SELECT is_home FROM memberships WHERE person_id = $1::uuid AND unit_id = $2::uuid))`,
+		personID, unitID).Scan(&home)
+	switch {
+	case err != nil:
+		return fmt.Errorf("remove secondary unit: %w", err)
+	case home == nil:
+		return fmt.Errorf("remove secondary unit: membership: %w", db.ErrNotFound)
+	case *home:
+		return fmt.Errorf("remove secondary unit: %w", ErrHomeMembership)
+	}
+	return nil
+}
+
+// SetActive activates or deactivates person id of the organisation tx is
+// scoped to (AC-05), and reports whether that changed anything. An inactive
+// person cannot sign in and holds no permission. Ending their sessions, and
+// checking first that the organisation keeps an Org Admin
+// (rbac.CheckNotLastOrgAdmin), are the caller's. A person who is not the
+// organisation's, or an ID that is not a UUID, returns an error wrapping
+// db.ErrNotFound.
+//
+// The person's row stays locked until tx ends, so the state it reports is
+// the one it changed.
+func SetActive(ctx context.Context, tx pgx.Tx, id string, active bool) (bool, error) {
+	if err := db.CheckID(id); err != nil {
+		return false, fmt.Errorf("set active: %w", err)
+	}
+	var was bool
+	err := tx.QueryRow(ctx, "SELECT active FROM persons WHERE id = $1::uuid FOR UPDATE", id).Scan(&was)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("set active: person %q: %w", id, db.ErrNotFound)
+	}
+	if err != nil {
+		return false, fmt.Errorf("set active: %w", err)
+	}
+	if was == active {
+		return false, nil
+	}
+	if _, err := tx.Exec(ctx, "UPDATE persons SET active = $2 WHERE id = $1::uuid", id, active); err != nil {
+		return false, fmt.Errorf("set active: %w", err)
+	}
+	return true, nil
+}

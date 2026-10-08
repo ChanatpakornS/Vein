@@ -93,6 +93,7 @@ var refusals = []refusal{
 		params: map[string]any{"max": staffimport.MaxRows}}},
 	{people.ErrDuplicateStaffID, &apiError{status: http.StatusConflict, code: "staff_id_taken"}},
 	{people.ErrAlreadyMember, &apiError{status: http.StatusConflict, code: "already_member"}},
+	{people.ErrHomeMembership, &apiError{status: http.StatusConflict, code: "home_membership"}},
 	{people.ErrRankNotInTrack, &apiError{status: http.StatusUnprocessableEntity, code: "rank_not_in_track"}},
 	{names.ErrEmpty, &apiError{status: http.StatusUnprocessableEntity, code: "name_required"}},
 	{names.ErrInvalid, &apiError{status: http.StatusUnprocessableEntity, code: "name_invalid"}},
