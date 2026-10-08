@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 8)
 acs: [AC-06, AC-58]
 deferred: [AC-06, AC-58]
 depends_on: [VEIN-019]
-status: feedback
+status: done
 ---
 
 # VEIN-020 — Store roles and check permissions
@@ -38,6 +38,13 @@ Built-in and custom roles, assignments at units covering their subtrees, and gra
 - **Plan deviations:** none; the plan's code fitted the current APIs as written.
 - **Not done:** none; the HTTP call to `CheckGrantable` and role audit events are VEIN-023's, the admin screens Plan 3's.
 
+### Round 2
+
+- **Commits:** `a431011` fix: lock Org Admin holders with their assignments, export CheckNotLastOrgAdmin, count only active targets, At returns non-unknown-unit errors (prefixed `VEIN-020`)
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0; `-race -count=5 ./internal/rbac/` exit 0.
+- **Feedback addressed:** `Unassign` locks every Org Admin holder's `persons` row in ID order, then every Org Admin assignment in ID order; the exported `CheckNotLastOrgAdmin(ctx, tx, personID)` locks the target's `persons` row, then the same assignments, so a deactivation can call it before or after its `UPDATE` without deadlock (four interleavings tested in `TestAC06CheckNotLastOrgAdmin`); only an active target at the root is refused (`TestAC06RemovingAnInactiveOrgAdminsAssignmentIsAllowed`, `TestAC06AnOrgAdminAssignmentBelowTheRootCanGoWhileItsHolderIsTheLastAtTheRoot`); `At` skips only `org.ErrUnknownUnit`; `Assign` refuses an inactive person (`ErrInactivePerson`); `GrantsOf`'s comment covers a malformed ID. QA's tests unchanged.
+- **Plan deviation:** two lock statements instead of one `FOR UPDATE OF ra, p`, which could deadlock against a deactivation that updates `persons` first.
+
 ## QA
 
 ### Round 1 — PASS
@@ -63,3 +70,8 @@ Built-in and custom roles, assignments at units covering their subtrees, and gra
   2. `store.go:277-294`: the guard refuses to remove an inactive person's Org Admin assignment when no active admin remains, although that person was never counted; refuse only when the target is active. (review)
   3. `rbac.go:138-142`: `At` treats every `tree.Contains` error as "covers nothing"; skip only `org.ErrUnknownUnit` and return any other error. (review)
 - **Non-blocking:** ride along: `Assign` refuses an inactive person (`store.go:199-214`), and `GrantsOf`'s comment names the malformed-ID case. Carried to VEIN-023: removing an assignment needs the same escalation check as assigning (`CheckGrantable` with the role's permissions at the assignment's unit). Left: `Unassign` locks Org Admin rows even for other roles; the duplicated role-reference switch.
+
+### Round 2 — 2026-10-08
+
+- **Blocking:** none. Focused check by the orchestrator: `gofmt`, `go vet`, `go test -race -count=3 ./internal/rbac/` and the coverage script's full run (`--ticket VEIN-020 --check`, PASS: AC-58 pass, AC-06 partial as planned) all clean.
+- **Carried to Plan 3 (AC-05 deactivation):** deactivating a person calls `rbac.CheckNotLastOrgAdmin` in the same transaction.

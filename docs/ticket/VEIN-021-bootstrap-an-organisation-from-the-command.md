@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 9)
 acs: [AC-06, AC-09, AC-50]
 deferred: [AC-06, AC-09, AC-50]
 depends_on: [VEIN-015, VEIN-020]
-status: todo
+status: dev
 ---
 
 # VEIN-021 — Bootstrap an organisation from the command line
