@@ -2,6 +2,7 @@ import createClient from 'openapi-fetch';
 import type { components, paths } from './schema';
 
 export type Org = components['schemas']['Org'];
+export type Session = components['schemas']['Session'];
 
 // origin is this page's origin. `pnpm build` renders every page in Node,
 // where there is no window and no request is sent, so any origin will do

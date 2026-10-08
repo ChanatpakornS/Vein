@@ -5,13 +5,67 @@
     "notFound": "No hospital uses this address. Check the web address.",
     "unavailable": "Vein cannot be reached right now. Please try again."
   },
-  "home": { "welcome": "Welcome to {{org}}" },
+  "home": {
+    "welcome": "Welcome to {{org}}",
+    "hello": "Hello, {{name}}",
+    "signOut": "Sign out"
+  },
   "notFound": { "title": "Page not found", "home": "Back to the home page" },
+  "signIn": {
+    "title": "Sign in",
+    "staffId": "Staff ID",
+    "password": "Password",
+    "submit": "Sign in",
+    "firstTime": "First time? Use your one-time code"
+  },
+  "firstSignIn": {
+    "title": "First sign-in",
+    "hint": "Use your staff ID and the one-time code your administrator gave you.",
+    "code": "One-time code",
+    "submit": "Next",
+    "havePassword": "Have a password? Sign in"
+  },
+  "setPassword": {
+    "title": "Set your password",
+    "current": "Current password",
+    "new": "New password",
+    "confirm": "Confirm the new password",
+    "hint": "At least {{min}} characters",
+    "mismatch": "The two passwords do not match.",
+    "submit": "Save password"
+  },
+  "linkLine": {
+    "title": "Link LINE",
+    "why": "Link your LINE account to get notifications about your shifts in LINE.",
+    "consent": "I agree that Vein may link to my LINE account to send me notifications.",
+    "submit": "Link LINE",
+    "skip": "Skip for now",
+    "continue": "Continue",
+    "result": {
+      "linked": "LINE is linked.",
+      "cancelled": "LINE is not linked: it was cancelled on LINE's page.",
+      "taken": "This LINE account is linked to someone else.",
+      "failed": "LINE could not be linked. Please try again."
+    }
+  },
   "error": {
     "unknown": "Something went wrong. Please try again.",
     "internal": "Something went wrong. Please try again.",
     "unavailable": "Vein is busy right now. Please try again.",
     "not_found": "Not found.",
-    "bad_request": "The request was not valid."
+    "bad_request": "The request was not valid.",
+    "invalid_credentials": "The staff ID, password or code is wrong.",
+    "locked": "Too many wrong tries. Try again after {{time}}.",
+    "no_session": "Please sign in again.",
+    "password_required": "Please set your password first.",
+    "password_too_short": "A password needs at least {{min}} characters.",
+    "password_too_long": "A password has at most {{max}} characters.",
+    "password_invalid": "The password has a character that cannot be used.",
+    "password_is_staff_id": "The password must not be your staff ID.",
+    "wrong_password": "The current password is wrong.",
+    "person_inactive": "This account has been switched off. Please contact your administrator.",
+    "consent_required": "Please agree before linking LINE.",
+    "line_unavailable": "LINE cannot be linked yet. You can skip this for now.",
+    "forbidden": "You are not allowed to do this."
   }
 }
