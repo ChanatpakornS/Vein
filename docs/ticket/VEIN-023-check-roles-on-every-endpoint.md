@@ -25,6 +25,7 @@ Role, assignment and invite endpoints, each authorised at its unit, checked for 
 
 ## Design notes
 
+- From VEIN-019: `audit.Event` values are flat `map[string]string`; `role.created` joins its permissions, and `recordAssignment` passes `id`, `personId`, `unitId` and `role` fields instead of the nested `assignmentBody` (adapt the plan's tests that decode it).
 - Each handler finds its target first, so another organisation's data reads as 404.
 - Tests: a role-by-action matrix, a generic test over the route table, and audit checks.
 - Full steps and verified code: the plan, Task 11.

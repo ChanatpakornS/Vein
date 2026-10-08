@@ -25,6 +25,7 @@ status: todo
 
 ## Design notes
 
+- From VEIN-019: `audit.Event` values are flat `map[string]string`; `track.created` joins its rank names into one field instead of the plan's `map[string]any`.
 - `cmd/vein-api/createorg.go`: one app-role transaction creates the org, a track, the person and the Org Admin assignment, then invites.
 - Flag errors never echo what was typed.
 - Full steps and verified code: the plan, Task 9.
