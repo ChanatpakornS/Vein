@@ -92,7 +92,7 @@ it builds on real code instead of guesses.
 |---|---|---|---|---|
 | 1 | Foundation | AC-01–03 (data), AC-05 (people data), AC-22–24, AC-58 (database) | `go test ./...` passes: unit tree, eligibility, tenant isolation, AC-24 on PostgreSQL | [Done](2026-10-03-vein-m1-plan-1-foundation.md) (VEIN-001–VEIN-012) |
 | 2 | Sign-in, RBAC, audit writer | AC-06, AC-09, AC-58 (server permissions), AC-50 (write side) | An invited person signs in to the web app; every endpoint checks roles | [Done](2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md) (VEIN-013–VEIN-027) |
-| 3 | Admin setup | AC-01–08 | An Org Admin completes the setup checklist in the browser, including people import | Not written |
+| 3 | Admin setup | AC-01–08 | An Org Admin completes the setup checklist in the browser, including people import | [Written](2026-10-08-vein-m1-plan-3-admin-setup.md) (VEIN-028–VEIN-041) |
 | 4 | Roster | AC-13–17, AC-57 | A Roster Manager imports, edits and publishes a month; members get an in-app notice | Not written |
 | 5 | Listing views and LINE link | AC-10–12, AC-18–21 (Stage 1 parts) | Staff browse dashboard → calendar → list → detail in Thai with พ.ศ. dates, with LINE linked | Not written |
 | 6 | Pilot hosting | AC-60, AC-62 | Stage 1 runs for a pilot ward, with CI, backups, monitoring and Thai-region hosting | Not written |
