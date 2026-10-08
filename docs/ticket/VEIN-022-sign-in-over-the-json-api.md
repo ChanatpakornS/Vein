@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 10)
 acs: [AC-09, AC-58]
 deferred: [AC-09, AC-58]
 depends_on: [VEIN-021]
-status: qa
+status: feedback
 ---
 
 # VEIN-022 — Sign in over the JSON API
@@ -43,8 +43,27 @@ status: qa
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 before and after QA's tests (12 packages, 0 skipped); `-race -count=3 ./internal/httpapi ./cmd/vein-api` exit 0; coverage script `--ticket VEIN-022 --check` PASS (AC-09 74 tests, AC-58 967); a live run: `migrate` and `create-org` for two organisations in a scratch database, served on `localhost` and on `vein.test`, driven with curl, then stopped and dropped.
+- **Live run:** code sign-in, password rules, set password, password sign-in, sign-out and a replayed token behave as specified; cookie host-only, `HttpOnly`, `SameSite=Lax`, 14 days, `Secure` off localhost; a wrong code, an unknown staff ID and another organisation's credentials read the same 401; ten wrong passwords lock for 15 minutes (429 `locked` with `until`), also for setting a password; one organisation's cookie is no session at another's host; unknown, bare, nested, foreign and trailing-dot hosts answer 404 `not_found`; non-JSON unsafe requests 415, foreign or null Origins and cross-site requests 403 `bad_origin`, malformed or oversize bodies 400; an internal error answers 500 `internal` and is logged; every API response has `Cache-Control: no-store`.
+- **Tests added:** commit `5f82941`, `internal/httpapi/vein022_acceptance_test.go`: `TestAC09AndAC58SignInJourneyOverRealHTTP` (cookie on the wire; sign-out ends the session server-side; another organisation's host cannot sign out a session; a lock in one organisation leaves the same staff ID in another unlocked; an unknown host sets no cookie; a refused unsafe request leaves the session live).
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-09 | `TestAC09SignInOverTheAPI/*` (8), `TestAC09SetPasswordOnAnEndedSessionAnswersNoSession/*`, cookie tests, `TestAC09AndAC58SignInJourneyOverRealHTTP/AC-09/*` | pass |
+| AC-58 | `TestAC58TheHostNamesTheOrganisation/*`, `TestAC58TheDispatcherEnforcesEachRoutesAccess/*`, `TestUnsafeRequestsMustComeFromVeinsOwnPages/*`, `TestRoutesMatchTheContract`, `TestAC09AndAC58SignInJourneyOverRealHTTP/AC-58/*` | pass |
+
+- **Line coverage:** cmd/vein-api 96.7%, audit 82.4%, auth 84.8%, db 90.5%, eligibility 96.1%, httpapi 89.3%, names 100.0%, org 95.8%, people 95.4%, rbac 83.3%, testdb 74.5%, track 95.2%.
+- **Notes:** a `Sec-Fetch-Site: same-site` request without `Origin` (a sibling organisation's subdomain) reaches the dispatcher; staff IDs match with exact case while codes do not.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-08
+
+- **Blocking:**
+  1. `api.go:150-158`, `main.go:209`: the body is decoded inside the open transaction and nothing bounds the read, so an anonymous client trickling a declared body holds a pooled connection and transaction per request and can starve every organisation. Decode before opening the transaction, set a read deadline per request, and give the server `ReadTimeout`/`IdleTimeout`. (review)
+  2. `api.go:261-263`: `decode` turns every error into 400 `bad_request`; answer 413 `payload_too_large` for an oversize body, 400 for malformed JSON, and pass other read errors on to be logged. (review)
+  3. `api.go:332-336`: a 503 for an expired deadline is never logged; log `DeadlineExceeded` (not `Canceled`). (review)
+  4. `api.go:71`, `createorg.go:189-193`: `VEIN_BASE_DOMAIN` is lowercased but not validated, so `localhost:8080`, a leading or trailing dot or `Localhost` makes every request 404 or turns on `Secure` over plain HTTP with no log. Normalise it, refuse a value that is not a bare domain at startup, and compare with `localhost` after normalising. (review; QA)
+- **Non-blocking** (ride along): refuse `Sec-Fetch-Site: same-site` for unsafe requests too, since sibling subdomains are other organisations (QA); trim one trailing dot from the host (review; QA); the `/api/` catch-all sets `Cache-Control: no-store` (review); `openapi.json` lists 429 for `setPassword`, and 413 once added (review). Left: the full response list in the contract and a status-code parity test; the `__Host-` cookie prefix (Plan 6, with HTTPS); staff ID case sensitivity (a product question for Plan 3's people import).
