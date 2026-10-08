@@ -23,6 +23,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"regexp"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -51,9 +53,12 @@ func main() {
 
 // notifyContext returns a context that ends at the first SIGINT or SIGTERM,
 // and a function that ends it and releases the signals. Both restore the
-// default handling of the signals before the context ends, so a second
-// signal ends the process at once instead of waiting for the shutdown. The
-// function is safe to call more than once, and at the same time as a signal.
+// handling the process started with before the context ends, so a second
+// signal ends the process at once instead of waiting for the shutdown,
+// unless the process started with that signal ignored, as a background job
+// of a non-interactive shell starts with SIGINT: signal.Stop then restores
+// the ignoring, and the second signal is ignored too. The function is safe
+// to call more than once, and at the same time as a signal.
 func notifyContext() (context.Context, context.CancelFunc) {
 	sigc := make(chan os.Signal, 1)
 	signal.Notify(sigc, os.Interrupt, syscall.SIGTERM)
@@ -88,16 +93,36 @@ func notifyContextWith(sigc chan os.Signal, release func(chan<- os.Signal)) (con
 // any argument after "migrate", before it reads a setting.
 func run(ctx context.Context, args []string, getenv func(string) string) error {
 	if len(args) == 0 {
-		return serve(ctx, getenv, nil)
+		return serve(ctx, getenv, new(net.ListenConfig).Listen, nil)
 	}
 	if args[0] != "migrate" {
-		return fmt.Errorf("unknown command %q", args[0])
+		return fmt.Errorf("unknown command %s", shown(args[0]))
 	}
 	if len(args) > 1 {
-		return fmt.Errorf("unexpected argument %q after migrate", args[1])
+		return fmt.Errorf("unexpected argument %s after migrate", shown(args[1]))
 	}
 	return migrate(ctx, getenv)
 }
+
+// plainArgument matches an argument that cannot be a connection URL or carry
+// its password: letters, digits, '_', '.', '=' and '-' only, so no ':', '/'
+// or '@'.
+var plainArgument = regexp.MustCompile(`^[A-Za-z0-9_.=-]{0,40}$`)
+
+// shown returns arg quoted for an error message if it matches plainArgument,
+// and "(not shown)" otherwise: an argument pasted by mistake may be a
+// connection URL with a password, and errors go to logs.
+func shown(arg string) string {
+	if plainArgument.MatchString(arg) {
+		return strconv.Quote(arg)
+	}
+	return "(not shown)"
+}
+
+// listenFunc opens a listener, as net.ListenConfig.Listen does. serve takes
+// one, so a test can see the address and context it listens with without
+// binding the address.
+type listenFunc func(ctx context.Context, network, address string) (net.Listener, error)
 
 // migrate applies the pending migrations, connecting as the schema owner
 // from VEIN_MIGRATE_URL.
@@ -121,10 +146,11 @@ func migrate(ctx context.Context, getenv func(string) string) error {
 // down within shutdownTimeout (see serveOn). It returns nil after a clean
 // shutdown.
 //
-// If ready is not nil, serve calls it with the address it listens on before
-// it accepts connections, so a test can find the port the system picked for
-// VEIN_ADDR 127.0.0.1:0.
-func serve(ctx context.Context, getenv func(string) string, ready func(addr string)) error {
+// serve opens its listener with listen, given ctx. If ready is not nil,
+// serve calls it with the address it listens on before it accepts
+// connections, so a test can find the port the system picked for VEIN_ADDR
+// 127.0.0.1:0.
+func serve(ctx context.Context, getenv func(string) string, listen listenFunc, ready func(addr string)) error {
 	url, err := requireEnv(getenv, "VEIN_DATABASE_URL")
 	if err != nil {
 		return err
@@ -137,8 +163,7 @@ func serve(ctx context.Context, getenv func(string) string, ready func(addr stri
 	// waits for requests using it.
 	defer pool.Close()
 
-	var lc net.ListenConfig
-	ln, err := lc.Listen(ctx, "tcp", listenAddr(getenv))
+	ln, err := listen(ctx, "tcp", listenAddr(getenv))
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}

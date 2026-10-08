@@ -33,6 +33,20 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	return migrate(ctx, pool, migrations)
 }
 
+// Versions returns the versions of the embedded migrations, in the order
+// Migrate applies them: each file's name without .sql, as schema_migrations
+// records it.
+func Versions() []string {
+	// The pattern is a constant and well formed, so Glob cannot fail.
+	names, _ := fs.Glob(migrations, "migrations/*.sql")
+	sort.Strings(names)
+	versions := make([]string, len(names))
+	for i, name := range names {
+		versions[i] = strings.TrimSuffix(path.Base(name), ".sql")
+	}
+	return versions
+}
+
 // migrate applies the files matching migrations/*.sql in fsys, holding the
 // migration lock on a session of its own.
 func migrate(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) error {

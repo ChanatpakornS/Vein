@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"regexp"
 	"slices"
 	"strconv"
@@ -65,7 +66,15 @@ var scratchName = regexp.MustCompile(`^vein_scratch_([0-9]+)_[0-9a-f]{12}$`)
 // behind by a run killed before its cleanup.
 const scratchMaxAge = time.Hour
 
+// sigintIgnoredAtStart reports whether the test binary started with SIGINT
+// ignored, as a background job of a non-interactive shell does. Its child
+// processes then start with it ignored too, and signal.Stop restores the
+// ignoring, so a second SIGINT cannot end them. TestMain reads it before any
+// test calls signal.Notify, which stops the ignoring.
+var sigintIgnoredAtStart bool
+
 func TestMain(m *testing.M) {
+	sigintIgnoredAtStart = signal.Ignored(syscall.SIGINT)
 	if mode := os.Getenv(signalChildEnv); mode != "" {
 		os.Exit(signalChild(mode))
 	}
@@ -85,7 +94,9 @@ func TestRunRefusesUnknownCommandsAndExtraArguments(t *testing.T) {
 	}{
 		{"an unknown command", []string{"bogus"}, `unknown command "bogus"`},
 		{"serve spelled out, which serving takes no argument for", []string{"serve"}, `unknown command "serve"`},
-		{"a flag, which serving takes none of", []string{"--addr=:9090"}, `unknown command "--addr=:9090"`},
+		{"a flag, which serving takes none of", []string{"--addr=9090"}, `unknown command "--addr=9090"`},
+		{"a connection URL, which is not shown", []string{"postgres://vein:secret@localhost/vein"}, "unknown command (not shown)"},
+		{"a URL after migrate, which is not shown", []string{"migrate", "postgres://vein:secret@localhost/vein"}, "unexpected argument (not shown) after migrate"},
 		{"an empty argument", []string{""}, `unknown command ""`},
 		{"migrate in another case", []string{"Migrate"}, `unknown command "Migrate"`},
 		{"an argument after migrate", []string{"migrate", "now"}, `unexpected argument "now" after migrate`},
@@ -195,9 +206,10 @@ func TestMigrateAppliesEveryMigrationAsTheSchemaOwner(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 
-	// The test database was migrated by db.Migrate in this test binary, so
-	// it lists every embedded migration.
-	want := appliedVersions(t, admin)
+	// Every embedded migration, from the binary itself. Not the shared test
+	// database's list: another package's tests may record a scratch version
+	// there for a moment while this test runs.
+	want := db.Versions()
 	scratchOwner, err := db.Open(ctx, ownerURL)
 	if err != nil {
 		t.Fatal(err)
@@ -569,6 +581,7 @@ var signals = []struct {
 func TestASecondSignalEndsTheProcess(t *testing.T) {
 	for _, tc := range signals {
 		t.Run(tc.name, func(t *testing.T) {
+			skipIfIgnoredAtStart(t, tc.sig)
 			c := startSignalChild(t, childAwaitsASignal)
 			expectLine(t, c.lines, "handling signals")
 			c.send(t, tc.sig)
@@ -584,11 +597,22 @@ func TestASecondSignalEndsTheProcess(t *testing.T) {
 func TestStoppingTheSignalContextRestoresTheDefaultHandling(t *testing.T) {
 	for _, tc := range signals {
 		t.Run(tc.name, func(t *testing.T) {
+			skipIfIgnoredAtStart(t, tc.sig)
 			c := startSignalChild(t, childStopsAtOnce)
 			expectLine(t, c.lines, "stopped")
 			c.send(t, tc.sig)
 			c.expectKilledBy(t, tc.sig)
 		})
+	}
+}
+
+// skipIfIgnoredAtStart skips a test of the default handling of sig when the
+// test binary started with sig ignored (see sigintIgnoredAtStart), since its
+// child then starts with sig ignored and has no default handling to restore.
+func skipIfIgnoredAtStart(t *testing.T, sig syscall.Signal) {
+	t.Helper()
+	if sig == syscall.SIGINT && sigintIgnoredAtStart {
+		t.Skip("SIGINT was ignored when the tests started, so the child starts with it ignored; run the tests in the foreground to check its default handling")
 	}
 }
 
@@ -900,7 +924,7 @@ func startServe(t *testing.T, getenv func(string) string) (addr string, stop con
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		result <- serve(ctx, getenv, func(a string) { addrc <- a })
+		result <- serve(ctx, getenv, new(net.ListenConfig).Listen, func(a string) { addrc <- a })
 	}()
 	// The test may have read result already, so the cleanup waits on
 	// finished instead.
@@ -1063,7 +1087,7 @@ func serveRefused(t *testing.T, getenv func(string) string) error {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
 	defer cancel()
-	return serve(ctx, getenv, func(addr string) {
+	return serve(ctx, getenv, new(net.ListenConfig).Listen, func(addr string) {
 		t.Errorf("serve listened on %s, want it to refuse first", addr)
 		cancel()
 	})
