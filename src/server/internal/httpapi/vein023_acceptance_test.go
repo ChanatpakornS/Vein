@@ -411,6 +411,12 @@ func TestAC58EveryPermittedRouteRefusesAMissingPermissionWith403(t *testing.T) {
 				full = strings.ReplaceAll(full, "{id}", as.ID)
 			case "POST /people/{id}/invite":
 				full, body = strings.ReplaceAll(full, "{id}", target.ID), `{}`
+			case "POST /units":
+				body = `{"parentId":"` + a.ward.ID + `","name":"Probe ` + target.StaffID + `"}`
+			case "PATCH /units/{id}":
+				full, body = strings.ReplaceAll(full, "{id}", a.ward.ID), `{"name":"Probe `+target.StaffID+`"}`
+			case "POST /tracks":
+				body = `{"name":"Probe ` + target.StaffID + `","ranks":["R1"]}`
 			default:
 				t.Fatalf("no existing target known for %s: add one to this test", k)
 			}

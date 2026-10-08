@@ -139,6 +139,59 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/units': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The unit tree, depth first from the root, children by name (AC-01) */
+    get: operations['listUnits'];
+    put?: never;
+    /** Add a unit under a parent, at any depth (AC-01); needs org.manage at the parent */
+    post: operations['createUnit'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/units/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Rename a unit, move it with its subtree, or mark or unmark it as a trading boundary (AC-01, AC-02); needs org.manage at the unit and, to move it, at the new parent. The root cannot move and is always a boundary (409). */
+    patch: operations['updateUnit'];
+    trace?: never;
+  };
+  '/tracks': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The tracks by name, each with its ranks from the lowest (AC-03) */
+    get: operations['listTracks'];
+    put?: never;
+    /** Add a track with its ranks, lowest first (AC-03); needs org.manage at the root */
+    post: operations['createTrack'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/line/link': {
     parameters: {
       query?: never;
@@ -270,6 +323,46 @@ export interface components {
       code: string;
       /** Format: date-time */
       expiresAt: string;
+    };
+    Unit: {
+      /** Format: uuid */
+      id: string;
+      /**
+       * Format: uuid
+       * @description Absent for the root
+       */
+      parentId?: string;
+      name: string;
+      /** @description A trading boundary (AC-02); the root always is */
+      boundary: boolean;
+    };
+    NewUnit: {
+      /** Format: uuid */
+      parentId: string;
+      name: string;
+    };
+    /** @description Each field present is changed; at least one is required. */
+    UnitChange: {
+      name?: string;
+      /** Format: uuid */
+      parentId?: string;
+      boundary?: boolean;
+    };
+    Rank: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+      level: number;
+    };
+    Track: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+      ranks: components['schemas']['Rank'][];
+    };
+    NewTrack: {
+      name: string;
+      ranks: string[];
     };
     StartLineLink: {
       /** @description Must be true: the person agreed to link LINE. */
@@ -553,6 +646,144 @@ export interface operations {
       403: components['responses']['Error'];
       404: components['responses']['Error'];
       409: components['responses']['Error'];
+    };
+  };
+  listUnits: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The units */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Unit'][];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+    };
+  };
+  createUnit: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['NewUnit'];
+      };
+    };
+    responses: {
+      /** @description The unit */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Unit'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  updateUnit: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['UnitChange'];
+      };
+    };
+    responses: {
+      /** @description The unit */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Unit'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  listTracks: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The tracks */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Track'][];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+    };
+  };
+  createTrack: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['NewTrack'];
+      };
+    };
+    responses: {
+      /** @description The track */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Track'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
     };
   };
   startLineLink: {

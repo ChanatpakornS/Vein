@@ -163,6 +163,83 @@
         }
       }
     },
+    "/units": {
+      "get": {
+        "operationId": "listUnits",
+        "x-vein-access": "member",
+        "summary": "The unit tree, depth first from the root, children by name (AC-01)",
+        "responses": {
+          "200": { "description": "The units", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Unit" } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "post": {
+        "operationId": "createUnit",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Add a unit under a parent, at any depth (AC-01); needs org.manage at the parent",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NewUnit" } } } },
+        "responses": {
+          "201": { "description": "The unit", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Unit" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/units/{id}": {
+      "patch": {
+        "operationId": "updateUnit",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Rename a unit, move it with its subtree, or mark or unmark it as a trading boundary (AC-01, AC-02); needs org.manage at the unit and, to move it, at the new parent. The root cannot move and is always a boundary (409).",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnitChange" } } } },
+        "responses": {
+          "200": { "description": "The unit", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Unit" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/tracks": {
+      "get": {
+        "operationId": "listTracks",
+        "x-vein-access": "member",
+        "summary": "The tracks by name, each with its ranks from the lowest (AC-03)",
+        "responses": {
+          "200": { "description": "The tracks", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Track" } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "post": {
+        "operationId": "createTrack",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Add a track with its ranks, lowest first (AC-03); needs org.manage at the root",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NewTrack" } } } },
+        "responses": {
+          "201": { "description": "The track", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Track" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/line/link": {
       "post": {
         "operationId": "startLineLink",
@@ -327,6 +404,52 @@
         "type": "object",
         "required": ["code", "expiresAt"],
         "properties": { "code": { "type": "string" }, "expiresAt": { "type": "string", "format": "date-time" } }
+      },
+      "Unit": {
+        "type": "object",
+        "required": ["id", "name", "boundary"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "parentId": { "type": "string", "format": "uuid", "description": "Absent for the root" },
+          "name": { "type": "string" },
+          "boundary": { "type": "boolean", "description": "A trading boundary (AC-02); the root always is" }
+        }
+      },
+      "NewUnit": {
+        "type": "object",
+        "required": ["parentId", "name"],
+        "additionalProperties": false,
+        "properties": { "parentId": { "type": "string", "format": "uuid" }, "name": { "type": "string" } }
+      },
+      "UnitChange": {
+        "type": "object",
+        "description": "Each field present is changed; at least one is required.",
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "parentId": { "type": "string", "format": "uuid" },
+          "boundary": { "type": "boolean" }
+        }
+      },
+      "Rank": {
+        "type": "object",
+        "required": ["id", "name", "level"],
+        "properties": { "id": { "type": "string", "format": "uuid" }, "name": { "type": "string" }, "level": { "type": "integer", "minimum": 1 } }
+      },
+      "Track": {
+        "type": "object",
+        "required": ["id", "name", "ranks"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "ranks": { "type": "array", "items": { "$ref": "#/components/schemas/Rank" } }
+        }
+      },
+      "NewTrack": {
+        "type": "object",
+        "required": ["name", "ranks"],
+        "additionalProperties": false,
+        "properties": { "name": { "type": "string" }, "ranks": { "type": "array", "items": { "type": "string" }, "minItems": 1 } }
       },
       "StartLineLink": {
         "type": "object",

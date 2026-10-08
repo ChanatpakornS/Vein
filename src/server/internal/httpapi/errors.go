@@ -9,7 +9,9 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/names"
+	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
+	"github.com/ChanatpakornS/Vein/src/server/internal/track"
 )
 
 // apiError is an error the API answers with a status and a stable code, which
@@ -69,6 +71,13 @@ var refusals = []refusal{
 	{rbac.ErrDuplicateRoleName, &apiError{status: http.StatusConflict, code: "role_name_taken"}},
 	{rbac.ErrAlreadyAssigned, &apiError{status: http.StatusConflict, code: "already_assigned"}},
 	{rbac.ErrLastOrgAdmin, &apiError{status: http.StatusConflict, code: "last_org_admin"}},
+	{org.ErrDuplicateName, &apiError{status: http.StatusConflict, code: "unit_name_taken"}},
+	{org.ErrRootBoundary, &apiError{status: http.StatusConflict, code: "root_boundary"}},
+	{org.ErrMoveRoot, &apiError{status: http.StatusConflict, code: "move_root"}},
+	{org.ErrCycle, &apiError{status: http.StatusConflict, code: "move_cycle"}},
+	{track.ErrNoRanks, &apiError{status: http.StatusUnprocessableEntity, code: "no_ranks"}},
+	{track.ErrDuplicateName, &apiError{status: http.StatusConflict, code: "track_name_taken"}},
+	{track.ErrDuplicateRank, &apiError{status: http.StatusUnprocessableEntity, code: "rank_name_repeated"}},
 	{names.ErrEmpty, &apiError{status: http.StatusUnprocessableEntity, code: "name_required"}},
 	{names.ErrInvalid, &apiError{status: http.StatusUnprocessableEntity, code: "name_invalid"}},
 	{db.ErrNotFound, errNotFound},
