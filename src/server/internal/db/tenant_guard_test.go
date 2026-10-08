@@ -42,7 +42,7 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 		ALTER TABLE {s}_parent ENABLE ROW LEVEL SECURITY;
 		CREATE POLICY tenant_isolation ON {s}_parent USING (org_id = current_org_id()) WITH CHECK (org_id = current_org_id());
 		ALTER TABLE {s}_parent ADD CONSTRAINT {s}_parent_org_id_id_key UNIQUE (org_id, id), ADD CONSTRAINT {s}_parent_id_key UNIQUE (id);`
-	reviewedParentKey := map[string]bool{"public.{s}_parent.{s}_parent_id_key": true}
+	reviewedParentKey := map[string]bool{"public.orgs.orgs_slug_unique": true, "public.{s}_parent.{s}_parent_id_key": true}
 	// orgsTable is a scratch organisations table, {s}_orgs, whose tenant
 	// column is id, as orgs' is. A case that lists it in orgs can point a
 	// foreign key at an organisation without touching the shared orgs table:
@@ -52,12 +52,26 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 		ALTER TABLE {s}_orgs ENABLE ROW LEVEL SECURITY;
 		CREATE POLICY tenant_isolation ON {s}_orgs USING (id = current_org_id()) WITH CHECK (id = current_org_id());`
 	scratchOrgs := map[string]bool{"public.orgs": true, "public.{s}_orgs": true}
+	// appendOnlyTable is a tenant table the app role can neither update nor
+	// delete from; rowTrigger and truncateTrigger add the triggers that
+	// refuse every role, as migration 0008's do for audit_events. A case
+	// lists it beside audit_events with withScratch. The cases never touch
+	// audit_events' own triggers: that would lock the shared table.
+	const appendOnlyTable = isolatedTable + `
+		REVOKE UPDATE, DELETE ON {s} FROM {app};`
+	const rowTrigger = `
+		CREATE TRIGGER {s}_ro BEFORE UPDATE OR DELETE ON {s} FOR EACH ROW EXECUTE FUNCTION audit_events_append_only();`
+	const truncateTrigger = `
+		CREATE TRIGGER {s}_nt BEFORE TRUNCATE ON {s} FOR EACH STATEMENT EXECUTE FUNCTION audit_events_append_only();`
+	withScratch := map[string]bool{"public.audit_events": true, "public.{s}": true}
 	tests := []struct {
 		name         string
 		setup        string
 		nonTenant    map[string]bool
 		reviewed     map[string]bool
 		reviewedKeys map[string]bool
+		appendOnly   map[string]bool
+		definers     map[string]definer
 		orgs         map[string]bool // the organisations tables; nil means the guard's own
 		leakFrom     string          // the object every leak must name, or "" for none
 	}{
@@ -303,14 +317,14 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 			reviewedKeys: reviewedParentKey},
 		{name: "AC-58/passes a reviewed unique constraint without org_id",
 			setup:        isolatedTable + "ALTER TABLE {s} ADD COLUMN code text, ADD CONSTRAINT {s}_code_unique UNIQUE (code);",
-			reviewedKeys: map[string]bool{"public.{s}.{s}_code_unique": true}},
+			reviewedKeys: map[string]bool{"public.orgs.orgs_slug_unique": true, "public.{s}.{s}_code_unique": true}},
 		{name: "AC-58/flags a reviewed key that does not exist",
 			setup:        "SELECT 1",
-			reviewedKeys: map[string]bool{"public.{s}.{s}_code_unique": true},
+			reviewedKeys: map[string]bool{"public.orgs.orgs_slug_unique": true, "public.{s}.{s}_code_unique": true},
 			leakFrom:     "{s}_code_unique"},
 		{name: "AC-58/flags a reviewed key that leads with org_id, which needs no review",
 			setup:        isolatedTable + "ALTER TABLE {s} ADD COLUMN code text, ADD CONSTRAINT {s}_code_unique UNIQUE (org_id, code);",
-			reviewedKeys: map[string]bool{"public.{s}.{s}_code_unique": true},
+			reviewedKeys: map[string]bool{"public.orgs.orgs_slug_unique": true, "public.{s}.{s}_code_unique": true},
 			leakFrom:     "{s}_code_unique"},
 
 		// VEIN-013: the app role can create nothing outside pg_temp, so that
@@ -359,6 +373,118 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 			setup: isolatedTable + `CREATE FUNCTION {s}_fn() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$ BEGIN RETURN NEW; END $$;
 				CREATE TRIGGER {s}_trigger BEFORE INSERT ON {s} FOR EACH ROW EXECUTE FUNCTION {s}_fn();`},
 
+		// A reviewed SECURITY DEFINER function must match its review exactly.
+		{name: "AC-58/flags org_by_slug given another body",
+			setup:    "CREATE OR REPLACE FUNCTION org_by_slug(p_slug text) RETURNS uuid LANGUAGE sql STABLE STRICT SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT o.id FROM public.orgs o LIMIT 1 $$",
+			leakFrom: "org_by_slug(text)"},
+		{name: "AC-58/flags org_by_slug without its pinned search_path",
+			setup:    "ALTER FUNCTION org_by_slug(text) RESET search_path",
+			leakFrom: "org_by_slug(text)"},
+		{name: "AC-58/flags org_by_slug with public first on its search_path",
+			setup:    "ALTER FUNCTION org_by_slug(text) SET search_path = public, pg_catalog, pg_temp",
+			leakFrom: "org_by_slug(text)"},
+		{name: "AC-58/flags org_by_slug executable by PUBLIC",
+			setup:    "GRANT EXECUTE ON FUNCTION org_by_slug(text) TO PUBLIC",
+			leakFrom: "org_by_slug(text)"},
+		{name: "AC-58/flags org_by_slug executable by another role",
+			setup:    "CREATE ROLE {s}_role NOLOGIN; GRANT EXECUTE ON FUNCTION org_by_slug(text) TO {s}_role;",
+			leakFrom: "org_by_slug(text)"},
+		{name: "AC-58/flags org_by_slug owned by another role",
+			setup:    "CREATE ROLE {s}_role NOLOGIN; ALTER FUNCTION org_by_slug(text) OWNER TO {s}_role;",
+			leakFrom: "org_by_slug(text)"},
+		{name: "AC-58/flags org_by_slug made VOLATILE",
+			setup:    "ALTER FUNCTION org_by_slug(text) VOLATILE",
+			leakFrom: "org_by_slug(text)"},
+		{name: "AC-58/flags a reviewed SECURITY DEFINER function that does not exist",
+			setup:    "SELECT 1",
+			definers: map[string]definer{"public.org_by_slug(text)": reviewedDefiners["public.org_by_slug(text)"], "public.{s}(text)": {source: " SELECT 1 ", returns: "integer"}},
+			leakFrom: "{s}(text)"},
+		{name: "AC-58/passes a reviewed SECURITY DEFINER function that matches its review",
+			setup: `CREATE FUNCTION {s}(p text) RETURNS integer LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT 1 $$;
+				REVOKE ALL ON FUNCTION {s}(text) FROM PUBLIC;
+				GRANT EXECUTE ON FUNCTION {s}(text) TO {app};`,
+			definers: map[string]definer{"public.org_by_slug(text)": reviewedDefiners["public.org_by_slug(text)"], "public.{s}(text)": {source: " SELECT 1 ", returns: "integer"}}},
+
+		// AC-50: the audit log stays append-only.
+		{name: "AC-50/flags UPDATE on audit_events for the app role",
+			setup:    "GRANT UPDATE ON audit_events TO {app}",
+			leakFrom: "audit_events"},
+		{name: "AC-50/flags UPDATE on a column of audit_events for the app role",
+			setup:    "GRANT UPDATE (actor_name) ON audit_events TO {app}",
+			leakFrom: "audit_events"},
+		{name: "AC-50/flags DELETE on audit_events through a role the app role can SET ROLE to",
+			setup: `CREATE ROLE {s}_role NOLOGIN;
+				GRANT DELETE ON audit_events TO {s}_role;
+				GRANT {s}_role TO {app} WITH INHERIT FALSE;`,
+			leakFrom: "audit_events"},
+		{name: "AC-50/flags an append-only table that does not exist",
+			setup:      "SELECT 1",
+			appendOnly: map[string]bool{"public.audit_events": true, "public.{s}": true},
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table without the triggers that refuse UPDATE, DELETE and TRUNCATE",
+			setup:      appendOnlyTable,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table without a BEFORE TRUNCATE trigger",
+			setup:      appendOnlyTable + rowTrigger,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table without a BEFORE UPDATE OR DELETE row trigger",
+			setup:      appendOnlyTable + truncateTrigger,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table whose row trigger refuses UPDATE only",
+			setup: appendOnlyTable + truncateTrigger + `
+				CREATE TRIGGER {s}_ro BEFORE UPDATE ON {s} FOR EACH ROW EXECUTE FUNCTION audit_events_append_only();`,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table whose UPDATE OR DELETE trigger fires per statement, not per row",
+			setup: appendOnlyTable + truncateTrigger + `
+				CREATE TRIGGER {s}_ro BEFORE UPDATE OR DELETE ON {s} FOR EACH STATEMENT EXECUTE FUNCTION audit_events_append_only();`,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table whose triggers fire AFTER",
+			setup: appendOnlyTable + `
+				CREATE TRIGGER {s}_ro AFTER UPDATE OR DELETE ON {s} FOR EACH ROW EXECUTE FUNCTION audit_events_append_only();
+				CREATE TRIGGER {s}_nt AFTER TRUNCATE ON {s} FOR EACH STATEMENT EXECUTE FUNCTION audit_events_append_only();`,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table whose row trigger is disabled",
+			setup: appendOnlyTable + rowTrigger + truncateTrigger + `
+				ALTER TABLE {s} DISABLE TRIGGER {s}_ro;`,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table whose TRUNCATE trigger is disabled",
+			setup: appendOnlyTable + rowTrigger + truncateTrigger + `
+				ALTER TABLE {s} DISABLE TRIGGER {s}_nt;`,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table whose triggers fire only in replica mode",
+			setup: appendOnlyTable + rowTrigger + truncateTrigger + `
+				ALTER TABLE {s} ENABLE REPLICA TRIGGER {s}_ro;
+				ALTER TABLE {s} ENABLE REPLICA TRIGGER {s}_nt;`,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table whose row trigger has a WHEN condition",
+			setup: appendOnlyTable + truncateTrigger + `
+				CREATE TRIGGER {s}_ro BEFORE UPDATE OR DELETE ON {s} FOR EACH ROW WHEN (OLD.org_id IS NULL)
+					EXECUTE FUNCTION audit_events_append_only();`,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table whose row trigger fires on UPDATE of one column only",
+			setup: appendOnlyTable + truncateTrigger + `
+				CREATE TRIGGER {s}_ro BEFORE UPDATE OF org_id OR DELETE ON {s} FOR EACH ROW EXECUTE FUNCTION audit_events_append_only();`,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/passes an append-only table no role the app role can become may change, with both triggers",
+			setup:      appendOnlyTable + rowTrigger + truncateTrigger,
+			appendOnly: withScratch},
+		{name: "AC-50/passes an append-only table with separate BEFORE UPDATE and BEFORE DELETE row triggers",
+			setup: appendOnlyTable + truncateTrigger + `
+				CREATE TRIGGER {s}_ru BEFORE UPDATE ON {s} FOR EACH ROW EXECUTE FUNCTION audit_events_append_only();
+				CREATE TRIGGER {s}_rd BEFORE DELETE ON {s} FOR EACH ROW EXECUTE FUNCTION audit_events_append_only();`,
+			appendOnly: withScratch},
+
 		{name: "AC-58/passes a tenant table with row-level security and tenant_isolation for all commands with USING and WITH CHECK",
 			setup: isolatedTable},
 		{name: "AC-58/passes a correct tenant_isolation with a restrictive policy beside it",
@@ -394,6 +520,15 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 			}
 			if tc.reviewedKeys != nil {
 				lists.reviewedKeys = expandKeys(tc.reviewedKeys, expand)
+			}
+			if tc.appendOnly != nil {
+				lists.appendOnly = expandKeys(tc.appendOnly, expand)
+			}
+			if tc.definers != nil {
+				lists.definers = map[string]definer{}
+				for k, v := range tc.definers {
+					lists.definers[expand(k)] = v
+				}
 			}
 
 			err := rolledBack(t, admin, func(tx pgx.Tx) error {

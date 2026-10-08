@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"regexp"
 	"slices"
 	"strconv"
@@ -65,7 +66,15 @@ var scratchName = regexp.MustCompile(`^vein_scratch_([0-9]+)_[0-9a-f]{12}$`)
 // behind by a run killed before its cleanup.
 const scratchMaxAge = time.Hour
 
+// sigintIgnoredAtStart reports whether the test binary started with SIGINT
+// ignored, as a background job of a non-interactive shell does. Its child
+// processes then start with it ignored too, and signal.Stop restores the
+// ignoring, so a second SIGINT cannot end them. TestMain reads it before any
+// test calls signal.Notify, which stops the ignoring.
+var sigintIgnoredAtStart bool
+
 func TestMain(m *testing.M) {
+	sigintIgnoredAtStart = signal.Ignored(syscall.SIGINT)
 	if mode := os.Getenv(signalChildEnv); mode != "" {
 		os.Exit(signalChild(mode))
 	}
@@ -85,7 +94,9 @@ func TestRunRefusesUnknownCommandsAndExtraArguments(t *testing.T) {
 	}{
 		{"an unknown command", []string{"bogus"}, `unknown command "bogus"`},
 		{"serve spelled out, which serving takes no argument for", []string{"serve"}, `unknown command "serve"`},
-		{"a flag, which serving takes none of", []string{"--addr=:9090"}, `unknown command "--addr=:9090"`},
+		{"a flag, which serving takes none of", []string{"--addr=9090"}, `unknown command "--addr=9090"`},
+		{"a connection URL, which is not shown", []string{"postgres://vein:secret@localhost/vein"}, "unknown command (not shown)"},
+		{"a URL after migrate, which is not shown", []string{"migrate", "postgres://vein:secret@localhost/vein"}, "unexpected argument (not shown) after migrate"},
 		{"an empty argument", []string{""}, `unknown command ""`},
 		{"migrate in another case", []string{"Migrate"}, `unknown command "Migrate"`},
 		{"an argument after migrate", []string{"migrate", "now"}, `unexpected argument "now" after migrate`},
@@ -195,9 +206,10 @@ func TestMigrateAppliesEveryMigrationAsTheSchemaOwner(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 
-	// The test database was migrated by db.Migrate in this test binary, so
-	// it lists every embedded migration.
-	want := appliedVersions(t, admin)
+	// Every embedded migration, from the binary itself. Not the shared test
+	// database's list: another package's tests may record a scratch version
+	// there for a moment while this test runs.
+	want := db.Versions()
 	scratchOwner, err := db.Open(ctx, ownerURL)
 	if err != nil {
 		t.Fatal(err)
@@ -263,22 +275,51 @@ func TestServeAnswersHealthzUntilItsContextIsCancelled(t *testing.T) {
 }
 
 func TestListenAddrIsVEIN_ADDROrPort8080(t *testing.T) {
+	dev := "http://127.0.0.1:3000"
 	tests := []struct {
-		name string
-		env  map[string]string
-		want string
+		name   string
+		env    map[string]string
+		want   string
+		refuse bool
 	}{
-		{"VEIN_ADDR unset", nil, ":8080"},
-		{"VEIN_ADDR empty", map[string]string{"VEIN_ADDR": ""}, ":8080"},
-		{"VEIN_ADDR a port", map[string]string{"VEIN_ADDR": ":9090"}, ":9090"},
-		{"VEIN_ADDR a host and port", map[string]string{"VEIN_ADDR": "127.0.0.1:0"}, "127.0.0.1:0"},
+		{"VEIN_ADDR unset", nil, ":8080", false},
+		{"VEIN_ADDR empty", map[string]string{"VEIN_ADDR": ""}, ":8080", false},
+		{"VEIN_ADDR a port", map[string]string{"VEIN_ADDR": ":9090"}, ":9090", false},
+		{"VEIN_ADDR a host and port", map[string]string{"VEIN_ADDR": "127.0.0.1:0"}, "127.0.0.1:0", false},
+		// The dev proxy passes requests to a dev server that runs any code
+		// it is sent, so vein-api is then reachable from this machine only.
+		{"the dev proxy, VEIN_ADDR unset", map[string]string{"VEIN_WEB_DEV_URL": dev}, "127.0.0.1:8080", false},
+		{"the dev proxy on 127.0.0.1", map[string]string{"VEIN_WEB_DEV_URL": dev, "VEIN_ADDR": "127.0.0.1:9090"}, "127.0.0.1:9090", false},
+		{"the dev proxy on localhost", map[string]string{"VEIN_WEB_DEV_URL": dev, "VEIN_ADDR": "localhost:9090"}, "localhost:9090", false},
+		{"the dev proxy on [::1]", map[string]string{"VEIN_WEB_DEV_URL": dev, "VEIN_ADDR": "[::1]:9090"}, "[::1]:9090", false},
+		{"the dev proxy on every interface", map[string]string{"VEIN_WEB_DEV_URL": dev, "VEIN_ADDR": ":8080"}, "", true},
+		{"the dev proxy on 0.0.0.0", map[string]string{"VEIN_WEB_DEV_URL": dev, "VEIN_ADDR": "0.0.0.0:8080"}, "", true},
+		{"the dev proxy on another address", map[string]string{"VEIN_WEB_DEV_URL": dev, "VEIN_ADDR": "192.168.1.5:8080"}, "", true},
+		{"the dev proxy on no address", map[string]string{"VEIN_WEB_DEV_URL": dev, "VEIN_ADDR": "8080"}, "", true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := listenAddr(envOf(tc.env)); got != tc.want {
-				t.Errorf("listenAddr = %q, want %q", got, tc.want)
+			got, err := listenAddr(envOf(tc.env))
+			switch {
+			case tc.refuse && (err == nil || !strings.Contains(err.Error(), "VEIN_ADDR")):
+				t.Errorf("listenAddr = %q, %v; want an error naming VEIN_ADDR", got, err)
+			case !tc.refuse && (err != nil || got != tc.want):
+				t.Errorf("listenAddr = %q, %v; want %q", got, err, tc.want)
 			}
 		})
+	}
+}
+
+// serve refuses a listen address off this machine with the dev proxy
+// before it connects to the database.
+func TestServeRefusesTheDevProxyOnEveryInterface(t *testing.T) {
+	err := serve(context.Background(), envOf(map[string]string{
+		"VEIN_WEB_DEV_URL":  "http://127.0.0.1:3000",
+		"VEIN_ADDR":         ":8080",
+		"VEIN_DATABASE_URL": "postgres://nobody@127.0.0.1:1/none",
+	}), nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "VEIN_ADDR") {
+		t.Errorf("serve = %v, want an error naming VEIN_ADDR", err)
 	}
 }
 
@@ -569,6 +610,7 @@ var signals = []struct {
 func TestASecondSignalEndsTheProcess(t *testing.T) {
 	for _, tc := range signals {
 		t.Run(tc.name, func(t *testing.T) {
+			skipIfIgnoredAtStart(t, tc.sig)
 			c := startSignalChild(t, childAwaitsASignal)
 			expectLine(t, c.lines, "handling signals")
 			c.send(t, tc.sig)
@@ -584,11 +626,22 @@ func TestASecondSignalEndsTheProcess(t *testing.T) {
 func TestStoppingTheSignalContextRestoresTheDefaultHandling(t *testing.T) {
 	for _, tc := range signals {
 		t.Run(tc.name, func(t *testing.T) {
+			skipIfIgnoredAtStart(t, tc.sig)
 			c := startSignalChild(t, childStopsAtOnce)
 			expectLine(t, c.lines, "stopped")
 			c.send(t, tc.sig)
 			c.expectKilledBy(t, tc.sig)
 		})
+	}
+}
+
+// skipIfIgnoredAtStart skips a test of the default handling of sig when the
+// test binary started with sig ignored (see sigintIgnoredAtStart), since its
+// child then starts with sig ignored and has no default handling to restore.
+func skipIfIgnoredAtStart(t *testing.T, sig syscall.Signal) {
+	t.Helper()
+	if sig == syscall.SIGINT && sigintIgnoredAtStart {
+		t.Skip("SIGINT was ignored when the tests started, so the child starts with it ignored; run the tests in the foreground to check its default handling")
 	}
 }
 
@@ -900,7 +953,7 @@ func startServe(t *testing.T, getenv func(string) string) (addr string, stop con
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		result <- serve(ctx, getenv, func(a string) { addrc <- a })
+		result <- serve(ctx, getenv, new(net.ListenConfig).Listen, func(a string) { addrc <- a })
 	}()
 	// The test may have read result already, so the cleanup waits on
 	// finished instead.
@@ -1063,7 +1116,7 @@ func serveRefused(t *testing.T, getenv func(string) string) error {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
 	defer cancel()
-	return serve(ctx, getenv, func(addr string) {
+	return serve(ctx, getenv, new(net.ListenConfig).Listen, func(addr string) {
 		t.Errorf("serve listened on %s, want it to refuse first", addr)
 		cancel()
 	})

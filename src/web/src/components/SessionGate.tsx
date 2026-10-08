@@ -1,0 +1,36 @@
+'use client';
+
+import { useRouter } from 'next/navigation';
+import { useEffect, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useSession } from '../api/queries';
+import { ErrorMessage } from './ErrorMessage';
+
+// SessionGate shows children only to a signed-in person who has set a
+// password: anyone else goes to sign in, and a person who signed in with a
+// one-time code goes to set their password first (AC-09). A static export
+// has no server to redirect, so the gate does it in the browser; the API,
+// not the gate, decides what anyone may see.
+export function SessionGate({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
+  const router = useRouter();
+  const session = useSession();
+  const to =
+    session.data === null
+      ? '/sign-in'
+      : session.data && !session.data.passwordSet
+        ? '/set-password'
+        : undefined;
+  useEffect(() => {
+    if (to) {
+      router.replace(to);
+    }
+  }, [router, to]);
+  if (session.isError) {
+    return <ErrorMessage error={session.error} />;
+  }
+  if (!session.data?.passwordSet) {
+    return <p>{t('app.loading')}</p>;
+  }
+  return children;
+}

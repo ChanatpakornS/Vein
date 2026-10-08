@@ -1,0 +1,113 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
+	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/names"
+	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
+)
+
+// apiError is an error the API answers with a status and a stable code, which
+// the app translates, with parameters for the translation.
+type apiError struct {
+	status int
+	code   string
+	params map[string]any
+}
+
+func (e *apiError) Error() string { return e.code }
+
+// The API's own errors.
+var (
+	errNotFound             = &apiError{status: http.StatusNotFound, code: "not_found"}
+	errNoSession            = &apiError{status: http.StatusUnauthorized, code: "no_session"}
+	errPasswordRequired     = &apiError{status: http.StatusForbidden, code: "password_required"}
+	errForbidden            = &apiError{status: http.StatusForbidden, code: "forbidden"}
+	errBadRequest           = &apiError{status: http.StatusBadRequest, code: "bad_request"}
+	errPayloadTooLarge      = &apiError{status: http.StatusRequestEntityTooLarge, code: "payload_too_large"}
+	errBadOrigin            = &apiError{status: http.StatusForbidden, code: "bad_origin"}
+	errUnsupportedMediaType = &apiError{status: http.StatusUnsupportedMediaType, code: "unsupported_media_type"}
+	errWrongPassword        = &apiError{status: http.StatusForbidden, code: "wrong_password"}
+	errPersonInactive       = &apiError{status: http.StatusConflict, code: "person_inactive"}
+	errConsentRequired      = &apiError{status: http.StatusUnprocessableEntity, code: "consent_required"}
+	errLINEUnavailable      = &apiError{status: http.StatusServiceUnavailable, code: "line_unavailable"}
+	errInternal             = &apiError{status: http.StatusInternalServerError, code: "internal"}
+	errUnavailable          = &apiError{status: http.StatusServiceUnavailable, code: "unavailable"}
+)
+
+// refusal maps an error a store returns to the API's error for it.
+type refusal struct {
+	is    error
+	reply *apiError
+}
+
+// refusals are the package errors the API answers, in the order they are
+// tried: a store error may wrap several, such as people's missing name,
+// which wraps names.ErrEmpty, so the more specific ones come first. Later
+// tasks add theirs.
+var refusals = []refusal{
+	{auth.ErrInvalidCredentials, &apiError{status: http.StatusUnauthorized, code: "invalid_credentials"}},
+	{auth.ErrPasswordTooShort, &apiError{status: http.StatusUnprocessableEntity, code: "password_too_short",
+		params: map[string]any{"min": auth.MinPasswordLength}}},
+	{auth.ErrPasswordTooLong, &apiError{status: http.StatusUnprocessableEntity, code: "password_too_long",
+		params: map[string]any{"max": auth.MaxPasswordLength}}},
+	{auth.ErrPasswordInvalid, &apiError{status: http.StatusUnprocessableEntity, code: "password_invalid"}},
+	{auth.ErrPasswordIsStaffID, &apiError{status: http.StatusUnprocessableEntity, code: "password_is_staff_id"}},
+	{auth.ErrNoSession, errNoSession},
+	{auth.ErrInactive, errPersonInactive},
+	{rbac.ErrInactivePerson, errPersonInactive},
+	// An escalation answers as any other missing permission.
+	{rbac.ErrEscalation, errForbidden},
+	{rbac.ErrUnknownPermission, &apiError{status: http.StatusUnprocessableEntity, code: "unknown_permission"}},
+	{rbac.ErrNoPermissions, &apiError{status: http.StatusUnprocessableEntity, code: "no_permissions"}},
+	{rbac.ErrUnknownRole, &apiError{status: http.StatusUnprocessableEntity, code: "unknown_role"}},
+	{rbac.ErrDuplicateRoleName, &apiError{status: http.StatusConflict, code: "role_name_taken"}},
+	{rbac.ErrAlreadyAssigned, &apiError{status: http.StatusConflict, code: "already_assigned"}},
+	{rbac.ErrLastOrgAdmin, &apiError{status: http.StatusConflict, code: "last_org_admin"}},
+	{names.ErrEmpty, &apiError{status: http.StatusUnprocessableEntity, code: "name_required"}},
+	{names.ErrInvalid, &apiError{status: http.StatusUnprocessableEntity, code: "name_invalid"}},
+	{db.ErrNotFound, errNotFound},
+}
+
+// toAPIError returns the API's error for err, and whether the API knows it.
+// An error it does not know becomes errInternal.
+func toAPIError(err error) (*apiError, bool) {
+	var ae *apiError
+	if errors.As(err, &ae) {
+		return ae, true
+	}
+	var locked *auth.LockedError
+	if errors.As(err, &locked) {
+		return &apiError{status: http.StatusTooManyRequests, code: "locked",
+			params: map[string]any{"until": locked.Until.UTC().Format(time.RFC3339)}}, true
+	}
+	for _, r := range refusals {
+		if errors.Is(err, r.is) {
+			return r.reply, true
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return errUnavailable, true
+	}
+	return errInternal, false
+}
+
+// errorBody is the JSON body of every error response.
+type errorBody struct {
+	Error errorDetail `json:"error"`
+}
+
+type errorDetail struct {
+	Code   string         `json:"code"`
+	Params map[string]any `json:"params,omitempty"`
+}
+
+// writeError writes ae as the response.
+func writeError(w http.ResponseWriter, ae *apiError) {
+	writeJSON(w, ae.status, errorBody{Error: errorDetail{Code: ae.code, Params: ae.params}})
+}

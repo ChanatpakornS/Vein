@@ -21,11 +21,13 @@ it builds on real code instead of guesses.
 - **pgx v5:** driver and connection pool, with hand-written SQL and no ORM.
 - **Embedded SQL migrations:** forward-only, applied by a small migrator in
   `internal/db`, so no migration tool is needed.
-- **React + TypeScript on Vite:** the staff and admin app, from Plan 2,
-  with React Router, TanStack Query, react-i18next, Tailwind CSS, Vitest
-  and Testing Library, ESLint and Prettier, and openapi-typescript with
-  openapi-fetch for the typed API client (confirmed in Plan 2; versions
-  pinned in `src/web/package.json`).
+- **React + TypeScript on Next.js (App Router), as a static export:** the
+  staff and admin app, from Plan 2, with TanStack Query, react-i18next,
+  Tailwind CSS, Vitest and Testing Library, ESLint and Prettier, and
+  openapi-typescript with openapi-fetch for the typed API client. The Go
+  binary serves the export; no Node process runs in production (product
+  owner's decision of 2026-10-08, replacing Vite and React Router;
+  versions pinned in `src/web/package.json`).
 - **Later plans:**
   - excelize for Excel import and export (Plans 3, 4 and 9);
   - LINE Messaging API and LINE Login (Plans 5 and 9; LIFF optional);

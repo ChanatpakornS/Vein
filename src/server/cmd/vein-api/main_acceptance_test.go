@@ -165,7 +165,7 @@ func TestTheMigrateProcessMigratesAsTheSchemaOwnerThenExitsZero(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(owner.Close)
-	want := appliedVersions(t, admin)
+	want := db.Versions() // the binary's own list; the shared test database's may hold another package's scratch version
 	if got := appliedVersions(t, owner); len(got) == 0 || !slices.Equal(got, want) {
 		t.Errorf("migrations applied = %q, want %q", got, want)
 	}
@@ -183,6 +183,9 @@ func TestTheProcessExitsOneWithTheReasonOnStderrWhenItRefuses(t *testing.T) {
 	}{
 		{"an unknown command", []string{"bogus"}, nil, `vein-api: unknown command "bogus"` + "\n"},
 		{"an argument after migrate", []string{"migrate", "now"}, nil, `vein-api: unexpected argument "now" after migrate` + "\n"},
+		{"VEIN-015/a connection URL pasted as the command", []string{"postgres://vein:s3cret@db.example/vein"}, nil, "vein-api: unknown command (not shown)\n"},
+		{"VEIN-015/a connection URL pasted after migrate", []string{"migrate", "postgresql://vein:s3cret@db.example/vein"}, nil, "vein-api: unexpected argument (not shown) after migrate\n"},
+		{"VEIN-015/a user and password without a scheme", []string{"vein:s3cret@db.example"}, nil, "vein-api: unknown command (not shown)\n"},
 		{"serving with no VEIN_DATABASE_URL", nil, nil, "vein-api: VEIN_DATABASE_URL is required\n"},
 		{"migrating with no VEIN_MIGRATE_URL", []string{"migrate"}, nil, "vein-api: VEIN_MIGRATE_URL is required\n"},
 		{"serving as the schema owner", nil, map[string]string{"VEIN_DATABASE_URL": ownerURL, "VEIN_ADDR": "127.0.0.1:0"}, "database role bypasses row-level security\n"},
@@ -203,7 +206,7 @@ func TestTheProcessExitsOneWithTheReasonOnStderrWhenItRefuses(t *testing.T) {
 			if !strings.HasPrefix(stderr, "vein-api: ") || !strings.HasSuffix(stderr, tc.want) {
 				t.Errorf("vein-api %q printed %q on stderr, want a line ending %q", tc.args, stderr, tc.want)
 			}
-			if strings.Contains(stderr, "postgres://") {
+			if strings.Contains(stderr, "postgres://") || strings.Contains(stderr, "s3cret") {
 				t.Errorf("vein-api %q printed a connection URL on stderr: %q", tc.args, stderr)
 			}
 		})

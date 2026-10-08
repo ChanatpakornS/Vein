@@ -58,17 +58,25 @@ writes an append-only audit event.
   Login v2.1 client tested against a recorded LINE server; the API tests use
   a fake provider, so no test needs LINE's network. Linking needs a consent
   flag in the request, records when consent was given, and is audited.
-- **SPA.** `src/web` is React and TypeScript on Vite. `vein-api` serves its
-  build from `VEIN_WEB_DIR` on the same origin, with the API under
-  `/api/v1`. `src/server/internal/httpapi/openapi.json` is the API contract;
-  the SPA's types are generated from it (A6).
+- **The app.** `src/web` is React and TypeScript on Next.js (App Router),
+  built as a static export: one HTML file per route, and every screen a
+  Client Component that loads its data from the API with TanStack Query
+  (product owner's decision of 2026-10-08). `vein-api` serves the build
+  from `VEIN_WEB_DIR` on the same origin, with the API under `/api/v1`,
+  each page under a Content-Security-Policy that names its inline scripts'
+  hashes; in development it passes the app's paths to `next dev` at
+  `VEIN_WEB_DEV_URL`, keeping the host. No Node process runs in
+  production. `src/server/internal/httpapi/openapi.json` is the API
+  contract; the app's types are generated from it (A6).
 
 **Tech stack:** Go 1.25 with pgx v5.11 and `golang.org/x/crypto` (argon2id);
 PostgreSQL 16 or newer (17 under Docker); Node 22.13 or newer with pnpm 10;
-React 19, React Router, TanStack Query, i18next with react-i18next,
-Tailwind CSS 4, Vite, Vitest with Testing Library and jsdom, ESLint and
-Prettier, openapi-typescript and openapi-fetch. Exact versions are pinned in
-`src/web/package.json` and `pnpm-lock.yaml` (Task 13).
+Next.js 16 (App Router, as a static export that `vein-api` serves), React
+19, TanStack Query, i18next with react-i18next, Tailwind CSS 4, Vitest with
+Testing Library and jsdom, ESLint and Prettier, openapi-typescript and
+openapi-fetch (product owner's decision of 2026-10-08, replacing Vite and
+React Router). Exact versions are pinned in `src/web/package.json` and
+`pnpm-lock.yaml` (Task 13).
 
 **Read first:**
 - Story: [`docs/stories/2026-10-03-vein-m1-design.md`](../stories/2026-10-03-vein-m1-design.md)
@@ -202,8 +210,8 @@ and 13 extend the files the task before them changed.
 | `src/server/cmd/vein-api/createorg.go` | `vein-api create-org`: an organisation, its first Org Admin and their code | 9 |
 | `src/server/internal/httpapi/api.go`, `routes.go`, `errors.go`, `session.go`, `openapi.json` | The JSON API: organisation from the host, sessions, the route table, error codes, the contract | 10, 11 |
 | `src/server/internal/db/migrations/0010_line.sql`, `src/server/internal/line/*.go`, `src/server/internal/httpapi/line.go` | LINE linking with consent | 12 |
-| `src/server/internal/httpapi/web.go` | The SPA's files, with security headers and the `index.html` fallback | 13 |
-| `src/web/**` | The React app: scaffold (Task 13), sign-in screens (Task 14) | 13, 14 |
+| `src/server/internal/httpapi/web.go` | The app's static export: one page per route, else the file, else `404.html`; security headers and each page's hash-based Content-Security-Policy; the proxy to `next dev` in development | 13 |
+| `src/web/**` | The Next.js app (static export): scaffold (Task 13), sign-in screens and the session gate (Task 14) | 13, 14 |
 | `src/server/README.md`, `src/web/README.md` | Run instructions and the rules Plan 2 adds | 1, 4, 7, 15 |
 
 Packages stay split by domain, as in Plan 1.
@@ -11551,52 +11559,102 @@ git commit -m "feat(line): link LINE with explicit consent through LINE Login"
 
 ### Task 13: Serve the React app from vein-api (enabler)
 
-The app's scaffold, and `vein-api` serving its build on the same origin as
-the API, so there is no CORS and the session cookie needs no `Domain`. The
-app shows the hospital the address names, in Thai by default with an
-English choice. AC-11 itself is Plan 5's, so this task claims none of it.
-Task 14 adds the sign-in screens.
+The app's scaffold, built as a Next.js static export, and `vein-api` serving
+it on the same origin as the API, so there is no CORS and the session cookie
+needs no `Domain` (decision A0). The app shows the hospital the address
+names, in Thai by default with an English choice. AC-11 itself is Plan 5's,
+so this task claims none of it. Task 14 adds the sign-in screens.
 
-- **Stack (roadmap list, confirmed):** Vite, React 19, React Router
-  (declarative routes), TanStack Query, i18next with react-i18next,
-  Tailwind CSS 4, Vitest with Testing Library and jsdom.
-- **Added:** ESLint (typescript-eslint, strict type-checked), Prettier,
-  openapi-typescript and openapi-fetch for the typed client (A6), and pnpm
-  10 with a committed lockfile. Versions are pinned exactly.
-- **Development:** `pnpm dev` serves the app at
-  `http://<slug>.localhost:5173`. Vite accepts any `*.localhost` host and
-  forwards `/api` and `/healthz` to `vein-api` on port 8080 with the host
-  unchanged, so the server finds the organisation.
-- **Production:** `pnpm build` writes `src/web/dist`, and `vein-api` serves
-  it from `VEIN_WEB_DIR`:
-  - every path the API and `/healthz` do not take, for GET and HEAD;
-  - hashed `assets/` cached for a year, and `index.html` never cached;
-  - a strict Content-Security-Policy; the built `index.html` has no inline
-    script or style.
+Re-checked on 2026-10-08 against the product owner's frontend decision
+([raw](../raw/2026-10-08-frontend-nextjs-decision.md)): Next.js (App Router)
+as a static export with TanStack Query replaces Vite and React Router.
+Decisions A0, A1, A2, A5 and A6 are unchanged.
 
-  Plan 6 may embed the build in the binary instead.
+- **Stack (decision of 2026-10-08):** Next.js 16 App Router with
+  `output: 'export'`, React 19, TanStack Query 5, i18next with
+  react-i18next, Tailwind CSS 4 (through `@tailwindcss/postcss`), Vitest 5
+  with Testing Library and jsdom, ESLint 10 (typescript-eslint strict
+  type-checked, react-hooks, `@next/eslint-plugin-next`; `next lint` is gone
+  in Next 16), Prettier, openapi-typescript and openapi-fetch (A6), pnpm 10
+  with a committed lockfile. Every version is pinned exactly, as `npm view`
+  reported it on 2026-10-08. Three pins differ from the decision's table:
+  `jsdom` 29.1.1, because 30.x needs Node 22.22.2 or newer; `typescript`
+  5.9.3, because openapi-typescript 7.13 needs TypeScript 5 and
+  typescript-eslint 8.71 below 6.1; `@types/node` 22, for Node 22. The
+  decision's shadcn/ui, `nuqs` and `openapi-react-query` are not used by
+  Plan 2's five plain screens, so they arrive with the first screen that
+  needs them (Plans 3 and 5).
+- **Routes are files.** `app/<route>/page.tsx` only names a route and
+  renders a screen from `src/screens/`; every screen is a Client Component
+  that loads its data from the API through TanStack Query. A static export
+  has no Server Actions, `cookies()`, route handlers, middleware or dynamic
+  segments; detail screens in later plans take their ID in the query string
+  (`/shifts/detail?id=…`). Never name a folder `src/pages`: beside a root
+  `app/`, `next build` fails with "`pages` and `app` directories should be
+  under the same folder".
+- **Production:** `pnpm build` writes `src/web/out`: one HTML file per route
+  (`sign-in.html` for `/sign-in`), `404.html`, the payload files Next's
+  client fetches when it navigates (`sign-in.txt`, `sign-in/__next.*.txt`),
+  and hashed scripts and styles under `_next/static/`. `vein-api` reads it
+  from `VEIN_WEB_DIR` when it starts and serves, for GET and HEAD:
+  - a path as the page `<path>.html` or `<path>/index.html` (`/` is
+    `index.html`), else as the file it names, else `404.html` with 404;
+  - `_next/static/` cached for a year, everything else with `no-cache`, and
+    pages with an `ETag`;
+  - every response with `X-Content-Type-Options: nosniff` and
+    `Referrer-Policy: same-origin`, and every page with its own
+    Content-Security-Policy.
+- **Content-Security-Policy.** Every exported page carries three inline
+  bootstrap scripts, and a static export has no server to give them a
+  nonce. `vein-api` hashes each page's inline scripts when it reads the
+  build and sends `script-src 'self' 'sha256-…'` with that page, so no
+  `'unsafe-inline'` is needed and no hash file can fall out of step with
+  the build. Styles come from files only (`style-src 'self'`); `pnpm build`
+  fails if an exported page has a `<style>` element or a `style` attribute
+  (`scripts/check-export.mjs`), so the app never uses the `style` prop, and
+  `app/not-found.tsx` replaces Next's default 404 page, which has inline
+  styles.
+- **Development:** `pnpm dev` runs `next dev` on port 3000, and `vein-api`
+  started with `VEIN_WEB_DEV_URL=http://127.0.0.1:3000` passes every path
+  the API and `/healthz` do not take to it, with the `Host` header
+  unchanged. The browser opens `http://<slug>.localhost:8080`, so the
+  organisation, the host-only cookie and the CSRF check (Origin and
+  `Sec-Fetch-Site`) are exactly as in production, and Next's live-reload
+  websocket (`/_next/hmr`) comes through the same proxy. No Next rewrite is
+  used: whether one keeps `Host` is unverified, and A1 depends on it.
+  `vein-api` refuses `VEIN_WEB_DEV_URL` together with `VEIN_WEB_DIR`, and
+  with any base domain but `localhost`.
+- **API types (A6):** `pnpm gen:api` writes `src/api/schema.ts` from
+  `src/server/internal/httpapi/openapi.json`, and `pnpm check:api` fails
+  when it is out of date, so a contract change without new types fails
+  the web checks.
 - **Coverage input:** `pnpm test:json` writes
   `src/web/test-results/vitest.json` in the Vitest JSON reporter's format,
   which `.claude/scripts/ac_coverage.py --results` reads.
+
+Plan 6 may embed the build in the binary instead of `VEIN_WEB_DIR`.
 
 Enabler: delivers no AC; it enables Task 14.
 
 **Files:**
 - Create: `src/server/internal/httpapi/web.go`
 - Modify: `src/server/internal/httpapi/api.go` (`Deps.Web`),
-  `src/server/cmd/vein-api/main.go` (`VEIN_WEB_DIR`)
+  `src/server/cmd/vein-api/main.go` (`VEIN_WEB_DIR`, `VEIN_WEB_DEV_URL`)
 - Create, in `src/web/`: `package.json`, `pnpm-lock.yaml` (from
   `pnpm install`), `.gitignore`, `.prettierrc.json`, `.prettierignore`,
-  `eslint.config.js`, `tsconfig.json`, `tsconfig.app.json`,
-  `tsconfig.node.json`, `vite.config.ts`, `index.html`,
-  `scripts/api-types.mjs`, `src/main.tsx`, `src/App.tsx`, `src/index.css`,
-  `src/i18n/index.ts`, `th.json`, `en.json`, `src/api/client.ts`,
-  `queries.ts`, `schema.ts` (generated), `src/components/Layout.tsx`,
-  `src/pages/HomePage.tsx`, `src/test/setup.ts`, `fetch.ts`, `render.tsx`
+  `eslint.config.mjs`, `tsconfig.json`, `next.config.ts`,
+  `postcss.config.mjs`, `vitest.config.mts`, `scripts/api-types.mjs`,
+  `scripts/check-export.mjs`, `app/layout.tsx`, `app/page.tsx`,
+  `app/not-found.tsx`, `app/globals.css`, `src/i18n/index.ts`, `th.json`,
+  `en.json`, `src/api/client.ts`, `queries.ts`, `schema.ts` (generated),
+  `src/components/Providers.tsx`, `Frame.tsx`, `src/screens/HomeScreen.tsx`,
+  `NotFoundScreen.tsx`, `src/test/setup.ts`, `fetch.ts`, `navigation.ts`,
+  `render.tsx`
 - Test: `src/server/internal/httpapi/web_test.go`,
-  `src/server/cmd/vein-api/serve_api_test.go`, `src/web/src/App.test.tsx`
+  `src/server/cmd/vein-api/serve_api_test.go`,
+  `src/web/src/components/Frame.test.tsx`
 
-- [ ] **Step 1: Serve built files beside the API, test first**
+- [ ] **Step 1: Serve the export beside the API, test first**
 
 Create `src/server/internal/httpapi/web_test.go`:
 
@@ -11604,8 +11662,10 @@ Create `src/server/internal/httpapi/web_test.go`:
 package httpapi
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -11613,45 +11673,77 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
 )
 
-// builtApp is what `pnpm build` writes, in miniature.
-var builtApp = fstest.MapFS{
-	"index.html":             {Data: []byte(`<!doctype html><html lang="th"><script type="module" src="/assets/index-abc123.js"></script></html>`)},
-	"assets/index-abc123.js": {Data: []byte(`console.log("vein")`)},
-	"favicon.svg":            {Data: []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`)},
+// bootstrap is an inline script as Next writes one into every exported
+// page, and bootstrapHash its CSP hash, worked out with
+// printf '%s' "$script" | openssl dgst -sha256 -binary | base64.
+const (
+	bootstrap     = `(self.__next_f=self.__next_f||[]).push([0])`
+	bootstrapHash = "sha256-OBTN3RiyCV4Bq7dFqZ5a2pAXjnCcCYeTJMO2I/LYKeo="
+	// "a\nb", which a browser hashes for a script written "a\r\nb".
+	crlfHash = "sha256-fhj3NzEbLcOy8mndeDlrA1HxT7Zu+oefdoyyMYGIPHg="
+)
+
+// exported is what `pnpm build` writes to src/web/out, in miniature.
+var exported = fstest.MapFS{
+	"index.html":                          {Data: []byte(`<!DOCTYPE html><html lang="th"><script src="/_next/static/chunks/app.js" async=""></script><script>` + bootstrap + `</script>home</html>`)},
+	"index.txt":                           {Data: []byte(`0:home`)},
+	"sign-in.html":                        {Data: []byte(`<!DOCTYPE html><html lang="th"><script>` + bootstrap + `</script><SCRIPT id="_R_">a` + "\r\n" + `b</SCRIPT>sign-in</html>`)},
+	"sign-in.txt":                         {Data: []byte(`0:sign-in`)},
+	"sign-in/__next.sign-in.__PAGE__.txt": {Data: []byte(`0:segment`)},
+	"link-line.html":                      {Data: []byte(`<!DOCTYPE html><html lang="th">link-line</html>`)},
+	"404.html":                            {Data: []byte(`<!DOCTYPE html><html lang="th"><script>` + bootstrap + `</script>not found</html>`)},
+	"_next/static/chunks/app.js":          {Data: []byte(`console.log("vein")`)},
+	"_next/static/chunks/app.css":         {Data: []byte(`body{}`)},
+	"favicon.ico":                         {Data: []byte{0, 0, 1, 0}},
 }
 
-// The app is served on the same origin as the API, with the API under
-// /api/v1: one host, no CORS.
+// The app is the static export, served on the same origin as the API, with
+// the API under /api/v1: one host, no CORS (decision A0).
 func TestTheAppIsServedBesideTheAPI(t *testing.T) {
 	pool := testdb.New(t)
 	f := newOrgFixture(t, pool, nil)
-	srv := newServer(Deps{Pool: pool, BaseDomain: testBaseDomain, Hasher: fastHasher, Web: builtApp}, routes)
-	get := func(method, path string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, path, nil)
+	web, err := NewWebApp(exported)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := newServer(Deps{Pool: pool, BaseDomain: testBaseDomain, Hasher: fastHasher, Web: web}, routes)
+	send := func(method, target string, header http.Header) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, nil)
 		req.Host = f.host
+		for k, v := range header {
+			req.Header[k] = v
+		}
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)
 		return rec
 	}
+	pageCSP := contentSecurityPolicy([]string{bootstrapHash})
 	for _, tc := range []struct {
-		name, path, body, cache string
+		name, target string
+		status       int
+		body, cache  string
+		csp          string
 	}{
-		{"the root is the app", "/", "<!doctype html>", "no-cache"},
-		{"an app route is the app, for its router", "/sign-in", "<!doctype html>", "no-cache"},
-		{"a deep app route too", "/link-line?result=linked", "<!doctype html>", "no-cache"},
-		{"a built asset is itself, cached for a year", "/assets/index-abc123.js", `console.log("vein")`, "public, max-age=31536000, immutable"},
-		{"another built file is itself", "/favicon.svg", "<svg", ""},
+		{"the root is the home page", "/", 200, "<!DOCTYPE html>", "no-cache", pageCSP},
+		{"a route is its own page", "/sign-in", 200, "<!DOCTYPE html>", "no-cache", contentSecurityPolicy([]string{bootstrapHash, crlfHash})},
+		{"with a trailing slash too", "/sign-in/", 200, "<!DOCTYPE html>", "no-cache", contentSecurityPolicy([]string{bootstrapHash, crlfHash})},
+		{"a route with a query, as LINE sends people back", "/link-line?result=linked", 200, "<!DOCTYPE html>", "no-cache", contentSecurityPolicy(nil)},
+		{"a route's payload, for client navigation", "/sign-in.txt", 200, "0:sign-in", "no-cache", contentSecurityPolicy(nil)},
+		{"the root's payload", "/index.txt", 200, "0:home", "no-cache", contentSecurityPolicy(nil)},
+		{"a segment's payload", "/sign-in/__next.sign-in.__PAGE__.txt", 200, "0:segment", "no-cache", contentSecurityPolicy(nil)},
+		{"a built script, kept for a year", "/_next/static/chunks/app.js", 200, `console.log("vein")`, "public, max-age=31536000, immutable", contentSecurityPolicy(nil)},
+		{"another file is itself", "/favicon.ico", 200, "\x00\x00\x01\x00", "no-cache", contentSecurityPolicy(nil)},
+		{"an unknown path is the 404 page", "/nothing/here", 404, "<!DOCTYPE html>", "no-cache", pageCSP},
+		{"an unknown script too", "/_next/static/chunks/gone.js", 404, "<!DOCTYPE html>", "no-cache", pageCSP},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := get(http.MethodGet, tc.path)
-			if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), tc.body) {
-				t.Fatalf("GET %s = %d %q, want 200 starting %q", tc.path, rec.Code, rec.Body.String(), tc.body)
-			}
-			if got := rec.Header().Get("Cache-Control"); got != tc.cache {
-				t.Errorf("Cache-Control = %q, want %q", got, tc.cache)
+			rec := send(http.MethodGet, tc.target, nil)
+			if rec.Code != tc.status || !strings.HasPrefix(rec.Body.String(), tc.body) {
+				t.Fatalf("GET %s = %d %q, want %d starting %q", tc.target, rec.Code, rec.Body.String(), tc.status, tc.body)
 			}
 			for header, want := range map[string]string{
-				"Content-Security-Policy": contentSecurityPolicy, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin",
+				"Cache-Control": tc.cache, "Content-Security-Policy": tc.csp,
+				"X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin",
 			} {
 				if got := rec.Header().Get(header); got != want {
 					t.Errorf("%s = %q, want %q", header, got, want)
@@ -11659,26 +11751,65 @@ func TestTheAppIsServedBesideTheAPI(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a path that climbs out stays inside", func(t *testing.T) {
+		// ServeMux redirects such a path before the app sees it; the app
+		// cleans it anyway.
+		rec := httptest.NewRecorder()
+		web.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/../../etc/passwd", nil))
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "not found") {
+			t.Errorf("GET /../../etc/passwd = %d %q, want the 404 page", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("pages and payloads have their content types", func(t *testing.T) {
+		for target, want := range map[string]string{
+			"/sign-in": "text/html; charset=utf-8", "/nothing": "text/html; charset=utf-8",
+			"/sign-in.txt": "text/plain; charset=utf-8", "/_next/static/chunks/app.css": "text/css; charset=utf-8",
+		} {
+			if got := send(http.MethodGet, target, nil).Header().Get("Content-Type"); got != want {
+				t.Errorf("GET %s: Content-Type %q, want %q", target, got, want)
+			}
+		}
+	})
+	t.Run("the policy allows only the page's own inline scripts", func(t *testing.T) {
+		csp := send(http.MethodGet, "/", nil).Header().Get("Content-Security-Policy")
+		for _, want := range []string{"default-src 'self'", "script-src 'self' '" + bootstrapHash + "';", "style-src 'self';", "frame-ancestors 'none'", "object-src 'none'", "base-uri 'none'"} {
+			if !strings.Contains(csp, want) {
+				t.Errorf("CSP %q lacks %q", csp, want)
+			}
+		}
+		if strings.Contains(csp, "unsafe-inline") || strings.Contains(csp, "unsafe-eval") {
+			t.Errorf("CSP %q allows unsafe scripts", csp)
+		}
+	})
+	t.Run("a page the browser has is not sent again", func(t *testing.T) {
+		etag := send(http.MethodGet, "/sign-in", nil).Header().Get("ETag")
+		if rec := send(http.MethodGet, "/sign-in", http.Header{"If-None-Match": {etag}}); etag == "" || rec.Code != http.StatusNotModified {
+			t.Errorf("GET /sign-in with If-None-Match %q = %d, want 304", etag, rec.Code)
+		}
+	})
 	t.Run("the API keeps its paths", func(t *testing.T) {
-		if rec := get(http.MethodGet, "/api/v1/org"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), f.org.Name) {
+		if rec := send(http.MethodGet, "/api/v1/org", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), f.org.Name) {
 			t.Errorf("GET /api/v1/org = %d %s, want the organisation", rec.Code, rec.Body.String())
 		}
-		if rec := get(http.MethodGet, "/api/v1/nothing"); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not_found"`) {
+		if rec := send(http.MethodGet, "/api/v1/nothing", nil); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not_found"`) {
 			t.Errorf("GET /api/v1/nothing = %d %s, want the API's 404, not the app", rec.Code, rec.Body.String())
 		}
-		if rec := get(http.MethodGet, "/healthz"); rec.Code != http.StatusOK {
+		if rec := send(http.MethodGet, "/healthz", nil); rec.Code != http.StatusOK {
 			t.Errorf("GET /healthz = %d, want 200", rec.Code)
 		}
 	})
 	t.Run("only GET and HEAD reach the app", func(t *testing.T) {
-		if rec := get(http.MethodPost, "/sign-in"); rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" {
+		if rec := send(http.MethodPost, "/sign-in", nil); rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" {
 			t.Errorf("POST /sign-in = %d, Allow %q; want 405, GET, HEAD", rec.Code, rec.Header().Get("Allow"))
 		}
-		if rec := get(http.MethodHead, "/"); rec.Code != http.StatusOK {
-			t.Errorf("HEAD / = %d, want 200", rec.Code)
+		if rec := send(http.MethodHead, "/", nil); rec.Code != http.StatusOK || rec.Body.Len() != 0 {
+			t.Errorf("HEAD / = %d with %d bytes, want 200 and no body", rec.Code, rec.Body.Len())
+		}
+		if rec := send(http.MethodHead, "/nothing", nil); rec.Code != http.StatusNotFound || rec.Body.Len() != 0 {
+			t.Errorf("HEAD /nothing = %d with %d bytes, want 404 and no body", rec.Code, rec.Body.Len())
 		}
 	})
-	t.Run("without the app's files, there is no app", func(t *testing.T) {
+	t.Run("without the app, there is no app", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		req.Host = f.host
 		rec := httptest.NewRecorder()
@@ -11687,19 +11818,70 @@ func TestTheAppIsServedBesideTheAPI(t *testing.T) {
 			t.Errorf("GET / without Web = %d, want 404", rec.Code)
 		}
 	})
-	t.Run("files without index.html are a wiring bug", func(t *testing.T) {
-		defer func() {
-			if r := recover(); r == nil || !strings.Contains(r.(string), "index.html") {
-				t.Errorf("newServer = %v, want a panic naming index.html", r)
+}
+
+// A directory that is not a build of the app is refused when the server
+// starts, not on the first request.
+func TestNewWebAppNeedsABuild(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files fstest.MapFS
+		want  string
+	}{
+		{"no files", fstest.MapFS{}, "index.html"},
+		{"no 404 page", fstest.MapFS{"index.html": {Data: []byte("<!DOCTYPE html>")}}, "404.html"},
+		{"no home page", fstest.MapFS{"404.html": {Data: []byte("<!DOCTYPE html>")}}, "index.html"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := NewWebApp(tc.files); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("NewWebApp = %v, want an error naming %s", err, tc.want)
 			}
-		}()
-		newServer(Deps{Pool: pool, BaseDomain: testBaseDomain, Web: fstest.MapFS{"app.js": {}}}, routes)
-	})
+		})
+	}
+}
+
+// In development the browser talks to vein-api at an organisation's
+// subdomain, and vein-api passes every request the API does not take to the
+// Next dev server, keeping the host, so the organisation, the session cookie
+// and the CSRF check are as in production.
+func TestTheDevProxyKeepsTheHost(t *testing.T) {
+	pool := testdb.New(t)
+	f := newOrgFixture(t, pool, nil)
+	var gotHost, gotPath string
+	dev := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotHost, gotPath = r.Host, r.URL.RequestURI()
+		_, _ = io.WriteString(w, "from next dev")
+	}))
+	t.Cleanup(dev.Close)
+	target, err := url.Parse(dev.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := newServer(Deps{Pool: pool, BaseDomain: testBaseDomain, Hasher: fastHasher, Web: NewWebDevProxy(target)}, routes)
+	get := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = f.host
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := get("/link-line?result=linked"); rec.Code != http.StatusOK || rec.Body.String() != "from next dev" || gotHost != f.host || gotPath != "/link-line?result=linked" {
+		t.Errorf("GET /link-line = %d %q, dev server saw host %q path %q; want its answer, for %s", rec.Code, rec.Body.String(), gotHost, gotPath, f.host)
+	}
+	gotPath = ""
+	if rec := get("/api/v1/org"); rec.Code != http.StatusOK || gotPath != "" {
+		t.Errorf("GET /api/v1/org = %d, dev server saw %q; want the API to answer it", rec.Code, gotPath)
+	}
+	dev.Close()
+	if rec := get("/"); rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "pnpm dev") {
+		t.Errorf("GET / with the dev server down = %d %q, want 502 saying to run pnpm dev", rec.Code, rec.Body.String())
+	}
 }
 ```
 
-Run: `go test ./internal/httpapi/ -run TestTheAppIsServed`
-Expected: FAIL to compile: `unknown field Web in struct literal of type Deps`.
+Run: `go test ./internal/httpapi/ -run 'TestTheAppIsServed|TestNewWebApp|TestTheDevProxy'`
+Expected: FAIL to compile: `undefined: NewWebApp`, `unknown field Web in
+struct literal of type Deps`, `undefined: contentSecurityPolicy`.
 
 Create `src/server/internal/httpapi/web.go`:
 
@@ -11708,196 +11890,431 @@ package httpapi
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"path"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
 
-// contentSecurityPolicy lets the app load only its own scripts, styles and
-// images, and no page frame it.
-const contentSecurityPolicy = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; " +
-	"connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+// webApp serves the app's static export, the files `pnpm build` writes to
+// src/web/out: one HTML file per route, such as sign-in.html for /sign-in,
+// and the scripts and styles under _next/.
+type webApp struct {
+	files fs.FS
+	// pages are the export's HTML files by name, such as "sign-in.html",
+	// read when the server starts.
+	pages map[string]webPage
+}
 
-// webHandler serves the app's built files from fsys, the output of `pnpm
-// build` (src/web/dist), for GET and HEAD; any other method answers 405. A
-// file that exists is served as it is; every other path is the app's own
-// route, so it gets index.html and the app's router takes over. Files under
-// assets/ have content-hashed names, so browsers cache them for a year.
-// index.html is read once, when the server starts, and sent with no-cache,
-// so browsers ask again every time and get a new build once the server
-// restarts with it. Every response carries the security headers.
-func webHandler(fsys fs.FS) http.Handler {
-	index, err := fs.ReadFile(fsys, "index.html")
-	if err != nil {
-		panic("httpapi: the app's files have no index.html: " + err.Error())
+// webPage is one HTML file of the export.
+type webPage struct {
+	body []byte
+	etag string
+	// csp is the page's Content-Security-Policy: it allows the page's own
+	// inline scripts by their hashes, and no other inline script.
+	csp string
+}
+
+// inlineScript matches a script element and its content. React escapes
+// "<" in every attribute value and text it renders, and Next escapes
+// "</script" inside the scripts it writes, so a match is one element.
+var inlineScript = regexp.MustCompile(`(?is)<script\b([^>]*)>(.*?)</script\s*>`)
+
+// hasSrc matches a script element's src attribute.
+var hasSrc = regexp.MustCompile(`(?i)\ssrc\s*=`)
+
+// contentSecurityPolicy returns the policy for a page whose inline scripts
+// have the given CSP hashes: scripts from this origin and those inline
+// scripts only, styles and fonts from this origin only (the export has no
+// inline style), and no framing. Next's exported pages carry inline
+// bootstrap scripts, and a static export has no server to give them a
+// nonce, so the policy names their hashes instead of allowing
+// 'unsafe-inline'.
+func contentSecurityPolicy(scriptHashes []string) string {
+	script := "script-src 'self'"
+	for _, h := range scriptHashes {
+		script += " '" + h + "'"
 	}
-	files := http.FileServerFS(fsys)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("Content-Security-Policy", contentSecurityPolicy)
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "same-origin")
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			h.Set("Allow", "GET, HEAD")
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	return "default-src 'self'; " + script + "; style-src 'self'; img-src 'self' data:; font-src 'self'; " +
+		"connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+}
+
+// scriptHashes returns the CSP hashes of html's inline scripts, sorted and
+// without repeats. A browser hashes a script's text after turning each CR LF
+// and lone CR into LF, so the hash is taken the same way.
+func scriptHashes(html []byte) []string {
+	var hashes []string
+	for _, m := range inlineScript.FindAllSubmatch(html, -1) {
+		if hasSrc.Match(m[1]) {
+			continue
+		}
+		text := bytes.ReplaceAll(bytes.ReplaceAll(m[2], []byte("\r\n"), []byte("\n")), []byte("\r"), []byte("\n"))
+		sum := sha256.Sum256(text)
+		hashes = append(hashes, "sha256-"+base64.StdEncoding.EncodeToString(sum[:]))
+	}
+	slices.Sort(hashes)
+	return slices.Compact(hashes)
+}
+
+// NewWebApp returns the handler that serves the app's static export from
+// files, for GET and HEAD; any other method answers 405. A path is served,
+// in this order, as the page <path>.html or <path>/index.html ("/" is
+// index.html), as the file it names, or as 404.html with status 404. Files
+// under _next/static/ have content-hashed names, so browsers keep them for a
+// year; everything else is sent with no-cache, so a new build is seen as
+// soon as the server restarts with it. Every response carries the security
+// headers, and every page the Content-Security-Policy for its own inline
+// scripts.
+//
+// NewWebApp reads every HTML file once, now. It returns an error if files
+// has no index.html or no 404.html, which every `next build` with output
+// 'export' writes.
+func NewWebApp(files fs.FS) (http.Handler, error) {
+	a := &webApp{files: files, pages: map[string]webPage{}}
+	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || path.Ext(name) != ".html" {
+			return nil
+		}
+		body, err := fs.ReadFile(files, name)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(body)
+		a.pages[name] = webPage{body: body, etag: `"` + hex.EncodeToString(sum[:16]) + `"`,
+			csp: contentSecurityPolicy(scriptHashes(body))}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the app's files: %w", err)
+	}
+	for _, required := range []string{"index.html", "404.html"} {
+		if _, ok := a.pages[required]; !ok {
+			return nil, fmt.Errorf("the app's files have no %s; build them with pnpm build in src/web", required)
+		}
+	}
+	return a, nil
+}
+
+func (a *webApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "same-origin")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		h.Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+	if name == "" {
+		name = "index"
+	}
+	for _, page := range []string{name + ".html", name + "/index.html", name} {
+		if p, ok := a.pages[page]; ok {
+			a.servePage(w, r, http.StatusOK, p)
 			return
 		}
-		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
-		if name != "" && name != "index.html" {
-			if info, err := fs.Stat(fsys, name); err == nil && !info.IsDir() {
-				if strings.HasPrefix(name, "assets/") {
-					h.Set("Cache-Control", "public, max-age=31536000, immutable")
-				}
-				files.ServeHTTP(w, r)
-				return
-			} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-				http.Error(w, "unavailable", http.StatusServiceUnavailable)
-				return
-			}
+	}
+	if a.serveFile(w, r, name) {
+		return
+	}
+	a.servePage(w, r, http.StatusNotFound, a.pages["404.html"])
+}
+
+// servePage sends page p with status.
+func (a *webApp) servePage(w http.ResponseWriter, r *http.Request, status int, p webPage) {
+	h := w.Header()
+	h.Set("Content-Security-Policy", p.csp)
+	h.Set("Cache-Control", "no-cache")
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	if status == http.StatusOK {
+		h.Set("ETag", p.etag)
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(p.body))
+		return
+	}
+	w.WriteHeader(status)
+	if r.Method != http.MethodHead {
+		// The status line is sent, so a failed write cannot change the
+		// response; the client has gone.
+		_, _ = w.Write(p.body)
+	}
+}
+
+// serveFile sends the file name, if it exists, and reports whether it
+// answered.
+func (a *webApp) serveFile(w http.ResponseWriter, r *http.Request, name string) bool {
+	f, err := a.files.Open(name)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrInvalid) {
+		return false
+	}
+	if err != nil {
+		slog.ErrorContext(r.Context(), "web: open the app's file", "name", name, "err", err)
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return true
+	}
+	defer func() { _ = f.Close() }() // read-only; a close error loses nothing
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		return false
+	}
+	content, ok := f.(io.ReadSeeker)
+	if !ok {
+		b, err := io.ReadAll(f)
+		if err != nil {
+			slog.ErrorContext(r.Context(), "web: read the app's file", "name", name, "err", err)
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return true
 		}
+		content = bytes.NewReader(b)
+	}
+	h := w.Header()
+	h.Set("Content-Security-Policy", contentSecurityPolicy(nil))
+	if strings.HasPrefix(name, "_next/static/") {
+		h.Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
 		h.Set("Cache-Control", "no-cache")
-		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(index))
-	})
+	}
+	http.ServeContent(w, r, name, info.ModTime(), content)
+	return true
+}
+
+// NewWebDevProxy returns the handler that, in development, passes every
+// request it gets to the Next dev server at target (`pnpm dev`), with the
+// Host header unchanged, so the browser talks only to vein-api at an
+// organisation's subdomain, as in production, and the dev server's pages,
+// scripts and live-reload websocket come through it. It adds no security
+// header: the dev server's pages need eval and inline scripts.
+func NewWebDevProxy(target *url.URL) http.Handler {
+	return &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(target)
+			pr.Out.Host = pr.In.Host // the organisation is in the host (A1)
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			slog.WarnContext(r.Context(), "web: the app's dev server did not answer", "target", target.String(), "err", err)
+			http.Error(w, "the app's dev server at "+target.String()+" did not answer; run pnpm dev in src/web",
+				http.StatusBadGateway)
+		},
+	}
 }
 ```
 
-Register it at `/`, with no method, so the API's own patterns stay the more
-specific ones. A `GET /` pattern would conflict with `/api/`, and
-`http.ServeMux` panics on conflicting patterns:
+Mount the app at `/`, with no method, so the API's patterns stay the more
+specific ones. `GET /` would conflict with `/api/`, and `http.ServeMux`
+panics on conflicting patterns (checked with Go 1.25: "GET / matches fewer
+methods than /api/, but has a more general path pattern"):
 
 ```diff
 --- a/src/server/internal/httpapi/api.go
 +++ b/src/server/internal/httpapi/api.go
-@@ -6,6 +6,7 @@ import (
- 	"errors"
- 	"fmt"
- 	"io"
-+	"io/fs"
- 	"log/slog"
- 	"mime"
- 	"net"
-@@ -50,11 +51,15 @@ type Deps struct {
+@@ -58,11 +58,15 @@ type Deps struct {
  	// LINE is LINE Login, for linking accounts; nil answers linking with 503
  	// line_unavailable.
  	LINE line.Provider
-+	// Web is the app's built files, served at every path the API and
-+	// /healthz do not take; nil serves no app.
-+	Web fs.FS
++	// Web answers every path the API and /healthz do not take: the app,
++	// from NewWebApp or, in development, NewWebDevProxy. nil serves no app.
++	Web http.Handler
  }
  
 -// NewServer returns the handler for all of Vein: GET /healthz and the JSON
 -// API under /api/v1. It panics if d has no pool or no base domain, because
 -// that is a wiring bug that must surface at startup.
 +// NewServer returns the handler for all of Vein: GET /healthz, the JSON API
-+// under /api/v1, and the app at every other path. It panics if d has no pool
-+// or no base domain, or if d.Web has no index.html, because that is a wiring
-+// bug that must surface at startup.
++// under /api/v1, and the app, d.Web, at every other path. It panics if d has
++// no pool or no base domain, because that is a wiring bug that must surface
++// at startup.
  func NewServer(d Deps) http.Handler {
  	return newServer(d, routes)
  }
-@@ -82,6 +87,11 @@ func newServer(d Deps, table []route) http.Handler {
- 	}
- 	// Any other path under /api answers as a missing thing does.
- 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, errNotFound) })
+@@ -96,6 +100,13 @@ func newServer(d Deps, table []route) http.Handler {
+ 		w.Header().Set("Cache-Control", "no-store")
+ 		writeError(w, errNotFound)
+ 	})
 +	if d.Web != nil {
-+		// "/" with no method, so the API's patterns above stay the more
-+		// specific ones; webHandler refuses methods other than GET and HEAD.
-+		mux.Handle("/", webHandler(d.Web))
++		// "/" with no method, so the patterns above stay the more specific
++		// ones: "GET /" would conflict with "/api/", and ServeMux panics on
++		// conflicting patterns. The app refuses methods other than GET and
++		// HEAD itself.
++		mux.Handle("/", d.Web)
 +	}
  	return mux
  }
  
 ```
 
-Run: `go test -race ./internal/httpapi/ -v -run TestTheAppIsServed`
-Expected: PASS.
+Run: `gofmt -l . && go vet ./internal/httpapi/ && go test -race ./internal/httpapi/ -run 'TestTheAppIsServed|TestNewWebApp|TestTheDevProxy' -v`
+Expected: PASS. `TestTheDevProxyKeepsTheHost` logs one `WARN web: the
+app's dev server did not answer`, from its last request, sent after the
+stand-in dev server is closed.
 
-- [ ] **Step 2: Read VEIN_WEB_DIR in vein-api**
+- [ ] **Step 2: Read the app's setting in vein-api**
 
 ```diff
 --- a/src/server/cmd/vein-api/serve_api_test.go
 +++ b/src/server/cmd/vein-api/serve_api_test.go
-@@ -4,6 +4,8 @@ import (
- 	"context"
+@@ -7,6 +7,8 @@ import (
  	"io"
+ 	"net"
  	"net/http"
 +	"os"
 +	"path/filepath"
  	"strings"
  	"testing"
  
-@@ -59,6 +61,22 @@ func TestServerDepsMarksCookiesSecureOffLocalhost(t *testing.T) {
- 	}
+@@ -90,6 +92,43 @@ func TestAC09ServerDepsReadsTheLINEChannel(t *testing.T) {
+ 	})
  }
  
-+func TestServerDepsReadsTheAppsDirectory(t *testing.T) {
++// The app comes from VEIN_WEB_DIR, a build of src/web, or in development
++// from the Next dev server at VEIN_WEB_DEV_URL; a bad setting stops serve
++// at startup.
++func TestServerDepsReadsTheApp(t *testing.T) {
 +	built := t.TempDir()
-+	if err := os.WriteFile(filepath.Join(built, "index.html"), []byte("<!doctype html>"), 0o600); err != nil {
-+		t.Fatal(err)
++	for _, name := range []string{"index.html", "404.html"} {
++		if err := os.WriteFile(filepath.Join(built, name), []byte("<!DOCTYPE html>"), 0o600); err != nil {
++			t.Fatal(err)
++		}
 +	}
-+	if d, err := serverDeps(nil, envOf(map[string]string{"VEIN_WEB_DIR": built})); err != nil || d.Web == nil {
-+		t.Errorf("serverDeps with a built app = %v, %v; want the app's files", d.Web, err)
-+	}
-+	if d, err := serverDeps(nil, envOf(nil)); err != nil || d.Web != nil {
-+		t.Errorf("serverDeps without VEIN_WEB_DIR = %v, %v; want no app", d.Web, err)
-+	}
-+	if _, err := serverDeps(nil, envOf(map[string]string{"VEIN_WEB_DIR": t.TempDir()})); err == nil || !strings.Contains(err.Error(), "index.html") {
-+		t.Errorf("serverDeps with an empty directory = %v, want a refusal naming index.html", err)
++	for _, tc := range []struct {
++		name   string
++		env    map[string]string
++		web    bool
++		refuse string // part of the error, if serverDeps refuses
++	}{
++		{"no app", nil, false, ""},
++		{"a build", map[string]string{"VEIN_WEB_DIR": built}, true, ""},
++		{"a directory that is not a build", map[string]string{"VEIN_WEB_DIR": t.TempDir()}, false, "index.html"},
++		{"the dev server", map[string]string{"VEIN_WEB_DEV_URL": "http://127.0.0.1:3000"}, true, ""},
++		{"both", map[string]string{"VEIN_WEB_DIR": built, "VEIN_WEB_DEV_URL": "http://127.0.0.1:3000"}, false, "not both"},
++		{"a dev address that is not one", map[string]string{"VEIN_WEB_DEV_URL": "127.0.0.1:3000"}, false, "VEIN_WEB_DEV_URL"},
++		{"a dev address with a path", map[string]string{"VEIN_WEB_DEV_URL": "http://127.0.0.1:3000/app"}, false, "VEIN_WEB_DEV_URL"},
++		{"the dev server off localhost", map[string]string{"VEIN_WEB_DEV_URL": "http://127.0.0.1:3000", "VEIN_BASE_DOMAIN": "vein.example"}, false, "development only"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			d, err := serverDeps(nil, envOf(tc.env))
++			switch {
++			case tc.refuse != "" && (err == nil || !strings.Contains(err.Error(), tc.refuse)):
++				t.Errorf("serverDeps = %v, want an error naming %q", err, tc.refuse)
++			case tc.refuse == "" && (err != nil || (d.Web != nil) != tc.web):
++				t.Errorf("serverDeps = app %v, %v; want an app: %v", d.Web != nil, err, tc.web)
++			}
++		})
 +	}
 +}
 +
- func TestServerDepsReadsTheLINEChannel(t *testing.T) {
- 	d, err := serverDeps(nil, envOf(map[string]string{"VEIN_LINE_CHANNEL_ID": "1660000000", "VEIN_LINE_CHANNEL_SECRET": "s3cret"}))
- 	c, ok := d.LINE.(*line.LoginClient)
+ // VEIN_BASE_DOMAIN is normalised as DNS reads it, and a value that is not a
+ // bare domain is refused, since every request would otherwise answer 404.
+ func TestTheBaseDomainIsABareDomain(t *testing.T) {
 ```
+
+Run: `go test ./cmd/vein-api/ -run TestServerDepsReadsTheApp`
+Expected: FAIL: "a build" and "the dev server" get no app, and the four
+refusals get no error.
 
 ```diff
 --- a/src/server/cmd/vein-api/main.go
 +++ b/src/server/cmd/vein-api/main.go
-@@ -8,7 +8,9 @@
+@@ -8,7 +8,10 @@
  //	                  (default localhost, where the session cookie is not
  //	                  marked Secure, for development over plain HTTP); LINE
  //	                  linking uses the LINE Login channel in
 -//	                  VEIN_LINE_CHANNEL_ID and VEIN_LINE_CHANNEL_SECRET, if set
 +//	                  VEIN_LINE_CHANNEL_ID and VEIN_LINE_CHANNEL_SECRET, if set;
-+//	                  the app is served from VEIN_WEB_DIR (src/web/dist after
-+//	                  pnpm build), if set
++//	                  the app is served from VEIN_WEB_DIR (src/web/out after
++//	                  pnpm build) or, in development, proxied to the Next dev
++//	                  server at VEIN_WEB_DEV_URL, if either is set
  //	vein-api migrate  apply the database migrations, connecting as the
  //	                  schema owner from VEIN_MIGRATE_URL
  //	vein-api create-org -name N -slug S -admin-staff-id ID -admin-name A [-track T] [-rank R]
-@@ -28,6 +30,7 @@ import (
- 	"context"
- 	"errors"
+@@ -30,6 +33,7 @@ import (
  	"fmt"
-+	"io/fs"
  	"net"
  	"net/http"
++	"net/url"
  	"os"
-@@ -214,6 +217,13 @@ func serverDeps(pool *db.AppPool, getenv func(string) string) (httpapi.Deps, err
+ 	"os/signal"
+ 	"regexp"
+@@ -200,9 +204,10 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
+ // VEIN_BASE_DOMAIN, and Secure session cookies everywhere but on the default
+ // base domain, localhost, which development reaches over plain HTTP, and the
+ // LINE Login channel from VEIN_LINE_CHANNEL_ID and VEIN_LINE_CHANNEL_SECRET;
+-// without both, LINE linking answers that it is unavailable. It returns an
+-// error if VEIN_BASE_DOMAIN is not a bare domain (see baseDomain), or if
+-// only one of the LINE variables is set, naming them and never their values.
++// without both, LINE linking answers that it is unavailable; and the app
++// (see webApp). It returns an error if VEIN_BASE_DOMAIN is not a bare domain
++// (see baseDomain), if only one of the LINE variables is set, naming them
++// and never their values, or if the app's setting is refused.
+ func serverDeps(pool *db.AppPool, getenv func(string) string) (httpapi.Deps, error) {
+ 	domain, err := baseDomain(getenv)
+ 	if err != nil {
+@@ -222,9 +227,44 @@ func serverDeps(pool *db.AppPool, getenv func(string) string) (httpapi.Deps, err
  	case id != "" || secret != "":
  		return httpapi.Deps{}, errors.New("VEIN_LINE_CHANNEL_ID and VEIN_LINE_CHANNEL_SECRET must be set together")
  	}
-+	if dir := getenv("VEIN_WEB_DIR"); dir != "" {
-+		web := os.DirFS(dir)
-+		if _, err := fs.Stat(web, "index.html"); err != nil {
-+			return httpapi.Deps{}, errors.New("VEIN_WEB_DIR has no index.html; build the app with pnpm build in src/web and point VEIN_WEB_DIR at src/web/dist")
-+		}
-+		d.Web = web
++	if d.Web, err = webApp(getenv, domain); err != nil {
++		return httpapi.Deps{}, err
 +	}
  	return d, nil
  }
  
++// webApp returns the handler for the app: the static export in VEIN_WEB_DIR,
++// read now, or, in development, a proxy to the Next dev server at
++// VEIN_WEB_DEV_URL; nil, serving no app, when neither is set. It returns an
++// error if both are set, if VEIN_WEB_DIR is not a build of the app, or if
++// VEIN_WEB_DEV_URL is not a plain http or https address or is set with a
++// base domain other than localhost: the dev server is for development only.
++func webApp(getenv func(string) string, domain string) (http.Handler, error) {
++	dir := strings.TrimSpace(getenv("VEIN_WEB_DIR"))
++	dev := strings.TrimSpace(getenv("VEIN_WEB_DEV_URL"))
++	switch {
++	case dir != "" && dev != "":
++		return nil, errors.New("set VEIN_WEB_DIR or VEIN_WEB_DEV_URL, not both")
++	case dir != "":
++		h, err := httpapi.NewWebApp(os.DirFS(dir))
++		if err != nil {
++			return nil, fmt.Errorf("VEIN_WEB_DIR: %w", err)
++		}
++		return h, nil
++	case dev != "":
++		u, err := url.Parse(dev)
++		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
++			(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
++			return nil, errors.New("VEIN_WEB_DEV_URL must be the dev server's address, such as http://127.0.0.1:3000")
++		}
++		if domain != defaultBaseDomain {
++			return nil, errors.New("VEIN_WEB_DEV_URL is for development only; it needs VEIN_BASE_DOMAIN unset or localhost")
++		}
++		return httpapi.NewWebDevProxy(u), nil
++	}
++	return nil, nil
++}
++
+ // serveOn serves h on ln until ctx ends, and closes ln. Once ctx ends it
+ // stops accepting connections and waits up to timeout for the requests in
+ // flight; it returns nil once they are answered. If timeout passes first, it
 ```
 
-Run: `go test -race ./cmd/vein-api/`
+Run: `gofmt -l . && go vet ./cmd/vein-api/ && go test -race ./cmd/vein-api/`
 Expected: PASS.
 
 - [ ] **Step 3: Create the app's project**
 
-Run every command from here on in `src/web/`. Create the project files:
+Run every command from here on in `src/web/`. Create the project files.
 
 `package.json`:
 
@@ -11912,9 +12329,9 @@ Run every command from here on in `src/web/`. Create the project files:
     "node": ">=22.13.0"
   },
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
-    "typecheck": "tsc -b",
+    "dev": "next dev --port 3000",
+    "build": "next build && node scripts/check-export.mjs",
+    "typecheck": "next typegen && tsc --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -11926,15 +12343,16 @@ Run every command from here on in `src/web/`. Create the project files:
   "dependencies": {
     "@tanstack/react-query": "5.104.1",
     "i18next": "26.4.2",
+    "next": "16.4.0",
     "openapi-fetch": "0.17.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "react-i18next": "17.0.15",
-    "react-router": "8.4.0"
+    "react-i18next": "17.0.16"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@tailwindcss/vite": "4.3.3",
+    "@next/eslint-plugin-next": "16.4.0",
+    "@tailwindcss/postcss": "4.3.3",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "7.0.1",
     "@testing-library/react": "16.3.3",
@@ -11942,29 +12360,34 @@ Run every command from here on in `src/web/`. Create the project files:
     "@types/node": "22.20.5",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.1.1",
+    "@vitejs/plugin-react": "6.1.2",
     "eslint": "10.12.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.13.0",
     "jsdom": "29.1.1",
     "openapi-typescript": "7.13.0",
+    "postcss": "8.5.29",
     "prettier": "3.9.9",
     "tailwindcss": "4.3.3",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.71.0",
-    "vite": "8.3.2",
+    "typescript-eslint": "8.71.1",
+    "vite": "8.3.4",
     "vitest": "5.0.3"
   }
 }
 ```
 
-`.gitignore`:
+`.gitignore` (`next-env.d.ts` is rewritten by every `next` command, so it
+is not committed):
 
 ```
 node_modules/
-dist/
+.next/
+out/
 coverage/
 test-results/
+next-env.d.ts
+*.tsbuildinfo
 ```
 
 `.prettierrc.json` and `.prettierignore`:
@@ -11975,58 +12398,54 @@ test-results/
   "printWidth": 100
 }
 ```
-
 ```
-dist
+.next
+out
 coverage
 test-results
 pnpm-lock.yaml
+next-env.d.ts
 ```
 
-`eslint.config.js`:
+`next.config.ts`. `next dev` in Next 16.4 writes an `AGENTS.md` into the
+project unless `agentRules` is off:
 
-```js
-import js from '@eslint/js';
-import reactHooks from 'eslint-plugin-react-hooks';
-import globals from 'globals';
-import tseslint from 'typescript-eslint';
+```ts
+import type { NextConfig } from 'next';
 
-export default tseslint.config(
-  { ignores: ['dist', 'coverage', 'test-results', 'scripts', 'src/api/schema.ts'] },
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [js.configs.recommended, ...tseslint.configs.strictTypeChecked],
-    languageOptions: {
-      globals: globals.browser,
-      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
-    },
-    plugins: { 'react-hooks': reactHooks },
-    rules: {
-      ...reactHooks.configs.recommended.rules,
-    },
-  },
-);
+// The app is a static export: `pnpm build` writes plain files to out/, one
+// HTML file per route (sign-in.html for /sign-in), and vein-api serves them
+// on the API's origin (decision A0). No Next server runs in production, so
+// nothing here may need one: no rewrites, headers, middleware, image
+// optimisation or Server Actions.
+const nextConfig: NextConfig = {
+  output: 'export',
+  trailingSlash: false,
+  images: { unoptimized: true },
+  // next dev would otherwise write src/web/AGENTS.md; this repository's
+  // agent instructions live in the root AGENTS.md.
+  agentRules: false,
+};
+
+export default nextConfig;
 ```
 
-`tsconfig.json`, `tsconfig.app.json` and `tsconfig.node.json`:
-
-```json
-{
-  "files": [],
-  "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" }]
-}
-```
+`tsconfig.json`. `next build` rewrites a tsconfig that lacks
+`esModuleInterop`, `allowJs` or the two `.next` type folders, so they are
+written out here and the file stays as committed. `.next/dev` is excluded:
+it holds the types of the last `next dev`, which go stale when a route
+moves, and `pnpm typecheck` would fail on them; `next typegen` writes the
+current ones to `.next/types`:
 
 ```json
 {
   "compilerOptions": {
-    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
     "target": "ES2022",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
-    "types": ["vite/client", "vitest/globals", "@testing-library/jest-dom/vitest"],
+    "types": ["vitest/globals", "@testing-library/jest-dom/vitest"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
@@ -12035,86 +12454,90 @@ export default tseslint.config(
     "noFallthroughCasesInSwitch": true,
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
+    "esModuleInterop": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "resolveJsonModule": true
+    "resolveJsonModule": true,
+    "allowJs": false,
+    "incremental": true,
+    "plugins": [{ "name": "next" }]
   },
-  "include": ["src"]
+  "include": [
+    "next-env.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    "**/*.mts",
+    ".next/types/**/*.ts",
+    ".next/dev/types/**/*.ts"
+  ],
+  "exclude": ["node_modules", "out", ".next/dev"]
 }
 ```
 
-```json
-{
-  "compilerOptions": {
-    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.node.tsbuildinfo",
-    "target": "ES2023",
-    "lib": ["ES2023"],
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "types": ["node"],
-    "strict": true,
-    "verbatimModuleSyntax": true,
-    "isolatedModules": true,
-    "skipLibCheck": true,
-    "noEmit": true
+`eslint.config.mjs`, `postcss.config.mjs`, `vitest.config.mts` and
+`app/globals.css`:
+
+```js
+import js from '@eslint/js';
+import nextPlugin from '@next/eslint-plugin-next';
+import reactHooks from 'eslint-plugin-react-hooks';
+import { defineConfig } from 'eslint/config';
+import globals from 'globals';
+import tseslint from 'typescript-eslint';
+
+// `next lint` is gone in Next 16, so ESLint runs directly: typescript-eslint's
+// strict type-checked rules, the rules of hooks, and Next's own rules.
+export default defineConfig(
+  { ignores: ['.next', 'out', 'coverage', 'test-results', 'next-env.d.ts', 'src/api/schema.ts'] },
+  {
+    files: ['**/*.mjs'],
+    extends: [js.configs.recommended],
+    languageOptions: { globals: globals.node },
   },
-  "include": ["vite.config.ts", "eslint.config.js"]
-}
+  {
+    files: ['**/*.{ts,tsx,mts}'],
+    extends: [
+      js.configs.recommended,
+      tseslint.configs.strictTypeChecked,
+      reactHooks.configs.flat.recommended,
+      nextPlugin.configs['core-web-vitals'],
+    ],
+    languageOptions: {
+      globals: globals.browser,
+      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
+    },
+  },
+);
 ```
-
-`vite.config.ts`:
-
+```js
+export default {
+  plugins: { '@tailwindcss/postcss': {} },
+};
+```
 ```ts
-/// <reference types="vitest/config" />
-import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
 
-// The Go server, vein-api, answers /api and /healthz. In development the
-// browser talks only to Vite, at an organisation's subdomain of localhost
-// such as wattana.localhost:5173, and Vite forwards those paths to vein-api
-// with the Host header unchanged, so the server finds the organisation from
-// it. Vite accepts any *.localhost host by default.
-const api = { target: 'http://127.0.0.1:8080', changeOrigin: false };
-
+// Vitest runs the screens in jsdom. Next's router is not there; the setup
+// file stands in for next/navigation (src/test/navigation.ts).
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
-  server: {
-    proxy: { '/api': api, '/healthz': api },
-  },
+  plugins: [react()],
   test: {
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
+    include: ['src/**/*.test.{ts,tsx}', 'app/**/*.test.{ts,tsx}'],
     css: false,
   },
 });
 ```
-
-`index.html` and `src/index.css`:
-
-```html
-<!doctype html>
-<html lang="th">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Vein</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
-</html>
-```
-
 ```css
 @import 'tailwindcss';
 ```
 
 `scripts/api-types.mjs`, which `pnpm gen:api` and `pnpm check:api` run:
 
-```
+```js
 // Generates src/api/schema.ts, the app's types for the API, from the
 // contract src/server/internal/httpapi/openapi.json (decision A6), formatted
 // as the repository's Prettier settings say. With --check it writes nothing
@@ -12147,23 +12570,57 @@ if (process.argv.includes('--check')) {
 }
 ```
 
+`scripts/check-export.mjs`, which `pnpm build` runs after `next build`:
+
+```js
+// Checks the static export in out/ against the Content-Security-Policy
+// vein-api sends with it (src/server/internal/httpapi/web.go): inline
+// scripts are allowed by their hashes, which vein-api works out when it
+// starts, but styles only from files. Exits 1, naming the page, if any
+// exported page has a <style> element or a style attribute, which the
+// browser would refuse to apply.
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+const out = new URL('../out/', import.meta.url);
+const inlineStyle = /<style[\s>]|\sstyle=/i;
+let failed = false;
+for (const name of await readdir(out, { recursive: true })) {
+  if (!name.endsWith('.html')) continue;
+  const html = await readFile(join(out.pathname, name), 'utf8');
+  if (inlineStyle.test(html)) {
+    console.error(`out/${name} has an inline style, which the CSP blocks; use Tailwind classes`);
+    failed = true;
+  }
+}
+process.exit(failed ? 1 : 0);
+```
+
 Run: `pnpm install && pnpm gen:api && pnpm check:api`
-Expected: `pnpm install` writes `pnpm-lock.yaml` (commit it); `gen:api`
-writes `src/api/schema.ts` from `openapi.json`; `check:api` exits 0. It
-exits 1 with `src/api/schema.ts is out of date with openapi.json; run pnpm
-gen:api` once the contract changes and the types do not.
+Expected: `pnpm install` writes `pnpm-lock.yaml` (commit it) and reports no
+peer-dependency warning; `gen:api` writes `src/api/schema.ts` from
+`openapi.json`, with paths relative to the contract's server, `/api/v1`;
+`check:api` exits 0. It exits 1 with `src/api/schema.ts is out of date with
+openapi.json; run pnpm gen:api` once the contract changes and the types do
+not.
 
 - [ ] **Step 4: Write the test helpers and the failing test**
 
-`src/test/setup.ts`, `src/test/fetch.ts` (mocks `fetch`, as the TypeScript
-standards ask, so a test sends the same request the app does) and
-`src/test/render.tsx`:
+`src/test/setup.ts`; `src/test/fetch.ts`, which mocks `fetch`, as the
+TypeScript standards ask, so a test sends the same request the app does;
+`src/test/navigation.ts`, the tests' stand-in for `next/navigation`, whose
+router works only inside a Next app; and `src/test/render.tsx`, which
+renders a screen inside what `app/layout.tsx` gives every page:
 
 ```ts
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { setLanguage } from '../i18n';
+import { resetNavigation } from './navigation';
+
+// Next's router exists only inside a Next app; tests use the stand-in.
+vi.mock('next/navigation', async () => (await import('./navigation')).nextNavigation);
 
 beforeEach(() => {
   setLanguage('th'); // every test starts in the default language
@@ -12173,9 +12630,9 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   localStorage.clear();
+  resetNavigation();
 });
 ```
-
 ```ts
 import { vi } from 'vitest';
 
@@ -12223,52 +12680,93 @@ export function mockFetch(
   return seen;
 }
 ```
+```ts
+import { vi } from 'vitest';
 
+// The tests' stand-in for next/navigation, which works only inside a Next
+// app: a location that router.push and router.replace move, and that
+// usePathname and useSearchParams read.
+let current = new URL('http://localhost/');
+
+// goTo moves the location to path, such as '/link-line?result=linked'.
+export function goTo(path: string): void {
+  current = new URL(path, 'http://localhost');
+}
+
+// location is where the app is now, or went last: path and query.
+export function location(): string {
+  return current.pathname + current.search;
+}
+
+const router = {
+  push: vi.fn(goTo),
+  replace: vi.fn(goTo),
+  back: vi.fn(),
+  forward: vi.fn(),
+  refresh: vi.fn(),
+  prefetch: vi.fn(),
+};
+
+export function resetNavigation(): void {
+  goTo('/');
+  for (const f of Object.values(router)) {
+    f.mockClear();
+  }
+}
+
+export const nextNavigation = {
+  useRouter: () => router,
+  usePathname: () => current.pathname,
+  useSearchParams: () => new URLSearchParams(current.search),
+};
+```
 ```tsx
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
-import { MemoryRouter } from 'react-router';
+import { Frame } from '../components/Frame';
+import { Providers } from '../components/Providers';
+import { goTo } from './navigation';
 
-// renderAt renders ui with a fresh query cache, at path in a memory router.
+// renderAt renders ui as the page at path, inside what app/layout.tsx gives
+// every page, with a fresh query cache.
 export function renderAt(ui: ReactElement, path = '/') {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  goTo(path);
   return render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>
-    </QueryClientProvider>,
+    <Providers>
+      <Frame>{ui}</Frame>
+    </Providers>,
   );
 }
 ```
 
-Create `src/App.test.tsx`:
+Create `src/components/Frame.test.tsx`:
 
 ```tsx
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { App } from './App';
-import { apiError, json, mockFetch } from './test/fetch';
-import { renderAt } from './test/render';
+import { HomeScreen } from '../screens/HomeScreen';
+import { apiError, json, mockFetch } from '../test/fetch';
+import { renderAt } from '../test/render';
 
-describe('the app shell', () => {
+describe('the app frame', () => {
   it('shows the hospital this address names, in Thai by default', async () => {
     mockFetch({ 'GET /api/v1/org': () => json({ name: 'โรงพยาบาลวัฒนา', slug: 'wattana' }) });
-    renderAt(<App />);
+    renderAt(<HomeScreen />);
     expect(
       await screen.findByRole('heading', { name: 'ยินดีต้อนรับสู่ โรงพยาบาลวัฒนา' }),
     ).toBeInTheDocument();
     expect(document.documentElement.lang).toBe('th');
   });
 
-  it('switches to English and back', async () => {
+  it('switches to English and back, and keeps the choice', async () => {
     mockFetch({ 'GET /api/v1/org': () => json({ name: 'Wattana Hospital', slug: 'wattana' }) });
-    renderAt(<App />);
+    renderAt(<HomeScreen />);
     await userEvent.click(await screen.findByRole('button', { name: 'English' }));
     expect(
       await screen.findByRole('heading', { name: 'Welcome to Wattana Hospital' }),
     ).toBeInTheDocument();
+    expect(document.documentElement.lang).toBe('en');
+    expect(localStorage.getItem('vein.language')).toBe('en');
     await userEvent.click(screen.getByRole('button', { name: 'ไทย' }));
     expect(
       await screen.findByRole('heading', { name: 'ยินดีต้อนรับสู่ Wattana Hospital' }),
@@ -12277,19 +12775,21 @@ describe('the app shell', () => {
 
   it('says so when no hospital uses the address', async () => {
     mockFetch({ 'GET /api/v1/org': () => apiError(404, 'not_found') });
-    renderAt(<App />);
+    renderAt(<HomeScreen />);
     expect(await screen.findByRole('alert')).toHaveTextContent('ไม่พบโรงพยาบาลของที่อยู่นี้');
   });
 });
 ```
 
 Run: `pnpm test`
-Expected: FAIL: Vitest cannot resolve `../i18n` (imported by
-`src/test/setup.ts`) or `./App`, which Step 5 writes.
+Expected: FAIL: `Failed to resolve import "../i18n" from
+"src/test/setup.ts"`; Step 5 writes it.
 
 - [ ] **Step 5: Write the app**
 
-The translations, Thai first:
+The translations. Every page is built in Thai, so the browser's first
+render matches the exported HTML; a stored choice of English is applied
+once the page is in the browser:
 
 ```ts
 import i18n from 'i18next';
@@ -12297,39 +12797,48 @@ import { initReactI18next } from 'react-i18next';
 import en from './en.json';
 import th from './th.json';
 
-// The languages of the app. Thai is the default (AC-11); the choice is kept
-// in this browser.
+// The languages of the app. Thai is the default (AC-11); a choice of English
+// is kept in this browser.
 export const languages = ['th', 'en'] as const;
 export type Language = (typeof languages)[number];
 
 const storageKey = 'vein.language';
 
-function stored(): Language {
-  return localStorage.getItem(storageKey) === 'en' ? 'en' : 'th';
-}
-
+// Every page is built in Thai, so the first render in the browser matches
+// the exported HTML; applyStoredLanguage then switches to a stored choice.
+// In development a hot update runs this module again, with the new texts;
+// it keeps the language the reader chose.
 void i18n.use(initReactI18next).init({
   resources: { th: { translation: th }, en: { translation: en } },
-  lng: stored(),
+  lng: i18n.isInitialized ? i18n.language : 'th',
   fallbackLng: 'th',
+  initAsync: false, // the texts are bundled, so the build renders them at once
   interpolation: { escapeValue: false }, // React escapes what it renders
 });
 
+// setLanguage switches the app to language and keeps the choice.
 export function setLanguage(language: Language): void {
   localStorage.setItem(storageKey, language);
   void i18n.changeLanguage(language);
   document.documentElement.lang = language;
 }
 
+// applyStoredLanguage switches to the language kept in this browser, if any.
+export function applyStoredLanguage(): void {
+  if (localStorage.getItem(storageKey) === 'en') {
+    setLanguage('en');
+  }
+}
+
 export { i18n };
 ```
-
 ```json
 {
   "app": { "loading": "กำลังโหลด…" },
   "language": { "th": "ไทย", "en": "English", "label": "ภาษา" },
   "org": { "notFound": "ไม่พบโรงพยาบาลของที่อยู่นี้ โปรดตรวจสอบที่อยู่เว็บ" },
   "home": { "welcome": "ยินดีต้อนรับสู่ {{org}}" },
+  "notFound": { "title": "ไม่พบหน้านี้", "home": "กลับหน้าแรก" },
   "error": {
     "unknown": "เกิดข้อผิดพลาด โปรดลองใหม่อีกครั้ง",
     "internal": "เกิดข้อผิดพลาด โปรดลองใหม่อีกครั้ง",
@@ -12339,13 +12848,13 @@ export { i18n };
   }
 }
 ```
-
 ```json
 {
   "app": { "loading": "Loading…" },
   "language": { "th": "ไทย", "en": "English", "label": "Language" },
   "org": { "notFound": "No hospital uses this address. Check the web address." },
   "home": { "welcome": "Welcome to {{org}}" },
+  "notFound": { "title": "Page not found", "home": "Back to the home page" },
   "error": {
     "unknown": "Something went wrong. Please try again.",
     "internal": "Something went wrong. Please try again.",
@@ -12356,9 +12865,10 @@ export { i18n };
 }
 ```
 
-The API client. openapi-fetch takes `globalThis.fetch` when the client is
-made, so `api` passes a function that looks `fetch` up on each call; tests
-replace it:
+The API client. `pnpm build` renders every page in Node, where there is no
+`window`, so the client is made without reading it there. openapi-fetch
+takes `globalThis.fetch` when the client is made, so `api` passes a
+function that looks `fetch` up on each call; tests replace it:
 
 ```ts
 import createClient from 'openapi-fetch';
@@ -12366,10 +12876,16 @@ import type { components, paths } from './schema';
 
 export type Org = components['schemas']['Org'];
 
-// api calls the Vein API on this page's own origin. It looks fetch up on each
-// call, so tests can replace it.
+// origin is this page's origin. `pnpm build` renders every page in Node,
+// where there is no window and no request is sent, so any origin will do
+// there.
+const origin = typeof window === 'undefined' ? 'http://localhost' : window.location.origin;
+
+// api calls the Vein API on this page's own origin, so the session cookie
+// goes with every call and no CORS is needed (decision A0). It looks fetch
+// up on each call, so tests can replace it.
 export const api = createClient<paths>({
-  baseUrl: `${window.location.origin}/api/v1`,
+  baseUrl: `${origin}/api/v1`,
   fetch: (request) => globalThis.fetch(request),
 });
 
@@ -12417,15 +12933,28 @@ export function toApiError(response: Response, body: unknown): ApiError {
   return new ApiError(response.status, 'unknown');
 }
 ```
-
 ```ts
-import { useQuery } from '@tanstack/react-query';
-import { api, unwrap } from './client';
+import { QueryClient, useQuery } from '@tanstack/react-query';
+import { ApiError, api, unwrap } from './client';
 
 // keys are the TanStack Query keys of the API's data, in one place.
 export const keys = {
   org: ['org'] as const,
 };
+
+// newQueryClient returns the app's query cache: data is fresh for a minute,
+// and a refusal (4xx) is never retried, since asking again changes nothing.
+export function newQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        staleTime: 60_000,
+        retry: (failures, error) =>
+          !(error instanceof ApiError && error.status < 500) && failures < 3,
+      },
+    },
+  });
+}
 
 // useOrg is the organisation this page's host names.
 export function useOrg() {
@@ -12437,19 +12966,42 @@ export function useOrg() {
 }
 ```
 
-The frame, the home page, the routes and the entry point:
+The providers, the frame and the screens:
 
 ```tsx
+'use client';
+
+import { QueryClientProvider } from '@tanstack/react-query';
+import { useEffect, useState, type ReactNode } from 'react';
+import { newQueryClient } from '../api/queries';
+import { applyStoredLanguage } from '../i18n';
+
+// Providers gives every screen the query cache and, once the page is in the
+// browser, the language this browser chose.
+export function Providers({ children }: { children: ReactNode }) {
+  const [client] = useState(newQueryClient);
+  useEffect(() => {
+    applyStoredLanguage();
+  }, []);
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+```
+```tsx
+'use client';
+
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ApiError } from '../api/client';
 import { useOrg } from '../api/queries';
 import { languages, setLanguage } from '../i18n';
 
-// Layout is every screen's frame: the hospital's name and the language
-// choice, above the screen's content. It fits a 360 px screen (AC-12).
-export function Layout({ children }: { children: ReactNode }) {
+// Frame is every screen's frame: the hospital's name and the language
+// choice above the screen, and a notice when no hospital uses this address.
+// It fits a 360 px screen (AC-12).
+export function Frame({ children }: { children: ReactNode }) {
   const { t, i18n } = useTranslation();
   const org = useOrg();
+  const notFound = org.error instanceof ApiError && org.error.code === 'not_found';
   return (
     <div className="mx-auto flex min-h-screen max-w-md flex-col px-4">
       <header className="flex items-center justify-between gap-2 py-3">
@@ -12470,108 +13022,176 @@ export function Layout({ children }: { children: ReactNode }) {
           ))}
         </nav>
       </header>
+      {notFound && (
+        <p role="alert" className="mb-4 rounded bg-amber-100 p-3">
+          {t('org.notFound')}
+        </p>
+      )}
       <main className="flex-1">{children}</main>
     </div>
   );
 }
 ```
-
 ```tsx
+'use client';
+
 import { useTranslation } from 'react-i18next';
-import { ApiError } from '../api/client';
 import { useOrg } from '../api/queries';
 
-// HomePage welcomes the person to the hospital this address names.
-export function HomePage() {
+// HomeScreen welcomes the person to the hospital this address names.
+export function HomeScreen() {
   const { t } = useTranslation();
   const org = useOrg();
-  if (org.isPending) {
+  if (!org.data) {
     return <p>{t('app.loading')}</p>;
-  }
-  if (org.isError) {
-    const notFound = org.error instanceof ApiError && org.error.code === 'not_found';
-    return <p role="alert">{notFound ? t('org.notFound') : t('error.unknown')}</p>;
   }
   return <h1 className="text-xl font-semibold">{t('home.welcome', { org: org.data.name })}</h1>;
 }
 ```
-
 ```tsx
-import { Route, Routes } from 'react-router';
-import { Layout } from './components/Layout';
-import { HomePage } from './pages/HomePage';
+'use client';
 
-// App is the app's screens, by path.
-export function App() {
+import Link from 'next/link';
+import { useTranslation } from 'react-i18next';
+
+// NotFoundScreen is the page for a path the app does not have: vein-api
+// sends it, as 404.html, for every such path.
+export function NotFoundScreen() {
+  const { t } = useTranslation();
   return (
-    <Layout>
-      <Routes>
-        <Route path="/" element={<HomePage />} />
-      </Routes>
-    </Layout>
+    <section className="flex flex-col gap-4">
+      <h1 className="text-xl font-semibold">{t('notFound.title')}</h1>
+      <Link href="/" className="underline">
+        {t('notFound.home')}
+      </Link>
+    </section>
   );
 }
 ```
 
+The routes: the root layout, the home page and the 404 page. `page.tsx`,
+`layout.tsx` and `not-found.tsx` need default exports; nothing else has
+one:
+
 ```tsx
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
-import { BrowserRouter } from 'react-router';
-import { App } from './App';
-import './i18n';
-import './index.css';
+import type { Metadata } from 'next';
+import type { ReactNode } from 'react';
+import { Frame } from '../src/components/Frame';
+import { Providers } from '../src/components/Providers';
+import './globals.css';
 
-const root = document.getElementById('root');
-if (!root) throw new Error('index.html has no #root element');
+export const metadata: Metadata = { title: 'Vein' };
 
-const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+// RootLayout is every page's document. Pages are exported as static HTML
+// (next.config.ts), in Thai, the default language (AC-11); the screens
+// inside are Client Components that load their data from the API.
+export default function RootLayout({ children }: { children: ReactNode }) {
+  return (
+    <html lang="th">
+      <body>
+        <Providers>
+          <Frame>{children}</Frame>
+        </Providers>
+      </body>
+    </html>
+  );
+}
+```
+```tsx
+import { HomeScreen } from '../src/screens/HomeScreen';
 
-createRoot(root).render(
-  <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>
-    </QueryClientProvider>
-  </StrictMode>,
-);
+export default function HomePage() {
+  return <HomeScreen />;
+}
+```
+```tsx
+import { NotFoundScreen } from '../src/screens/NotFoundScreen';
+
+export default function NotFound() {
+  return <NotFoundScreen />;
+}
 ```
 
 Run: `pnpm format && pnpm typecheck && pnpm lint && pnpm test && pnpm build`
-Expected: every command exits 0; three tests pass; `dist/index.html` loads
-`/assets/index-<hash>.js` and `.css` and has no inline `<script>` or
-`style=`, so the Content-Security-Policy of Step 1 lets it run.
+Expected: every command exits 0. `pnpm test` passes 3 tests. `pnpm build`
+lists the routes `/` and `/_not-found` as static, writes `out/index.html`
+and `out/404.html` with Thai text (`กำลังโหลด…`, `ไม่พบหน้านี้`), and
+`check-export` prints nothing. `tsconfig.json` is unchanged afterwards
+(`git status`).
 
-- [ ] **Step 6: Serve the build from vein-api, on one origin**
+- [ ] **Step 6: Serve the build from vein-api, and run it in development**
 
 From `src/server/`, with the database migrated and an organisation created
-(Task 9):
+with `create-org` (Task 9), here `wattana`:
 
 ```bash
 export VEIN_DATABASE_URL='postgres://vein_app:vein_app@localhost:55432/vein?sslmode=disable'
 bin="$(mktemp -d)/vein-api" && go build -o "$bin" ./cmd/vein-api
-VEIN_WEB_DIR=../web/dist "$bin" & pid=$!
-curl -s --retry 10 --retry-connrefused --retry-delay 1 -i -H 'Host: wattana.localhost:8080' http://127.0.0.1:8080/ | head -12
-curl -s -H 'Host: wattana.localhost:8080' http://127.0.0.1:8080/api/v1/org
+VEIN_WEB_DIR=../web/out "$bin" & pid=$!
+curl -s --retry 10 --retry-connrefused --retry-delay 1 -i -H 'Host: wattana.localhost:8080' http://127.0.0.1:8080/ | head -10
+curl -s -H 'Host: wattana.localhost:8080' http://127.0.0.1:8080/api/v1/org; echo
+curl -s -o /dev/null -w '%{http_code} %{content_type}\n' -H 'Host: wattana.localhost:8080' http://127.0.0.1:8080/index.txt
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: wattana.localhost:8080' http://127.0.0.1:8080/nothing
 kill "$pid"; wait "$pid"
 ```
 
-Expected: `200 OK` with `Cache-Control: no-cache`, the
-`Content-Security-Policy` header and `<!doctype html>`; then
-`{"name":"Wattana Hospital","slug":"wattana"}`. In Chrome or Firefox,
-`http://wattana.localhost:8080/` shows "ยินดีต้อนรับสู่ Wattana Hospital".
-(Safari on macOS may not resolve `*.localhost`; Task 15's README says what
-to add to `/etc/hosts`. Not verified on macOS during system design.)
+Expected: `HTTP/1.1 200 OK` with `Cache-Control: no-cache`,
+`Content-Security-Policy: default-src 'self'; script-src 'self'
+'sha256-…' 'sha256-…' 'sha256-…'; style-src 'self'; …`, an `ETag`,
+`Referrer-Policy: same-origin` and `X-Content-Type-Options: nosniff`; then
+`{"name":"Wattana Hospital","slug":"wattana"}`; then
+`200 text/plain; charset=utf-8`; then `404`. System design ran exactly
+this, with the test database and a random slug, and got that.
+
+System design also checked the hashes against an independent HTML parser:
+the `sha256-` values `vein-api` computes for every page of the real export
+equal those of each `<script>` element's `textContent` as jsdom parses it,
+hashed with Node's `crypto`.
+
+In development, run `pnpm dev` in `src/web`, and from `src/server`:
+
+```bash
+VEIN_WEB_DEV_URL=http://127.0.0.1:3000 go run ./cmd/vein-api
+```
+
+Expected: `curl -s -o /dev/null -w '%{http_code}\n' -H
+'Host: wattana.localhost:8080' http://127.0.0.1:8080/` answers `200` from
+`next dev`, and a websocket upgrade of `/_next/hmr` through port 8080
+answers `101 Switching Protocols`, with no `allowedDevOrigins` setting:
+the browser's Origin and the forwarded Host are the same host.
+
+In Chrome or Firefox, open `http://wattana.localhost:8080/` with the
+developer tools' console open, first with the build and then through
+`pnpm dev`:
+1. the page shows "ยินดีต้อนรับสู่ Wattana Hospital"; "English" switches it to
+   "Welcome to Wattana Hospital";
+2. with the build, the page's response carries the Content-Security-Policy
+   with three `sha256-` hashes, and the console reports no CSP violation;
+   the one error is `/favicon.ico`'s 404, since the app has no icon yet;
+3. through `pnpm dev`, the console shows the `/_next/hmr` websocket on
+   port 8080; with English chosen, change `home.welcome` in
+   `src/i18n/en.json` and save: the heading changes without the page
+   reloading, and stays in English.
+
+Verified during system design, in headless Chromium driven by Playwright
+from a scratch directory, against `vein-api` and the test database, for
+both the build and `pnpm dev` behind the proxy. Step 3 first failed: the
+hot update ran `src/i18n/index.ts` again, whose `init` set the language
+back to Thai while `<html lang>` and the stored choice stayed English;
+`init` now keeps `i18n.language` once i18next is initialised, as written
+above. Node and curl do not resolve `*.localhost` (curl needs the `Host`
+header, as above), but Chrome and Firefox send every `*.localhost` name to
+this machine. Safari on macOS may not; Task 15's README says what to add
+to `/etc/hosts`.
 
 - [ ] **Step 7: Run every check and commit**
 
 Run from `src/server/`: `gofmt -l . && go vet ./... && go test -race -count=1 ./...`
-Run from `src/web/`: `pnpm format:check && pnpm typecheck && pnpm lint && pnpm check:api && pnpm test`
+Run from `src/web/`: `pnpm format:check && pnpm typecheck && pnpm lint && pnpm check:api && pnpm test && pnpm build`
 
 ```bash
 git add src/server/internal/httpapi src/server/cmd/vein-api src/web
-git commit -m "feat(web): React app scaffold, served by vein-api on the API's origin"
+git commit -m "feat(web): Next.js app scaffold, a static export served by vein-api on the API's origin"
 ```
 
 ---
@@ -12580,42 +13200,62 @@ git commit -m "feat(web): React app scaffold, served by vein-api on the API's or
 
 The screens of AC-09, and the end-to-end proof of this plan's goal.
 
-| Path | Screen | Goes to |
-|---|---|---|
-| `/first-sign-in` | staff ID and one-time code | `/set-password` |
-| `/set-password` | new password, twice; the current one once one is set | `/link-line` if LINE is not linked, else `/` |
-| `/link-line` | why, an "I agree" checkbox, "Link LINE" (enabled only when ticked), "Skip for now"; and the result when LINE sends the person back | LINE's consent screen, or `/` |
-| `/sign-in` | staff ID and password | `/`, or `/set-password` |
-| `/` | hello, the hospital, sign out (behind `SessionGate`) | — |
+| Path | Page file | Screen | Goes to |
+|---|---|---|---|
+| `/first-sign-in` | `app/first-sign-in/page.tsx` | staff ID and one-time code | `/set-password` |
+| `/set-password` | `app/set-password/page.tsx` | new password, twice; the current one once one is set | `/link-line` if LINE is not linked, else `/` |
+| `/link-line` | `app/(member)/link-line/page.tsx` | why, an "I agree" checkbox, "Link LINE" (enabled only when ticked), "Skip for now"; and the result when LINE sends the person back, `?result=linked`, `cancelled`, `taken` or `failed` | LINE's consent screen, or `/` |
+| `/sign-in` | `app/sign-in/page.tsx` | staff ID and password | `/`, or `/set-password` |
+| `/` | `app/(member)/page.tsx` | hello, the hospital, sign out | `/sign-in` after signing out |
 
-`SessionGate` sends a visitor without a session to `/sign-in`, and a person
-who still has to set a password to `/set-password`. Every refusal shows its
-error code's text in the reader's language. A lock shows its end as a local
-time; Buddhist-era dates are Plan 5's (AC-11). Leaving the app for LINE
-goes through `browser.assign`, so the test can see it: jsdom does not let a
-test spy on `window.location.assign`.
+The pages in the route group `(member)` sit behind `SessionGate`, in
+`app/(member)/layout.tsx`: a static export has no server to redirect, so
+the gate asks `GET /api/v1/session` in the browser and sends a visitor
+without a session to `/sign-in`, and a person who still has to set a
+password to `/set-password`. The sign-in pages sit outside the group, so
+the gate is not in the root layout. The API, not the gate, decides what
+anyone may see. A 401 from any query sets the cached session to null, so
+the gate sends the person to sign in. The LINE callback (Task 12) sends a
+browser with no session to `/link-line?result=failed`, whose gate sends it
+on to `/sign-in`.
+
+Every refusal shows its error code's text in the reader's language. A lock
+shows its end as a local time; Buddhist-era dates are Plan 5's (AC-11).
+Leaving the app for LINE goes through `browser.assign`, so the test can see
+it: jsdom does not let a test spy on `window.location.assign`. Screens move
+with `useRouter().replace` from `next/navigation`, and the tests read where
+they went from the stand-in router (`location()`).
 
 **The proof:**
 - `TestAC09AnInvitedPersonSignsInToTheApp` (Go) drives the journey through
   the real `vein-api` server and database: `create-org` invites, the
-  subdomain serves the app, the person signs in with the code, sets a
+  subdomain serves each screen's page from a stand-in export under its
+  Content-Security-Policy, the person signs in with the code, sets a
   password, is asked to link LINE, and linking needs consent before LINE's
-  real consent URL comes back. LINE itself is not called.
-- The Vitest tests, named `AC-09 first sign-in …`, check each screen.
+  real consent URL comes back; another site cannot start a link, and LINE
+  sending back a browser with no session lands on the app's LINE page.
+  LINE itself is not called.
+- The Vitest tests named `AC-09 first sign-in …` check each screen.
 - Playwright arrives in Plan 5, as the roadmap says.
 
 **Files:**
-- Create, in `src/web/src/`: `browser.ts`, `components/ErrorMessage.tsx`,
-  `components/Field.tsx`, `components/SessionGate.tsx`,
-  `pages/SignInPage.tsx`, `pages/FirstSignInPage.tsx`,
-  `pages/SetPasswordPage.tsx`, `pages/LinkLinePage.tsx`
-- Modify, in `src/web/src/`: `App.tsx`, `api/client.ts`, `api/queries.ts`,
-  `components/Layout.tsx`, `pages/HomePage.tsx`, `i18n/th.json`,
-  `i18n/en.json`
-- Test: `src/web/src/pages/SignIn.test.tsx`, `src/web/src/App.test.tsx`;
+- Create, in `src/web/`: `src/browser.ts`,
+  `src/components/ErrorMessage.tsx`, `Field.tsx`, `SessionGate.tsx`,
+  `src/screens/SignInScreen.tsx`, `FirstSignInScreen.tsx`,
+  `SetPasswordScreen.tsx`, `LinkLineScreen.tsx`, `src/test/session.ts`,
+  `app/(member)/layout.tsx`, `app/(member)/link-line/page.tsx`,
+  `app/sign-in/page.tsx`, `app/first-sign-in/page.tsx`,
+  `app/set-password/page.tsx`
+- Move: `app/page.tsx` to `app/(member)/page.tsx`
+- Modify, in `src/web/src/`: `api/client.ts`, `api/queries.ts`,
+  `screens/HomeScreen.tsx`, `i18n/th.json`, `i18n/en.json`
+- Test, in `src/web/src/`: `components/SessionGate.test.tsx`,
+  `components/Frame.test.tsx`, `screens/FirstSignInScreen.test.tsx`,
+  `SetPasswordScreen.test.tsx`, `LinkLineScreen.test.tsx`,
+  `SignInScreen.test.tsx`, `HomeScreen.test.tsx`; and
   `src/server/cmd/vein-api/journey_test.go`
 
-- [ ] **Step 1: Write the failing end-to-end test**
+- [ ] **Step 1: Write the end-to-end test**
 
 Create `src/server/cmd/vein-api/journey_test.go`:
 
@@ -12639,9 +13279,10 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
 )
 
-// browser is a client for one organisation's host. It keeps the session
-// cookie itself: the cookie is Secure off localhost, and the test speaks
-// plain HTTP to 127.0.0.1, where a cookie jar would never send it back.
+// browser is a client for one organisation's host that sends what a
+// browser's same-origin fetch sends. It keeps the session cookie itself: the
+// cookie is Secure off localhost, and the test speaks plain HTTP to
+// 127.0.0.1, where a cookie jar would never send it back.
 type browser struct {
 	t      *testing.T
 	client *http.Client
@@ -12651,7 +13292,7 @@ type browser struct {
 }
 
 // do sends a request with body as JSON, if not nil, and returns the response
-// and its body.
+// and its body. It does not follow redirects.
 func (b *browser) do(method, path string, body any) (*http.Response, []byte) {
 	b.t.Helper()
 	var r io.Reader
@@ -12667,9 +13308,12 @@ func (b *browser) do(method, path string, body any) (*http.Response, []byte) {
 		b.t.Fatal(err)
 	}
 	req.Host = b.host
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	if method != http.MethodGet && method != http.MethodHead {
+		req.Header.Set("Origin", "https://"+b.host)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Origin", "https://"+b.host)
 	}
 	if b.cookie != nil {
 		req.AddCookie(&http.Cookie{Name: b.cookie.Name, Value: b.cookie.Value})
@@ -12696,21 +13340,37 @@ func (b *browser) do(method, path string, body any) (*http.Response, []byte) {
 }
 
 // expect sends a request and fails the test unless it gets status.
-func (b *browser) expect(method, path string, body any, status int) []byte {
+func (b *browser) expect(method, path string, body any, status int) (*http.Response, []byte) {
 	b.t.Helper()
 	resp, raw := b.do(method, path, body)
 	if resp.StatusCode != status {
 		b.t.Fatalf("%s %s = %d %s, want %d", method, path, resp.StatusCode, raw, status)
 	}
-	return raw
+	return resp, raw
 }
 
-// AC-09, end to end: an invited person signs in to the React app at their
+// writeExport writes a stand-in for src/web/out, the app's static export:
+// one page per route, each naming itself, with an inline script as Next
+// writes one.
+func writeExport(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, page := range []string{"index", "404", "sign-in", "first-sign-in", "set-password", "link-line"} {
+		html := `<!DOCTYPE html><html lang="th"><script>(self.__next_f=self.__next_f||[]).push([0])</script>page:` + page + `</html>`
+		if err := os.WriteFile(filepath.Join(dir, page+".html"), []byte(html), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// AC-09, end to end: an invited person signs in to the app at their
 // organisation's subdomain, through the real vein-api server and database.
-// vein-api create-org invites them; they sign in with their staff ID and
-// code, set a password, are asked to link LINE, and linking needs their
-// consent. The app's files are a stand-in for src/web/dist; Vitest checks
-// the screens, and internal/httpapi the LINE callback with a fake LINE.
+// vein-api create-org invites them; the subdomain serves each screen's page;
+// they sign in with their staff ID and code, set a password, are asked to
+// link LINE, and linking needs their consent. The app's files are a
+// stand-in for src/web/out; Vitest checks the screens, and internal/httpapi
+// the LINE callback with a fake LINE.
 func TestAC09AnInvitedPersonSignsInToTheApp(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
@@ -12722,6 +13382,7 @@ func TestAC09AnInvitedPersonSignsInToTheApp(t *testing.T) {
 		"VEIN_ADDR":                "127.0.0.1:0",
 		"VEIN_LINE_CHANNEL_ID":     "1660000000",
 		"VEIN_LINE_CHANNEL_SECRET": "journey-secret",
+		"VEIN_WEB_DIR":             writeExport(t),
 	}
 	if err := createOrg(ctx, []string{"-name", "Journey Hospital", "-slug", slug, "-admin-staff-id", "A0001", "-admin-name", "Somchai"},
 		envOf(env), &out, time.Now()); err != nil {
@@ -12731,22 +13392,32 @@ func TestAC09AnInvitedPersonSignsInToTheApp(t *testing.T) {
 	if m == nil {
 		t.Fatalf("create-org printed %q, want a one-time code", out.String())
 	}
-
-	web := t.TempDir()
-	if err := os.WriteFile(filepath.Join(web, "index.html"), []byte(`<!doctype html><div id="root"></div>`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	env["VEIN_WEB_DIR"] = web
 	addr, _, _ := startServe(t, envOf(env))
-	b := &browser{t: t, client: &http.Client{Timeout: waitLimit, Transport: &http.Transport{}}, addr: addr, host: slug + ".vein.example"}
+	b := &browser{t: t, addr: addr, host: slug + ".vein.example", client: &http.Client{
+		Timeout: waitLimit, Transport: &http.Transport{},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
 	t.Cleanup(b.client.CloseIdleConnections)
 
-	t.Run("AC-09/the subdomain serves the app and names the hospital", func(t *testing.T) {
-		if raw := b.expect(http.MethodGet, "/first-sign-in", nil, http.StatusOK); !strings.HasPrefix(string(raw), "<!doctype html>") {
-			t.Errorf("GET /first-sign-in = %s, want the app", raw)
+	t.Run("AC-09/the subdomain serves each screen's page, under the security headers", func(t *testing.T) {
+		for path, page := range map[string]string{
+			"/": "index", "/first-sign-in": "first-sign-in", "/set-password": "set-password",
+			"/link-line?result=linked": "link-line", "/sign-in": "sign-in",
+		} {
+			resp, raw := b.expect(http.MethodGet, path, nil, http.StatusOK)
+			if !strings.HasSuffix(string(raw), "page:"+page+"</html>") {
+				t.Errorf("GET %s = %s, want the %s page", path, raw, page)
+			}
+			if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self' 'sha256-") || strings.Contains(csp, "unsafe-inline") {
+				t.Errorf("GET %s: CSP %q, want the page's inline script by its hash", path, csp)
+			}
 		}
-		if raw := b.expect(http.MethodGet, "/api/v1/org", nil, http.StatusOK); !strings.Contains(string(raw), `"name":"Journey Hospital"`) {
-			t.Errorf("GET /api/v1/org = %s", raw)
+		if _, raw := b.expect(http.MethodGet, "/no-such-screen", nil, http.StatusNotFound); !strings.Contains(string(raw), "page:404") {
+			t.Errorf("GET /no-such-screen = %s, want the 404 page", raw)
+		}
+		resp, raw := b.expect(http.MethodGet, "/api/v1/org", nil, http.StatusOK)
+		if !strings.Contains(string(raw), `"name":"Journey Hospital"`) || resp.Header.Get("Cache-Control") != "no-store" {
+			t.Errorf("GET /api/v1/org = %s, Cache-Control %q", raw, resp.Header.Get("Cache-Control"))
 		}
 	})
 
@@ -12755,23 +13426,26 @@ func TestAC09AnInvitedPersonSignsInToTheApp(t *testing.T) {
 		LineLinked  bool `json:"lineLinked"`
 	}
 	t.Run("AC-09/the invited person signs in with staff ID and code, and has no password yet", func(t *testing.T) {
-		raw := b.expect(http.MethodPost, "/api/v1/session/code", map[string]string{"staffId": "A0001", "code": strings.ToLower(m[1])}, http.StatusOK)
+		_, raw := b.expect(http.MethodPost, "/api/v1/session/code", map[string]string{"staffId": "A0001", "code": strings.ToLower(m[1])}, http.StatusOK)
 		if err := json.Unmarshal(raw, &s); err != nil || s.PasswordSet {
 			t.Fatalf("session = %s, want no password set", raw)
 		}
-		if b.cookie == nil || !b.cookie.Secure || !b.cookie.HttpOnly {
-			t.Fatalf("cookie = %+v, want a Secure HttpOnly session cookie", b.cookie)
+		if b.cookie == nil || !b.cookie.Secure || !b.cookie.HttpOnly || b.cookie.Domain != "" {
+			t.Fatalf("cookie = %+v, want a host-only Secure HttpOnly session cookie", b.cookie)
 		}
 	})
+	t.Run("AC-09/until they set a password, member routes refuse them", func(t *testing.T) {
+		b.expect(http.MethodPost, "/api/v1/line/link", map[string]bool{"consent": true}, http.StatusForbidden)
+	})
 	t.Run("AC-09/then they set a password, and are asked to link LINE", func(t *testing.T) {
-		raw := b.expect(http.MethodPut, "/api/v1/session/password", map[string]string{"password": "correct horse 1"}, http.StatusOK)
+		_, raw := b.expect(http.MethodPut, "/api/v1/session/password", map[string]string{"password": "correct horse 1"}, http.StatusOK)
 		if err := json.Unmarshal(raw, &s); err != nil || !s.PasswordSet || s.LineLinked {
 			t.Fatalf("session = %s, want a password set and LINE not linked, so the app asks", raw)
 		}
 	})
 	t.Run("AC-09/linking LINE needs explicit consent, then goes to LINE's consent screen", func(t *testing.T) {
 		b.expect(http.MethodPost, "/api/v1/line/link", map[string]bool{"consent": false}, http.StatusUnprocessableEntity)
-		raw := b.expect(http.MethodPost, "/api/v1/line/link", map[string]bool{"consent": true}, http.StatusOK)
+		_, raw := b.expect(http.MethodPost, "/api/v1/line/link", map[string]bool{"consent": true}, http.StatusOK)
 		var body struct {
 			AuthorizeURL string `json:"authorizeUrl"`
 		}
@@ -12787,36 +13461,54 @@ func TestAC09AnInvitedPersonSignsInToTheApp(t *testing.T) {
 			t.Error("the authorize URL carries the channel secret")
 		}
 	})
+	t.Run("AC-09/another site cannot start a link for them", func(t *testing.T) {
+		req, err := http.NewRequest(http.MethodPost, "http://"+b.addr+"/api/v1/line/link", strings.NewReader(`{"consent":true}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = b.host
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		req.AddCookie(&http.Cookie{Name: b.cookie.Name, Value: b.cookie.Value})
+		if a := do(b.client, req); a.status != http.StatusForbidden || !strings.Contains(a.body, "bad_origin") {
+			t.Errorf("cross-site POST /api/v1/line/link = %d %s, want 403 bad_origin", a.status, a.body)
+		}
+	})
 	t.Run("AC-09/after signing out, they sign in with the password", func(t *testing.T) {
 		b.expect(http.MethodDelete, "/api/v1/session", nil, http.StatusNoContent)
 		b.expect(http.MethodGet, "/api/v1/session", nil, http.StatusUnauthorized)
 		b.expect(http.MethodPost, "/api/v1/session", map[string]string{"staffId": "A0001", "password": "correct horse 1"}, http.StatusOK)
 	})
+	t.Run("AC-09/LINE sending back a browser with no session lands on the app's LINE page", func(t *testing.T) {
+		b.cookie = nil
+		resp, _ := b.expect(http.MethodGet, "/api/v1/line/callback?state=x&code=y", nil, http.StatusSeeOther)
+		to := resp.Header.Get("Location")
+		if to != "/link-line?result=failed" {
+			t.Fatalf("callback without a session sent the browser to %q, want /link-line?result=failed", to)
+		}
+		if _, raw := b.expect(http.MethodGet, to, nil, http.StatusOK); !strings.Contains(string(raw), "page:link-line") {
+			t.Errorf("GET %s = %s, want the LINE page", to, raw)
+		}
+	})
 }
 ```
 
 Run from `src/server/`: `go test -race ./cmd/vein-api/ -run TestAC09AnInvitedPerson -v`
-Expected: PASS already: Tasks 9 to 13 built every part it uses. It is this
-plan's end-to-end acceptance test; a regression in any of those tasks fails
-it.
+Expected: PASS already, with eight `AC-09/…` subtests: Tasks 9 to 13 built
+every part it uses. It is this plan's end-to-end acceptance test; a
+regression in any of those tasks fails it.
 
 - [ ] **Step 2: Write the failing screen tests**
 
-Create `src/web/src/pages/SignIn.test.tsx`:
+`src/test/session.ts`, the session and API replies the screen tests share:
 
-```tsx
-import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import { vi } from 'vitest';
+```ts
 import type { Session } from '../api/client';
-import { App } from '../App';
-import { browser } from '../browser';
-import { apiError, json, mockFetch, type Reply } from '../test/fetch';
-import { renderAt } from '../test/render';
+import { json, mockFetch, type Reply } from './fetch';
 
-const org = (): Response => json({ name: 'โรงพยาบาลวัฒนา', slug: 'wattana' });
-
-function session(overrides: Partial<Session> = {}): Session {
+// session is a signed-in person with a password and no LINE link, changed
+// by overrides.
+export function session(overrides: Partial<Session> = {}): Session {
   return {
     person: { id: '6f1c2a52-6a0e-4c47-9d1a-0b5f7f2b1e01', staffId: 'A0001', name: 'สมชาย ใจดี' },
     passwordSet: true,
@@ -12826,56 +13518,87 @@ function session(overrides: Partial<Session> = {}): Session {
   };
 }
 
-// serve mocks the API: the organisation, and the given replies.
-function serve(replies: Record<string, Reply>) {
-  return mockFetch({ 'GET /api/v1/org': org, ...replies });
+// serve mocks the API: the organisation every page's frame asks for, and
+// the given replies.
+export function serve(replies: Record<string, Reply>) {
+  return mockFetch({
+    'GET /api/v1/org': () => json({ name: 'โรงพยาบาลวัฒนา', slug: 'wattana' }),
+    ...replies,
+  });
 }
+```
 
-describe('AC-09 first sign-in', () => {
-  it('signs in with staff ID and one-time code, then asks for a password', async () => {
+Create the tests beside their screens:
+
+`src/screens/FirstSignInScreen.test.tsx`:
+
+```tsx
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { apiError, json } from '../test/fetch';
+import { location } from '../test/navigation';
+import { renderAt } from '../test/render';
+import { serve, session } from '../test/session';
+import { FirstSignInScreen } from './FirstSignInScreen';
+
+describe('AC-09 first sign-in with a one-time code', () => {
+  it('signs in with staff ID and code, then goes to set a password', async () => {
     const seen = serve({
       'POST /api/v1/session/code': () => json(session({ passwordSet: false })),
-      'GET /api/v1/session': () => json(session({ passwordSet: false })),
     });
-    renderAt(<App />, '/first-sign-in');
+    renderAt(<FirstSignInScreen />, '/first-sign-in');
     await userEvent.type(await screen.findByLabelText('รหัสพนักงาน'), 'A0001');
     await userEvent.type(screen.getByLabelText('รหัสครั้งเดียว'), '83aca 3wvxd');
     await userEvent.click(screen.getByRole('button', { name: 'ถัดไป' }));
-    expect(await screen.findByRole('heading', { name: 'ตั้งรหัสผ่าน' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(location()).toBe('/set-password');
+    });
     expect(seen).toContainEqual({
       method: 'POST',
       path: '/api/v1/session/code',
       body: { staffId: 'A0001', code: '83aca 3wvxd' },
     });
-    // A first sign-in has no current password to ask for.
-    expect(screen.queryByLabelText('รหัสผ่านปัจจุบัน')).not.toBeInTheDocument();
   });
 
   it('says a refused code in Thai, whatever was wrong', async () => {
     serve({ 'POST /api/v1/session/code': () => apiError(401, 'invalid_credentials') });
-    renderAt(<App />, '/first-sign-in');
+    renderAt(<FirstSignInScreen />, '/first-sign-in');
     await userEvent.type(await screen.findByLabelText('รหัสพนักงาน'), 'A0001');
     await userEvent.type(screen.getByLabelText('รหัสครั้งเดียว'), 'WRONG-CODE0');
     await userEvent.click(screen.getByRole('button', { name: 'ถัดไป' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'รหัสพนักงาน รหัสผ่าน หรือรหัสครั้งเดียวไม่ถูกต้อง',
     );
+    expect(location()).toBe('/first-sign-in');
   });
+});
+```
 
-  it('sets a password, then asks to link LINE', async () => {
-    let passwordSet = false; // what the server knows
+`src/screens/SetPasswordScreen.test.tsx`:
+
+```tsx
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { apiError, json } from '../test/fetch';
+import { location } from '../test/navigation';
+import { renderAt } from '../test/render';
+import { serve, session } from '../test/session';
+import { SetPasswordScreen } from './SetPasswordScreen';
+
+describe('AC-09 first sign-in sets a password', () => {
+  it('sets a password, with no current one, then asks to link LINE', async () => {
     const seen = serve({
-      'GET /api/v1/session': () => json(session({ passwordSet })),
-      'PUT /api/v1/session/password': () => {
-        passwordSet = true;
-        return json(session());
-      },
+      'GET /api/v1/session': () => json(session({ passwordSet: false })),
+      'PUT /api/v1/session/password': () => json(session()),
     });
-    renderAt(<App />, '/set-password');
+    renderAt(<SetPasswordScreen />, '/set-password');
     await userEvent.type(await screen.findByLabelText('รหัสผ่านใหม่'), 'correct horse 1');
+    expect(screen.queryByLabelText('รหัสผ่านปัจจุบัน')).not.toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('ยืนยันรหัสผ่านใหม่'), 'correct horse 1');
     await userEvent.click(screen.getByRole('button', { name: 'บันทึกรหัสผ่าน' }));
-    expect(await screen.findByRole('heading', { name: 'เชื่อมต่อ LINE' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(location()).toBe('/link-line');
+    });
     expect(seen).toContainEqual({
       method: 'PUT',
       path: '/api/v1/session/password',
@@ -12885,7 +13608,7 @@ describe('AC-09 first sign-in', () => {
 
   it('will not send a password the two fields disagree on', async () => {
     const seen = serve({ 'GET /api/v1/session': () => json(session({ passwordSet: false })) });
-    renderAt(<App />, '/set-password');
+    renderAt(<SetPasswordScreen />, '/set-password');
     await userEvent.type(await screen.findByLabelText('รหัสผ่านใหม่'), 'correct horse 1');
     await userEvent.type(screen.getByLabelText('ยืนยันรหัสผ่านใหม่'), 'correct horse 2');
     await userEvent.click(screen.getByRole('button', { name: 'บันทึกรหัสผ่าน' }));
@@ -12898,7 +13621,7 @@ describe('AC-09 first sign-in', () => {
       'GET /api/v1/session': () => json(session({ passwordSet: false })),
       'PUT /api/v1/session/password': () => apiError(422, 'password_too_short', { min: 8 }),
     });
-    renderAt(<App />, '/set-password');
+    renderAt(<SetPasswordScreen />, '/set-password');
     await userEvent.type(await screen.findByLabelText('รหัสผ่านใหม่'), 'short');
     await userEvent.type(screen.getByLabelText('ยืนยันรหัสผ่านใหม่'), 'short');
     await userEvent.click(screen.getByRole('button', { name: 'บันทึกรหัสผ่าน' }));
@@ -12907,22 +13630,64 @@ describe('AC-09 first sign-in', () => {
     );
   });
 
-  it('links LINE only with explicit consent', async () => {
+  it('asks for the current password once one is set, and goes home if LINE is linked', async () => {
+    const seen = serve({
+      'GET /api/v1/session': () => json(session({ lineLinked: true })),
+      'PUT /api/v1/session/password': () => json(session({ lineLinked: true })),
+    });
+    renderAt(<SetPasswordScreen />, '/set-password');
+    await userEvent.type(await screen.findByLabelText('รหัสผ่านปัจจุบัน'), 'correct horse 1');
+    await userEvent.type(screen.getByLabelText('รหัสผ่านใหม่'), 'correct horse 2');
+    await userEvent.type(screen.getByLabelText('ยืนยันรหัสผ่านใหม่'), 'correct horse 2');
+    await userEvent.click(screen.getByRole('button', { name: 'บันทึกรหัสผ่าน' }));
+    await waitFor(() => {
+      expect(location()).toBe('/');
+    });
+    expect(seen).toContainEqual({
+      method: 'PUT',
+      path: '/api/v1/session/password',
+      body: { currentPassword: 'correct horse 1', password: 'correct horse 2' },
+    });
+  });
+
+  it('sends a visitor without a session to sign in', async () => {
+    serve({ 'GET /api/v1/session': () => apiError(401, 'no_session') });
+    renderAt(<SetPasswordScreen />, '/set-password');
+    await waitFor(() => {
+      expect(location()).toBe('/sign-in');
+    });
+  });
+});
+```
+
+`src/screens/LinkLineScreen.test.tsx`:
+
+```tsx
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { vi } from 'vitest';
+import { browser } from '../browser';
+import { apiError, json } from '../test/fetch';
+import { renderAt } from '../test/render';
+import { serve } from '../test/session';
+import { LinkLineScreen } from './LinkLineScreen';
+
+const consent = 'ฉันยินยอมให้ Vein เชื่อมต่อกับบัญชี LINE ของฉันเพื่อส่งการแจ้งเตือน';
+
+describe('AC-09 first sign-in asks to link LINE, with explicit consent', () => {
+  it('links LINE only once the person agrees', async () => {
     const assign = vi.spyOn(browser, 'assign').mockImplementation(() => undefined);
     const seen = serve({
-      'GET /api/v1/session': () => json(session()),
       'POST /api/v1/line/link': () =>
         json({ authorizeUrl: 'https://access.line.me/oauth2/v2.1/authorize?state=s' }),
     });
-    renderAt(<App />, '/link-line');
+    renderAt(<LinkLineScreen />, '/link-line');
     const link = await screen.findByRole('button', { name: 'เชื่อมต่อ LINE' });
     expect(link).toBeDisabled();
-    await userEvent.click(
-      screen.getByLabelText('ฉันยินยอมให้ Vein เชื่อมต่อกับบัญชี LINE ของฉันเพื่อส่งการแจ้งเตือน'),
-    );
+    await userEvent.click(screen.getByLabelText(consent));
     expect(link).toBeEnabled();
     await userEvent.click(link);
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(assign).toHaveBeenCalledWith('https://access.line.me/oauth2/v2.1/authorize?state=s');
     });
     expect(seen).toContainEqual({
@@ -12933,49 +13698,94 @@ describe('AC-09 first sign-in', () => {
   });
 
   it('lets the person skip linking for now', async () => {
-    serve({ 'GET /api/v1/session': () => json(session()) });
-    renderAt(<App />, '/link-line');
-    await userEvent.click(await screen.findByRole('link', { name: 'ข้ามไปก่อน' }));
-    expect(await screen.findByRole('heading', { name: 'สวัสดี สมชาย ใจดี' })).toBeInTheDocument();
+    serve({});
+    renderAt(<LinkLineScreen />, '/link-line');
+    expect(await screen.findByRole('link', { name: 'ข้ามไปก่อน' })).toHaveAttribute('href', '/');
   });
 
   it('says when LINE cannot be linked yet', async () => {
-    serve({
-      'GET /api/v1/session': () => json(session()),
-      'POST /api/v1/line/link': () => apiError(503, 'line_unavailable'),
-    });
-    renderAt(<App />, '/link-line');
-    await userEvent.click(await screen.findByLabelText(/ฉันยินยอม/));
+    serve({ 'POST /api/v1/line/link': () => apiError(503, 'line_unavailable') });
+    renderAt(<LinkLineScreen />, '/link-line');
+    await userEvent.click(await screen.findByLabelText(consent));
     await userEvent.click(screen.getByRole('button', { name: 'เชื่อมต่อ LINE' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('ยังเชื่อมต่อ LINE ไม่ได้ในขณะนี้');
   });
 
   it('says how linking went when LINE sends the person back', async () => {
-    serve({ 'GET /api/v1/session': () => json(session({ lineLinked: true })) });
-    renderAt(<App />, '/link-line?result=linked');
+    serve({});
+    renderAt(<LinkLineScreen />, '/link-line?result=linked');
     expect(await screen.findByRole('status')).toHaveTextContent('เชื่อมต่อ LINE เรียบร้อยแล้ว');
-    expect(screen.getByRole('link', { name: 'ไปต่อ' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'ไปต่อ' })).toHaveAttribute('href', '/');
   });
 
-  it('says so when linking failed, and offers it again', async () => {
-    serve({ 'GET /api/v1/session': () => json(session()) });
-    renderAt(<App />, '/link-line?result=failed');
+  it('says so when linking failed, and asks for consent again', async () => {
+    serve({});
+    renderAt(<LinkLineScreen />, '/link-line?result=failed');
     expect(await screen.findByRole('alert')).toHaveTextContent('เชื่อมต่อ LINE ไม่สำเร็จ');
     expect(screen.getByRole('button', { name: 'เชื่อมต่อ LINE' })).toBeDisabled();
   });
 });
+```
 
-describe('signing in and out', () => {
-  it('signs in with staff ID and password and goes home', async () => {
-    const seen = serve({
-      'POST /api/v1/session': () => json(session()),
-      'GET /api/v1/session': () => json(session()),
+`src/components/SessionGate.test.tsx`:
+
+```tsx
+import { screen, waitFor } from '@testing-library/react';
+import { apiError, json } from '../test/fetch';
+import { location } from '../test/navigation';
+import { renderAt } from '../test/render';
+import { serve, session } from '../test/session';
+import { SessionGate } from './SessionGate';
+
+describe('AC-09 first sign-in: the session gate', () => {
+  it('sends a visitor without a session to sign in', async () => {
+    serve({ 'GET /api/v1/session': () => apiError(401, 'no_session') });
+    renderAt(<SessionGate>member page</SessionGate>, '/');
+    await waitFor(() => {
+      expect(location()).toBe('/sign-in');
     });
-    renderAt(<App />, '/sign-in');
+    expect(screen.queryByText('member page')).not.toBeInTheDocument();
+  });
+
+  it('sends a person who has no password yet to set one', async () => {
+    serve({ 'GET /api/v1/session': () => json(session({ passwordSet: false })) });
+    renderAt(<SessionGate>member page</SessionGate>, '/link-line');
+    await waitFor(() => {
+      expect(location()).toBe('/set-password');
+    });
+    expect(screen.queryByText('member page')).not.toBeInTheDocument();
+  });
+
+  it('lets a person with a password in', async () => {
+    serve({ 'GET /api/v1/session': () => json(session()) });
+    renderAt(<SessionGate>member page</SessionGate>, '/');
+    expect(await screen.findByText('member page')).toBeInTheDocument();
+    expect(location()).toBe('/');
+  });
+});
+```
+
+`src/screens/SignInScreen.test.tsx`:
+
+```tsx
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { apiError, json } from '../test/fetch';
+import { location } from '../test/navigation';
+import { renderAt } from '../test/render';
+import { serve, session } from '../test/session';
+import { SignInScreen } from './SignInScreen';
+
+describe('signing in with a password', () => {
+  it('signs in with staff ID and password and goes home', async () => {
+    const seen = serve({ 'POST /api/v1/session': () => json(session()) });
+    renderAt(<SignInScreen />, '/sign-in');
     await userEvent.type(await screen.findByLabelText('รหัสพนักงาน'), 'A0001');
     await userEvent.type(screen.getByLabelText('รหัสผ่าน'), 'correct horse 1');
     await userEvent.click(screen.getByRole('button', { name: 'เข้าสู่ระบบ' }));
-    expect(await screen.findByRole('heading', { name: 'สวัสดี สมชาย ใจดี' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(location()).toBe('/');
+    });
     expect(seen).toContainEqual({
       method: 'POST',
       path: '/api/v1/session',
@@ -12987,7 +13797,7 @@ describe('signing in and out', () => {
     serve({
       'POST /api/v1/session': () => apiError(429, 'locked', { until: '2026-10-04T09:15:00Z' }),
     });
-    renderAt(<App />, '/sign-in');
+    renderAt(<SignInScreen />, '/sign-in');
     await userEvent.type(await screen.findByLabelText('รหัสพนักงาน'), 'A0001');
     await userEvent.type(screen.getByLabelText('รหัสผ่าน'), 'wrong');
     await userEvent.click(screen.getByRole('button', { name: 'เข้าสู่ระบบ' }));
@@ -12998,22 +13808,33 @@ describe('signing in and out', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(`ลองใหม่ได้หลังเวลา ${time}`);
   });
 
-  it('sends a visitor without a session to sign in', async () => {
-    serve({ 'GET /api/v1/session': () => apiError(401, 'no_session') });
-    renderAt(<App />, '/');
-    expect(await screen.findByRole('heading', { name: 'เข้าสู่ระบบ' })).toBeInTheDocument();
+  it('offers the first sign-in with a code', async () => {
+    serve({});
+    renderAt(<SignInScreen />, '/sign-in');
+    expect(
+      await screen.findByRole('link', { name: 'เข้าสู่ระบบครั้งแรก? ใช้รหัสครั้งเดียว' }),
+    ).toHaveAttribute('href', '/first-sign-in');
   });
+});
+```
 
-  it('sends a person who has no password yet to set one', async () => {
-    serve({ 'GET /api/v1/session': () => json(session({ passwordSet: false })) });
-    renderAt(<App />, '/');
-    expect(await screen.findByRole('heading', { name: 'ตั้งรหัสผ่าน' })).toBeInTheDocument();
-  });
+`src/screens/HomeScreen.test.tsx`:
 
-  it('asks for the current password once one is set', async () => {
+```tsx
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { json } from '../test/fetch';
+import { location } from '../test/navigation';
+import { renderAt } from '../test/render';
+import { serve, session } from '../test/session';
+import { HomeScreen } from './HomeScreen';
+
+describe('the home screen', () => {
+  it('greets the person at their hospital', async () => {
     serve({ 'GET /api/v1/session': () => json(session()) });
-    renderAt(<App />, '/set-password');
-    expect(await screen.findByLabelText('รหัสผ่านปัจจุบัน')).toBeInTheDocument();
+    renderAt(<HomeScreen />, '/');
+    expect(await screen.findByRole('heading', { name: 'สวัสดี สมชาย ใจดี' })).toBeInTheDocument();
+    expect(await screen.findByText('ยินดีต้อนรับสู่ โรงพยาบาลวัฒนา')).toBeInTheDocument();
   });
 
   it('signs out', async () => {
@@ -13021,42 +13842,53 @@ describe('signing in and out', () => {
       'GET /api/v1/session': () => json(session()),
       'DELETE /api/v1/session': () => new Response(null, { status: 204 }),
     });
-    renderAt(<App />, '/');
+    renderAt(<HomeScreen />, '/');
     await userEvent.click(await screen.findByRole('button', { name: 'ออกจากระบบ' }));
-    expect(await screen.findByRole('heading', { name: 'เข้าสู่ระบบ' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(location()).toBe('/sign-in');
+    });
     expect(seen).toContainEqual({ method: 'DELETE', path: '/api/v1/session', body: undefined });
   });
 });
 ```
 
-`/` now needs a session, so the shell tests move to `/sign-in`:
+`/` now needs a session, so the frame's tests render the sign-in screen:
 
 ```diff
---- a/src/web/src/App.test.tsx
-+++ b/src/web/src/App.test.tsx
-@@ -7,29 +7,24 @@ import { renderAt } from './test/render';
- describe('the app shell', () => {
+--- a/src/web/src/components/Frame.test.tsx
++++ b/src/web/src/components/Frame.test.tsx
+@@ -1,37 +1,32 @@
+ import { screen } from '@testing-library/react';
+ import userEvent from '@testing-library/user-event';
+-import { HomeScreen } from '../screens/HomeScreen';
++import { SignInScreen } from '../screens/SignInScreen';
+ import { apiError, json, mockFetch } from '../test/fetch';
+ import { renderAt } from '../test/render';
+ 
+ describe('the app frame', () => {
    it('shows the hospital this address names, in Thai by default', async () => {
      mockFetch({ 'GET /api/v1/org': () => json({ name: 'โรงพยาบาลวัฒนา', slug: 'wattana' }) });
--    renderAt(<App />);
+-    renderAt(<HomeScreen />);
 -    expect(
 -      await screen.findByRole('heading', { name: 'ยินดีต้อนรับสู่ โรงพยาบาลวัฒนา' }),
 -    ).toBeInTheDocument();
-+    renderAt(<App />, '/sign-in');
++    renderAt(<SignInScreen />, '/sign-in');
 +    expect(await screen.findByText('โรงพยาบาลวัฒนา')).toBeInTheDocument();
 +    expect(screen.getByRole('heading', { name: 'เข้าสู่ระบบ' })).toBeInTheDocument();
      expect(document.documentElement.lang).toBe('th');
    });
  
-   it('switches to English and back', async () => {
+   it('switches to English and back, and keeps the choice', async () => {
      mockFetch({ 'GET /api/v1/org': () => json({ name: 'Wattana Hospital', slug: 'wattana' }) });
--    renderAt(<App />);
-+    renderAt(<App />, '/sign-in');
+-    renderAt(<HomeScreen />);
++    renderAt(<SignInScreen />, '/sign-in');
      await userEvent.click(await screen.findByRole('button', { name: 'English' }));
 -    expect(
 -      await screen.findByRole('heading', { name: 'Welcome to Wattana Hospital' }),
 -    ).toBeInTheDocument();
 +    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+     expect(document.documentElement.lang).toBe('en');
+     expect(localStorage.getItem('vein.language')).toBe('en');
      await userEvent.click(screen.getByRole('button', { name: 'ไทย' }));
 -    expect(
 -      await screen.findByRole('heading', { name: 'ยินดีต้อนรับสู่ Wattana Hospital' }),
@@ -13066,16 +13898,18 @@ describe('signing in and out', () => {
  
    it('says so when no hospital uses the address', async () => {
      mockFetch({ 'GET /api/v1/org': () => apiError(404, 'not_found') });
--    renderAt(<App />);
-+    renderAt(<App />, '/sign-in');
+-    renderAt(<HomeScreen />);
++    renderAt(<SignInScreen />, '/sign-in');
      expect(await screen.findByRole('alert')).toHaveTextContent('ไม่พบโรงพยาบาลของที่อยู่นี้');
    });
  });
 ```
 
 Run from `src/web/`: `pnpm test`
-Expected: FAIL: Vitest cannot resolve `../browser`; once it can, every new
-screen test fails to find its labels and headings.
+Expected: FAIL: Vitest cannot resolve `./FirstSignInScreen`,
+`./SetPasswordScreen`, `../browser`, `./SessionGate`, `./SignInScreen` and
+`../screens/SignInScreen`; `HomeScreen.test.tsx` fails to find its greeting
+and its sign-out button.
 
 - [ ] **Step 3: Write the screens**
 
@@ -13084,7 +13918,7 @@ screen test fails to find its labels and headings.
 ```ts
 // browser is what the app asks of the browser itself, behind one object so
 // tests can see it: leaving the app for another site, such as LINE's
-// consent screen.
+// consent screen. jsdom does not let a test spy on window.location.assign.
 export const browser = {
   assign(url: string): void {
     window.location.assign(url);
@@ -13092,18 +13926,64 @@ export const browser = {
 };
 ```
 
-The session queries and mutations. Each mutation that answers a session
-keeps it as the cached session, so the next screen sees it at once:
+The session's type, from the contract:
+
+```diff
+--- a/src/web/src/api/client.ts
++++ b/src/web/src/api/client.ts
+@@ -2,6 +2,7 @@
+ import type { components, paths } from './schema';
+ 
+ export type Org = components['schemas']['Org'];
++export type Session = components['schemas']['Session'];
+ 
+ // origin is this page's origin. `pnpm build` renders every page in Node,
+ // where there is no window and no request is sent, so any origin will do
+```
+
+`src/api/queries.ts` in full: the session query and mutations. Each
+mutation that answers a session keeps it as the cached session, so the next
+screen has it at once; signing out forgets everything but the organisation:
 
 ```ts
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, toApiError, unwrap, type Session } from './client';
+import {
+  QueryCache,
+  QueryClient,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { ApiError, api, toApiError, unwrap, type Session } from './client';
 
 // keys are the TanStack Query keys of the API's data, in one place.
 export const keys = {
   org: ['org'] as const,
   session: ['session'] as const,
 };
+
+// newQueryClient returns the app's query cache: data is fresh for a minute,
+// and a refusal (4xx) is never retried, since asking again changes nothing.
+// A 401 from any query means the session has ended, so the cached session
+// becomes null and SessionGate sends the person to sign in.
+export function newQueryClient(): QueryClient {
+  const client: QueryClient = new QueryClient({
+    queryCache: new QueryCache({
+      onError: (error) => {
+        if (error instanceof ApiError && error.status === 401) {
+          client.setQueryData(keys.session, null);
+        }
+      },
+    }),
+    defaultOptions: {
+      queries: {
+        staleTime: 60_000,
+        retry: (failures, error) =>
+          !(error instanceof ApiError && error.status < 500) && failures < 3,
+      },
+    },
+  });
+  return client;
+}
 
 // useOrg is the organisation this page's host names.
 export function useOrg() {
@@ -13129,7 +14009,7 @@ export function useSession() {
 }
 
 // useSessionMutation runs a call that answers the session, and keeps the
-// answer as the session.
+// answer as the session, so the next screen has it at once.
 function useSessionMutation<T>(call: (input: T) => Promise<Session>) {
   const client = useQueryClient();
   return useMutation({
@@ -13158,6 +14038,7 @@ export function useSetPassword() {
   );
 }
 
+// useSignOut ends the session and forgets everything the cache holds.
 export function useSignOut() {
   const client = useQueryClient();
   return useMutation({
@@ -13168,11 +14049,14 @@ export function useSignOut() {
       }
     },
     onSuccess: () => {
+      client.removeQueries({ predicate: (q) => q.queryKey[0] !== keys.org[0] });
       client.setQueryData(keys.session, null);
     },
   });
 }
 
+// useStartLineLink records the person's consent and returns LINE's consent
+// screen to send them to (AC-09).
 export function useStartLineLink() {
   return useMutation({
     mutationFn: async () => unwrap(await api.POST('/line/link', { body: { consent: true } })),
@@ -13180,28 +14064,17 @@ export function useStartLineLink() {
 }
 ```
 
-```diff
---- a/src/web/src/api/client.ts
-+++ b/src/web/src/api/client.ts
-@@ -2,6 +2,7 @@ import createClient from 'openapi-fetch';
- import type { components, paths } from './schema';
- 
- export type Org = components['schemas']['Org'];
-+export type Session = components['schemas']['Session'];
- 
- // api calls the Vein API on this page's own origin. It looks fetch up on each
- // call, so tests can replace it.
-```
-
 The shared pieces:
 
 ```tsx
+'use client';
+
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../api/client';
 
 // ErrorMessage shows a refusal in the reader's language: an API error by its
-// code and parameters, anything else as a general failure. A lock's end time
-// is shown as a local time.
+// code and parameters, anything else as a general failure. A lock's end
+// time is shown as a local time; Buddhist-era dates are Plan 5's (AC-11).
 export function ErrorMessage({ error }: { error: unknown }) {
   const { t, i18n } = useTranslation();
   if (!error) {
@@ -13225,8 +14098,9 @@ export function ErrorMessage({ error }: { error: unknown }) {
   );
 }
 ```
-
 ```tsx
+'use client';
+
 import { useId } from 'react';
 
 // Field is a labelled text input.
@@ -13266,88 +14140,62 @@ export function Field(props: {
   );
 }
 ```
-
 ```tsx
-import type { ReactNode } from 'react';
+'use client';
+
+import { useRouter } from 'next/navigation';
+import { useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Navigate } from 'react-router';
 import { useSession } from '../api/queries';
 import { ErrorMessage } from './ErrorMessage';
 
 // SessionGate shows children only to a signed-in person who has set a
 // password: anyone else goes to sign in, and a person who signed in with a
-// one-time code goes to set their password first (AC-09).
+// one-time code goes to set their password first (AC-09). A static export
+// has no server to redirect, so the gate does it in the browser; the API,
+// not the gate, decides what anyone may see.
 export function SessionGate({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
+  const router = useRouter();
   const session = useSession();
-  if (session.isPending) {
-    return <p>{t('app.loading')}</p>;
-  }
+  const to =
+    session.data === null
+      ? '/sign-in'
+      : session.data && !session.data.passwordSet
+        ? '/set-password'
+        : undefined;
+  useEffect(() => {
+    if (to) {
+      router.replace(to);
+    }
+  }, [router, to]);
   if (session.isError) {
     return <ErrorMessage error={session.error} />;
   }
-  if (session.data === null) {
-    return <Navigate to="/sign-in" replace />;
-  }
-  if (!session.data.passwordSet) {
-    return <Navigate to="/set-password" replace />;
+  if (!session.data?.passwordSet) {
+    return <p>{t('app.loading')}</p>;
   }
   return children;
 }
 ```
 
-The notice for an address no hospital uses moves into the frame, so every
-screen shows it:
-
-```diff
---- a/src/web/src/components/Layout.tsx
-+++ b/src/web/src/components/Layout.tsx
-@@ -1,13 +1,16 @@
- import type { ReactNode } from 'react';
- import { useTranslation } from 'react-i18next';
-+import { ApiError } from '../api/client';
- import { useOrg } from '../api/queries';
- import { languages, setLanguage } from '../i18n';
- 
- // Layout is every screen's frame: the hospital's name and the language
--// choice, above the screen's content. It fits a 360 px screen (AC-12).
-+// choice, above the screen's content, and a notice when no hospital uses
-+// this address. It fits a 360 px screen (AC-12).
- export function Layout({ children }: { children: ReactNode }) {
-   const { t, i18n } = useTranslation();
-   const org = useOrg();
-+  const notFound = org.error instanceof ApiError && org.error.code === 'not_found';
-   return (
-     <div className="mx-auto flex min-h-screen max-w-md flex-col px-4">
-       <header className="flex items-center justify-between gap-2 py-3">
-@@ -28,6 +31,11 @@ export function Layout({ children }: { children: ReactNode }) {
-           ))}
-         </nav>
-       </header>
-+      {notFound && (
-+        <p role="alert" className="mb-4 rounded bg-amber-100 p-3">
-+          {t('org.notFound')}
-+        </p>
-+      )}
-       <main className="flex-1">{children}</main>
-     </div>
-   );
-```
-
-The screens:
+The screens, and `HomeScreen.tsx` in full:
 
 ```tsx
+'use client';
+
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate } from 'react-router';
 import { useSignIn } from '../api/queries';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { Field } from '../components/Field';
 
-// SignInPage signs a person in with their staff ID and password.
-export function SignInPage() {
+// SignInScreen signs a person in with their staff ID and password.
+export function SignInScreen() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const router = useRouter();
   const signIn = useSignIn();
   const [staffId, setStaffId] = useState('');
   const [password, setPassword] = useState('');
@@ -13360,7 +14208,7 @@ export function SignInPage() {
           { staffId, password },
           {
             onSuccess: (session) => {
-              void navigate(session.passwordSet ? '/' : '/set-password');
+              router.replace(session.passwordSet ? '/' : '/set-password');
             },
           },
         );
@@ -13388,28 +14236,30 @@ export function SignInPage() {
       >
         {t('signIn.submit')}
       </button>
-      <Link to="/first-sign-in" className="text-center underline">
+      <Link href="/first-sign-in" className="text-center underline">
         {t('signIn.firstTime')}
       </Link>
     </form>
   );
 }
 ```
-
 ```tsx
+'use client';
+
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate } from 'react-router';
 import { useSignInWithCode } from '../api/queries';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { Field } from '../components/Field';
 
-// FirstSignInPage signs an invited person in, the first time, with their
+// FirstSignInScreen signs an invited person in, the first time, with their
 // staff ID and the one-time code they were given; they then set a password
 // (AC-09).
-export function FirstSignInPage() {
+export function FirstSignInScreen() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const router = useRouter();
   const signIn = useSignInWithCode();
   const [staffId, setStaffId] = useState('');
   const [code, setCode] = useState('');
@@ -13422,7 +14272,7 @@ export function FirstSignInPage() {
           { staffId, code },
           {
             onSuccess: () => {
-              void navigate('/set-password');
+              router.replace('/set-password');
             },
           },
         );
@@ -13450,18 +14300,19 @@ export function FirstSignInPage() {
       >
         {t('firstSignIn.submit')}
       </button>
-      <Link to="/sign-in" className="text-center underline">
+      <Link href="/sign-in" className="text-center underline">
         {t('firstSignIn.havePassword')}
       </Link>
     </form>
   );
 }
 ```
-
 ```tsx
-import { useState } from 'react';
+'use client';
+
+import { useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Navigate, useNavigate } from 'react-router';
 import { useSession, useSetPassword } from '../api/queries';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { Field } from '../components/Field';
@@ -13470,23 +14321,26 @@ import { Field } from '../components/Field';
 // a hint; the server is the one that enforces it.
 const MIN_PASSWORD_LENGTH = 8;
 
-// SetPasswordPage sets the person's password: right after a first sign-in,
-// with no current password, or later, with it. After a first sign-in, a
-// person without LINE linked is asked to link it next (AC-09).
-export function SetPasswordPage() {
+// SetPasswordScreen sets the person's password: right after a first
+// sign-in, with no current password, or later, with it. Then a person
+// without LINE linked is asked to link it (AC-09).
+export function SetPasswordScreen() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const router = useRouter();
   const session = useSession();
   const setPassword = useSetPassword();
   const [current, setCurrent] = useState('');
   const [password, setNew] = useState('');
   const [confirm, setConfirm] = useState('');
   const [mismatch, setMismatch] = useState(false);
-  if (session.isPending) {
-    return <p>{t('app.loading')}</p>;
-  }
+  const signedOut = session.data === null;
+  useEffect(() => {
+    if (signedOut) {
+      router.replace('/sign-in');
+    }
+  }, [router, signedOut]);
   if (!session.data) {
-    return <Navigate to="/sign-in" replace />;
+    return <p>{t('app.loading')}</p>;
   }
   const needsCurrent = session.data.passwordSet;
   return (
@@ -13501,7 +14355,7 @@ export function SetPasswordPage() {
         setMismatch(false);
         setPassword.mutate(needsCurrent ? { currentPassword: current, password } : { password }, {
           onSuccess: (s) => {
-            void navigate(s.lineLinked ? '/' : '/link-line');
+            router.replace(s.lineLinked ? '/' : '/link-line');
           },
         });
       }}
@@ -13548,15 +14402,19 @@ export function SetPasswordPage() {
   );
 }
 ```
-
 ```tsx
+'use client';
+
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useSearchParams } from 'react-router';
 import { useStartLineLink } from '../api/queries';
 import { browser } from '../browser';
 import { ErrorMessage } from '../components/ErrorMessage';
 
+// The results the LINE callback sends the person back with
+// (/link-line?result=…, internal/httpapi/line.go).
 const results = ['linked', 'cancelled', 'taken', 'failed'] as const;
 type Result = (typeof results)[number];
 
@@ -13564,13 +14422,13 @@ function isResult(value: string | null): value is Result {
   return results.some((r) => r === value);
 }
 
-// LinkLinePage asks the person to link LINE, which needs their explicit
+// LinkLineScreen asks the person to link LINE, which needs their explicit
 // consent: the button works only once they tick the box (AC-09). They may
-// skip it for now. When LINE sends them back, it says how it went.
-export function LinkLinePage() {
+// skip it for now. When LINE sends them back, it says how it went. It reads
+// the query string, so its page wraps it in <Suspense>.
+export function LinkLineScreen() {
   const { t } = useTranslation();
-  const [params] = useSearchParams();
-  const result = params.get('result');
+  const result = useSearchParams().get('result');
   const start = useStartLineLink();
   const [consent, setConsent] = useState(false);
   const consentId = useId();
@@ -13588,7 +14446,7 @@ export function LinkLinePage() {
           </p>
         ))}
       {result === 'linked' ? (
-        <Link to="/" className="rounded bg-slate-800 px-4 py-2 text-center text-white">
+        <Link href="/" className="rounded bg-slate-800 px-4 py-2 text-center text-white">
           {t('linkLine.continue')}
         </Link>
       ) : (
@@ -13621,7 +14479,7 @@ export function LinkLinePage() {
           >
             {t('linkLine.submit')}
           </button>
-          <Link to="/" className="text-center underline">
+          <Link href="/" className="text-center underline">
             {t('linkLine.skip')}
           </Link>
         </>
@@ -13630,18 +14488,19 @@ export function LinkLinePage() {
   );
 }
 ```
-
 ```tsx
+'use client';
+
+import { useRouter } from 'next/navigation';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router';
 import { useOrg, useSession, useSignOut } from '../api/queries';
 import { ErrorMessage } from '../components/ErrorMessage';
 
-// HomePage welcomes the signed-in person to their hospital. SessionGate
+// HomeScreen welcomes the signed-in person to their hospital. SessionGate
 // lets only a person who has set a password reach it.
-export function HomePage() {
+export function HomeScreen() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const router = useRouter();
   const org = useOrg();
   const session = useSession();
   const signOut = useSignOut();
@@ -13658,7 +14517,7 @@ export function HomePage() {
         onClick={() => {
           signOut.mutate(undefined, {
             onSuccess: () => {
-              void navigate('/sign-in');
+              router.replace('/sign-in');
             },
           });
         }}
@@ -13670,43 +14529,76 @@ export function HomePage() {
 }
 ```
 
-```tsx
-import { Route, Routes } from 'react-router';
-import { Layout } from './components/Layout';
-import { SessionGate } from './components/SessionGate';
-import { FirstSignInPage } from './pages/FirstSignInPage';
-import { HomePage } from './pages/HomePage';
-import { LinkLinePage } from './pages/LinkLinePage';
-import { SetPasswordPage } from './pages/SetPasswordPage';
-import { SignInPage } from './pages/SignInPage';
+The routes. Move the home page into the group, one folder deeper:
+`git mv src/web/app/page.tsx 'src/web/app/(member)/page.tsx'`, then:
 
-// App is the app's screens, by path.
-export function App() {
+`app/(member)/page.tsx`:
+
+```tsx
+import { HomeScreen } from '../../src/screens/HomeScreen';
+
+export default function HomePage() {
+  return <HomeScreen />;
+}
+```
+
+`app/(member)/layout.tsx`:
+
+```tsx
+import type { ReactNode } from 'react';
+import { SessionGate } from '../../src/components/SessionGate';
+
+// The pages in (member) are for a signed-in person who has set a password;
+// the group adds nothing to their paths.
+export default function MemberLayout({ children }: { children: ReactNode }) {
+  return <SessionGate>{children}</SessionGate>;
+}
+```
+
+`app/(member)/link-line/page.tsx`:
+
+```tsx
+import { Suspense } from 'react';
+import { LinkLineScreen } from '../../../src/screens/LinkLineScreen';
+
+// LinkLineScreen reads ?result=, which a static export knows only in the
+// browser, so it renders inside a Suspense boundary.
+export default function LinkLinePage() {
   return (
-    <Layout>
-      <Routes>
-        <Route
-          path="/"
-          element={
-            <SessionGate>
-              <HomePage />
-            </SessionGate>
-          }
-        />
-        <Route path="/sign-in" element={<SignInPage />} />
-        <Route path="/first-sign-in" element={<FirstSignInPage />} />
-        <Route path="/set-password" element={<SetPasswordPage />} />
-        <Route
-          path="/link-line"
-          element={
-            <SessionGate>
-              <LinkLinePage />
-            </SessionGate>
-          }
-        />
-      </Routes>
-    </Layout>
+    <Suspense>
+      <LinkLineScreen />
+    </Suspense>
   );
+}
+```
+
+`app/sign-in/page.tsx`:
+
+```tsx
+import { SignInScreen } from '../../src/screens/SignInScreen';
+
+export default function SignInPage() {
+  return <SignInScreen />;
+}
+```
+
+`app/first-sign-in/page.tsx`:
+
+```tsx
+import { FirstSignInScreen } from '../../src/screens/FirstSignInScreen';
+
+export default function FirstSignInPage() {
+  return <FirstSignInScreen />;
+}
+```
+
+`app/set-password/page.tsx`:
+
+```tsx
+import { SetPasswordScreen } from '../../src/screens/SetPasswordScreen';
+
+export default function SetPasswordPage() {
+  return <SetPasswordScreen />;
 }
 ```
 
@@ -13722,6 +14614,7 @@ The texts, Thai and English, every key in both:
     "hello": "สวัสดี {{name}}",
     "signOut": "ออกจากระบบ"
   },
+  "notFound": { "title": "ไม่พบหน้านี้", "home": "กลับหน้าแรก" },
   "signIn": {
     "title": "เข้าสู่ระบบ",
     "staffId": "รหัสพนักงาน",
@@ -13774,13 +14667,13 @@ The texts, Thai and English, every key in both:
     "password_invalid": "รหัสผ่านมีอักขระที่ใช้ไม่ได้",
     "password_is_staff_id": "รหัสผ่านต้องไม่ซ้ำกับรหัสพนักงาน",
     "wrong_password": "รหัสผ่านปัจจุบันไม่ถูกต้อง",
+    "person_inactive": "บัญชีนี้ถูกปิดการใช้งานแล้ว โปรดติดต่อผู้ดูแลระบบ",
     "consent_required": "โปรดยืนยันความยินยอมก่อนเชื่อมต่อ LINE",
     "line_unavailable": "ยังเชื่อมต่อ LINE ไม่ได้ในขณะนี้ ข้ามไปก่อนได้",
     "forbidden": "คุณไม่มีสิทธิ์ทำรายการนี้"
   }
 }
 ```
-
 ```json
 {
   "app": { "loading": "Loading…" },
@@ -13791,6 +14684,7 @@ The texts, Thai and English, every key in both:
     "hello": "Hello, {{name}}",
     "signOut": "Sign out"
   },
+  "notFound": { "title": "Page not found", "home": "Back to the home page" },
   "signIn": {
     "title": "Sign in",
     "staffId": "Staff ID",
@@ -13843,6 +14737,7 @@ The texts, Thai and English, every key in both:
     "password_invalid": "The password has a character that cannot be used.",
     "password_is_staff_id": "The password must not be your staff ID.",
     "wrong_password": "The current password is wrong.",
+    "person_inactive": "This account has been switched off. Please contact your administrator.",
     "consent_required": "Please agree before linking LINE.",
     "line_unavailable": "LINE cannot be linked yet. You can skip this for now.",
     "forbidden": "You are not allowed to do this."
@@ -13850,10 +14745,18 @@ The texts, Thai and English, every key in both:
 }
 ```
 
-Run: `pnpm format && pnpm typecheck && pnpm lint && pnpm test`
-Expected: every command exits 0; 19 tests pass, 10 of them named
-`AC-09 first sign-in …`. Run `pnpm test` three times: the tests do not
-depend on timing.
+Run: `pnpm format && pnpm typecheck && pnpm lint && pnpm test && pnpm build`
+Expected: every command exits 0. `pnpm test` passes 23 tests in 7 files,
+15 of them in `describe` blocks named `AC-09 first sign-in …`; run it three
+times: the tests do not depend on timing. `pnpm build` lists `/`,
+`/_not-found`, `/first-sign-in`, `/link-line`, `/set-password` and
+`/sign-in` as static, and `out/` has `index.html`, `404.html`,
+`first-sign-in.html`, `link-line.html`, `set-password.html` and
+`sign-in.html`. Keep the `<Suspense>` in `app/(member)/link-line/page.tsx`:
+Next asks for one around a component that calls `useSearchParams` in a
+statically rendered page. The build does not catch its absence here,
+because `SessionGate` renders only its loading text at build time, so the
+screen is never rendered there.
 
 - [ ] **Step 4: Check the coverage script reads the screen tests**
 
@@ -13864,9 +14767,10 @@ python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-d
   --run --results src/web/test-results/vitest.json --ticket VEIN-026 --check --list-tests
 ```
 
-Expected: AC-09 lists the Go tests and the ten Vitest tests
-`… SignIn.test.tsx AC-09 first sign-in …`, each `pass`, and
-`Check: PASS`.
+Expected: AC-09 is `pass`, naming VEIN-026 and the tickets that defer to
+it; `--list-tests` lists the Go tests and the 15 Vitest tests
+`… src/web/src/… AC-09 first sign-in …`, each `pass`; the last line is
+`Check: PASS`. System design ran it on this tree and got exactly that.
 
 - [ ] **Step 5: Sign in in a real browser**
 
@@ -13875,23 +14779,51 @@ migrated and an organisation created by `create-org`:
 
 ```bash
 export VEIN_DATABASE_URL='postgres://vein_app:vein_app@localhost:55432/vein?sslmode=disable'
-VEIN_WEB_DIR=../web/dist go run ./cmd/vein-api
+VEIN_WEB_DIR=../web/out go run ./cmd/vein-api
 ```
 
-Open `http://<slug>.localhost:8080/first-sign-in` in Chrome or Firefox:
-1. sign in with the staff ID and code `create-org` printed;
-2. set a password;
-3. on the LINE screen, tick the box. Without `VEIN_LINE_CHANNEL_ID`,
-   "Link LINE" answers that LINE cannot be linked yet;
-4. choose "Skip for now", and see the home screen.
+Open `http://<slug>.localhost:8080/` in Chrome or Firefox, with the
+developer tools' console open:
+1. the home page sends you to sign in; follow "first time" to the first
+   sign-in: the app moves there without loading a new document, as for
+   every move between screens below;
+2. sign in with the staff ID and the code `create-org` printed, and set a
+   password;
+3. on the LINE screen, "Link LINE" stays disabled until you tick the box.
+   Without `VEIN_LINE_CHANNEL_ID`, it answers that LINE cannot be linked
+   yet; with a channel set, it takes the browser to
+   `https://access.line.me/oauth2/v2.1/authorize` with the channel's
+   `client_id`, a `state`, and this host's `/api/v1/line/callback`;
+4. choose "Skip for now", and see "สวัสดี <name>"; reload, and it stays;
+   choose English and reload, and it stays in English;
+5. open `/link-line?result=failed` and see that linking failed; open a path
+   the app does not have and see its 404 page;
+6. sign out, and sign in with the password;
+7. at 360 px wide, nothing scrolls sideways (AC-12 groundwork);
+8. the console reports no Content-Security-Policy violation on any page.
+   Its only errors are the refusals the screens expect, each the browser's
+   own "Failed to load resource" line: 401 from `GET /api/v1/session` while
+   signed out, 503 from `POST /api/v1/line/link` without a channel, 404 for
+   the unknown path, and 404 for `/favicon.ico`, since the app has no icon
+   yet.
 
-Not run during system design: there is no browser here. Safari needs the
+Verified during system design: all eight in headless Chromium, driven by
+Playwright from a scratch directory, against `vein-api` serving the build
+with the test database, and steps 1 to 7 again through `pnpm dev` behind
+`VEIN_WEB_DEV_URL`; LINE's authorize page was intercepted in the browser,
+so LINE was not called. One thing for Plan 5's Playwright tests: in the
+real app, Next's route announcer is also `role="alert"`, so look for an
+alert inside `main` (`page.locator('main').getByRole('alert')`); jsdom has
+no announcer, so the Vitest tests are not affected. Safari needs the
 `/etc/hosts` line in Task 15's README.
 
 - [ ] **Step 6: Run every check and commit**
 
 Run from `src/server/`: `gofmt -l . && go vet ./... && go test -race -count=1 ./...`
-Run from `src/web/`: `pnpm format:check && pnpm typecheck && pnpm lint && pnpm check:api && pnpm test`
+Run from `src/web/`: `pnpm format:check && pnpm typecheck && pnpm lint && pnpm check:api && pnpm test && pnpm build`
+
+System design ran both on this tree: Go clean, every package `ok`; every
+pnpm command exited 0.
 
 ```bash
 git add src/web src/server/cmd/vein-api/journey_test.go
@@ -13906,8 +14838,10 @@ Bring the server README up to date with what Plan 2 added, write the web
 app's README, and verify the whole plan from a cold database.
 
 The server README gains three things:
-- how to run sign-in: `VEIN_BASE_DOMAIN`, `VEIN_WEB_DIR`, the LINE
-  channel, `create-org`, and subdomains in development;
+- how to run sign-in: `VEIN_BASE_DOMAIN`, `VEIN_WEB_DIR` (the Next.js
+  static export in `src/web/out`), `VEIN_WEB_DEV_URL` (the proxy to
+  `next dev` in development), the LINE channel, `create-org`, and
+  subdomains in development;
 - the new packages in its layout;
 - an "API rules" section that every later endpoint follows.
 
@@ -13923,7 +14857,9 @@ Enabler: delivers no AC; it closes Plan 2.
 - [ ] **Step 1: Update the server README**
 
 Docs only; checked by reading each sentence against the code of Tasks 9
-to 14:
+to 14. Re-checked on 2026-10-08: the diff applies to the README as
+VEIN-019 left it (`git apply --check`), and describes the Next.js export
+and `VEIN_WEB_DEV_URL`:
 
 ````diff
 --- a/src/server/README.md
@@ -13941,9 +14877,9 @@ to 14:
  `db.OpenApp`, which refuses a role that row-level security does not
  restrict: a superuser, a role with `BYPASSRLS`, the owner of any table
  with row-level security, forced or not, or a role that is a member of one
-@@ -48,6 +50,40 @@ cannot tell whether every migration has run, so run `migrate` first. On SIGINT o
- SIGTERM the server stops accepting connections and waits up to 10 seconds
- for requests in flight; a second signal ends it at once.
+@@ -70,6 +72,41 @@ traced before the release check runs. On
+ SIGINT or SIGTERM the server stops accepting connections and waits up to 10
+ seconds for requests in flight; a second signal ends it at once.
  
 +### Organisations and sign-in
 +
@@ -13956,14 +14892,15 @@ to 14:
 +| Variable | Default | Meaning |
 +|---|---|---|
 +| `VEIN_BASE_DOMAIN` | `localhost` | The domain each organisation is a subdomain of, such as `vein.example`. Off `localhost`, the session cookie is `Secure`, so serve over HTTPS. |
-+| `VEIN_WEB_DIR` | unset: no app | The app's built files, `../web/dist` after `pnpm build` in `src/web`; served at every path the API and `/healthz` do not take. |
++| `VEIN_WEB_DIR` | unset: no app | The app's static export, `../web/out` after `pnpm build` in `src/web`, read when the server starts: one page per route at every path the API and `/healthz` do not take, `404.html` for any other, each page under a Content-Security-Policy with its inline scripts' hashes. Restart the server after a new build. |
++| `VEIN_WEB_DEV_URL` | unset | Development only: the address of `pnpm dev` (`next dev`), such as `http://127.0.0.1:3000`. The server passes the app's paths to it with the host unchanged. Not with `VEIN_WEB_DIR`, and only with the base domain `localhost`. |
 +| `VEIN_LINE_CHANNEL_ID`, `VEIN_LINE_CHANNEL_SECRET` | unset: LINE linking answers 503 `line_unavailable` | The LINE Login channel people link LINE through. Set both or neither; register `https://<slug>.<base domain>/api/v1/line/callback` as its callback URL. |
 +
 +Create an organisation with its first Org Admin, who gets a one-time code
 +to sign in with (valid 72 hours), as the application role:
 +
 +```sh
-+go run ./cmd/vein-api create-org -name 'Wattana Hospital' -slug wattana   -admin-staff-id A0001 -admin-name 'Somchai Jaidee'
++go run ./cmd/vein-api create-org -name 'Wattana Hospital' -slug wattana -admin-staff-id A0001 -admin-name 'Somchai Jaidee'
 +```
 +
 +It prints the sign-in address and the code, and nowhere else keeps the
@@ -13982,15 +14919,15 @@ to 14:
  ### Without Docker
  
  Any PostgreSQL 16 or newer works if it has what `compose.yaml` and
-@@ -151,14 +187,18 @@ With Docker, `docker compose down -v` resets everything.
+@@ -173,14 +210,18 @@ With Docker, `docker compose down -v` resets everything.
  
  | Path | Holds |
  |---|---|
 -| `cmd/vein-api` | The server binary: serve (no argument) and `migrate` |
 -| `internal/httpapi` | HTTP handlers; so far only `GET /healthz` |
 +| `cmd/vein-api` | The server binary: serve (no argument), `migrate` and `create-org` |
-+| `internal/httpapi` | The HTTP server: `GET /healthz`, the JSON API under `/api/v1` (the route table in `routes.go`, the contract in `openapi.json`) and the app's files |
- | `internal/db` | Connections (`Open`, `OpenApp`), `Migrate`, tenant scoping (`InOrg`), and the store helpers `CheckID`, `InSavepoint`, `ConstraintViolated` and `ErrNotFound` |
++| `internal/httpapi` | The HTTP server: `GET /healthz`, the JSON API under `/api/v1` (the route table in `routes.go`, the contract in `openapi.json`) and the app's files (`web.go`) |
+ | `internal/db` | Connections (`Open`, and `OpenApp` and `OpenAppConfig`, which return the checked `AppPool`), `Migrate`, tenant scoping (`InOrg`), and the store helpers `CheckID`, `InSavepoint`, `ConstraintViolated` and `ErrNotFound` |
  | `internal/db/migrations` | Forward-only SQL migrations, applied in name order |
  | `internal/names` | Cleaning and checking the names every store takes |
  | `internal/org` | Organisations, the unit tree, trading boundaries |
@@ -14003,7 +14940,7 @@ to 14:
  | `internal/eligibility` | Who may book a shift (structural checks) |
  | `internal/testdb` | Test helpers: pools on the migrated test database, and error assertions |
  | `compose.yaml`, `dev/initdb` | Local PostgreSQL: the Docker service and the role script |
-@@ -336,3 +376,29 @@ statement that cannot run in a transaction block, such as
+@@ -416,3 +457,29 @@ statement that cannot run in a transaction block, such as
      (`names.MaxLength`). Never replace `name_has_visible_char`: PostgreSQL
      does not re-check rows when a function a check calls changes. A
      stricter rule is a new function and new checks.
@@ -14043,61 +14980,60 @@ run `pnpm format` after writing it):
 ````markdown
 # Vein web app
 
-The staff and admin app: React and TypeScript on Vite. It talks only to the
-Vein API on its own origin, under `/api/v1`; `vein-api` serves its build
-(see [`src/server/README.md`](../server/README.md)). Standards:
-[`.claude/skills/typescript-standards/SKILL.md`](../../.claude/skills/typescript-standards/SKILL.md).
+The staff and admin app: React and TypeScript on Next.js (App Router), built as a static export. It talks only to the Vein API on its own origin, under `/api/v1`; `vein-api` serves the build (see [`src/server/README.md`](../server/README.md)). No Node process runs in production. Standards: [`.claude/skills/typescript-standards/SKILL.md`](../../.claude/skills/typescript-standards/SKILL.md).
 
 ## Run it
 
-Requires Node 22.13 or newer and pnpm 10 (`corepack enable` provides the
-version `package.json` names). Run every command from `src/web/`.
+Requires Node 22.13 or newer and pnpm 10 (`corepack enable` provides the version `package.json` names). Run every command from `src/web/`.
 
 ```sh
 pnpm install
 pnpm dev
 ```
 
-`pnpm dev` serves the app at `http://<slug>.localhost:5173`, such as
-`http://wattana.localhost:5173`, and forwards `/api` and `/healthz` to
-`vein-api` on `127.0.0.1:8080` with the host unchanged, so start
-`vein-api` first (`go run ./cmd/vein-api` in `src/server`) and create the
-organisation with `vein-api create-org`. In Safari, add the name to
-`/etc/hosts` first, as the server README says.
+`pnpm dev` runs `next dev` on port 3000. Open the app through `vein-api`, not port 3000, so the organisation, the session cookie and the API are on one origin as in production. In `src/server`, with an organisation created by `vein-api create-org`:
 
-To serve the build from `vein-api`, on one origin as in production:
+```sh
+VEIN_WEB_DEV_URL=http://127.0.0.1:3000 go run ./cmd/vein-api
+```
+
+Then open `http://wattana.localhost:8080`. `vein-api` passes every path the API does not take to `next dev`, with the host unchanged, and a saved edit shows at once. In Safari, add the name to `/etc/hosts` first, as the server README says.
+
+To serve the build, as in production:
 
 ```sh
 pnpm build
-cd ../server && VEIN_WEB_DIR=../web/dist go run ./cmd/vein-api
+cd ../server && VEIN_WEB_DIR=../web/out go run ./cmd/vein-api
 ```
 
 ## Check it
 
-| Command             | Does                                                                                             |
-| ------------------- | ------------------------------------------------------------------------------------------------ |
-| `pnpm test`         | Vitest with Testing Library, in jsdom                                                            |
-| `pnpm test:json`    | the same, also writing `test-results/vitest.json` for `.claude/scripts/ac_coverage.py --results` |
-| `pnpm typecheck`    | `tsc -b`, strict                                                                                 |
-| `pnpm lint`         | ESLint, typescript-eslint strict type-checked rules and react-hooks                              |
-| `pnpm format:check` | Prettier; `pnpm format` fixes                                                                    |
-| `pnpm gen:api`      | writes `src/api/schema.ts` from `../server/internal/httpapi/openapi.json`                        |
-| `pnpm check:api`    | fails if `src/api/schema.ts` is out of date with the contract                                    |
-| `pnpm build`        | type-checks and writes `dist/`                                                                   |
+| Command             | Does                                                                                                                                                 |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm test`         | Vitest with Testing Library, in jsdom                                                                                                                |
+| `pnpm test:json`    | the same, also writing `test-results/vitest.json` for `.claude/scripts/ac_coverage.py --results`                                                     |
+| `pnpm typecheck`    | `next typegen`, then `tsc --noEmit`, strict                                                                                                          |
+| `pnpm lint`         | ESLint: typescript-eslint strict type-checked rules, react-hooks and Next's rules                                                                    |
+| `pnpm format:check` | Prettier; `pnpm format` fixes                                                                                                                        |
+| `pnpm gen:api`      | writes `src/api/schema.ts` from `../server/internal/httpapi/openapi.json`                                                                            |
+| `pnpm check:api`    | fails if `src/api/schema.ts` is out of date with the contract                                                                                        |
+| `pnpm build`        | `next build` writes the static export to `out/`, then `scripts/check-export.mjs` fails on any inline style, which the Content-Security-Policy blocks |
 
-A test that proves an acceptance criterion names it in its `describe` or
-`it` title, such as `describe('AC-09 first sign-in', …)`.
+A test that proves an acceptance criterion names it in its `describe` or `it` title, such as `describe('AC-09 first sign-in with a one-time code', …)`.
 
 ## Layout
 
-| Path                    | Holds                                                                                                          |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `src/api`               | The typed client (`client.ts`), its generated types (`schema.ts`), and the TanStack Query hooks (`queries.ts`) |
-| `src/i18n`              | i18next setup and the texts, `th.json` (default) and `en.json`                                                 |
-| `src/components`        | The frame, the session gate and shared pieces                                                                  |
-| `src/pages`             | One component per screen                                                                                       |
-| `src/test`              | Test setup, the `fetch` mock and the render helper                                                             |
-| `scripts/api-types.mjs` | What `gen:api` and `check:api` run                                                                             |
+| Path             | Holds                                                                                                                                                        |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `app`            | The routes: one `page.tsx` per path, which only renders a screen; the root layout; the 404 page. Pages in `(member)` need a signed-in person with a password |
+| `src/screens`    | One Client Component per screen, with its tests                                                                                                              |
+| `src/components` | The providers, the frame, the session gate and shared pieces                                                                                                 |
+| `src/api`        | The typed client (`client.ts`), its generated types (`schema.ts`), and the TanStack Query hooks (`queries.ts`)                                               |
+| `src/i18n`       | i18next setup and the texts, `th.json` (default) and `en.json`                                                                                               |
+| `src/test`       | Test setup, the `fetch` mock, the stand-in for `next/navigation`, and the render helper                                                                      |
+| `scripts`        | `api-types.mjs`, which `gen:api` and `check:api` run; `check-export.mjs`, which `build` runs                                                                 |
+
+Never add a `src/pages` folder: beside `app`, Next reads it as the Pages Router and `next build` fails.
 ````
 
 - [ ] **Step 3: Run everything from a cold database**
@@ -14121,8 +15057,13 @@ Expected:
 - Every Go package reports `ok`: `cmd/vein-api`, `audit`, `auth`, `db`,
   `eligibility`, `httpapi`, `line`, `names`, `org`, `people`, `rbac`,
   `testdb` and `track`.
-- Every pnpm command exits 0, and `pnpm test:json` reports 19 tests passed.
-- System design's cold run of this tree: `gofmt` and `go vet` clean; 2767 Go tests and subtests passed, none failed or skipped; every pnpm command exited 0.
+- Every pnpm command exits 0, `pnpm test:json` reports 23 tests passed, and
+  `pnpm build` writes `out/`.
+- System design's cold run of this tree, re-run on 2026-10-08 with Tasks 13
+  and 14 as written: `gofmt` and `go vet` clean; 3688 Go tests and
+  subtests passed with `-race`, none failed or skipped; after
+  `pnpm install --frozen-lockfile` in a clean `src/web`, every pnpm command
+  exited 0.
 
 - [ ] **Step 4: Check AC coverage for the plan**
 
@@ -14144,8 +15085,9 @@ Expected:
   rest to Plans 3 and 9.
 - The last line is `Check: PASS`.
 
-System design ran this check against stand-in tickets with the front matter
-the ticket table below proposes; it printed exactly that.
+System design ran this check on 2026-10-08 against the real tickets
+VEIN-013 to VEIN-027 and the cold run's results; it printed exactly that
+(3711 tests read: the Go tests and the 23 Vitest tests).
 
 - [ ] **Step 5: Commit**
 

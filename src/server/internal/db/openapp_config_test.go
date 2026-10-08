@@ -40,16 +40,22 @@ func TestAC58AnAppPoolRefusesAReleaseCheckTimeoutThatIsNotPositive(t *testing.T)
 				t.Fatalf("a pool with a release check timeout of %v opened (it kept a connection left with app.org_id: %v); want an error",
 					timeout, first == next)
 			}
+			// The refusal, not some other failure to open, names the timeout.
+			want := fmt.Sprintf("the release check's timeout is %v; want a positive one", timeout)
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("OpenAppConfigWithReleaseTimeout(%v) = %v, want the refusal %q", timeout, err, want)
+			}
 		})
 	}
 }
 
-// AC-58 (VEIN-013): pgxpool runs a configuration's PrepareConn, or its
-// deprecated BeforeAcquire, on a connection each time a caller acquires it:
-// after the release check has passed the connection, and before the
-// caller's statement. Session state either leaves would reach that caller
-// unchecked, so OpenAppConfig refuses a configuration that sets either, and
-// never runs it.
+// AC-58 (VEIN-013, VEIN-016): pgxpool runs a configuration's PrepareConn,
+// its deprecated BeforeAcquire, its ShouldPing, and the TraceAcquireEnd of a
+// connection tracer that is also a pgxpool.AcquireTracer, on a connection
+// each time a caller acquires it: after the release check has passed the
+// connection, and before the caller's statement. Session state any of them
+// leaves would reach that caller unchecked, so OpenAppConfig refuses a
+// configuration that sets one, and never runs it.
 func TestAC58OpenAppConfigRefusesHooksThatRunAfterTheReleaseCheck(t *testing.T) {
 	ctx := context.Background()
 	app := testdb.New(t)
@@ -71,6 +77,17 @@ func TestAC58OpenAppConfigRefusesHooksThatRunAfterTheReleaseCheck(t *testing.T) 
 					ran.Add(1)
 					return true
 				}
+			}},
+		{name: "AC-58/refuses a configuration with ShouldPing", hook: "ShouldPing",
+			set: func(cfg *pgxpool.Config, ran *atomic.Int64) {
+				cfg.ShouldPing = func(context.Context, pgxpool.ShouldPingParams) bool {
+					ran.Add(1)
+					return false
+				}
+			}},
+		{name: "AC-58/refuses a configuration whose connection tracer is a pgxpool.AcquireTracer", hook: "AcquireTracer",
+			set: func(cfg *pgxpool.Config, ran *atomic.Int64) {
+				cfg.ConnConfig.Tracer = acquireTracer{ran: ran}
 			}},
 	}
 	for _, tc := range tests {
@@ -95,3 +112,24 @@ func TestAC58OpenAppConfigRefusesHooksThatRunAfterTheReleaseCheck(t *testing.T) 
 		})
 	}
 }
+
+// acquireTracer is a connection tracer that is also a pgxpool.AcquireTracer,
+// counting each acquire it is told of in ran.
+type acquireTracer struct{ ran *atomic.Int64 }
+
+// TraceQueryStart does nothing.
+func (acquireTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+
+// TraceQueryEnd does nothing.
+func (acquireTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// TraceAcquireStart counts the acquire.
+func (a acquireTracer) TraceAcquireStart(ctx context.Context, _ *pgxpool.Pool, _ pgxpool.TraceAcquireStartData) context.Context {
+	a.ran.Add(1)
+	return ctx
+}
+
+// TraceAcquireEnd does nothing.
+func (acquireTracer) TraceAcquireEnd(context.Context, *pgxpool.Pool, pgxpool.TraceAcquireEndData) {}

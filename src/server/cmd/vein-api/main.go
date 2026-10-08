@@ -3,9 +3,24 @@
 // Usage:
 //
 //	vein-api          serve the API on VEIN_ADDR (default :8080), connecting
-//	                  as the application role from VEIN_DATABASE_URL
+//	                  as the application role from VEIN_DATABASE_URL; each
+//	                  organisation is served at <slug>.<VEIN_BASE_DOMAIN>
+//	                  (default localhost, where the session cookie is not
+//	                  marked Secure, for development over plain HTTP); LINE
+//	                  linking uses the LINE Login channel in
+//	                  VEIN_LINE_CHANNEL_ID and VEIN_LINE_CHANNEL_SECRET, if set;
+//	                  the app is served from VEIN_WEB_DIR (src/web/out after
+//	                  pnpm build, read at startup, so restart after a
+//	                  rebuild) or, in development, proxied to the Next dev
+//	                  server on this machine at VEIN_WEB_DEV_URL, if either
+//	                  is set; with the dev proxy, VEIN_ADDR must be a
+//	                  loopback address and defaults to 127.0.0.1:8080
 //	vein-api migrate  apply the database migrations, connecting as the
 //	                  schema owner from VEIN_MIGRATE_URL
+//	vein-api create-org -name N -slug S -admin-staff-id ID -admin-name A [-track T] [-rank R]
+//	                  create an organisation at <S>.<VEIN_BASE_DOMAIN> with its
+//	                  first Org Admin, and print their one-time code; connects
+//	                  as the application role from VEIN_DATABASE_URL
 //
 // Migrations never run on serve, because the application role cannot change
 // the schema. Serving refuses a role that row-level security does not
@@ -21,13 +36,19 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"regexp"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/httpapi"
+	"github.com/ChanatpakornS/Vein/src/server/internal/line"
 )
 
 // shutdownTimeout bounds how long serve waits for requests in flight once
@@ -36,6 +57,10 @@ const shutdownTimeout = 10 * time.Second
 
 // defaultAddr is the address serve listens on when VEIN_ADDR is unset.
 const defaultAddr = ":8080"
+
+// defaultDevAddr is the address serve listens on when VEIN_ADDR is unset
+// and the dev proxy is on: this machine only.
+const defaultDevAddr = "127.0.0.1:8080"
 
 func main() {
 	ctx, stop := notifyContext()
@@ -51,9 +76,12 @@ func main() {
 
 // notifyContext returns a context that ends at the first SIGINT or SIGTERM,
 // and a function that ends it and releases the signals. Both restore the
-// default handling of the signals before the context ends, so a second
-// signal ends the process at once instead of waiting for the shutdown. The
-// function is safe to call more than once, and at the same time as a signal.
+// handling the process started with before the context ends, so a second
+// signal ends the process at once instead of waiting for the shutdown,
+// unless the process started with that signal ignored, as a background job
+// of a non-interactive shell starts with SIGINT: signal.Stop then restores
+// the ignoring, and the second signal is ignored too. The function is safe
+// to call more than once, and at the same time as a signal.
 func notifyContext() (context.Context, context.CancelFunc) {
 	sigc := make(chan os.Signal, 1)
 	signal.Notify(sigc, os.Interrupt, syscall.SIGTERM)
@@ -84,20 +112,44 @@ func notifyContextWith(sigc chan os.Signal, release func(chan<- os.Signal)) (con
 }
 
 // run runs the command args names, reading its settings with getenv. No
-// argument serves; "migrate" migrates. It refuses any other argument, and
-// any argument after "migrate", before it reads a setting.
+// argument serves; "migrate" migrates; "create-org" creates an organisation
+// (see createOrg). It refuses any other command, and any argument after
+// "migrate", before it reads a setting.
 func run(ctx context.Context, args []string, getenv func(string) string) error {
 	if len(args) == 0 {
-		return serve(ctx, getenv, nil)
+		return serve(ctx, getenv, new(net.ListenConfig).Listen, nil)
+	}
+	if args[0] == "create-org" {
+		return createOrg(ctx, args[1:], getenv, os.Stdout, time.Now())
 	}
 	if args[0] != "migrate" {
-		return fmt.Errorf("unknown command %q", args[0])
+		return fmt.Errorf("unknown command %s", shown(args[0]))
 	}
 	if len(args) > 1 {
-		return fmt.Errorf("unexpected argument %q after migrate", args[1])
+		return fmt.Errorf("unexpected argument %s after migrate", shown(args[1]))
 	}
 	return migrate(ctx, getenv)
 }
+
+// plainArgument matches an argument that cannot be a connection URL or carry
+// its password: letters, digits, '_', '.', '=' and '-' only, so no ':', '/'
+// or '@'.
+var plainArgument = regexp.MustCompile(`^[A-Za-z0-9_.=-]{0,40}$`)
+
+// shown returns arg quoted for an error message if it matches plainArgument,
+// and "(not shown)" otherwise: an argument pasted by mistake may be a
+// connection URL with a password, and errors go to logs.
+func shown(arg string) string {
+	if plainArgument.MatchString(arg) {
+		return strconv.Quote(arg)
+	}
+	return "(not shown)"
+}
+
+// listenFunc opens a listener, as net.ListenConfig.Listen does. serve takes
+// one, so a test can see the address and context it listens with without
+// binding the address.
+type listenFunc func(ctx context.Context, network, address string) (net.Listener, error)
 
 // migrate applies the pending migrations, connecting as the schema owner
 // from VEIN_MIGRATE_URL.
@@ -121,10 +173,21 @@ func migrate(ctx context.Context, getenv func(string) string) error {
 // down within shutdownTimeout (see serveOn). It returns nil after a clean
 // shutdown.
 //
-// If ready is not nil, serve calls it with the address it listens on before
-// it accepts connections, so a test can find the port the system picked for
-// VEIN_ADDR 127.0.0.1:0.
-func serve(ctx context.Context, getenv func(string) string, ready func(addr string)) error {
+// serve opens its listener with listen, given ctx. If ready is not nil,
+// serve calls it with the address it listens on before it accepts
+// connections, so a test can find the port the system picked for VEIN_ADDR
+// 127.0.0.1:0.
+func serve(ctx context.Context, getenv func(string) string, listen listenFunc, ready func(addr string)) error {
+	// Read the settings first, so a bad one is refused before serve
+	// connects; the pool is filled in once open.
+	deps, err := serverDeps(nil, getenv)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	addr, err := listenAddr(getenv)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
 	url, err := requireEnv(getenv, "VEIN_DATABASE_URL")
 	if err != nil {
 		return err
@@ -133,19 +196,89 @@ func serve(ctx context.Context, getenv func(string) string, ready func(addr stri
 	if err != nil {
 		return err
 	}
+	deps.Pool = pool
 	// Deferred before serveOn runs, so the pool outlives the shutdown that
 	// waits for requests using it.
 	defer pool.Close()
 
-	var lc net.ListenConfig
-	ln, err := lc.Listen(ctx, "tcp", listenAddr(getenv))
+	ln, err := listen(ctx, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
 	if ready != nil {
 		ready(ln.Addr().String())
 	}
-	return serveOn(ctx, ln, httpapi.New(pool), shutdownTimeout)
+	return serveOn(ctx, ln, httpapi.NewServer(deps), shutdownTimeout)
+}
+
+// serverDeps returns the server's settings: the pool, the base domain from
+// VEIN_BASE_DOMAIN, and Secure session cookies everywhere but on the default
+// base domain, localhost, which development reaches over plain HTTP, and the
+// LINE Login channel from VEIN_LINE_CHANNEL_ID and VEIN_LINE_CHANNEL_SECRET;
+// without both, LINE linking answers that it is unavailable; and the app
+// (see webApp). It returns an error if VEIN_BASE_DOMAIN is not a bare domain
+// (see baseDomain), if only one of the LINE variables is set, naming them
+// and never their values, or if the app's setting is refused.
+func serverDeps(pool *db.AppPool, getenv func(string) string) (httpapi.Deps, error) {
+	domain, err := baseDomain(getenv)
+	if err != nil {
+		return httpapi.Deps{}, err
+	}
+	d := httpapi.Deps{
+		Pool:          pool,
+		BaseDomain:    domain,
+		SecureCookies: domain != defaultBaseDomain,
+		Hasher:        auth.DefaultHasher,
+	}
+	id := strings.TrimSpace(getenv("VEIN_LINE_CHANNEL_ID"))
+	secret := strings.TrimSpace(getenv("VEIN_LINE_CHANNEL_SECRET"))
+	switch {
+	case id != "" && secret != "":
+		d.LINE = &line.LoginClient{ChannelID: id, ChannelSecret: secret}
+	case id != "" || secret != "":
+		return httpapi.Deps{}, errors.New("VEIN_LINE_CHANNEL_ID and VEIN_LINE_CHANNEL_SECRET must be set together")
+	}
+	if d.Web, err = webApp(getenv, domain); err != nil {
+		return httpapi.Deps{}, err
+	}
+	return d, nil
+}
+
+// webApp returns the handler for the app: the static export in VEIN_WEB_DIR,
+// read now, or, in development, a proxy to the Next dev server at
+// VEIN_WEB_DEV_URL; nil, serving no app, when neither is set. It returns an
+// error if both are set, if VEIN_WEB_DIR is not a build of the app, or if
+// VEIN_WEB_DEV_URL is not a plain http or https address on this machine
+// (see loopbackHost) or is set with a base domain other than localhost: the
+// dev server is for development only. The build is read once, so a new one
+// is served only after a restart.
+func webApp(getenv func(string) string, domain string) (http.Handler, error) {
+	dir := strings.TrimSpace(getenv("VEIN_WEB_DIR"))
+	dev := strings.TrimSpace(getenv("VEIN_WEB_DEV_URL"))
+	switch {
+	case dir != "" && dev != "":
+		return nil, errors.New("set VEIN_WEB_DIR or VEIN_WEB_DEV_URL, not both")
+	case dir != "":
+		h, err := httpapi.NewWebApp(os.DirFS(dir))
+		if err != nil {
+			return nil, fmt.Errorf("VEIN_WEB_DIR: %w", err)
+		}
+		return h, nil
+	case dev != "":
+		u, err := url.Parse(dev)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
+			(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+			return nil, errors.New("VEIN_WEB_DEV_URL must be the dev server's address, such as http://127.0.0.1:3000")
+		}
+		if !loopbackHost(u.Hostname()) {
+			return nil, errors.New("VEIN_WEB_DEV_URL must be a dev server on this machine: localhost, 127.0.0.1 or [::1]")
+		}
+		if domain != defaultBaseDomain {
+			return nil, errors.New("VEIN_WEB_DEV_URL is for development only; it needs VEIN_BASE_DOMAIN unset or localhost")
+		}
+		return httpapi.NewWebDevProxy(u), nil
+	}
+	return nil, nil
 }
 
 // serveOn serves h on ln until ctx ends, and closes ln. Once ctx ends it
@@ -156,10 +289,7 @@ func serve(ctx context.Context, getenv func(string) string, ready func(addr stri
 // connections it accepted and returns that failure. It never returns with a
 // connection open.
 func serveOn(ctx context.Context, ln net.Listener, h http.Handler, timeout time.Duration) error {
-	srv := &http.Server{
-		Handler:           h,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
+	srv := newHTTPServer(h)
 	// Close cuts off every connection still open as serveOn returns: those
 	// Serve accepted before it failed, or the requests in flight when the
 	// timeout passed. After a clean Shutdown none is left. Its error, from
@@ -184,13 +314,56 @@ func serveOn(ctx context.Context, ln net.Listener, h http.Handler, timeout time.
 	return serveResult(<-served)
 }
 
-// listenAddr returns the address VEIN_ADDR names, or defaultAddr if getenv
-// reports it unset or empty.
-func listenAddr(getenv func(string) string) string {
-	if addr := getenv("VEIN_ADDR"); addr != "" {
-		return addr
+// The server's connection limits. A request's headers must arrive within
+// readHeaderTimeout, and the whole request within readTimeout, though the
+// API's handlers bound the body more tightly; a kept-alive connection is
+// closed after idleTimeout with no request.
+const (
+	readHeaderTimeout = 5 * time.Second
+	readTimeout       = 30 * time.Second
+	idleTimeout       = 60 * time.Second
+)
+
+// newHTTPServer returns the server for h, with its connection limits.
+func newHTTPServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		IdleTimeout:       idleTimeout,
 	}
-	return defaultAddr
+}
+
+// listenAddr returns the address VEIN_ADDR names, or defaultAddr if getenv
+// reports it unset or empty. With the dev proxy on (VEIN_WEB_DEV_URL set),
+// it defaults to defaultDevAddr instead, and returns an error if VEIN_ADDR
+// is not a loopback address: the Next dev server runs whatever code it is
+// sent, so it must not be reachable from another machine.
+func listenAddr(getenv func(string) string) (string, error) {
+	addr := getenv("VEIN_ADDR")
+	if strings.TrimSpace(getenv("VEIN_WEB_DEV_URL")) == "" {
+		if addr == "" {
+			return defaultAddr, nil
+		}
+		return addr, nil
+	}
+	if addr == "" {
+		return defaultDevAddr, nil
+	}
+	if host, _, err := net.SplitHostPort(addr); err != nil || !loopbackHost(host) {
+		return "", errors.New("VEIN_ADDR must be a loopback address, such as 127.0.0.1:8080, while VEIN_WEB_DEV_URL is set")
+	}
+	return addr, nil
+}
+
+// loopbackHost reports whether host, from a URL or a listen address, is
+// this machine by name or loopback address: localhost, 127.0.0.1 or ::1.
+func loopbackHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
 }
 
 // serveResult turns the error http.Server.Serve returned into serveOn's

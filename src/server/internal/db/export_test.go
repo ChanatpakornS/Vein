@@ -25,6 +25,9 @@ const AppRoleCheck = appRoleCheck
 // test finds among the statements a connection runs.
 const SessionState = sessionState
 
+// ConnectCheckTimeout bounds the checks the pool runs on a new connection.
+const ConnectCheckTimeout = connectCheckTimeout
+
 // ErrStateAtConnect is the error a pool refuses a new connection with when
 // the configuration's AfterConnect left session state on it.
 var ErrStateAtConnect = errStateAtConnect
