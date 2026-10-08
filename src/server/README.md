@@ -230,7 +230,12 @@ rules; where the code departs from one, the rule names the exception.
    default privileges in `0001_tenancy.sql`, which reach only tables that
    `vein`, the role that runs the migrations, creates in schema `public`.
    It never holds `TRUNCATE`, `REFERENCES`, `TRIGGER` or, from PostgreSQL
-   17, `MAINTAIN`, which row-level security does not restrict.
+   17, `MAINTAIN`, which row-level security does not restrict. An
+   append-only table, such as `audit_events` (AC-50), is the exception to
+   the default grants: its migration runs
+   `REVOKE UPDATE, DELETE ON <table> FROM vein_app`, and a `BEFORE` trigger
+   refuses `UPDATE`, `DELETE` and `TRUNCATE` from every role, the schema
+   owner's included. The guard's `appendOnlyTables` lists such tables.
 6. No function is `SECURITY DEFINER` unless it is reviewed into the
    guard's `reviewedDefiners`, because such a function runs as its owner,
    whom row-level security does not restrict. A reviewed one is
@@ -277,7 +282,9 @@ member of, owns or holds `CREATE` on, and on `CREATE` on the database
 that no function or operator of `vein_app`'s can stand ahead of
 `pg_catalog`'s on a `search_path`; on
 a view, materialized view or foreign table missing from
-`reviewedRelations`; on a listed view without `security_invoker`; and on a
+`reviewedRelations`; on a listed view without `security_invoker`; on a
+table in `appendOnlyTables` whose rows `vein_app`, or any role it is a
+member of, may update, on the table or any column, or delete; and on a
 list entry naming something that does not exist or, in `reviewedKeys`, a
 key that needs no review. A materialized view or foreign table can carry
 neither `security_invoker` nor row-level security, so list one only if it

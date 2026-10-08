@@ -58,6 +58,7 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 		nonTenant    map[string]bool
 		reviewed     map[string]bool
 		reviewedKeys map[string]bool
+		appendOnly   map[string]bool
 		definers     map[string]definer
 		orgs         map[string]bool // the organisations tables; nil means the guard's own
 		leakFrom     string          // the object every leak must name, or "" for none
@@ -392,6 +393,27 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 				GRANT EXECUTE ON FUNCTION {s}(text) TO {app};`,
 			definers: map[string]definer{"public.org_by_slug(text)": reviewedDefiners["public.org_by_slug(text)"], "public.{s}(text)": {source: " SELECT 1 ", returns: "integer"}}},
 
+		// AC-50: the audit log stays append-only.
+		{name: "AC-50/flags UPDATE on audit_events for the app role",
+			setup:    "GRANT UPDATE ON audit_events TO {app}",
+			leakFrom: "audit_events"},
+		{name: "AC-50/flags UPDATE on a column of audit_events for the app role",
+			setup:    "GRANT UPDATE (actor_name) ON audit_events TO {app}",
+			leakFrom: "audit_events"},
+		{name: "AC-50/flags DELETE on audit_events through a role the app role can SET ROLE to",
+			setup: `CREATE ROLE {s}_role NOLOGIN;
+				GRANT DELETE ON audit_events TO {s}_role;
+				GRANT {s}_role TO {app} WITH INHERIT FALSE;`,
+			leakFrom: "audit_events"},
+		{name: "AC-50/flags an append-only table that does not exist",
+			setup:      "SELECT 1",
+			appendOnly: map[string]bool{"public.audit_events": true, "public.{s}": true},
+			leakFrom:   "{s}"},
+		{name: "AC-50/passes an append-only table no role the app role can become may update or delete",
+			setup: isolatedTable + `
+				REVOKE UPDATE, DELETE ON {s} FROM {app};`,
+			appendOnly: map[string]bool{"public.audit_events": true, "public.{s}": true}},
+
 		{name: "AC-58/passes a tenant table with row-level security and tenant_isolation for all commands with USING and WITH CHECK",
 			setup: isolatedTable},
 		{name: "AC-58/passes a correct tenant_isolation with a restrictive policy beside it",
@@ -427,6 +449,9 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 			}
 			if tc.reviewedKeys != nil {
 				lists.reviewedKeys = expandKeys(tc.reviewedKeys, expand)
+			}
+			if tc.appendOnly != nil {
+				lists.appendOnly = expandKeys(tc.appendOnly, expand)
 			}
 			if tc.definers != nil {
 				lists.definers = map[string]definer{}

@@ -135,6 +135,13 @@ var reviewedDefiners = map[string]definer{
 	"public.org_by_slug(text)": {source: " SELECT o.id FROM public.orgs o WHERE o.slug = p_slug ", returns: "uuid"},
 }
 
+// appendOnlyTables are the tenant tables whose rows are never changed or
+// deleted, keyed schema.name. The app role, and every role it can become,
+// may hold neither UPDATE, on the table or any column, nor DELETE on them.
+var appendOnlyTables = map[string]bool{
+	"public.audit_events": true, // AC-50, migration 0008
+}
+
 // organisationTables are the tables whose tenant column is id, not org_id,
 // keyed schema.name: each row is an organisation.
 var organisationTables = map[string]bool{"public.orgs": true}
@@ -143,13 +150,13 @@ var organisationTables = map[string]bool{"public.orgs": true}
 // and the organisations tables. A guard case may list a scratch table among
 // the organisations tables, so that it need not change the shared orgs.
 type guardLists struct {
-	nonTenant, reviewed, reviewedKeys, orgs map[string]bool
-	definers                                map[string]definer
+	nonTenant, reviewed, reviewedKeys, appendOnly, orgs map[string]bool
+	definers                                            map[string]definer
 }
 
 // realGuardLists are the lists above, which the real guard uses.
-var realGuardLists = guardLists{nonTenant: nonTenantTables, reviewed: reviewedRelations, reviewedKeys: reviewedKeys, orgs: organisationTables,
-	definers: reviewedDefiners}
+var realGuardLists = guardLists{nonTenant: nonTenantTables, reviewed: reviewedRelations, reviewedKeys: reviewedKeys,
+	appendOnly: appendOnlyTables, orgs: organisationTables, definers: reviewedDefiners}
 
 // AC-58: a table without row-level security would show every organisation's
 // rows, so every table the migrations create must carry the tenant policy.
@@ -205,13 +212,13 @@ const currentOrgIDSource = " SELECT NULLIF(current_setting('app.org_id', true), 
 // policyCommands names the commands pg_policy.polcmd stands for.
 var policyCommands = map[string]string{"*": "ALL", "r": "SELECT", "a": "INSERT", "w": "UPDATE", "d": "DELETE"}
 
-// tenantLeaks is guardLeaks with the real reviewedKeys, reviewedDefiners and
-// organisations tables, for the cases that replace only the other two
-// allowlists.
+// tenantLeaks is guardLeaks with the real reviewedKeys, appendOnlyTables,
+// reviewedDefiners and organisations tables, for the cases that replace only
+// the other two allowlists.
 func tenantLeaks(t *testing.T, q catalog, appRole string, nonTenant, reviewed map[string]bool) (leaks []string, tenantTables int) {
 	t.Helper()
-	return guardLeaks(t, q, appRole, guardLists{nonTenant: nonTenant, reviewed: reviewed, reviewedKeys: reviewedKeys, orgs: organisationTables,
-		definers: reviewedDefiners})
+	return guardLeaks(t, q, appRole, guardLists{nonTenant: nonTenant, reviewed: reviewed, reviewedKeys: reviewedKeys,
+		appendOnly: appendOnlyTables, orgs: organisationTables, definers: reviewedDefiners})
 }
 
 // guardLeaks returns each way the objects in the database's own schemas (see
@@ -229,7 +236,9 @@ func tenantLeaks(t *testing.T, q catalog, appRole string, nonTenant, reviewed ma
 // security restricts none of them, or any privilege on a non-tenant table.
 // Every unique index and primary key of a tenant table leads with the tenant
 // column, and every foreign key pairs it with the tenant column of the table
-// it references, unless reviewed. No relation of any kind has a rewrite rule
+// it references, unless reviewed. No role the app role can act as may update
+// or delete the rows of an append-only table (see appendOnlyTables), on the
+// table or any column. No relation of any kind has a rewrite rule
 // other than a view's own SELECT rule, because a rule's actions run as the
 // relation's owner. A view, materialized view or foreign table is a leak
 // unless reviewed, and a reviewed view needs security_invoker.
@@ -428,6 +437,21 @@ func guardLeaks(t *testing.T, q catalog, appRole string, lists guardLists) (leak
 		}
 	}
 
+	// Append-only tables: no role the app role can act as may update, on
+	// the table or any column, or delete their rows.
+	for _, table := range collect(`
+		SELECT n.nspname || '.' || c.relname
+		FROM pg_class c
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relkind IN ('r', 'p') AND n.nspname || '.' || c.relname = ANY ($2)
+		  AND EXISTS (SELECT 1 FROM (`+appRoles+`) m
+		              WHERE has_table_privilege(m.oid, c.oid, 'UPDATE, DELETE')
+		                 OR has_any_column_privilege(m.oid, c.oid, 'UPDATE'))
+		ORDER BY 1`, appRole, listed(lists.appendOnly)) {
+		leaks = append(leaks, fmt.Sprintf("append-only table %s: role %s, or a role it can become, may update or delete its rows; want neither",
+			table, appRole))
+	}
+
 	// A view's own rule is its ON SELECT rule (ev_type 1), which the view
 	// checks above cover. Every other rule, on a relation of any kind, runs
 	// its actions as the relation's owner: on a view, even one with
@@ -445,7 +469,8 @@ func guardLeaks(t *testing.T, q catalog, appRole string, lists guardLists) (leak
 	for _, allowlist := range []struct {
 		name  string
 		names map[string]bool
-	}{{"nonTenantTables", lists.nonTenant}, {"reviewedRelations", lists.reviewed}, {"reviewedKeys", lists.reviewedKeys}} {
+	}{{"nonTenantTables", lists.nonTenant}, {"reviewedRelations", lists.reviewed}, {"reviewedKeys", lists.reviewedKeys},
+		{"appendOnlyTables", lists.appendOnly}} {
 		for name := range allowlist.names {
 			if !seen[name] {
 				leaks = append(leaks, fmt.Sprintf("%s lists %s, which does not exist or needs no review; remove it",
