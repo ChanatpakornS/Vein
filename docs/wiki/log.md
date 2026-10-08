@@ -108,3 +108,18 @@ Format defined in [`../index.md`](../index.md).
   packages `ok`).
 - Created wiki page: `architecture.md`.
 - Index: added `architecture.md` under Decisions.
+
+## 2026-10-08 — Web app as a Next.js static export
+
+- Ingested: `docs/raw/2026-10-08-frontend-nextjs-decision.md` (the product
+  owner's decision of 2026-10-08: `src/web` is Next.js, App Router, as a
+  static export served by `vein-api`, replacing Vite and React Router), as
+  built in VEIN-025 and VEIN-026.
+- Changed wiki page: `architecture.md` (Shape and API name the app as a
+  static export; new section on the export: `VEIN_WEB_DIR`, per-route HTML
+  with the 404 fallback, per-page CSP from inline-script hashes, the
+  `VEIN_WEB_DEV_URL` proxy, Client Components with TanStack Query and the
+  generated client, the `(member)` session gate, no dynamic segments;
+  the raw decision added to its Sources). The roadmap's Overview no longer
+  calls the app a single-page app.
+- Index: `architecture.md`'s line names the static export.

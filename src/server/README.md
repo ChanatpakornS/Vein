@@ -24,7 +24,9 @@ go test -race ./...
 ```
 
 Apply the migrations as the schema owner, then serve as the application
-role on `VEIN_ADDR`, which defaults to `:8080`.
+role on `VEIN_ADDR`, which defaults to `:8080` (to `127.0.0.1:8080` with
+`VEIN_WEB_DEV_URL`; see
+[Organisations and sign-in](#organisations-and-sign-in)).
 
 ```sh
 export VEIN_MIGRATE_URL='postgres://vein:vein@localhost:55432/vein?sslmode=disable'
@@ -36,8 +38,10 @@ go run ./cmd/vein-api
 From another terminal, `curl localhost:8080/healthz` answers
 `{"status":"ok"}`.
 
-`vein-api` with no argument serves, and `vein-api migrate` migrates; it
-refuses any other argument. Serving never migrates. It connects through
+`vein-api` with no argument serves, `vein-api migrate` migrates, and
+`vein-api create-org` creates an organisation (see
+[Organisations and sign-in](#organisations-and-sign-in)); it refuses any
+other command. Serving never migrates. It connects through
 `db.OpenApp`, which refuses a role that row-level security does not
 restrict: a superuser, a role with `BYPASSRLS`, the owner of any table
 with row-level security, forced or not, or a role that is a member of one
@@ -69,6 +73,43 @@ each time it lends it, after the release check. A tracer that is only a
 traced before the release check runs. On
 SIGINT or SIGTERM the server stops accepting connections and waits up to 10
 seconds for requests in flight; a second signal ends it at once.
+
+### Organisations and sign-in
+
+Each organisation is served at its own subdomain, `<slug>.<base domain>`,
+and the server finds the organisation from the request's host. Every API
+path is under `/api/v1`, and any other path under `/api` answers 404; the
+contract is [`internal/httpapi/openapi.json`](internal/httpapi/openapi.json).
+Serving reads these settings, besides `VEIN_DATABASE_URL` and `VEIN_ADDR`,
+and refuses to start on a bad one:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `VEIN_BASE_DOMAIN` | `localhost` | The domain each organisation is a subdomain of, such as `vein.example`: a bare domain, with no port, scheme or path. Off `localhost`, the session cookie is `Secure`, so serve over HTTPS. |
+| `VEIN_WEB_DIR` | unset: no app | The app's static export, `../web/out` after `pnpm build` in `src/web`, read once when the server starts, so restart the server after a new build. Every path that `/api` and `GET /healthz` do not take is the app's: the page `<path>.html` or `<path>/index.html`, else the file the path names, else `404.html` with status 404. A path with a segment starting with `.`, other than `.well-known`, is always the 404 page. Each page is sent under a Content-Security-Policy that allows its own inline scripts by their hashes and nothing else inline. |
+| `VEIN_WEB_DEV_URL` | unset | Development only: the address of `pnpm dev` (`next dev`) on this machine, `localhost`, `127.0.0.1` or `[::1]`, such as `http://127.0.0.1:3000`. The server passes the app's paths to it with the host unchanged. Not with `VEIN_WEB_DIR`, and only with the base domain `localhost`. While it is set, `VEIN_ADDR` defaults to `127.0.0.1:8080` and must be a loopback address, since the dev server runs whatever code it is sent. |
+| `VEIN_LINE_CHANNEL_ID`, `VEIN_LINE_CHANNEL_SECRET` | unset: LINE linking answers 503 `line_unavailable` | The LINE Login channel people link LINE through. Set both or neither; register `https://<slug>.<base domain>/api/v1/line/callback` as its callback URL. |
+
+Create an organisation with its first Org Admin, who gets a one-time code
+to sign in with (valid 72 hours). Like serving, `create-org` connects as
+the application role from `VEIN_DATABASE_URL`, on a migrated database:
+
+```sh
+go run ./cmd/vein-api create-org -name 'Wattana Hospital' -slug wattana -admin-staff-id A0001 -admin-name 'Somchai Jaidee'
+```
+
+It prints the organisation's address, the first Org Admin and the code,
+and nothing else keeps the code; to invite again, an Org Admin uses
+`POST /api/v1/people/{id}/invite`. With the default base domain, open
+`http://wattana.localhost:8080/first-sign-in`. Chrome and Firefox send
+every `*.localhost` name to this machine; Safari may not, so add each
+organisation you use to `/etc/hosts` (`sudo` needed):
+
+```sh
+echo '127.0.0.1 wattana.localhost' | sudo tee -a /etc/hosts
+```
+
+For `curl`, name the host: `curl -H 'Host: wattana.localhost:8080' 127.0.0.1:8080/api/v1/org`.
 
 ### Without Docker
 
@@ -173,14 +214,18 @@ With Docker, `docker compose down -v` resets everything.
 
 | Path | Holds |
 |---|---|
-| `cmd/vein-api` | The server binary: serve (no argument) and `migrate` |
-| `internal/httpapi` | HTTP handlers; so far only `GET /healthz` |
+| `cmd/vein-api` | The server binary: serve (no argument), `migrate` and `create-org` |
+| `internal/httpapi` | The HTTP server: `GET /healthz`, the JSON API under `/api/v1` (the route table in `routes.go`, the contract in `openapi.json`) and the app's files or the dev proxy (`web.go`) |
 | `internal/db` | Connections (`Open`, and `OpenApp` and `OpenAppConfig`, which return the checked `AppPool`), `Migrate`, tenant scoping (`InOrg`), and the store helpers `CheckID`, `InSavepoint`, `ConstraintViolated` and `ErrNotFound` |
 | `internal/db/migrations` | Forward-only SQL migrations, applied in name order |
 | `internal/names` | Cleaning and checking the names every store takes |
 | `internal/org` | Organisations, the unit tree, trading boundaries |
 | `internal/track` | Profession tracks and rank ladders |
 | `internal/people` | Staff and unit memberships |
+| `internal/auth` | Password and code hashing, credentials, sessions |
+| `internal/rbac` | The permission catalogue, built-in and custom roles, assignments |
+| `internal/audit` | The append-only audit log's writer |
+| `internal/line` | LINE Login and the people's LINE links |
 | `internal/eligibility` | Who may book a shift (structural checks) |
 | `internal/testdb` | Test helpers: pools on the migrated test database, and error assertions |
 | `compose.yaml`, `dev/initdb` | Local PostgreSQL: the Docker service and the role script |
@@ -416,3 +461,38 @@ statement that cannot run in a transaction block, such as
     (`names.MaxLength`). Never replace `name_has_visible_char`: PostgreSQL
     does not re-check rows when a function a check calls changes. A
     stricter rule is a new function and new checks.
+
+## API rules
+
+Every endpoint follows these rules, which the tests in `internal/httpapi`
+hold it to.
+
+1. Add a route only to the table in `routes.go`, with its access:
+   `public`, `signedIn`, `member` or `permitted` with one permission. Add
+   it to `openapi.json` with the same `x-vein-access` and
+   `x-vein-permission`; `TestRoutesMatchTheContract` fails until both
+   agree, and `pnpm gen:api` in `src/web` then updates the app's types.
+2. A `permitted` handler finds what it acts on, then calls
+   `authorize(unitID)` with the unit the permission must cover, before it
+   changes or shows anything; a handler that lists what any holder of the
+   permission may see calls `authorizeAnywhere()` instead. One that returns
+   without calling either answers 500, and `TestAC58EveryRouteChecksAccess`
+   fails. A unit, person or other ID of another organisation reads as
+   missing: 404 `not_found`.
+3. Creating, assigning or removing a role also calls
+   `Grants.CheckGrantable`, and inviting a person `Grants.CheckCovers`, so
+   no one gives, takes away or resets more than they hold.
+4. Record every change in the audit log with `call.record`, in the
+   request's transaction (AC-50), with IDs and display names only.
+5. Return the package's errors. `errors.go` maps each one a handler may
+   meet to a status and a code, which the app translates. Any other error
+   is logged and answered as 500 `internal`, never shown (rule 10).
+6. Use `call.ctx` for every database call or outside request. It ends
+   with the request, or after 15 seconds, so `serve`'s shutdown stays
+   bounded.
+7. Never wait on another service, such as LINE, while holding the
+   request's transaction or any database connection. Do that work in
+   `call.after`, which runs once the handler's transaction has committed
+   and holds none, and opens its own transaction with `db.InOrg` for what
+   it writes, as the LINE callback does. A request body is read before the
+   transaction starts, for the same reason.

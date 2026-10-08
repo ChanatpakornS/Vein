@@ -3,7 +3,8 @@
 ## Overview
 
 This roadmap turns the M1 story spec into working software. Vein is a Go
-JSON API and a React single-page app on PostgreSQL, with tenant isolation
+JSON API and a React app on Next.js, exported as static files that the Go
+server serves on the API's origin, on PostgreSQL, with tenant isolation
 enforced by the database itself. Delivery runs as nine sequential plans,
 each ending in tested, working software: five reach the Stage 1 pilot, one
 prepares hosting, and three deliver Stage 2 trading. Only Plan 1 is written
