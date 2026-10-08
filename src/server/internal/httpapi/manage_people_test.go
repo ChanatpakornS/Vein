@@ -1,10 +1,14 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
 )
 
@@ -168,4 +172,51 @@ func TestAC05SettingTheActiveStateAgainIsNotAudited(t *testing.T) {
 	t.Run("AC-05/a body without active is refused", func(t *testing.T) {
 		expectError(t, s.admin.do(http.MethodPut, path, map[string]any{}), http.StatusBadRequest, "bad_request")
 	})
+}
+
+// AC-05: a deactivation request ends the person's sessions even when they
+// are already inactive, as when a sign-in raced an earlier deactivation, so
+// a later reactivation brings no session back; the no-op is not audited.
+func TestAC05DeactivatingAnInactivePersonStillEndsTheirSessions(t *testing.T) {
+	s := setUpStaffed(t, newOrgFixture(t, testdb.New(t), nil))
+	var staffID string
+	for _, p := range decodeBody[[]personListBody](t, s.admin.mustDo(http.MethodGet, "/api/v1/people", nil, http.StatusOK)) {
+		if p.StaffID == "S0001" {
+			staffID = p.ID
+		}
+	}
+	// Deactivated with the staff member's session left behind.
+	testdb.InOrg(t, s.pool, s.org.ID, func(tx pgx.Tx) error {
+		_, err := people.SetActive(context.Background(), tx, staffID, false)
+		return err
+	})
+	path := "/api/v1/people/" + staffID + "/active"
+	if p := decodeBody[personListBody](t, s.admin.mustDo(http.MethodPut, path, map[string]bool{"active": false}, http.StatusOK)); p.Active {
+		t.Errorf("after deactivating: %+v", p)
+	}
+	if got := s.events(t, "person.deactivated"); len(got) != 0 {
+		t.Errorf("person.deactivated = %+v, want none for a no-op", got)
+	}
+	s.admin.mustDo(http.MethodPut, path, map[string]bool{"active": true}, http.StatusOK)
+	expectError(t, s.staff.do(http.MethodGet, "/api/v1/session", nil), http.StatusUnauthorized, "no_session")
+}
+
+// AC-06: reactivating a person who is already active changes nothing, so it
+// answers 200 even for a caller who does not cover their roles.
+func TestAC06ReactivatingAnActivePersonIsANoOp(t *testing.T) {
+	s := setUpStaffed(t, newOrgFixture(t, testdb.New(t), nil))
+	var approverID string
+	for _, p := range decodeBody[[]personListBody](t, s.wardAdmin.mustDo(http.MethodGet, "/api/v1/people", nil, http.StatusOK)) {
+		if p.StaffID == "P0001" {
+			approverID = p.ID
+		}
+	}
+	p := decodeBody[personListBody](t, s.wardAdmin.mustDo(http.MethodPut, "/api/v1/people/"+approverID+"/active",
+		map[string]bool{"active": true}, http.StatusOK))
+	if !p.Active {
+		t.Errorf("person = %+v", p)
+	}
+	if got := s.events(t, "person.reactivated"); len(got) != 0 {
+		t.Errorf("person.reactivated = %+v, want none", got)
+	}
 }

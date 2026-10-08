@@ -262,11 +262,13 @@ func listAssignments(c *call) (int, any, error) {
 	if err := c.authorizeAnywhere(); err != nil {
 		return 0, nil, err
 	}
-	tree, err := c.loadTree()
+	// The rows first, so every unit they name is in the tree read after
+	// them, whatever is created in between.
+	all, err := rbac.ListAssignments(c.ctx, c.tx)
 	if err != nil {
 		return 0, nil, err
 	}
-	all, err := rbac.ListAssignments(c.ctx, c.tx)
+	tree, err := c.loadTree()
 	if err != nil {
 		return 0, nil, err
 	}

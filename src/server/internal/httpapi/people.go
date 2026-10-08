@@ -161,11 +161,13 @@ func listPeople(c *call) (int, any, error) {
 	if err := c.authorizeAnywhere(); err != nil {
 		return 0, nil, err
 	}
-	tree, err := c.loadTree()
+	// The rows first, so every home unit they name is in the tree read
+	// after them, whatever is created in between.
+	all, err := people.List(c.ctx, c.tx)
 	if err != nil {
 		return 0, nil, err
 	}
-	all, err := people.List(c.ctx, c.tx)
+	tree, err := c.loadTree()
 	if err != nil {
 		return 0, nil, err
 	}
@@ -244,7 +246,8 @@ type activeBody struct {
 // each of their roles at its unit (AC-06): for a reactivation, of the roles
 // they get back. Deactivating ends their sessions, and is refused for the
 // organisation's last Org Admin. Setting the state a person already has
-// changes nothing and is not audited.
+// changes nothing and is not audited; a deactivation request still ends
+// their sessions.
 func setPersonActive(c *call) (int, any, error) {
 	in := c.body.(*activeBody)
 	if in.Active == nil {
@@ -269,10 +272,11 @@ func setPersonActive(c *call) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	if active {
-		// Only now, active in this transaction, do they hold their roles'
-		// permissions; a refusal rolls the reactivation back.
-		if err := c.checkCoversPerson(p.ID); err != nil {
+	if !active {
+		// Every deactivation request ends their sessions, even one that
+		// changes nothing, so no session made around an earlier one
+		// survives to a reactivation.
+		if err := auth.EndSessions(c.ctx, c.tx, p.ID); err != nil {
 			return 0, nil, err
 		}
 	}
@@ -280,10 +284,12 @@ func setPersonActive(c *call) (int, any, error) {
 	if !changed {
 		return http.StatusOK, personListOf(p), nil
 	}
-	action := "person.reactivated"
-	if !active {
-		action = "person.deactivated"
-		if err := auth.EndSessions(c.ctx, c.tx, p.ID); err != nil {
+	action := "person.deactivated"
+	if active {
+		action = "person.reactivated"
+		// Only now, active in this transaction, do they hold their roles'
+		// permissions; a refusal rolls the reactivation back.
+		if err := c.checkCoversPerson(p.ID); err != nil {
 			return 0, nil, err
 		}
 	}

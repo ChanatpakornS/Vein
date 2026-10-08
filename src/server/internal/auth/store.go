@@ -354,7 +354,10 @@ func (c credentialsRow) checkLock(h Hasher, secret string, now time.Time) error 
 // staffID, compared as people.StaffIDKey compares them. The query names the
 // organisation as well as leaving it to row-level security, so a role that
 // bypasses the policy reaches no other organisation's person. The row is
-// locked so concurrent attempts are counted one after another. A
+// locked so concurrent attempts are counted one after another, and the
+// person's row is share-locked, so an attempt that meets a deactivation in
+// flight waits for it, then reads the person again and finds them inactive
+// (AC-05): no session is made after the deactivation ended theirs. A
 // staff ID that names no active person with credentials returns
 // ErrInvalidCredentials after spending a hash's time on secret, which
 // callers pass through hashable first, and a locked person a *LockedError
@@ -370,7 +373,7 @@ func lockCredentials(ctx context.Context, tx pgx.Tx, h Hasher, staffID, secret s
 		SELECT c.person_id::text, c.password_hash, c.code_hash, c.code_expires_at, c.failed_attempts, c.locked_until
 		FROM persons p JOIN credentials c ON c.org_id = p.org_id AND c.person_id = p.id
 		WHERE p.org_id = current_org_id() AND p.staff_id_key = $1 AND p.active
-		FOR UPDATE OF c`, people.StaffIDKey(staffID),
+		FOR UPDATE OF c FOR SHARE OF p`, people.StaffIDKey(staffID),
 	).Scan(&c.personID, &c.passwordHash, &c.codeHash, &c.codeExpiresAt, &c.failed, &c.lockedUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		h.Waste(secret)

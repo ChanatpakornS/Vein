@@ -312,6 +312,23 @@ func (c *call) run() (int, any, error) {
 		if c.grants, err = rbac.GrantsOf(c.ctx, c.tx, c.principal.PersonID); err != nil {
 			return 0, nil, err
 		}
+		if len(c.grants) == 0 {
+			// A deactivation that committed after the session was looked
+			// up leaves the person no grants and ends their session. Look
+			// again, so they answer as signed out, not as forbidden: each
+			// statement sees every commit the one before it saw.
+			if ck, err := c.r.Cookie(sessionCookie); err == nil {
+				_, err := auth.Lookup(c.ctx, c.tx, ck.Value, c.now)
+				if errors.Is(err, auth.ErrNoSession) {
+					c.clearSession()
+					c.keepOnError = true
+					return 0, nil, errNoSession
+				}
+				if err != nil {
+					return 0, nil, err
+				}
+			}
+		}
 	}
 	status, body, err := c.route.handle(c)
 	if err == nil && c.route.access == permitted && !c.authorized {
