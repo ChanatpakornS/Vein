@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 4)
 acs: [AC-05]
 deferred: [AC-05]
 depends_on: [VEIN-028]
-status: feedback
+status: dev
 ---
 
 # VEIN-031 — Read staff lists from Excel
@@ -37,6 +37,13 @@ status: feedback
 - **Plan deviations:** none; rows keyed by `StaffIDKey(CleanStaffID(cell))`; go.mod and go.sum match the plan.
 - **Not done:** API (VEIN-032) and screen (VEIN-038).
 
+### Round 2
+
+- **Commits:** `ec8a694` VEIN-031 fix: stream the sheet, keep read causes, match slashed unit names, refuse non-text staff IDs
+- **Files:** `internal/staffimport/staffimport.go`, `staffimport_test.go`
+- **Fixes:** (1) the first sheet is streamed by an XML reader that keeps columns A–E, refuses past 20,000 lines (`4×MaxRows`) and writes a cut-down sheet back before `GetRows`. (2) a read error partway through returns `ErrUnreadable`. (3) a unit cell is matched as a whole name first, then as a path. (4) causes are wrapped as `read staff list: %w: %w` with `ErrUnreadable` first, without cell text; a workbook with no sheet is unreadable. (5) non-text staff ID cells (long numbers, error values) are reported as `staff_id_invalid` (`Row.StaffIDNotAnID`).
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0; coverage `--ticket VEIN-031 --check` PASS. QA's tests unchanged and passing.
+
 ## QA
 
 ### Round 1 — FAIL
@@ -65,3 +72,14 @@ status: feedback
   4. `staffimport.go:55,60,64`: the cause is discarded, so an I/O error, a password-protected file and a limit hit all read as "not an Excel workbook". Wrap the cause (`%w: %w`) keeping `ErrUnreadable` matchable, without cell text; a workbook with no sheet is `ErrUnreadable`. (review)
   5. Staff ID cells that are not text can import a wrong ID: a 16+ digit number reads as `9.00719925474099E+15`, and an error value like `#N/A` passes `CleanStaffID`. Report both as `staff_id_invalid`, keeping QA's numeric and zero-padded cases passing, and say in the doc that the ID column should be text. (review; QA)
 - **Non-blocking** (ride along): state in comments that track names and rank names are unique per organisation and track (so no ambiguity code is needed). Left: header text is not checked, since the story lets wording vary (review asked for it; QA's tests rely on free wording); case-folded or NFC matching of names (QA's tests treat other-case unit names as they are now); the per-row unit scan cost.
+
+### Round 2 — 2026-10-08
+
+- **Checked by the orchestrator** (QA's tests unchanged and passing): `gofmt`, `go vet`, package tests and coverage `--ticket VEIN-031 --check` PASS. Round 1 items 1–5 fixed. A second review of the new streaming reader found ways around its bounds.
+- **Blocking:**
+  1. Repeated or out-of-order cell refs in a row defeat the A–E cap. Within a row the column must increase strictly (reset per row); otherwise `ErrUnreadable`. (review)
+  2. Cell text is unbounded (`DecodeElement` on `<c>`), so one huge cell or `t`/`s` attribute allocates hundreds of MB. Read `<c>` with a manual token loop, cap its text near 4×32,767 bytes (Excel's longest cell), accept `t` only from {"", n, s, str, inlineStr, b, e, d} and `s` only as 1–9 digits. (review)
+  3. XML nesting depth is unbounded in the `Token` loop. Cap depth at about 32 and return `ErrUnreadable`. (review)
+  4. `xl/sharedStrings.xml` is decoded whole with no size cap. Refuse it above about 16 MiB before `GetRows`. (review)
+  - Keep the 64 MiB unzip limits, so QA's `ErrTooManyRows` and `ErrUnreadable` expectations (`staffimport_qa_test.go` 249–319) still hold.
+- **Non-blocking** (left): as round 1.
