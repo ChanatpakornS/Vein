@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 3)
 acs: [AC-04]
 deferred: [AC-04]
 depends_on: [VEIN-029]
-status: todo
+status: dev
 ---
 
 # VEIN-030 — Define shift types
