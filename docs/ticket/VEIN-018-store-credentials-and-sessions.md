@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 6)
 acs: [AC-09, AC-58]
 deferred: [AC-09, AC-58]
 depends_on: [VEIN-016, VEIN-017]
-status: qa
+status: feedback
 ---
 
 # VEIN-018 — Store credentials and sessions
@@ -41,8 +41,27 @@ Invite, sign in with a code or password, set a password, look up a session and s
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (10 packages, 0 skipped); the concurrency tests `-count=10` exit 0; the 0007 SQL case script (one transaction as the owner, ROLLBACK) 79/79 pass, nothing left behind; coverage script `--ticket VEIN-018 --check` PASS.
+- **Tests added:** commit `23d68ca`, `internal/auth/store_concurrency_acceptance_test.go`: `TestAC09ConcurrentSignIn` (two and racing sign-ins with one code make exactly one session; two and racing wrong passwords at nine failures reach the lock; two at eight failures are both counted) and `TestAC58SessionsStayInsideTheOrganisation` (a token stored in both organisations finds only the scoped one's person; signing out or setting a password across organisations changes nothing).
+- **SQL case groups (0007):** structure 5/5, defaults and nullability 11/11, checks 8/8, uniqueness 5/5, composite foreign keys 6/6, unscoped `vein_app` 9/9, scoped to A 23/23, scoped to B 5/5, privileges 6/6, cascade 1/1.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-09 | `TestAC09FirstSignIn/AC-09/*` (9), `TestAC09ConcurrentSignIn/AC-09/*` (5) | pass |
+| AC-58 | `TestAC58SignInStaysInsideTheOrganisation/AC-58/*` (3), `TestAC58SessionsStayInsideTheOrganisation/AC-58/*` (3), SQL groups 1–10 | pass |
+
+- **Line coverage:** cmd/vein-api 100.0%, auth 84.9%, db 90.5%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 95.8%, people 95.4%, testdb 74.5%, track 95.2%.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-08
+
+- **Blocking:**
+  1. `store.go:236`: a wrong `current` password in `SetPassword` is neither counted nor refused while locked, so a stolen session can guess the password without limit. Lock and read `failed_attempts` and `locked_until` with the row, refuse with `LockedError` while locked, and count a wrong `current` through the same failure logic as `SignIn` (the caller commits after `ErrInvalidCredentials`). (review)
+  2. `store.go:327`: a locked person's attempt returns before any hash, so it answers faster than an unknown ID or a wrong password and shows the staff ID exists. Spend the same hash before returning `LockedError`. (review)
+  3. `store.go:220`: `SetPassword` does not re-check that the caller's session is still live after taking the row lock; a sign-in with a fresh code in between ends that session, yet the password is still set. Check the session in the same transaction after the lock and return `ErrNoSession` if it is gone. (review)
+- **Non-blocking:**
+  - Expired sessions are never deleted (`store.go:285`); the plan accepts this until the jobs table (A4).
+  - `SignOut` treats a malformed session ID as success (`store.go:282`), as documented.
