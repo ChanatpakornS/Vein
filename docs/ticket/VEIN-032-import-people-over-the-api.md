@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 5)
 acs: [AC-05, AC-06]
 deferred: [AC-05, AC-06]
 depends_on: [VEIN-030, VEIN-031]
-status: dev
+status: qa
 ---
 
 # VEIN-032 — Import people over the API
@@ -30,7 +30,13 @@ status: dev
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `9dc3840` VEIN-032 feat: import people over the API
+- **Files:** `internal/people/import.go`, `import_test.go` (new); `internal/audit/audit.go` (`RecordAll`), `recordall_test.go` (new); `internal/httpapi/people.go`, `people_test.go` (new), `api.go` (`route.maxBody`, `decode` takes a limit, `preparer` hook), `routes.go`, `errors.go`, `openapi.json`, `vein023_acceptance_test.go` (one AC-58 target); `src/web/src/api/schema.ts` (regenerated)
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0; coverage `--ticket VEIN-032 --check` PASS (AC-05, AC-06); `pnpm check:api`, `pnpm typecheck`, `pnpm test` (77) pass; 5,000 rows import in about 1.3 s over HTTP.
+- **Plan deviations:** the workbook is read before the transaction by a `preparer` hook, and its error is reported only after `authorizeAnywhere` (so no permission still answers 403); the handler takes `c.lockTree()` before matching rows; extra tests for an inactive person staying inactive, a move out of the caller's scope being refused, and the first 200 problems; the openapi summary names the import refusals.
+- **Not done:** none.
 
 ## QA
 
