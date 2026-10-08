@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 1)
 acs: [AC-05]
 deferred: [AC-05]
 depends_on: [VEIN-027]
-status: qa
+status: feedback
 ---
 
 # VEIN-028 — Match staff IDs ignoring case
@@ -40,8 +40,23 @@ Sign-in and the import treat `n001` and `N001` as one staff ID; the stored ID ke
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (13 packages, 0 skipped); coverage `--ticket VEIN-028 --check --list-tests` PASS (AC-05 186 tests); the case script by hand, 54 pass.
+- **Tests added:** commit `c9dc966`: `internal/db/migration0011_qa_acceptance_test.go` with `testdata/migration0011_cases.sql` (`TestAC05AC58Migration0011Cases`, 54; `TestAC05Migration0011OnA0010Database`, 7, on a real database migrated to 0010 through the migrator); `internal/auth/staffid_case_qa_acceptance_test.go` (`TestAC09QASignInStaffIDCase`, 5); `internal/people/staffid_case_qa_acceptance_test.go` (`TestAC05QAStaffIDCase`, 5).
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-05 | `TestAC05AC58Migration0011Cases/AC-05/*` (key values, A–Z only, uniqueness per organisation, updates, direct writes refused, index); `TestAC05Migration0011OnA0010Database/AC-05/*` (refusal, no partial state, applies after a fix); `TestAC05QAStaffIDCase/AC-05/*` (concurrent case variants, Go and database agree on edge characters) | pass |
+| AC-09 | `TestAC09SignInIgnoresTheCaseOfTheStaffID`, `TestAC09QASignInStaffIDCase/AC-09/*` (case variants share one lockout; another organisation's ID neither shares it nor is reached) | pass |
+| AC-58 | `TestAC05AC58Migration0011Cases/AC-58/*` | pass |
+
+- **Notes:** "ignore case" comes from the ticket and plan D1 (default while the owner's answer is open); an exact duplicate reports `persons_staff_id_unique`, mapped to the same error; the migration's refusal names no organisation.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-08
+
+- **Blocking:**
+  1. `people.go:133` `StaffIDKey` maps invalid UTF-8 bytes to U+FFFD, so two different malformed IDs share a key while PostgreSQL refuses both; the importer (VEIN-031) will key rows by it. Lower A–Z bytewise instead, and say in its doc that callers pass `CleanStaffID`'s result. (review)
+- **Non-blocking** (ride along): compare Go and SQL keys for every non-surrogate code point instead of 8 samples (review); add `persons_staff_id_key_unique` to the `writeError` table test (review); `lockCredentials` adds `p.org_id = current_org_id()` beside RLS (review); `LOCK TABLE persons IN SHARE ROW EXCLUSIVE MODE` before 0011's duplicate check, updating its pin (unshipped), keeping the message free of organisation and staff IDs as QA's test expects (review). The shared lockout across case variants the review asked to test is proven by QA's `TestAC09QASignInStaffIDCase`.
