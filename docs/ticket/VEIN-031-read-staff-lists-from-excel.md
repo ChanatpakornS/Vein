@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 4)
 acs: [AC-05]
 deferred: [AC-05]
 depends_on: [VEIN-028]
-status: dev
+status: done
 ---
 
 # VEIN-031 — Read staff lists from Excel
@@ -43,6 +43,14 @@ status: dev
 - **Files:** `internal/staffimport/staffimport.go`, `staffimport_test.go`
 - **Fixes:** (1) the first sheet is streamed by an XML reader that keeps columns A–E, refuses past 20,000 lines (`4×MaxRows`) and writes a cut-down sheet back before `GetRows`. (2) a read error partway through returns `ErrUnreadable`. (3) a unit cell is matched as a whole name first, then as a path. (4) causes are wrapped as `read staff list: %w: %w` with `ErrUnreadable` first, without cell text; a workbook with no sheet is unreadable. (5) non-text staff ID cells (long numbers, error values) are reported as `staff_id_invalid` (`Row.StaffIDNotAnID`).
 - **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0; coverage `--ticket VEIN-031 --check` PASS. QA's tests unchanged and passing.
+
+### Round 3
+
+- **Commits:** `3439c75` VEIN-031 fix: keep cell columns in order, bound cell text, types, styles, XML depth and shared strings
+- **Files:** `internal/staffimport/staffimport.go`, `staffimport_test.go`
+- **Fixes:** (1) columns must increase strictly within a row (`TestAC05ReadRefusesCellsOutOfColumnOrder`). (2) `<c>` is read by a token loop (`readCell`) with text capped at 4×32,767 bytes, `t` from a fixed set and `s` as 1–9 digits (`TestAC05ReadRefusesCellsExcelCannotHold`). (3) XML depth above 32 is refused (`TestAC05ReadRefusesXMLNestedTooDeep`). (4) `xl/sharedStrings.xml` above 16 MiB is refused before `GetRows` (`TestAC05ReadRefusesHugeSharedStrings`). Errors never carry cell text; unzip limits stay 64 MiB.
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0; coverage `--ticket VEIN-031 --check` PASS. QA's tests unchanged and passing.
+- **Plan deviations:** text in `<f>` and `rPh` is skipped, bounded only by the unzip limit and the depth cap.
 
 ## QA
 
@@ -83,3 +91,9 @@ status: dev
   4. `xl/sharedStrings.xml` is decoded whole with no size cap. Refuse it above about 16 MiB before `GetRows`. (review)
   - Keep the 64 MiB unzip limits, so QA's `ErrTooManyRows` and `ErrUnreadable` expectations (`staffimport_qa_test.go` 249–319) still hold.
 - **Non-blocking** (left): as round 1.
+
+### Round 3 — 2026-10-08
+
+- **Checked by the orchestrator** (QA's tests unchanged): `gofmt -l .` empty, `go vet` exit 0, `go test -race -count=1 ./internal/staffimport/` ok, coverage `--ticket VEIN-031 --check` PASS (AC-05 pass).
+- **Blocking:** none. All four round 2 items fixed.
+- **Non-blocking** (left): as round 1; formula and phonetic text are bounded only by the unzip limit and depth cap.
