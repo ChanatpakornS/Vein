@@ -61,7 +61,11 @@ func TestAC09OneTimeCodes(t *testing.T) {
 		}
 	})
 	t.Run("AC-09/anything else is not a code", func(t *testing.T) {
-		for _, typed := range []string{"", "7KQ2M", "7KQ2M-X9RTAA", "7KQ2M-X9RTU", "๗KQ2M-X9RTA"} {
+		for _, typed := range []string{"", "7KQ2M", "7KQ2M-X9RTAA", "7KQ2M-X9RTU", "๗KQ2M-X9RTA",
+			"\u0131KQ2M-X9RTA", // dotless i, which upper-cases to I
+			"7KQ2M-X9RT\u017f", // long s, which upper-cases to S
+			"7\u212aQ2M-X9RTA", // Kelvin sign, which lower-cases to k
+		} {
 			if _, ok := auth.NormalizeCode(typed); ok {
 				t.Errorf("NormalizeCode(%q) accepted it", typed)
 			}

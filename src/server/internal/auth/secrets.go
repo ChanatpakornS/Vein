@@ -70,9 +70,16 @@ func NewCode() (string, error) {
 
 // NormalizeCode returns the code typed as input in the form NewCode's hash
 // was made from: upper case, without spaces or hyphens, with I and L read as
-// 1 and O as 0. It reports false if what is left is not CodeLength symbols of
-// the alphabet.
+// 1 and O as 0. It reports false if input holds anything but ASCII, or if
+// what is left is not CodeLength symbols of the alphabet. ASCII is checked
+// before case is folded, because Unicode folds some other letters onto the
+// alphabet, such as dotless i onto I.
 func NormalizeCode(input string) (string, bool) {
+	for i := 0; i < len(input); i++ {
+		if input[i] >= utf8.RuneSelf {
+			return "", false
+		}
+	}
 	var sb strings.Builder
 	for _, r := range strings.ToUpper(input) {
 		switch r {
@@ -83,7 +90,7 @@ func NormalizeCode(input string) (string, bool) {
 		case 'O':
 			r = '0'
 		}
-		if r > 127 || !strings.ContainsRune(codeAlphabet, r) {
+		if !strings.ContainsRune(codeAlphabet, r) {
 			return "", false
 		}
 		sb.WriteRune(r)
@@ -103,7 +110,7 @@ var tokenEncoding = base64.RawURLEncoding
 // which is all the database stores.
 func NewToken() (token string, hash []byte, err error) {
 	b := make([]byte, tokenBytes)
-	if _, err := rand.Read(b); err != nil {
+	if _, err = rand.Read(b); err != nil {
 		return "", nil, fmt.Errorf("new token: %w", err)
 	}
 	token = tokenEncoding.EncodeToString(b)
