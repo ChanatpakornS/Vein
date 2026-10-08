@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 12)
 acs: [AC-09, AC-50]
 deferred: [AC-09, AC-50]
 depends_on: [VEIN-023]
-status: feedback
+status: done
 ---
 
 # VEIN-024 — Link LINE with explicit consent
@@ -38,6 +38,14 @@ After setting a password, a person can link LINE only by consenting; the link an
 - **Plan deviations:** `0010_line.sql` is the plan's file, pin `67ed21db…bc84` added; both tables are ordinary tenant tables, so no guard list changed; `POST /line/link` uses `bodyOf[startLinkBody]` and lists 400 and 413; `Session` gains a required `lineLinked`; audit `After` is `{"consentedAt": …}`, and no event carries the LINE user ID; the three LINE routes are `member`; `serverDeps` trims both LINE variables and refuses a half-set pair without printing values; `TestAC09ServerDepsReadsTheLINEChannel` renamed for the coverage script.
 - **Not done:** the LINE client is tested against a local server built from LINE's documents; the live check is the Plan 6 pilot. `line.linked`/`line.unlinked` have no scope unit (Plan 9 read side).
 
+### Round 2
+
+- **Commits:** `e4aeac3` VEIN-024 fix: call LINE with no connection held, log unknown states, mark relinks, normalise the redirect host, redirect session-less callbacks, name LINE's error; `b9d9e70` VEIN-024 fix: Begin deletes the session's earlier link requests, so only the latest state is live
+- **Files:** `internal/httpapi/api.go`, `line.go`, `routes.go`, `openapi.json`, `line_test.go`, `roles_test.go`, `vein024_acceptance_test.go`; `internal/line/login.go`, `login_test.go`, `store.go`, `store_test.go`
+- **Fixes:** (1) the callback claims the state and commits; a post-commit `call.after` hook calls LINE with no connection held, then links and audits in a new `db.InOrg` (`TestASlowLINEHoldsNoDatabaseConnection`, one-connection pool, stalled LINE). (2) unknown or expired states logged at warn with route and person, never the state. (3) `line.Link` returns the replaced consent time; a relink's `Before` is `{"consentedAt": previous}`. (4) `normalHost` (lowercase, one trailing dot dropped) feeds both `orgOf` and the redirect URI. (5) `Begin` deletes the session's earlier requests. (6) routes gain `failTo`; the callback answers 303 to `/link-line?result=failed` with no session or before a password is set, clearing a stale cookie. (7) a LINE refusal reads `status N: <code>`, the code only if it matches `^[a-z_]{1,64}$`.
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0 (13 packages); coverage `--ticket VEIN-024 --check` PASS (AC-09 290 tests, AC-50 partial 62).
+- **QA test changes** (cleared by the orchestrator): in `vein024_acceptance_test.go`, the session-less callback (and the one at another organisation's host) now expects 303 to the failure page, and the consent subtest checks the second start's state and that the first start's row is gone. `TestAC58EveryRouteChecksAccess` expects 303 for a route with `failTo`.
+
 ## QA
 
 ### Round 1 — PASS
@@ -67,3 +75,9 @@ After setting a password, a person can link LINE only by consenting; the link an
   6. `api.go:229-236`: a callback without a session answers 401 JSON to a browser navigation. Redirect to the app's failure page instead, still clearing the cookie. (review; QA)
   7. `login.go:125-128`: every non-200 from LINE is reduced to `status N`. Decode LINE's `error` field into the wrapped, logged error (never a secret), so `invalid_client` and an outage can be told apart from a bad code. (review)
 - **Non-blocking:** a nonce and local `iss`/`exp` checks on the ID token. The token comes back from our own server-to-server code exchange, under a state bound to the session, so I traced no path that injects one; worth adding with the Plan 6 live check (review). Audit events for refused link attempts (AC-50 covers changes, not attempts) (review). Left: one LINE account may link to one person in each organisation, as the ticket says; say so in the migration comment if 0010 is touched again (review).
+
+### Round 2 — 2026-10-08
+
+- **Checked by the orchestrator** (no QA rerun; two QA assertions changed as cleared above): `gofmt -l .` empty, `go vet ./...` exit 0, `go test -race -count=1` for `httpapi`, `line`, `cmd/vein-api` ok, coverage `--ticket VEIN-024 --check` PASS (AC-09 pass, AC-50 partial as deferred).
+- **Blocking:** none. All seven round 1 items fixed.
+- **Non-blocking** (left): a nonce and local `iss`/`exp` checks (with the Plan 6 live LINE check); audit events for refused link attempts; one LINE account per person in each organisation, as designed.
