@@ -124,7 +124,8 @@ func TestAC09LinksAndUnlinks(t *testing.T) {
 	const annLINE = "U00000000000000000000000000000001"
 
 	testdb.InOrg(t, pool, s.org.ID, func(tx pgx.Tx) error {
-		return line.Link(ctx, tx, s.ann.ID, annLINE, t0, t0.Add(time.Minute))
+		_, err := line.Link(ctx, tx, s.ann.ID, annLINE, t0, t0.Add(time.Minute))
+		return err
 	})
 	t.Run("AC-09/the person is linked", func(t *testing.T) {
 		testdb.InOrg(t, pool, s.org.ID, func(tx pgx.Tx) error {
@@ -137,7 +138,8 @@ func TestAC09LinksAndUnlinks(t *testing.T) {
 	})
 	t.Run("AC-09/one LINE account links one person of an organisation", func(t *testing.T) {
 		err := testdb.InOrgRolledBack(t, pool, s.org.ID, func(tx pgx.Tx) error {
-			return line.Link(ctx, tx, s.bee.ID, annLINE, t0, t0)
+			_, err := line.Link(ctx, tx, s.bee.ID, annLINE, t0, t0)
+			return err
 		})
 		if !errors.Is(err, line.ErrAlreadyLinked) {
 			t.Errorf("Link Bee to Ann's account = %v, want ErrAlreadyLinked", err)
@@ -147,13 +149,15 @@ func TestAC09LinksAndUnlinks(t *testing.T) {
 	t.Run("AC-58/another organisation may link the same LINE account to its own person", func(t *testing.T) {
 		other := newSignedIn(t, pool)
 		testdb.InOrg(t, pool, other.org.ID, func(tx pgx.Tx) error {
-			return line.Link(ctx, tx, other.ann.ID, annLINE, t0, t0)
+			_, err := line.Link(ctx, tx, other.ann.ID, annLINE, t0, t0)
+			return err
 		})
 	})
 	t.Run("AC-58/linking another organisation's person is not found", func(t *testing.T) {
 		other := newSignedIn(t, pool)
 		err := testdb.InOrgRolledBack(t, pool, s.org.ID, func(tx pgx.Tx) error {
-			return line.Link(ctx, tx, other.bee.ID, "U00000000000000000000000000000002", t0, t0)
+			_, err := line.Link(ctx, tx, other.bee.ID, "U00000000000000000000000000000002", t0, t0)
+			return err
 		})
 		if !errors.Is(err, db.ErrNotFound) {
 			t.Errorf("Link = %v, want ErrNotFound", err)
@@ -169,5 +173,33 @@ func TestAC09LinksAndUnlinks(t *testing.T) {
 			}
 			return nil
 		})
+	})
+}
+
+// AC-50: relinking reports the consent of the link it replaced, so the
+// audit event can say a link was replaced.
+func TestAC50LinkReportsTheConsentItReplaces(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	s := newSignedIn(t, pool)
+	link := func(userID string, consentedAt time.Time) time.Time {
+		t.Helper()
+		var prev time.Time
+		testdb.InOrg(t, pool, s.org.ID, func(tx pgx.Tx) error {
+			var err error
+			prev, err = line.Link(ctx, tx, s.ann.ID, userID, consentedAt, consentedAt.Add(time.Minute))
+			return err
+		})
+		return prev
+	}
+	t.Run("AC-50/a first link replaces nothing", func(t *testing.T) {
+		if prev := link("U00000000000000000000000000000001", t0); !prev.IsZero() {
+			t.Errorf("first Link replaced a consent of %v", prev)
+		}
+	})
+	t.Run("AC-50/a relink reports the consent it replaced", func(t *testing.T) {
+		if prev := link("U00000000000000000000000000000002", t0.Add(time.Hour)); !prev.Equal(t0) {
+			t.Errorf("relink replaced a consent of %v, want %v", prev, t0)
+		}
 	})
 }

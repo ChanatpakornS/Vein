@@ -127,6 +127,10 @@ type route struct {
 	// call.body before the transaction begins.
 	body   func() any
 	handle func(c *call) (status int, body any, err error)
+	// failTo, for a route a browser navigates to, is the app page a caller
+	// the route's access refuses is sent to, with 303, instead of a JSON
+	// error.
+	failTo string
 }
 
 // call is one request to a route, inside the transaction db.InOrg scoped to
@@ -139,6 +143,7 @@ type call struct {
 	srv       *server
 	route     *route
 	orgID     string
+	host      string // the host orgID was found by: lowercase, no trailing dot, with any port
 	now       time.Time
 	principal auth.Principal // zero without a session
 	grants    rbac.Grants    // a permitted route's caller's grants
@@ -148,6 +153,12 @@ type call struct {
 	authorized  bool           // authorize allowed the call
 	keepOnError bool           // commit even though the handler failed
 	cookies     []*http.Cookie // sent once the transaction commits
+
+	// after, when the handler sets it, runs once the handler's transaction
+	// has committed, holding no transaction or connection, for work that
+	// waits on another service; its answer replaces the handler's. It opens
+	// any transaction it needs itself.
+	after func() (status int, body any, err error)
 }
 
 // serve runs rt for one request. The response, and any cookie, is written
@@ -161,12 +172,13 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
 		writeError(w, refused)
 		return
 	}
-	orgID, err := s.orgOf(ctx, r.Host)
+	host, name := normalHost(r.Host)
+	orgID, err := s.orgOf(ctx, name)
 	if err != nil {
 		s.fail(ctx, w, r, rt, err)
 		return
 	}
-	c := &call{ctx: ctx, w: w, r: r, srv: s, route: rt, orgID: orgID}
+	c := &call{ctx: ctx, w: w, r: r, srv: s, route: rt, orgID: orgID, host: host}
 	if rt.body != nil {
 		// Read the whole body before taking a database connection, so a
 		// client that sends it slowly holds none.
@@ -200,6 +212,13 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
 		s.fail(ctx, w, r, rt, refusal)
 		return
 	}
+	if c.after != nil {
+		c.tx = nil
+		if status, body, err = c.after(); err != nil {
+			s.fail(ctx, w, r, rt, err)
+			return
+		}
+	}
 	switch b := body.(type) {
 	case nil:
 		w.WriteHeader(status)
@@ -229,12 +248,18 @@ func (c *call) run() (int, any, error) {
 	if c.route.access != public {
 		if c.principal.PersonID == "" {
 			c.clearSession()
+			if c.route.failTo != "" {
+				return http.StatusSeeOther, redirect{location: c.route.failTo}, nil
+			}
 			// The response clears the stale cookie; keep the transaction,
 			// which changed nothing, so the clearing is sent.
 			c.keepOnError = true
 			return 0, nil, errNoSession
 		}
 		if c.route.access != signedIn && !c.principal.PasswordSet {
+			if c.route.failTo != "" {
+				return http.StatusSeeOther, redirect{location: c.route.failTo}, nil
+			}
 			return 0, nil, errPasswordRequired
 		}
 	}
@@ -352,16 +377,26 @@ func (c *call) clearSession() {
 	})
 }
 
-// orgOf returns the ID of the organisation host names: <slug>.<BaseDomain>,
-// with or without a port. Any other host, and a slug no organisation has,
-// return an error wrapping db.ErrNotFound.
-func (s *server) orgOf(ctx context.Context, host string) (string, error) {
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
+// normalHost returns host, a request's Host, in the form Vein names it by:
+// lowercase, without the one trailing dot that names the DNS root and the
+// same host, with any port kept; and name, the same without the port.
+func normalHost(host string) (normal, name string) {
+	name, port, err := net.SplitHostPort(host)
+	if err != nil {
+		name, port = host, ""
 	}
-	// One trailing dot names the DNS root, and the same host.
-	host = strings.TrimSuffix(host, ".")
-	slug, ok := strings.CutSuffix(strings.ToLower(host), "."+s.BaseDomain)
+	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	if port == "" {
+		return name, name
+	}
+	return net.JoinHostPort(name, port), name
+}
+
+// orgOf returns the ID of the organisation host, a name normalHost
+// returned, names: <slug>.<BaseDomain>. Any other host, and a slug no
+// organisation has, return an error wrapping db.ErrNotFound.
+func (s *server) orgOf(ctx context.Context, host string) (string, error) {
+	slug, ok := strings.CutSuffix(host, "."+s.BaseDomain)
 	if !ok || slug == "" || strings.Contains(slug, ".") {
 		return "", fmt.Errorf("organisation address: %w", db.ErrNotFound)
 	}

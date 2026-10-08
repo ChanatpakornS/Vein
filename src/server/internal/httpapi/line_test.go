@@ -2,15 +2,19 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/line"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
 )
@@ -202,4 +206,259 @@ func TestAC50LINELinksAreAudited(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// recordingLINE is fakeLINE that records the redirect URIs it is given.
+type recordingLINE struct {
+	fakeLINE
+	mu   sync.Mutex
+	uris []string
+}
+
+func (r *recordingLINE) AuthorizeURL(state, redirectURI string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.uris = append(r.uris, redirectURI)
+	return r.fakeLINE.AuthorizeURL(state, redirectURI)
+}
+
+func (r *recordingLINE) UserID(ctx context.Context, code, redirectURI string) (string, error) {
+	r.mu.Lock()
+	r.uris = append(r.uris, redirectURI)
+	r.mu.Unlock()
+	return r.fakeLINE.UserID(ctx, code, redirectURI)
+}
+
+// AC-09: the redirect URI is built from the host the organisation was
+// found by, lowercased and without a trailing dot, so LINE, which matches it
+// exactly, accepts it; the authorize and token calls send the same one.
+func TestAC09TheRedirectURIUsesTheNormalisedHost(t *testing.T) {
+	pool := testdb.New(t)
+	f := newOrgFixture(t, pool, nil)
+	for i, tc := range []struct{ host, want string }{
+		{strings.ToUpper(f.host), "http://" + f.host + "/api/v1/line/callback"},
+		{f.host + ".", "http://" + f.host + "/api/v1/line/callback"},
+		{strings.ToUpper(f.host) + ".:8080", "http://" + f.host + ":8080/api/v1/line/callback"},
+	} {
+		t.Run("AC-09/"+tc.host, func(t *testing.T) {
+			rec := &recordingLINE{}
+			g := f.withLINE(rec)
+			c := g.signedIn(t, g.addPerson(t, fmt.Sprintf("H%04d", i), "Hal", g.ward.ID))
+			c.host = tc.host
+			state, _ := startLink(t, c)
+			if got := comeBack(t, c, url.Values{"code": {"code-for-" + lineUserID(100+i)}, "state": {state}}); got != lineLinked {
+				t.Errorf("callback sends the browser to %q, want %q", got, lineLinked)
+			}
+			if len(rec.uris) != 2 || rec.uris[0] != tc.want || rec.uris[1] != tc.want {
+				t.Errorf("redirect URIs sent to LINE = %q, want %q for both calls", rec.uris, tc.want)
+			}
+		})
+	}
+}
+
+// AC-09: a callback without a session is a browser coming back from LINE,
+// so it is sent to the app's failure page, not answered with JSON, and a
+// stale cookie is cleared.
+func TestAC09ACallbackWithoutASessionGoesToTheFailurePage(t *testing.T) {
+	pool := testdb.New(t)
+	f := newOrgFixture(t, pool, nil).withLINE(fakeLINE{})
+	for _, tc := range []struct {
+		name   string
+		cookie string
+	}{
+		{"AC-09/no cookie", ""},
+		{"AC-09/a cookie naming no session", "stale-token"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := f.client(t)
+			if tc.cookie != "" {
+				c.cookies[sessionCookie] = &http.Cookie{Name: sessionCookie, Value: tc.cookie}
+			}
+			resp := c.do(http.MethodGet, "/api/v1/line/callback?state=x&code=y", nil)
+			if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != lineFailed {
+				t.Fatalf("callback = %d to %q, want 303 to %q", resp.StatusCode, resp.Header.Get("Location"), lineFailed)
+			}
+			if _, kept := c.cookies[sessionCookie]; kept {
+				t.Error("the session cookie was not cleared")
+			}
+		})
+	}
+}
+
+// AC-09: an unknown or expired state is logged at warn, with the route and
+// the person, and never the state.
+func TestAC09AnUnknownStateIsLoggedWithoutTheState(t *testing.T) {
+	pool := testdb.New(t)
+	f := newOrgFixture(t, pool, nil).withLINE(fakeLINE{})
+	ann := f.addPerson(t, "N0001", "Ann", f.ward.ID)
+	c := f.signedIn(t, ann)
+	expired, _ := startLink(t, c)
+	f.clock.advance(line.RequestLifetime)
+	for _, tc := range []struct{ name, state string }{
+		{"AC-09/unknown", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+		{"AC-09/expired", expired},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLog(t)
+			if got := comeBack(t, c, url.Values{"code": {"code-for-" + lineUserID(1)}, "state": {tc.state}}); got != lineFailed {
+				t.Errorf("callback sends the browser to %q, want %q", got, lineFailed)
+			}
+			var entry map[string]any
+			if err := json.Unmarshal(logs.Bytes(), &entry); err != nil {
+				t.Fatalf("log = %q, want one entry: %v", logs.String(), err)
+			}
+			if entry["level"] != "WARN" || entry["route"] != "/api/v1/line/callback" || entry["person"] != ann.ID {
+				t.Errorf("log entry = %v, want WARN with the route and person", entry)
+			}
+			if strings.Contains(logs.String(), tc.state) {
+				t.Errorf("log %q carries the state", logs.String())
+			}
+		})
+	}
+}
+
+// AC-50: relinking is recorded as replacing a link: the event's before
+// carries the earlier consent time, and neither event the LINE user ID.
+func TestAC50ARelinkRecordsTheConsentItReplaces(t *testing.T) {
+	pool := testdb.New(t)
+	f := newOrgFixture(t, pool, nil).withLINE(fakeLINE{})
+	ann := f.addPerson(t, "N0001", "Ann", f.ward.ID)
+	c := f.signedIn(t, ann)
+	firstConsent := f.clock.Now()
+	state, _ := startLink(t, c)
+	comeBack(t, c, url.Values{"code": {"code-for-" + lineUserID(1)}, "state": {state}})
+	f.clock.advance(time.Hour)
+	secondConsent := f.clock.Now()
+	state, _ = startLink(t, c)
+	if got := comeBack(t, c, url.Values{"code": {"code-for-" + lineUserID(2)}, "state": {state}}); got != lineLinked {
+		t.Fatalf("relink sends the browser to %q, want %q", got, lineLinked)
+	}
+	testdb.InOrg(t, pool, f.org.ID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(context.Background(),
+			"SELECT coalesce(before::text, ''), coalesce(after::text, '') FROM audit_events WHERE action = 'person.line_linked' ORDER BY occurred_at")
+		if err != nil {
+			return err
+		}
+		type ba struct{ Before, After string }
+		got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ba])
+		if err != nil {
+			return err
+		}
+		consent := func(at time.Time) string { return `{"consentedAt": "` + at.UTC().Format(time.RFC3339) + `"}` }
+		want := []ba{{"", consent(firstConsent)}, {consent(firstConsent), consent(secondConsent)}}
+		if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+			t.Errorf("line_linked events (before, after) = %q, want %q", got, want)
+		}
+		for _, e := range got {
+			if strings.Contains(e.Before+e.After, lineUserID(1)) || strings.Contains(e.Before+e.After, lineUserID(2)) {
+				t.Errorf("event %q carries a LINE user ID", e)
+			}
+		}
+		return nil
+	})
+}
+
+// stalledLINE is LINE Login whose token endpoint waits until release is
+// closed, telling entered when a call arrives.
+type stalledLINE struct {
+	srv              *httptest.Server
+	entered, release chan struct{}
+	once             sync.Once
+}
+
+// unstall lets the token endpoint answer.
+func (s *stalledLINE) unstall() { s.once.Do(func() { close(s.release) }) }
+
+func newStalledLINE(t *testing.T) *stalledLINE {
+	s := &stalledLINE{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+		s.entered <- struct{}{}
+		<-s.release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id_token":"x.y.z","token_type":"Bearer"}`))
+	})
+	mux.HandleFunc("POST /verify", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"sub":"` + lineUserID(1) + `","aud":"1660000000"}`))
+	})
+	s.srv = httptest.NewServer(mux)
+	t.Cleanup(s.srv.Close)
+	t.Cleanup(s.unstall) // runs before the server closes
+	return s
+}
+
+func (s *stalledLINE) client() *line.LoginClient {
+	return &line.LoginClient{ChannelID: "1660000000", ChannelSecret: "secret",
+		TokenEndpoint: s.srv.URL + "/token", VerifyEndpoint: s.srv.URL + "/verify", HTTP: s.srv.Client()}
+}
+
+// While LINE is slow to answer the callback, the request holds no database
+// connection, so a slow LINE cannot starve the pool every organisation
+// shares; the state is already used up, and the link is made once LINE
+// answers.
+func TestASlowLINEHoldsNoDatabaseConnection(t *testing.T) {
+	pool := testdb.New(t)
+	f := newOrgFixture(t, pool, nil)
+	ann := f.addPerson(t, "N0001", "Ann", f.ward.ID)
+	signed := f.signedIn(t, ann)
+	cfg := pool.Config()
+	cfg.MaxConns = 1
+	one, err := db.OpenAppConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(one.Close)
+	stalled := newStalledLINE(t)
+	srv := newServer(Deps{Pool: one, BaseDomain: testBaseDomain, Hasher: fastHasher, Now: f.clock.Now, LINE: stalled.client()}, routes)
+	c := &client{t: t, h: srv, host: f.host, cookies: signed.cookies}
+	state, _ := startLink(t, c)
+
+	done := make(chan *http.Response, 1)
+	go func() {
+		done <- c.do(http.MethodGet, "/api/v1/line/callback?"+url.Values{"code": {"c"}, "state": {state}}.Encode(), nil)
+	}()
+	select {
+	case <-stalled.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the callback never reached LINE")
+	}
+
+	t.Run("another request is answered while LINE stalls", func(t *testing.T) {
+		answered := make(chan int, 1)
+		other := &client{t: t, h: srv, host: f.host, cookies: map[string]*http.Cookie{}}
+		go func() { answered <- other.do(http.MethodGet, "/api/v1/org", nil).StatusCode }()
+		select {
+		case status := <-answered:
+			if status != http.StatusOK {
+				t.Errorf("GET /org = %d, want 200", status)
+			}
+		case <-time.After(2 * time.Second):
+			t.Error("GET /org got no answer while LINE stalls; the callback holds the only connection")
+		}
+	})
+	t.Run("the state is already used up", func(t *testing.T) {
+		testdb.InOrg(t, pool, f.org.ID, func(tx pgx.Tx) error {
+			var n int
+			if err := tx.QueryRow(context.Background(), "SELECT count(*) FROM line_link_requests WHERE person_id = $1", ann.ID).Scan(&n); err != nil {
+				return err
+			}
+			if n != 0 {
+				t.Errorf("%d requests left while LINE stalls, want the claim committed", n)
+			}
+			return nil
+		})
+	})
+	stalled.unstall()
+	select {
+	case resp := <-done:
+		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != lineLinked {
+			t.Errorf("callback = %d to %q, want 303 to %q", resp.StatusCode, resp.Header.Get("Location"), lineLinked)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the callback did not finish after LINE answered")
+	}
+	if !linked(t, c) {
+		t.Error("lineLinked = false after LINE answered")
+	}
 }

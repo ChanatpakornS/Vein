@@ -123,13 +123,30 @@ func (c *LoginClient) post(ctx context.Context, endpoint string, form url.Values
 		return fmt.Errorf("%w: %v", ErrExchange, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		// LINE's error body names the error, never a secret.
-		return fmt.Errorf("%w: status %d", ErrExchange, resp.StatusCode)
+		return fmt.Errorf("%w: status %d%s", ErrExchange, resp.StatusCode, lineError(body))
 	}
 	if err := json.Unmarshal(body, v); err != nil {
 		return fmt.Errorf("%w: %v", ErrExchange, err)
 	}
 	return nil
+}
+
+// errorCodeFormat is the form of an OAuth error code, such as
+// invalid_client.
+var errorCodeFormat = regexp.MustCompile(`^[a-z_]{1,64}$`)
+
+// lineError returns ": <code>" for the error code a refusal's body names,
+// so an error can tell invalid_client from invalid_grant, or "" when the
+// body names none. Only a plain code is quoted: the description and any
+// other text are left out, so the error never carries what LINE echoed.
+func lineError(body []byte) string {
+	var e struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &e) != nil || !errorCodeFormat.MatchString(e.Error) {
+		return ""
+	}
+	return ": " + e.Error
 }
 
 func or(s, fallback string) string {

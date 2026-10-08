@@ -89,18 +89,26 @@ func Claim(ctx context.Context, tx pgx.Tx, sessionID, state string, now time.Tim
 
 // Link records, in the organisation tx is scoped to, that person personID's
 // LINE user ID is userID, consented to at consentedAt and linked at now,
-// replacing any earlier link of theirs. A LINE account another person of
-// the organisation has linked returns ErrAlreadyLinked. It writes in a
-// savepoint, so a refusal leaves tx usable.
-func Link(ctx context.Context, tx pgx.Tx, personID, userID string, consentedAt, now time.Time) error {
+// replacing any earlier link of theirs. It returns the consent time of the
+// link it replaced, or the zero time for a first link. A LINE account
+// another person of the organisation has linked returns ErrAlreadyLinked.
+// It writes in a savepoint, so a refusal leaves tx usable.
+func Link(ctx context.Context, tx pgx.Tx, personID, userID string, consentedAt, now time.Time) (time.Time, error) {
 	if err := db.CheckID(personID); err != nil {
-		return fmt.Errorf("link LINE: %w", err)
+		return time.Time{}, fmt.Errorf("link LINE: %w", err)
 	}
 	if !userIDFormat.MatchString(userID) {
-		return fmt.Errorf("link LINE: %w", ErrExchange)
+		return time.Time{}, fmt.Errorf("link LINE: %w", ErrExchange)
 	}
+	var replaced time.Time
 	err := db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
-		_, err := sp.Exec(ctx, `
+		// The earlier link is locked, so a concurrent relink waits and
+		// reports the consent this one leaves.
+		err := sp.QueryRow(ctx, "SELECT consented_at FROM line_links WHERE person_id = $1 FOR UPDATE", personID).Scan(&replaced)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		_, err = sp.Exec(ctx, `
 			INSERT INTO line_links (person_id, line_user_id, consented_at, linked_at) VALUES ($1, $2, $3, $4)
 			ON CONFLICT (org_id, person_id) DO UPDATE
 			SET line_user_id = EXCLUDED.line_user_id, consented_at = EXCLUDED.consented_at, linked_at = EXCLUDED.linked_at`,
@@ -108,9 +116,9 @@ func Link(ctx context.Context, tx pgx.Tx, personID, userID string, consentedAt, 
 		return writeError(err)
 	})
 	if err != nil {
-		return fmt.Errorf("link LINE: %w", err)
+		return time.Time{}, fmt.Errorf("link LINE: %w", err)
 	}
-	return nil
+	return replaced, nil
 }
 
 // Unlink removes person personID's link in the organisation tx is scoped

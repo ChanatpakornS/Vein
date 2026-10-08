@@ -26,7 +26,7 @@ var routes = []route{
 	{method: http.MethodDelete, path: "/api/v1/role-assignments/{id}", access: permitted, perm: rbac.ManageRoles, handle: unassignRole},
 	{method: http.MethodPost, path: "/api/v1/people/{id}/invite", access: permitted, perm: rbac.ManagePeople, handle: invitePerson},
 	{method: http.MethodPost, path: "/api/v1/line/link", access: member, body: bodyOf[startLinkBody], handle: startLineLink},
-	{method: http.MethodGet, path: "/api/v1/line/callback", access: member, handle: finishLineLink},
+	{method: http.MethodGet, path: "/api/v1/line/callback", access: member, handle: finishLineLink, failTo: lineFailed},
 	{method: http.MethodDelete, path: "/api/v1/line/link", access: member, handle: unlinkLine},
 }
 

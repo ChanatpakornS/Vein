@@ -523,9 +523,9 @@ func TestAC09LINELinkingOverRealHTTPWithAFakeLINEServer(t *testing.T) {
 		p := w.person(o, "Ivy")
 		tok := w.signedIn(o, p)
 		back := w.atLINE(w.start(o.host, tok), qaLINEUser(0x71))
-		status, _, err := w.comeBack(back, "")
-		if err != nil || status != http.StatusUnauthorized {
-			t.Errorf("callback without a session = %d, %v; want 401", status, err)
+		status, loc, err := w.comeBack(back, "")
+		if err != nil || status != http.StatusSeeOther || loc != toFailed {
+			t.Errorf("callback without a session = %d to %q, %v; want 303 to %q", status, loc, err, toFailed)
 		}
 		if _, _, _, ok := w.link(o, p.ID); ok {
 			t.Error("linked without a session")
@@ -653,8 +653,8 @@ func TestAC09LINELinkingOverRealHTTPWithAFakeLINEServer(t *testing.T) {
 		qaWant(t, resp, body, http.StatusUnauthorized, "no_session")
 		elsewhere := *back
 		elsewhere.Host = other.host
-		if status, _, err := w.comeBack(&elsewhere, tok); err != nil || status != http.StatusUnauthorized {
-			t.Errorf("callback at another organisation's host = %d, %v; want 401", status, err)
+		if status, loc, err := w.comeBack(&elsewhere, tok); err != nil || status != http.StatusSeeOther || loc != toFailed {
+			t.Errorf("callback at another organisation's host = %d to %q, %v; want 303 to %q", status, loc, err, toFailed)
 		}
 		q := w.person(other, "Sol")
 		otherTok := w.signedIn(other, q)

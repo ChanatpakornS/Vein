@@ -386,9 +386,17 @@ func TestAC58EveryRouteChecksAccess(t *testing.T) {
 		if rt.method == http.MethodPost || rt.method == http.MethodPut {
 			body = map[string]any{}
 		}
-		if rt.access != public {
+		if rt.access != public && rt.failTo == "" {
 			t.Run("AC-58/"+rt.method+" "+rt.path+" needs a session", func(t *testing.T) {
 				expectError(t, s.client(t).do(rt.method, path, body), http.StatusUnauthorized, "no_session")
+			})
+		}
+		if rt.access != public && rt.failTo != "" {
+			t.Run("AC-58/"+rt.method+" "+rt.path+" needs a session, and sends the browser to "+rt.failTo, func(t *testing.T) {
+				resp := s.client(t).do(rt.method, path, body)
+				if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != rt.failTo {
+					t.Errorf("without a session = %d to %q, want 303 to %q", resp.StatusCode, resp.Header.Get("Location"), rt.failTo)
+				}
 			})
 		}
 		if rt.access == permitted {

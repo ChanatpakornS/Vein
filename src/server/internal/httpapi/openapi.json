@@ -194,16 +194,14 @@
       "get": {
         "operationId": "finishLineLink",
         "x-vein-access": "member",
-        "summary": "Where LINE sends the browser back; the state works once, within ten minutes, for the session that consented. Redirects to /link-line?result=linked|cancelled|taken|failed",
+        "summary": "Where LINE sends the browser back; the state works once, within ten minutes, for the session that consented. Redirects to /link-line?result=linked|cancelled|taken|failed; a browser without a session, or that must still set a password, is sent to failed, and a stale session cookie is cleared",
         "parameters": [
           { "name": "state", "in": "query", "required": true, "schema": { "type": "string" } },
           { "name": "code", "in": "query", "required": false, "schema": { "type": "string" } },
           { "name": "error", "in": "query", "required": false, "schema": { "type": "string" } }
         ],
         "responses": {
-          "303": { "description": "Back to the app's LINE page" },
-          "401": { "$ref": "#/components/responses/Error" },
-          "403": { "$ref": "#/components/responses/Error" }
+          "303": { "description": "Back to the app's LINE page" }
         }
       }
     }

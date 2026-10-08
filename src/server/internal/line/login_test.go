@@ -29,6 +29,7 @@ type lineServer struct {
 	code, idToken    string
 	aud, sub         string
 	tokenStatus      int
+	tokenError       string // the error body of a refused token call; empty means invalid_grant's
 	tokens, verifies int
 }
 
@@ -50,7 +51,11 @@ func (s *lineServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if s.tokenStatus != 0 {
 			w.WriteHeader(s.tokenStatus)
-			_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"invalid authorization code"}`))
+			body := s.tokenError
+			if body == "" {
+				body = `{"error":"invalid_grant","error_description":"invalid authorization code"}`
+			}
+			_, _ = w.Write([]byte(body))
 			return
 		}
 		_, _ = w.Write([]byte(`{"access_token":"bNl4YEFPI/hjFWhTqexp4MuEw5YPs","expires_in":2592000,"id_token":"` + s.idToken +
@@ -135,4 +140,42 @@ func TestUserIDRefusesWhatLINEDoesNotConfirm(t *testing.T) {
 			t.Errorf("UserID = %v, want ErrExchange", err)
 		}
 	})
+}
+
+// A refusal names LINE's error code, so a wrong channel secret or an outage
+// can be told apart from a bad code in the log.
+func TestUserIDNamesLINEsError(t *testing.T) {
+	tests := []struct {
+		name, body string
+		status     int
+		want       []string
+		notWant    []string
+	}{
+		{"a bad code", "", http.StatusBadRequest, []string{"status 400", "invalid_grant"}, nil},
+		{"a wrong channel secret", `{"error":"invalid_client","error_description":"invalid client secret"}`,
+			http.StatusUnauthorized, []string{"status 401", "invalid_client"}, []string{"invalid client secret"}},
+		{"an outage with no JSON", "<html>Service Unavailable</html>", http.StatusServiceUnavailable,
+			[]string{"status 503"}, []string{"html"}},
+		{"an error that is not a plain code is not quoted", `{"error":"x ` + channelSecret + `"}`, http.StatusBadRequest,
+			[]string{"status 400"}, []string{channelSecret}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &lineServer{t: t, code: "abcd1234", tokenStatus: tc.status, tokenError: tc.body}
+			_, err := newClient(t, s).UserID(context.Background(), "abcd1234", redirectURI)
+			if !errors.Is(err, line.ErrExchange) {
+				t.Fatalf("UserID = %v, want ErrExchange", err)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("error %q does not name %q", err, w)
+				}
+			}
+			for _, w := range append(tc.notWant, channelSecret) {
+				if strings.Contains(err.Error(), w) {
+					t.Errorf("error %q carries %q", err, w)
+				}
+			}
+		})
+	}
 }
