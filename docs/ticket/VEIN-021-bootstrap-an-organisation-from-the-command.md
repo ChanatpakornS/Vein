@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 9)
 acs: [AC-06, AC-09, AC-50]
 deferred: [AC-06, AC-09, AC-50]
 depends_on: [VEIN-015, VEIN-020]
-status: qa
+status: feedback
 ---
 
 # VEIN-021 — Bootstrap an organisation from the command line
@@ -42,8 +42,25 @@ status: qa
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** built `vein-api` and ran `create-org` by hand against `vein_test` 17 times (one success, every refusal exit 1 with one stderr line, nothing on stdout); `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (12 packages, 0 skipped); coverage script `--ticket VEIN-021 --check` PASS.
+- **By hand:** the success printed the address, the first Org Admin and a code valid 72 hours, and wrote one org, unit, track, rank, person, membership, root Org Admin assignment and credentials row plus five operator events (`org.created`, `track.created`, `person.created`, `role.assigned`, `person.invited`), none holding the code; refusals (no flags, extra argument, pasted URL as a flag, slug or name, blank name, bad staff IDs, empty track, 201-character rank, `-h`, `-name=`, database URL unset, wrong password, superuser, unreachable) never echoed a URL or password; refusals after the first insert left no organisation.
+- **Tests added:** commit `0b35bae`, `cmd/vein-api/createorg_qa_acceptance_test.go`: `TestAC09TheCreateOrgProcessPrintsTheCodeOnStdoutOnlyAndExitsZero` (3), `TestAC09TheCreateOrgProcessRefusesWithoutEchoingTheConnectionURL` (6), `TestAC06CreateOrgRollsBackWhenALaterStepRefuses` (4), `TestAC50CreateOrgEventsNameTheOperatorTargetsAndNoBefore`.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-06 (first Org Admin at the root) | `TestAC09CreateOrgInvitesItsFirstOrgAdmin/AC-06/*`, `TestAC06CreateOrgRollsBackWhenALaterStepRefuses/*` | pass |
+| AC-09 (invited; code printed only to the terminal) | `TestAC09CreateOrgInvitesItsFirstOrgAdmin/AC-09/*`, `TestAC09TheCreateOrgProcess*/*`, `TestCreateOrgRefusesBeforeItCreatesAnything/*` | pass |
+| AC-50 (five bootstrap events, operator as actor) | `TestAC09CreateOrgInvitesItsFirstOrgAdmin/AC-50/*`, `TestAC50CreateOrgEventsNameTheOperatorTargetsAndNoBefore` | pass |
+
+- **Line coverage:** cmd/vein-api 95.9%, audit 82.4%, auth 84.8%, db 90.5%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 95.8%, people 95.4%, rbac 83.3%, testdb 74.5%, track 95.2%.
+- **Notes:** `-h` gets the usage refusal, not help; a connection failure names the user and database (from `db.OpenApp`), never the password.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-08
+
+- **Blocking:**
+  1. `createorg.go:136-137`: the success message prints the raw `-admin-name` and `-admin-staff-id`, not the stored, cleaned values, so a padded staff ID shows the operator a value that differs from the one sign-in matches. Print the created person's `Name` and `StaffID`, with a test. (review)
+- **Non-blocking** (ride along): "-slug is already used by another organisation" (`createorg.go:163`); `-h`/`-help` answers with a usage line listing the flags instead of the unknown-flag refusal (`createorg.go:31-47`); a failed print after commit says the one-time code is lost (`createorg.go:139`), since no other invite command exists yet; a success-path assertion that output never holds the database password.
