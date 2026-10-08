@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 
@@ -32,17 +34,72 @@ func TestAC05StaffIDsDifferingOnlyInCaseAreOnePerson(t *testing.T) {
 }
 
 // AC-05: StaffIDKey lowers A to Z and nothing else, as the database's
-// staff_id_key does, whatever the database's locale.
+// staff_id_key does, whatever the database's locale. Every code point
+// PostgreSQL can hold, all but NUL and the surrogates, is compared: the
+// database lists the ones its key changes, and Go must change exactly those,
+// in the same way.
 func TestAC05StaffIDKeyMatchesTheDatabase(t *testing.T) {
-	pool := testdb.Admin(t)
-	for _, id := range []string{"N001", "n001", "AbC-12", "ÉCOLE", "พยาบาล01", "ǅ", "İ1", "ß"} {
+	ctx := context.Background()
+	rows, err := testdb.Admin(t).Query(ctx, `
+		SELECT i, lower(chr(i) COLLATE "C")
+		FROM generate_series(1, 1114111) AS i
+		WHERE i NOT BETWEEN 55296 AND 57343 AND lower(chr(i) COLLATE "C") <> chr(i)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := map[rune]string{}
+	for rows.Next() {
+		var r int32
+		var key string
+		if err := rows.Scan(&r, &key); err != nil {
+			t.Fatal(err)
+		}
+		changed[r] = key
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(changed) != 26 {
+		t.Errorf("the database's key changes %d code points, want the 26 of A to Z", len(changed))
+	}
+	for r := rune(1); r <= unicode.MaxRune; r++ {
+		if 0xD800 <= r && r <= 0xDFFF {
+			continue
+		}
+		want, ok := changed[r]
+		if !ok {
+			want = string(r)
+		}
+		if got := people.StaffIDKey(string(r)); got != want {
+			t.Errorf("StaffIDKey(%q) = %q, the database's key is %q", r, got, want)
+		}
+	}
+	for _, id := range []string{"N001", "AbC-12", "ÉCOLE", "พยาบาล01", "İ1"} {
 		var want string
-		if err := pool.QueryRow(context.Background(), `SELECT lower($1::text COLLATE "C")`, id).Scan(&want); err != nil {
+		if err := testdb.Admin(t).QueryRow(ctx, `SELECT lower($1::text COLLATE "C")`, id).Scan(&want); err != nil {
 			t.Fatal(err)
 		}
 		if got := people.StaffIDKey(id); got != want {
 			t.Errorf("StaffIDKey(%q) = %q, the database's key is %q", id, got, want)
 		}
+	}
+}
+
+// AC-05: StaffIDKey lowers A to Z byte by byte and keeps every other byte,
+// so two different strings that are not valid UTF-8 never share a key; a
+// bad byte is not replaced by U+FFFD.
+func TestAC05StaffIDKeyKeepsBytesThatAreNotUTF8(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"N\xff1", "n\xff1"},
+		{"\xfe", "\xfe"},
+		{"A\xc3", "a\xc3"},
+	} {
+		if got := people.StaffIDKey(c.in); got != c.want {
+			t.Errorf("StaffIDKey(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	if people.StaffIDKey("\xff") == people.StaffIDKey("\xfe") {
+		t.Errorf("StaffIDKey gives \\xff and \\xfe one key")
 	}
 }
 
@@ -94,5 +151,43 @@ func TestAC05TheCaseMigrationRefusesCaseDuplicates(t *testing.T) {
 				t.Errorf("migrate with %s beside N001: %v", c.other, err)
 			}
 		})
+	}
+}
+
+// AC-05: migration 0011 locks persons against writes before it looks for
+// case duplicates, so none can be added between its check and its unique
+// constraint, where the refusal would be the constraint's, quoting a staff
+// ID.
+func TestAC05TheCaseMigrationLocksPersonsBeforeItsCheck(t *testing.T) {
+	migration, err := os.ReadFile("../db/migrations/0011_staff_id_case.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	tx, err := testdb.Admin(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "ALTER TABLE persons DROP COLUMN staff_id_key"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, string(migration), pgx.QueryExecModeSimpleProtocol); err != nil {
+		t.Fatal(err)
+	}
+	var locked bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM pg_locks
+		               WHERE pid = pg_backend_pid() AND relation = 'persons'::regclass
+		                 AND mode = 'ShareRowExclusiveLock' AND granted)`).Scan(&locked); err != nil {
+		t.Fatal(err)
+	}
+	if !locked {
+		t.Error("0011 took no SHARE ROW EXCLUSIVE lock on persons")
+	}
+	// The lock comes before the check.
+	sql := string(migration)
+	if lock, check := strings.Index(sql, "LOCK TABLE"), strings.Index(sql, "IF EXISTS"); lock < 0 || lock > check {
+		t.Error("0011 locks persons after it looks for case duplicates")
 	}
 }

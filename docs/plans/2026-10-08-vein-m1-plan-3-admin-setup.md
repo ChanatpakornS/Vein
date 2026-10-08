@@ -387,7 +387,11 @@ Create `src/server/internal/db/migrations/0011_staff_id_case.sql`:
 --
 -- A database where two people of one organisation already differ only in
 -- case is refused, with a message that says so, rather than with the
--- duplicate-key error the constraint would raise.
+-- duplicate-key error the constraint would raise. persons is locked against
+-- writes first, so no case duplicate can be added between the check and the
+-- constraint.
+LOCK TABLE persons IN SHARE ROW EXCLUSIVE MODE;
+
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM public.persons
@@ -414,7 +418,7 @@ index c0f280e..ec4d462 100644
  	"0008_audit.sql":          "c88b5033a42aac499be4f2968c47cb1441f2ee17fe2560d28886e86dc638fd85",
  	"0009_rbac.sql":           "f1eb0722940d21b77aa2d3ddf66963791333314b7879574ca94348f67dbb6d73",
  	"0010_line.sql":           "67ed21dbf2418a2b4884d84aa78c0dd53b544a09305e3d921349823ba846bc84",
-+	"0011_staff_id_case.sql":  "8e074834fd0f65e21ec02b4ce0d91f3704836dc439472137f9a3a263eb4042c3",
++	"0011_staff_id_case.sql":  "6607f5c027dafbafd03b7533ddfbaa88d05508cb92f65dbf4e91a41206eb5812",
  }
  
  func TestEmbeddedMigrationsMatchTheirPins(t *testing.T) {
@@ -1821,7 +1825,7 @@ index ec4d462..6bb3839 100644
 @@ -27,6 +27,7 @@ var migrationPins = map[string]string{
  	"0009_rbac.sql":           "f1eb0722940d21b77aa2d3ddf66963791333314b7879574ca94348f67dbb6d73",
  	"0010_line.sql":           "67ed21dbf2418a2b4884d84aa78c0dd53b544a09305e3d921349823ba846bc84",
- 	"0011_staff_id_case.sql":  "8e074834fd0f65e21ec02b4ce0d91f3704836dc439472137f9a3a263eb4042c3",
+ 	"0011_staff_id_case.sql":  "6607f5c027dafbafd03b7533ddfbaa88d05508cb92f65dbf4e91a41206eb5812",
 +	"0012_shift_types.sql":    "573f0b5d4ebdca2d7b3a42b73434205509352ee8dc4c405ebb2e865a801510e3",
  }
  
@@ -5345,7 +5349,7 @@ index 6bb3839..789cf27 100644
 +++ b/src/server/internal/db/migration_pins_test.go
 @@ -28,6 +28,7 @@ var migrationPins = map[string]string{
  	"0010_line.sql":           "67ed21dbf2418a2b4884d84aa78c0dd53b544a09305e3d921349823ba846bc84",
- 	"0011_staff_id_case.sql":  "8e074834fd0f65e21ec02b4ce0d91f3704836dc439472137f9a3a263eb4042c3",
+ 	"0011_staff_id_case.sql":  "6607f5c027dafbafd03b7533ddfbaa88d05508cb92f65dbf4e91a41206eb5812",
  	"0012_shift_types.sql":    "573f0b5d4ebdca2d7b3a42b73434205509352ee8dc4c405ebb2e865a801510e3",
 +	"0013_settings.sql":       "6232d6f53d191326f94378134aae7c6bb12bfe4520f35b71f5d34cf9123d15cb",
  }
@@ -6273,7 +6277,7 @@ index 789cf27..e7c6641 100644
 --- a/src/server/internal/db/migration_pins_test.go
 +++ b/src/server/internal/db/migration_pins_test.go
 @@ -29,6 +29,7 @@ var migrationPins = map[string]string{
- 	"0011_staff_id_case.sql":  "8e074834fd0f65e21ec02b4ce0d91f3704836dc439472137f9a3a263eb4042c3",
+ 	"0011_staff_id_case.sql":  "6607f5c027dafbafd03b7533ddfbaa88d05508cb92f65dbf4e91a41206eb5812",
  	"0012_shift_types.sql":    "573f0b5d4ebdca2d7b3a42b73434205509352ee8dc4c405ebb2e865a801510e3",
  	"0013_settings.sql":       "6232d6f53d191326f94378134aae7c6bb12bfe4520f35b71f5d34cf9123d15cb",
 +	"0014_setup_steps.sql":    "90633fb3b16d3989ba9aa1c65c7c28bbb689e4187805d29a6a6f9c6bc1c4cb21",

@@ -130,13 +130,18 @@ func CleanStaffID(staffID string) (string, error) {
 // so that N001 and n001 are one person (AC-05) and sign in alike (AC-09).
 // It matches persons.staff_id_key, lower(staff_id COLLATE "C"), from
 // migration 0011, which is unique within an organisation.
+//
+// Callers pass the staff ID CleanStaffID returns. StaffIDKey works on bytes,
+// lowering A to Z and keeping every other byte, so a string that is not
+// valid UTF-8 keeps its bytes too and two different ones never share a key.
 func StaffIDKey(staffID string) string {
-	return strings.Map(func(r rune) rune {
-		if 'A' <= r && r <= 'Z' {
-			return r + ('a' - 'A')
+	b := []byte(staffID)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
 		}
-		return r
-	}, staffID)
+	}
+	return string(b)
 }
 
 // Create adds a person with their home membership to the organisation tx is

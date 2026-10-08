@@ -13,7 +13,11 @@
 --
 -- A database where two people of one organisation already differ only in
 -- case is refused, with a message that says so, rather than with the
--- duplicate-key error the constraint would raise.
+-- duplicate-key error the constraint would raise. persons is locked against
+-- writes first, so no case duplicate can be added between the check and the
+-- constraint.
+LOCK TABLE persons IN SHARE ROW EXCLUSIVE MODE;
+
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM public.persons
