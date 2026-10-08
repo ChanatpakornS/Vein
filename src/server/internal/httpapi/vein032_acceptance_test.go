@@ -231,7 +231,8 @@ func TestAC05QAAnImportNeverChangesActiveState(t *testing.T) {
 }
 
 // AC-05 (AC-50): each person an import creates or changes has one audit
-// event, by the caller, scoped to the person's new home; an unchanged row
+// event, by the caller, scoped to the person's new home; a person moved to a
+// new home also has the same event scoped to the old home; an unchanged row
 // has none.
 func TestAC05QAAnImportIsAudited(t *testing.T) {
 	s := setUpStaffed(t, newOrgFixture(t, testdb.New(t), nil))
@@ -241,8 +242,8 @@ func TestAC05QAAnImportIsAudited(t *testing.T) {
 		[]any{"S0001", "S0001", "Nursing", "Senior RN", "Surgery"},
 		[]any{"A0001", "Admin", "Nursing", "RN", s.org.Name},
 	)), http.StatusOK)
-	if n := s.auditCount(t) - before; n != 2 {
-		t.Errorf("the import wrote %d audit events, want 2", n)
+	if n := s.auditCount(t) - before; n != 3 {
+		t.Errorf("the import wrote %d audit events, want 3", n)
 	}
 	eve := s.personByStaffID(t, "E0001")
 	created := s.events(t, "person.created")
@@ -256,13 +257,20 @@ func TestAC05QAAnImportIsAudited(t *testing.T) {
 	}
 	staff := s.personByStaffID(t, "S0001")
 	updated := s.events(t, "person.updated")
-	if len(updated) != 1 {
-		t.Fatalf("person.updated = %+v", updated)
+	if len(updated) != 2 {
+		t.Fatalf("person.updated = %+v, want two: one scoped to the new home (Surgery), one to the old home (Ward 5A)", updated)
 	}
-	if u := updated[0]; u.ActorPersonID != s.adminID || u.TargetID != staff.ID || u.ScopeUnitID != s.surgery.ID ||
-		u.Before["homeUnitId"] != s.ward.ID || u.Before["rankId"] != s.track.Ranks[0].ID ||
-		u.After["homeUnitId"] != s.surgery.ID || u.After["rankId"] != s.track.Ranks[1].ID {
-		t.Errorf("person.updated = %+v", u)
+	scopes := map[string]int{}
+	for _, u := range updated {
+		scopes[u.ScopeUnitID]++
+		if u.ActorPersonID != s.adminID || u.TargetType != "person" || u.TargetID != staff.ID || u.TargetLabel != staff.Name ||
+			u.Before["homeUnitId"] != s.ward.ID || u.Before["rankId"] != s.track.Ranks[0].ID ||
+			u.After["homeUnitId"] != s.surgery.ID || u.After["rankId"] != s.track.Ranks[1].ID {
+			t.Errorf("person.updated = %+v", u)
+		}
+	}
+	if scopes[s.surgery.ID] != 1 || scopes[s.ward.ID] != 1 {
+		t.Errorf("person.updated scopes = %v, want one under Surgery (%s) and one under Ward 5A (%s)", scopes, s.surgery.ID, s.ward.ID)
 	}
 }
 
