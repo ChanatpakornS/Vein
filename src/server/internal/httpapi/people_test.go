@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -74,9 +75,14 @@ func TestAC05AnOrgAdminImportsAStaffList(t *testing.T) {
 		if len(created) != 1 || created[0].TargetID != nok.ID || created[0].After["staffId"] != "N100" || created[0].ActorPersonID != s.adminID {
 			t.Errorf("person.created = %+v", created)
 		}
-		if len(updated) != 1 || updated[0].Before["name"] != "S0001" || updated[0].After["name"] != "Staff Renamed" ||
-			updated[0].After["homeUnitId"] != s.surgery.ID {
-			t.Errorf("person.updated = %+v", updated)
+		// S0001 moved from Ward 5A to Surgery: one event for each home.
+		if len(updated) != 2 {
+			t.Fatalf("person.updated = %+v, want one under each home", updated)
+		}
+		for _, u := range updated {
+			if u.Before["name"] != "S0001" || u.After["name"] != "Staff Renamed" || u.After["homeUnitId"] != s.surgery.ID {
+				t.Errorf("person.updated = %+v", u)
+			}
 		}
 	})
 	t.Run("AC-05/importing the same list again changes nothing", func(t *testing.T) {
@@ -224,4 +230,43 @@ func TestAC05AnImportAnswersTheFirstProblems(t *testing.T) {
 	if last, _ := problems[maxProblems-1].(map[string]any); last["line"] != float64(maxProblems+1) {
 		t.Errorf("last problem = %+v, want line %d", last, maxProblems+1)
 	}
+}
+
+// AC-05 and AC-50: a person an import moves is audited under their new home
+// unit and their old one, so both subtrees see the move; a person changed
+// in place is audited once, and one left as they are, not at all.
+func TestAC05AMoveIsAuditedUnderBothHomeUnits(t *testing.T) {
+	s := setUpStaffed(t, newOrgFixture(t, testdb.New(t), nil))
+	s.admin.mustDo(http.MethodPost, "/api/v1/people/import", map[string]any{"file": staffList(t,
+		[]any{"S0001", "S0001", "Nursing", "RN", "Surgery"},
+		[]any{"P0001", "Approver Renamed", "Nursing", "RN", "Ward 5A"},
+		[]any{"X0001", "X0001", "Nursing", "RN", "Ward 5A"},
+	)}, http.StatusOK)
+	moved, renamed := s.personByStaffID(t, "S0001"), s.personByStaffID(t, "P0001")
+	scopes := map[string][]string{}
+	for _, u := range s.events(t, "person.updated") {
+		scopes[u.TargetID] = append(scopes[u.TargetID], u.ScopeUnitID)
+		if u.TargetID == moved.ID && (u.Before["homeUnitId"] != s.ward.ID || u.After["homeUnitId"] != s.surgery.ID) {
+			t.Errorf("AC-05/the move's event = %+v", u)
+		}
+	}
+	t.Run("AC-05/a move is audited under the new and the old home", func(t *testing.T) {
+		got := scopes[moved.ID]
+		slices.Sort(got)
+		want := []string{s.surgery.ID, s.ward.ID}
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("S0001's events are scoped to %v, want %v", got, want)
+		}
+	})
+	t.Run("AC-05/a change in place is audited once", func(t *testing.T) {
+		if got := scopes[renamed.ID]; !slices.Equal(got, []string{s.ward.ID}) {
+			t.Errorf("P0001's events are scoped to %v, want only Ward 5A", got)
+		}
+	})
+	t.Run("AC-05/an unchanged person is not audited", func(t *testing.T) {
+		if got := scopes[s.personByStaffID(t, "X0001").ID]; len(got) != 0 {
+			t.Errorf("X0001 has events scoped to %v", got)
+		}
+	})
 }

@@ -93,14 +93,21 @@ func importPeople(c *call) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	events := make([]audit.Event, 0, len(created)+len(im.Updated))
+	events := make([]audit.Event, 0, len(created)+2*len(im.Updated))
 	for i, p := range im.Created {
 		events = append(events, audit.Event{Action: "person.created", TargetType: "person", TargetID: created[i],
 			TargetLabel: p.Name, ScopeUnitID: p.HomeUnitID, After: personValues(p)})
 	}
 	for _, u := range im.Updated {
-		events = append(events, audit.Event{Action: "person.updated", TargetType: "person", TargetID: u.ID,
-			TargetLabel: u.After.Name, ScopeUnitID: u.After.HomeUnitID, Before: personValues(u.Before), After: personValues(u.After)})
+		ev := audit.Event{Action: "person.updated", TargetType: "person", TargetID: u.ID,
+			TargetLabel: u.After.Name, ScopeUnitID: u.After.HomeUnitID, Before: personValues(u.Before), After: personValues(u.After)}
+		events = append(events, ev)
+		// A move is recorded under the old home unit too, so its subtree
+		// sees the person leave.
+		if u.Before.HomeUnitID != u.After.HomeUnitID {
+			ev.ScopeUnitID = u.Before.HomeUnitID
+			events = append(events, ev)
+		}
 	}
 	if err := audit.RecordAll(c.ctx, c.tx, audit.Person(c.principal.PersonID), events); err != nil {
 		return 0, nil, err
