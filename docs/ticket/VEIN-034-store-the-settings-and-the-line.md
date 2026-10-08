@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 7)
 acs: [AC-08]
 deferred: [AC-08]
 depends_on: [VEIN-033]
-status: todo
+status: dev
 ---
 
 # VEIN-034 — Store the settings and the LINE channel
