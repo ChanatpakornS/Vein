@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 4)
 acs: [AC-58]
 deferred: [AC-58]
 depends_on: [VEIN-013, VEIN-014]
-status: qa
+status: feedback
 ---
 
 # VEIN-016 — Address organisations by subdomain
@@ -50,8 +50,30 @@ Non-blocking items from VEIN-013's final review (see that ticket's Feedback, Rou
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** sql-tester case script (one transaction, ROLLBACK) 108/108 pass; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0, 0 skipped; a negative control (one expectation flipped) fails as intended; coverage script `--ticket VEIN-016 --check` PASS (AC-58 718 pass).
+- **Tests added:** commit `8924100`, `internal/org/slug_qa_acceptance_test.go`: `TestAC58TheDatabasesSlugCheckAgreesWithValidSlug` (29 slug cases, uniqueness, NULLs, updates, only the app role may call `org_by_slug`), `TestAC58OrgBySlugReadsPublicOrgsBehindATemporaryOrgsTable` (with a premise that the temporary table shadows `orgs`), `TestAC58IDBySlugReadsEveryOddAddressAsMissing` (15 odd addresses); 50 subtests.
+- **SQL case groups:** C01–C10 catalog, P01–P05 privileges, S01–S31 slug format, U01–U08 uniqueness, F00–F19 `org_by_slug` as `vein_app` unscoped and scoped to another organisation, SP01–SP02 `search_path`, D01–D11 direct reads and writes of other organisations' rows, Z01–Z02 teardown: all pass.
+- **Assigned cleanup (VEIN-013 carry-over):** the four committing tests in `hardening_round2/3_acceptance_test.go` now delete their organisation rows (146 rows leaked per run before, 0 after).
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-58 | guard cases for `org_by_slug` (body, result, `sql`, `STABLE`, `search_path`, owner, grants) and for any other definer function | pass |
+| AC-58 | `TestAC58IDBySlugGivesOnlyTheOrganisationsID/*`, `TestAC58IDBySlugReadsEveryOddAddressAsMissing/*` | pass |
+| AC-58 | `TestAC58TheDatabasesSlugCheckAgreesWithValidSlug/*`, `TestAC58OrgBySlugReadsPublicOrgsBehindATemporaryOrgsTable/*` | pass |
+
+- **Line coverage:** cmd/vein-api 100.0%, db 90.5%, eligibility 96.1%, httpapi 100.0%, names 100.0%, org 95.7%, people 95.4%, testdb 73.9%, track 95.2%.
+- **Notes:** the guard does not pin `STRICT` on reviewed definers; `vein_test` holds thousands of organisation rows from older tests that cannot delete an organisation's root unit (worth its own ticket).
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-08
+
+- **Blocking:**
+  1. `org/slug.go:32,60`: `IDBySlug` applies the Go-only reserved list, so adding a name to `reservedSlugs` later makes an organisation that already holds that slug answer 404 with no error. Keep the reserved check on the write paths (`Create`, `Insert`) only; the lookup checks the slug's form alone. Test: a stored reserved slug is still found. (review)
+- **Non-blocking:**
+  - `slug.go:60`: say in `IDBySlug`'s comment that the caller lowercases the host's first label (DNS is case-insensitive); VEIN-022's host parsing must do it. (review)
+  - `db_test.go:503,557`: the definer pin ignores `is_grantable` and `STRICT`; flag a grantable `EXECUTE` and pin `proisstrict`. (review; QA)
+  - `0006_org_slugs.sql:32-37` names the function unqualified; already pinned, so left as is. (review)
+  - `db.go:197-211`: the pool refusals could wrap one sentinel error for `errors.Is`. (review)
