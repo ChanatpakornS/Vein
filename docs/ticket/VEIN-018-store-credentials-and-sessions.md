@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 6)
 acs: [AC-09, AC-58]
 deferred: [AC-09, AC-58]
 depends_on: [VEIN-016, VEIN-017]
-status: dev
+status: qa
 ---
 
 # VEIN-018 — Store credentials and sessions
@@ -31,7 +31,13 @@ Invite, sign in with a code or password, set a password, look up a session and s
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `84e2969` feat(auth): credentials, one-time code invites and sessions (prefixed `VEIN-018`)
+- **Files:** `internal/db/migrations/0007_auth.sql` (new, matches the plan's pin), `internal/db/migration_pins_test.go`; `internal/auth/store.go`, `store_test.go`, `store_internal_test.go` (new)
+- **Checks:** red step failed as the plan expects (`undefined: auth.Invite`); `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0 (10 packages); the tenant guard accepts both new tables with no allowlist entry; coverage script `--ticket VEIN-018 --check` PASS (AC-09 23 tests, AC-58 pass).
+- **Plan deviations:** the VEIN-017 carry-over: `maxSecretBytes` (512) and `hashable`; an over-long secret is never hashed, reads as a wrong password, counts toward the lock, in `SignIn` and also in `SignInWithCode` and `SetPassword`'s current password; extra subtests ("a secret too long to be a password reads and counts as a wrong one", "the longest password in bytes still signs in") and `TestHashableRefusesOnlySecretsLongerThanAnyPassword`; the 0006 pin kept at `b7d321…` (the plan's diff context was stale).
+- **Not done:** none; no timing test proves an over-long secret is not hashed (the boundary test and review carry it).
 
 ## QA
 
