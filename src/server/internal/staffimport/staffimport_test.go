@@ -1,12 +1,15 @@
 package staffimport_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/xuri/excelize/v2"
 
@@ -145,5 +148,180 @@ func TestAC05ResolveReportsEveryProblem(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].StaffID != "N001" || !reflect.DeepEqual(problems, want) {
 		t.Errorf("Resolve = %+v,\n%+v;\nwant only N001 and\n%+v", got, problems, want)
+	}
+}
+
+// sheetFile returns an .xlsx file whose first sheet's rows are sheetData,
+// written as raw XML, so a test can hold cells excelize would not write.
+func sheetFile(t *testing.T, sheetData string) []byte {
+	t.Helper()
+	return rewritten(t, "xl/worksheets/sheet1.xml", `<?xml version="1.0" encoding="UTF-8"?>`+
+		`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>`+
+		sheetData+`</sheetData></worksheet>`)
+}
+
+// rewritten returns an excelize workbook with its part name replaced by
+// content.
+func rewritten(t *testing.T, name, content string) []byte {
+	t.Helper()
+	base := workbook(t, header)
+	zr, err := zip.NewReader(bytes.NewReader(base), int64(len(base)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	zw := zip.NewWriter(&out)
+	for _, e := range zr.File {
+		w, err := zw.Create(e.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.Name == name {
+			_, err = io.WriteString(w, content)
+		} else {
+			var rc io.ReadCloser
+			if rc, err = e.Open(); err == nil {
+				_, err = io.Copy(w, rc)
+				_ = rc.Close() // a read-only zip entry
+			}
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+// oversized returns a workbook with one more part whose zip header says it
+// unpacks to 64 MiB; excelize refuses it on that, before unpacking anything.
+func oversized(t *testing.T) []byte {
+	t.Helper()
+	base := workbook(t, header)
+	zr, err := zip.NewReader(bytes.NewReader(base), int64(len(base)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	zw := zip.NewWriter(&out)
+	for _, e := range zr.File {
+		if err := zw.Copy(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w, err := zw.CreateRaw(&zip.FileHeader{Name: "xl/media/big.bin", Method: zip.Store,
+		CompressedSize64: 1, UncompressedSize64: 64 << 20})
+	if err == nil {
+		_, err = w.Write([]byte{0})
+	}
+	if err == nil {
+		err = zw.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+// AC-05: a file that cannot be read is unreadable, and the error keeps why,
+// but never the text of a cell.
+func TestAC05ReadKeepsWhyAFileIsUnreadable(t *testing.T) {
+	errDisk := errors.New("disk on fire")
+	locked := func() []byte {
+		f := excelize.NewFile()
+		defer f.Close()
+		var b bytes.Buffer
+		if err := f.Write(&b, excelize.Options{Password: "secret"}); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}()
+	for _, c := range []struct {
+		name  string
+		r     io.Reader
+		cause func(error) bool
+	}{
+		{"AC-05/a failing read", iotest.ErrReader(errDisk), func(err error) bool { return errors.Is(err, errDisk) }},
+		{"AC-05/a password-protected workbook", bytes.NewReader(locked),
+			func(err error) bool { return errors.Is(err, zip.ErrFormat) }},
+		{"AC-05/a workbook past the unzip limit", bytes.NewReader(oversized(t)),
+			func(err error) bool { return strings.Contains(err.Error(), "unzip size") }},
+		{"AC-05/a workbook with no sheet",
+			bytes.NewReader(rewritten(t, "xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8"?>`+
+				`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheets/></workbook>`)),
+			func(err error) bool { return strings.Contains(err.Error(), "no sheet") }},
+		{"AC-05/a sheet whose XML breaks in a cell",
+			bytes.NewReader(sheetFile(t, `<row r="2"><c r="A2" t="inlineStr"><is><t>N&secret;</t></is></c></row>`)),
+			func(err error) bool {
+				return !strings.Contains(err.Error(), "secret") && strings.Contains(err.Error(), "XML")
+			}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rows, err := staffimport.Read(c.r)
+			if !errors.Is(err, staffimport.ErrUnreadable) || !c.cause(err) || rows != nil {
+				t.Errorf("Read = %+v, %v; want ErrUnreadable with its cause", rows, err)
+			}
+		})
+	}
+}
+
+// AC-05: a staff ID cell that is not text and cannot be read as the ID typed
+// is invalid; a whole number reads as its digits.
+func TestAC05StaffIDCellsThatAreNotTextAreInvalid(t *testing.T) {
+	person := func(line int, idCell string) string {
+		n := fmt.Sprint(line)
+		return `<row r="` + n + `">` + idCell +
+			`<c r="B` + n + `" t="inlineStr"><is><t>Ann</t></is></c>` +
+			`<c r="C` + n + `" t="inlineStr"><is><t>Nursing</t></is></c>` +
+			`<c r="D` + n + `" t="inlineStr"><is><t>RN</t></is></c>` +
+			`<c r="E` + n + `" t="inlineStr"><is><t>Ward 5B</t></is></c></row>`
+	}
+	rows, err := staffimport.Read(bytes.NewReader(sheetFile(t,
+		person(2, `<c r="A2"><v>9007199254740993</v></c>`)+
+			person(3, `<c r="A3" t="e"><v>#N/A</v></c>`)+
+			person(4, `<c r="A4" t="b"><v>1</v></c>`)+
+			person(5, `<c r="A5"><v>1002.5</v></c>`)+
+			person(6, `<c r="A6"><v>1002</v></c>`)+
+			person(7, `<c r="A7"><v>999999999999999</v></c>`)+
+			person(8, `<c r="A8" t="inlineStr"><is><t>#N/A</t></is></c>`))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, problems := staffimport.Resolve(rows, tracks, fixtureTree(t))
+	want := []staffimport.Problem{
+		{Line: 2, Column: "staffId", Code: "staff_id_invalid"},
+		{Line: 3, Column: "staffId", Code: "staff_id_invalid"},
+		{Line: 4, Column: "staffId", Code: "staff_id_invalid"},
+		{Line: 5, Column: "staffId", Code: "staff_id_invalid"},
+	}
+	var ids []string
+	for _, p := range got {
+		ids = append(ids, p.StaffID)
+	}
+	if wantIDs := []string{"1002", "999999999999999", "#N/A"}; !reflect.DeepEqual(problems, want) || !reflect.DeepEqual(ids, wantIDs) {
+		t.Errorf("Resolve = %q,\n%+v;\nwant %q and\n%+v", ids, problems, wantIDs, want)
+	}
+}
+
+// AC-05: Read looks at 20,000 sheet lines at most, blank ones included, and
+// refuses a sheet that goes on past them without reading further.
+func TestAC05ReadStopsAtTheLastLineAListCanHave(t *testing.T) {
+	person := `<row r="2"><c r="A2" t="inlineStr"><is><t>N001</t></is></c></row>`
+	for _, c := range []struct {
+		name string
+		last int
+		want error
+	}{
+		{"AC-05/a blank row on line 20,000 is read past", 20000, nil},
+		{"AC-05/a blank row on line 20,001 is too long a sheet", 20001, staffimport.ErrTooManyRows},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rows, err := staffimport.Read(bytes.NewReader(sheetFile(t, person+fmt.Sprintf(`<row r="%d"/>`, c.last))))
+			if !errors.Is(err, c.want) || (c.want == nil && len(rows) != 1) {
+				t.Errorf("Read = %+v, %v; want one person or %v", rows, err, c.want)
+			}
+		})
 	}
 }
