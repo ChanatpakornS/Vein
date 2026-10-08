@@ -80,3 +80,31 @@ Format defined in [`../index.md`](../index.md).
 - Created wiki page: `delivery-workflow.md`. Changed: `m1-scope.md` (status
   links the workflow; one story gate for M1).
 - Index: added `delivery-workflow.md` under Processes.
+
+## 2026-10-04 — M1 gate waiver
+
+- Ingested: `docs/raw/2026-10-04-m1-gate-waiver.md` (VEIN-005 decision and
+  the waiver of human gates for the rest of the M1 story).
+- Changed wiki page: `delivery-workflow.md` (M1 gate waiver).
+- Index: no change.
+
+## 2026-10-04 — Plan 1 done
+
+- Ingested: no new raw material. Plan 1 (foundation) delivered as
+  VEIN-001–VEIN-012; the server README (`src/server/README.md`) now holds
+  the tenancy rules every later migration and store follows.
+- Plan coverage: AC-23 and AC-24 `pass`; AC-01, AC-02, AC-03, AC-05, AC-22
+  and AC-58 `partial`, their remaining parts deferred to Plans 2, 3 and 7.
+- Changed wiki page: `m1-scope.md` (Plan 1 done).
+- Index: no change.
+
+## 2026-10-04 — Plan 2 written; architecture decisions
+
+- Ingested: `docs/raw/2026-10-04-plan-2-architecture-decisions.md` (answers
+  to A0–A6 adopted under the M1 gate waiver).
+- Wrote Plan 2 (sign-in, RBAC, audit writer):
+  `docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md`, tickets
+  VEIN-013–VEIN-027. Plan 1's Task 12 text corrected (UTF8 reset, nine
+  packages `ok`).
+- Created wiki page: `architecture.md`.
+- Index: added `architecture.md` under Decisions.

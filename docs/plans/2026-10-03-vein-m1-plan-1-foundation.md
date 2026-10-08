@@ -20,8 +20,10 @@
 - **HTTP:** no endpoints except `/healthz`. Plan 2 adds sign-in and
   permissions before any data is exposed.
 
-**Tech Stack:** Go 1.25, PostgreSQL 17 (Docker Compose), pgx v5.11, and
-the standard library's `net/http` and `testing`.
+**Tech Stack:** Go 1.25 (`go 1.25.0` in `go.mod`, which pgx v5.11
+requires), PostgreSQL 17 through Docker Compose or any local PostgreSQL 16+
+set up the same way, pgx v5.11, and the standard library's `net/http` and
+`testing`.
 
 **Read first:**
 - Story: [`docs/stories/2026-10-03-vein-m1-design.md`](../stories/2026-10-03-vein-m1-design.md)
@@ -32,8 +34,14 @@ the standard library's `net/http` and `testing`.
 
 **Conventions:**
 - Run every command from `src/server/` unless a step says otherwise.
-- Tests that touch the database need `docker compose up -d --wait` (Task 4)
-  to be running.
+- Tests that touch the database need PostgreSQL on `localhost:55432` with
+  the roles and databases from Task 4. Start it with
+  `docker compose up -d --wait`, or use a local server set up as Task 4
+  describes. No step needs Docker. To use another server, set
+  `VEIN_TEST_ADMIN_URL` and `VEIN_TEST_APP_URL`.
+- A test that proves an AC carries the AC id in its name, so
+  `.claude/scripts/ac_coverage.py` counts it. Name the whole test
+  `TestAC24...`, or name one case of a table `AC-58/...`.
 - Commit after every task. Each commit subject starts with the task's ticket
   id, followed by the message the task gives.
 - The plan keeps the step-by-step plan format. Each task's ticket follows
@@ -53,7 +61,7 @@ Never commit to `main`.
 | `src/server/internal/httpapi/server.go` | HTTP handler; `GET /healthz` pings the database |
 | `src/server/internal/org/tree.go` | Pure unit tree: depth, nearest boundary, containment, move checks |
 | `src/server/internal/eligibility/eligibility.go` | Pure AC-22/23 structural checks with failure details |
-| `src/server/compose.yaml`, `src/server/dev/initdb/01-roles.sql` | Local PostgreSQL with the owner role `vein`, app role `vein_app`, and test database `vein_test` |
+| `src/server/compose.yaml`, `src/server/dev/initdb/01-roles.sql` | Local PostgreSQL with the owner role `vein`, app role `vein_app`, and test database `vein_test`; the init script also provisions a server without Docker |
 | `src/server/internal/db/db.go` | `Open`, `InOrg` (tenant-scoped transaction), `ErrNotFound`, `ConstraintViolated` |
 | `src/server/internal/db/migrate.go` | Embedded, forward-only, advisory-locked migrator |
 | `src/server/internal/db/migrations/000N_*.sql` | Schema: tenancy, units, tracks and ranks, people |
@@ -83,9 +91,17 @@ Run from the repository root:
 
 ```bash
 mkdir -p src/server && cd src/server && go mod init github.com/ChanatpakornS/Vein/src/server
+go mod edit -go=1.25.0 && go version
 ```
 
-Expected: `go: creating new go.mod: module github.com/ChanatpakornS/Vein/src/server`.
+Expected: `go: creating new go.mod: module github.com/ChanatpakornS/Vein/src/server`,
+then `go version go1.25.0 <os>/<arch>`, or a newer Go if one is installed
+locally.
+
+`go mod init` writes the local Go version, so `go mod edit` pins the
+roadmap's Go 1.25, which pgx v5.11 (Task 5) requires. With an older local
+Go and the default `GOTOOLCHAIN=auto`, the first `go` command in the module
+downloads Go 1.25.0. With `GOTOOLCHAIN=local`, install Go 1.25 first.
 
 - [ ] **Step 2: Write the failing test**
 
@@ -261,7 +277,7 @@ func sampleTree(t *testing.T) *org.Tree {
 	return tree
 }
 
-func TestNewTreeRejectsInvalidShapes(t *testing.T) {
+func TestAC01NewTreeRejectsInvalidShapes(t *testing.T) {
 	tests := []struct {
 		name  string
 		units []org.Unit
@@ -281,7 +297,7 @@ func TestNewTreeRejectsInvalidShapes(t *testing.T) {
 	}
 }
 
-func TestDepth(t *testing.T) {
+func TestAC01Depth(t *testing.T) {
 	tree := sampleTree(t)
 	tests := []struct {
 		unit string
@@ -309,7 +325,7 @@ func TestDepth(t *testing.T) {
 	}
 }
 
-func TestNearestBoundary(t *testing.T) {
+func TestAC02NearestBoundary(t *testing.T) {
 	tree := sampleTree(t)
 	tests := []struct {
 		name, unit, want string
@@ -333,7 +349,7 @@ func TestNearestBoundary(t *testing.T) {
 	}
 }
 
-func TestNearestBoundaryTreatsRootAsBoundaryWithoutFlag(t *testing.T) {
+func TestAC02NearestBoundaryTreatsRootAsBoundaryWithoutFlag(t *testing.T) {
 	tree, err := org.NewTree([]org.Unit{{ID: "root"}, {ID: "a", ParentID: "root"}})
 	if err != nil {
 		t.Fatalf("NewTree: %v", err)
@@ -369,7 +385,7 @@ func TestContains(t *testing.T) {
 	}
 }
 
-func TestCheckMove(t *testing.T) {
+func TestAC01CheckMove(t *testing.T) {
 	tree := sampleTree(t)
 	tests := []struct {
 		name, unit, newParent string
@@ -570,8 +586,11 @@ func (t *Tree) CheckMove(id, newParentID string) error {
 - [ ] **Step 4: Run the test to verify that it passes**
 
 Run: `go test ./internal/org/ -v`
-Expected: PASS for every subtest of `TestNewTreeRejectsInvalidShapes`,
-`TestDepth`, `TestNearestBoundary`, `TestContains` and `TestCheckMove`.
+Expected: PASS for every subtest of `TestAC01NewTreeRejectsInvalidShapes`,
+`TestAC01Depth`, `TestAC02NearestBoundary`, `TestContains` and
+`TestAC01CheckMove`, and for
+`TestAC02NearestBoundaryTreatsRootAsBoundaryWithoutFlag`. `TestContains`
+carries no AC id: it tests a helper that AC-02 and AC-22 build on.
 
 - [ ] **Step 5: Commit**
 
@@ -582,7 +601,7 @@ git commit -m "feat(org): add unit tree with depth, boundaries and move checks"
 
 ---
 
-### Task 3: Structural eligibility (AC-22, AC-23, AC-24)
+### Task 3: Structural eligibility (AC-03, AC-22, AC-23, AC-24)
 
 This task implements AC-22 checks 1–3: boundary, level, and track and rank.
 Check 4, the rule engine, arrives in Plan 7 and adds to the same `Result`.
@@ -699,7 +718,7 @@ func TestAC24ReferenceScenarios(t *testing.T) {
 	}
 }
 
-func TestEvaluateReportsEachFailure(t *testing.T) {
+func TestAC22EvaluateReportsEachFailure(t *testing.T) {
 	tree := ac24Tree(t)
 	tests := []struct {
 		name   string
@@ -720,7 +739,7 @@ func TestEvaluateReportsEachFailure(t *testing.T) {
 			want:   []eligibility.Failure{{Check: eligibility.CheckBoundary, UnitID: "ward-5b", Limit: "surgery", Actual: "ward-3a"}},
 		},
 		{
-			name:   "another track skips the rank check",
+			name:   "AC-03/another track skips the rank check",
 			person: eligibility.Person{TrackID: medicine, RankLevel: 9, UnitIDs: []string{"ward-5a"}},
 			shift:  nursingShift("ward-5a"),
 			want:   []eligibility.Failure{{Check: eligibility.CheckTrack, Limit: nursing, Actual: medicine}},
@@ -732,7 +751,7 @@ func TestEvaluateReportsEachFailure(t *testing.T) {
 			want:   []eligibility.Failure{{Check: eligibility.CheckRank, Limit: "2", Actual: "1"}},
 		},
 		{
-			name:   "every membership's failures when none reaches",
+			name:   "AC-23/every membership's failures when none reaches",
 			person: eligibility.Person{TrackID: nursing, RankLevel: 1, UnitIDs: []string{"ward-5a", "ward-3a"}},
 			shift:  nursingShift("surgery"),
 			want: []eligibility.Failure{
@@ -759,7 +778,7 @@ func TestEvaluateReportsEachFailure(t *testing.T) {
 	}
 }
 
-func TestSecondaryMembershipAddsScope(t *testing.T) {
+func TestAC23SecondaryMembershipAddsScope(t *testing.T) {
 	tree := ac24Tree(t)
 	cat := rn("ward-5b", "medicine")
 
@@ -926,8 +945,9 @@ func scopeFailures(tree *org.Tree, memberUnitID, shiftUnitID string, shiftDepth 
 - [ ] **Step 5: Run the test to verify that it passes**
 
 Run: `go test ./internal/eligibility/ -v`
-Expected: PASS for all 8 `TestAC24ReferenceScenarios` subtests, plus
-`TestEvaluateReportsEachFailure`, `TestSecondaryMembershipAddsScope` and
+Expected: PASS for all 8 `TestAC24ReferenceScenarios` subtests, all 5
+`TestAC22EvaluateReportsEachFailure` subtests (two of them also named
+`AC-03/` and `AC-23/`), `TestAC23SecondaryMembershipAddsScope` and
 `TestEvaluateErrors`.
 
 - [ ] **Step 6: Commit**
@@ -949,6 +969,16 @@ owner or to superusers:
 
 Port 55432 avoids clashing with a local PostgreSQL on 5432.
 
+Verification status of this task (as of 2026-10-03):
+- **Verified:** the Step 4 query, and every later task, on a local
+  PostgreSQL 16.14 that has exactly these roles and databases.
+  `docker compose config` accepts `compose.yaml`.
+- **Unverified:** `docker compose up` and PostgreSQL 17, because no Docker
+  daemon was available. Also unverified: the two Step 3 provisioning
+  commands for a server without Docker, because that server already had
+  the roles. Their statements were checked one by one, in a transaction
+  that was rolled back.
+
 **Files:**
 - Create: `src/server/compose.yaml`
 - Create: `src/server/dev/initdb/01-roles.sql`
@@ -967,7 +997,8 @@ services:
       POSTGRES_PASSWORD: vein
       POSTGRES_DB: vein
     ports:
-      - "55432:5432"
+      # Loopback only: the superuser's password is public.
+      - "127.0.0.1:55432:5432"
     volumes:
       - ./dev/initdb:/docker-entrypoint-initdb.d:ro
       - pgdata:/var/lib/postgresql/data
@@ -987,27 +1018,60 @@ volumes:
 Create `src/server/dev/initdb/01-roles.sql`:
 
 ```sql
--- Runs once, when the container's data volume is first created.
+-- Docker Compose runs this once, when the container's data volume is first
+-- created. Without Docker, run it once as vein against a server that has
+-- the superuser vein and the database vein.
 -- vein (superuser, from POSTGRES_USER) owns the schema and runs migrations.
 -- vein_app is the role the server connects as; row-level security applies to it.
 CREATE ROLE vein_app LOGIN PASSWORD 'vein_app';
 CREATE DATABASE vein_test OWNER vein;
 ```
 
-- [ ] **Step 3: Start PostgreSQL and verify the roles**
+- [ ] **Step 3: Start PostgreSQL**
 
-Run:
+Use either option. Every later step needs only a server on
+`localhost:55432` with these roles and databases.
+
+**With Docker:**
 
 ```bash
 docker compose up -d --wait
-docker compose exec -T postgres psql -U vein -d vein -Atc "SELECT rolname FROM pg_roles WHERE rolname LIKE 'vein%' ORDER BY 1" -c "SELECT datname FROM pg_database WHERE datname LIKE 'vein%' ORDER BY 1"
 ```
 
-Expected: `Container ... Healthy`, then `vein`, `vein_app`, `vein`, `vein_test`.
-If `vein_app` is missing, the volume existed before the init script did.
-Run `docker compose down -v` and start again.
+Expected: `Container ... Healthy`.
 
-- [ ] **Step 4: Commit**
+**Without Docker:** use a local PostgreSQL 16 or newer that listens on
+`127.0.0.1:55432`. If it already has the superuser `vein` (password
+`vein`), the login role `vein_app` (password `vein_app`), and the databases
+`vein` and `vein_test`, skip to Step 4. Otherwise, as any superuser of
+that server (often `postgres`), create the owner and its database. Then
+run the init script as `vein`:
+
+```bash
+psql -h 127.0.0.1 -p 55432 -U postgres -d postgres -c "CREATE ROLE vein SUPERUSER LOGIN PASSWORD 'vein'" -c 'CREATE DATABASE vein OWNER vein'
+PGPASSWORD=vein psql -h 127.0.0.1 -p 55432 -U vein -d vein -v ON_ERROR_STOP=1 -f dev/initdb/01-roles.sql
+```
+
+Expected: `CREATE ROLE`, `CREATE DATABASE`, then `CREATE ROLE` and
+`CREATE DATABASE` again.
+
+- [ ] **Step 4: Verify the roles and databases**
+
+With a `psql` client on the host, which works for both options:
+
+```bash
+PGPASSWORD=vein psql -h 127.0.0.1 -p 55432 -U vein -d vein -Atc "SELECT rolname FROM pg_roles WHERE rolname LIKE 'vein%' ORDER BY 1" -c "SELECT datname FROM pg_database WHERE datname LIKE 'vein%' ORDER BY 1"
+```
+
+With Docker and no host `psql`, run the same query inside the container:
+`docker compose exec -T postgres psql -U vein -d vein -Atc "..." -c "..."`.
+
+Expected: `vein`, `vein_app`, `vein`, `vein_test`, in that order. Other
+databases whose names start with `vein` may appear as well. With Docker, if
+`vein_app` is missing, the volume existed before the init script did. Run
+`docker compose down -v` and start again.
+
+- [ ] **Step 5: Commit**
 
 ```bash
 git add compose.yaml dev
@@ -1038,7 +1102,8 @@ git commit -m "chore(server): add local PostgreSQL with owner and app roles"
 - [ ] **Step 1: Add the PostgreSQL driver**
 
 Run: `go get github.com/jackc/pgx/v5@v5.11.0`
-Expected: `go: added github.com/jackc/pgx/v5 v5.11.0`.
+Expected: `go: added github.com/jackc/pgx/v5 v5.11.0`, among `go: added`
+lines for its dependencies. `go.mod` keeps `go 1.25.0` from Task 1.
 
 - [ ] **Step 2: Write the failing test**
 
@@ -1075,7 +1140,7 @@ func TestMigrateIsRepeatable(t *testing.T) {
 	}
 }
 
-func TestInOrgScopesRowsToTheOrganisation(t *testing.T) {
+func TestAC58InOrgScopesRowsToTheOrganisation(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
 	orgA, orgB := newOrgID(t, pool), newOrgID(t, pool)
@@ -1103,7 +1168,7 @@ func TestInOrgScopesRowsToTheOrganisation(t *testing.T) {
 	})
 }
 
-func TestOutsideInOrgNoTenantRowIsVisible(t *testing.T) {
+func TestAC58OutsideInOrgNoTenantRowIsVisible(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
 	id := newOrgID(t, pool)
@@ -1121,7 +1186,7 @@ func TestOutsideInOrgNoTenantRowIsVisible(t *testing.T) {
 	}
 }
 
-func TestInOrgRejectsRowsForAnotherOrganisation(t *testing.T) {
+func TestAC58InOrgRejectsRowsForAnotherOrganisation(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
 	err := db.InOrg(ctx, pool, newOrgID(t, pool), func(tx pgx.Tx) error {
@@ -1131,6 +1196,51 @@ func TestInOrgRejectsRowsForAnotherOrganisation(t *testing.T) {
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
 		t.Errorf("insert for another org: error = %v, want row-level security violation (42501)", err)
+	}
+}
+
+// nonTenantTables hold no organisation's data, so they need no tenant policy.
+var nonTenantTables = map[string]bool{"schema_migrations": true}
+
+// AC-58: a table without row-level security would show every organisation's
+// rows, so every table the migrations create must carry the tenant policy.
+func TestAC58EveryTableHasTheTenantPolicy(t *testing.T) {
+	admin := testdb.Admin(t)
+	rows, err := admin.Query(context.Background(), `
+		SELECT c.relname, c.relrowsecurity,
+		       EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid AND p.polname = 'tenant_isolation')
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+		ORDER BY c.relname`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type table struct {
+		name      string
+		rls       bool
+		hasPolicy bool
+	}
+	tables, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (table, error) {
+		var tb table
+		err := row.Scan(&tb.name, &tb.rls, &tb.hasPolicy)
+		return tb, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, tb := range tables {
+		if nonTenantTables[tb.name] {
+			continue
+		}
+		checked++
+		if !tb.rls || !tb.hasPolicy {
+			t.Errorf("table %s: row-level security = %v, tenant_isolation policy = %v; want both",
+				tb.name, tb.rls, tb.hasPolicy)
+		}
+	}
+	if checked == 0 {
+		t.Error("no tenant tables found; did the migrations run?")
 	}
 }
 
@@ -1147,8 +1257,9 @@ func newOrgID(t *testing.T, pool *pgxpool.Pool) string {
 - [ ] **Step 3: Run the test to verify that it fails**
 
 Run: `go test ./internal/db/`
-Expected: FAIL with a build error, because packages `db` and `testdb` don't
-exist yet.
+Expected: FAIL with `[setup failed]` and
+`no required module provides package .../internal/testdb`, because
+packages `db` and `testdb` don't exist yet.
 
 - [ ] **Step 4: Write the test helper**
 
@@ -1192,7 +1303,7 @@ func New(t *testing.T) *pgxpool.Pool {
 	ctx := context.Background()
 	migrateOnce.Do(func() { migrateErr = migrate(ctx) })
 	if migrateErr != nil {
-		t.Fatalf("test database: %v (start it with: docker compose up -d --wait)", migrateErr)
+		t.Fatalf("test database: %v (is PostgreSQL up on localhost:55432? see compose.yaml, or set VEIN_TEST_ADMIN_URL and VEIN_TEST_APP_URL)", migrateErr)
 	}
 	pool, err := db.Open(ctx, env("VEIN_TEST_APP_URL", defaultAppURL))
 	if err != nil {
@@ -1421,11 +1532,18 @@ CREATE POLICY tenant_isolation ON orgs
 
 Run: `go mod tidy && go test -count=1 ./internal/db/ -v`
 Expected: PASS for `TestMigrateIsRepeatable`,
-`TestInOrgScopesRowsToTheOrganisation`,
-`TestOutsideInOrgNoTenantRowIsVisible` and
-`TestInOrgRejectsRowsForAnotherOrganisation`.
+`TestAC58InOrgScopesRowsToTheOrganisation`,
+`TestAC58OutsideInOrgNoTenantRowIsVisible`,
+`TestAC58InOrgRejectsRowsForAnotherOrganisation` and
+`TestAC58EveryTableHasTheTenantPolicy`.
 If it fails with `connection refused`, start the database (Task 4,
 Step 3).
+- `TestMigrateIsRepeatable` carries no AC id, because it tests the
+  migrator rather than tenant isolation.
+- `TestAC58EveryTableHasTheTenantPolicy` guards every later migration. A
+  new table without the `tenant_isolation` policy fails it. A table that
+  holds no organisation's data goes in `nonTenantTables`, and the review
+  checks why.
 
 - [ ] **Step 9: Commit**
 
@@ -1482,21 +1600,37 @@ func createOrg(t *testing.T, pool *pgxpool.Pool, name string) org.Org {
 
 func TestCreateOrgMakesABoundaryRoot(t *testing.T) {
 	pool := testdb.New(t)
+	ctx := context.Background()
 	o := createOrg(t, pool, "  Siam Hospital ")
 
 	if o.Name != "Siam Hospital" || o.TimeZone != "Asia/Bangkok" {
 		t.Errorf("org = %+v, want trimmed name and Asia/Bangkok", o)
 	}
+	var root org.Unit
 	testdb.InOrg(t, pool, o.ID, func(tx pgx.Tx) error {
-		root, err := org.GetUnit(context.Background(), tx, o.RootUnitID)
-		if err != nil {
+		var err error
+		root, err = org.GetUnit(ctx, tx, o.RootUnitID)
+		return err
+	})
+
+	t.Run("AC-01/the organisation is the root unit", func(t *testing.T) {
+		if root.ID != o.RootUnitID || root.ParentID != "" || root.Name != o.Name {
+			t.Errorf("root = %+v, want unit %s with no parent, named %q", root, o.RootUnitID, o.Name)
+		}
+	})
+	t.Run("AC-01/a second root is rejected", func(t *testing.T) {
+		err := db.InOrg(ctx, pool, o.ID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, "INSERT INTO units (name, is_trading_boundary) VALUES ('Second Root', true)")
 			return err
+		})
+		if !db.ConstraintViolated(err, "units_one_root") {
+			t.Errorf("second root: error = %v, want a units_one_root violation", err)
 		}
-		want := org.Unit{ID: o.RootUnitID, Name: "Siam Hospital", Boundary: true}
-		if root != want {
-			t.Errorf("root = %+v, want %+v", root, want)
+	})
+	t.Run("AC-02/the root unit is a trading boundary", func(t *testing.T) {
+		if !root.Boundary {
+			t.Errorf("root = %+v, want a trading boundary", root)
 		}
-		return nil
 	})
 }
 
@@ -1508,7 +1642,7 @@ func TestCreateOrgRequiresAName(t *testing.T) {
 }
 
 // AC-58: another organisation's data reads as not found.
-func TestAnotherOrganisationsUnitIsNotFound(t *testing.T) {
+func TestAC58AnotherOrganisationsUnitIsNotFound(t *testing.T) {
 	pool := testdb.New(t)
 	a := createOrg(t, pool, "Hospital A")
 	b := createOrg(t, pool, "Hospital B")
@@ -1522,7 +1656,7 @@ func TestAnotherOrganisationsUnitIsNotFound(t *testing.T) {
 	}
 }
 
-func TestLoadTreeSeesOnlyTheCurrentOrganisation(t *testing.T) {
+func TestAC58LoadTreeSeesOnlyTheCurrentOrganisation(t *testing.T) {
 	pool := testdb.New(t)
 	a := createOrg(t, pool, "Hospital A")
 	createOrg(t, pool, "Hospital B")
@@ -1543,7 +1677,8 @@ func TestLoadTreeSeesOnlyTheCurrentOrganisation(t *testing.T) {
 - [ ] **Step 2: Run the test to verify that it fails**
 
 Run: `go test ./internal/org/`
-Expected: FAIL with a build error: `undefined: org.CreateOrg`.
+Expected: FAIL with build errors, starting with `undefined: org.Org` and
+`undefined: org.CreateOrg`.
 
 - [ ] **Step 3: Write the migration**
 
@@ -1674,11 +1809,13 @@ func scanUnit(row pgx.Row) (Unit, error) {
 
 - [ ] **Step 5: Run the tests to verify that they pass**
 
-Run: `go test -count=1 ./internal/org/ -v`
-Expected: PASS for `TestCreateOrgMakesABoundaryRoot`,
-`TestCreateOrgRequiresAName`, `TestAnotherOrganisationsUnitIsNotFound`
-and `TestLoadTreeSeesOnlyTheCurrentOrganisation`, plus every Task 2 tree
-test.
+Run: `go test -count=1 ./internal/org/ ./internal/db/ -v`
+Expected: PASS for `TestCreateOrgMakesABoundaryRoot` and its 3 subtests
+(`AC-01/...` and `AC-02/...`), `TestCreateOrgRequiresAName`,
+`TestAC58AnotherOrganisationsUnitIsNotFound` and
+`TestAC58LoadTreeSeesOnlyTheCurrentOrganisation`, plus every Task 2 tree
+test and every Task 5 `db` test. `TestAC58EveryTableHasTheTenantPolicy`
+now checks `units` too.
 
 - [ ] **Step 6: Commit**
 
@@ -1689,7 +1826,7 @@ git commit -m "feat(org): store organisations and units with a boundary root"
 
 ---
 
-### Task 7: Unit edits: add, rename, move, boundary (AC-01, AC-02)
+### Task 7: Unit edits: add, rename, move, boundary (AC-01, AC-02, AC-58)
 
 **What this task builds:**
 - **Move safety:** `MoveUnit` locks the organisation row, then checks the
@@ -1732,7 +1869,7 @@ func addUnit(t *testing.T, tx pgx.Tx, parentID, name string) org.Unit {
 	return u
 }
 
-func TestAddUnitBuildsAnyDepth(t *testing.T) {
+func TestAC01AddUnitBuildsAnyDepth(t *testing.T) {
 	pool := testdb.New(t)
 	o := createOrg(t, pool, "Hospital")
 	ctx := context.Background()
@@ -1773,7 +1910,7 @@ func TestAddUnitErrors(t *testing.T) {
 	}{
 		{"empty name", o.RootUnitID, " ", org.ErrEmptyName},
 		{"duplicate sibling name", o.RootUnitID, "Surgery", org.ErrDuplicateName},
-		{"parent in another organisation", other.RootUnitID, "Ward", db.ErrNotFound},
+		{"AC-58/parent in another organisation", other.RootUnitID, "Ward", db.ErrNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1788,7 +1925,7 @@ func TestAddUnitErrors(t *testing.T) {
 	}
 }
 
-func TestRenameUnit(t *testing.T) {
+func TestAC01RenameUnit(t *testing.T) {
 	pool := testdb.New(t)
 	o := createOrg(t, pool, "Hospital")
 	ctx := context.Background()
@@ -1821,7 +1958,7 @@ func TestRenameUnit(t *testing.T) {
 	}
 }
 
-func TestMoveUnit(t *testing.T) {
+func TestAC01MoveUnit(t *testing.T) {
 	pool := testdb.New(t)
 	o := createOrg(t, pool, "Hospital")
 	ctx := context.Background()
@@ -1867,7 +2004,7 @@ func TestMoveUnit(t *testing.T) {
 	}
 }
 
-func TestSetBoundary(t *testing.T) {
+func TestAC02SetBoundary(t *testing.T) {
 	pool := testdb.New(t)
 	o := createOrg(t, pool, "Hospital")
 	ctx := context.Background()
@@ -2002,9 +2139,10 @@ func SetBoundary(ctx context.Context, tx pgx.Tx, id string, boundary bool) error
 - [ ] **Step 4: Run the tests to verify that they pass**
 
 Run: `go test -count=1 ./internal/org/ -v`
-Expected: PASS for `TestAddUnitBuildsAnyDepth`, `TestAddUnitErrors`,
-`TestRenameUnit`, `TestMoveUnit` and `TestSetBoundary`, with all their
-subtests, plus the earlier org tests.
+Expected: PASS for `TestAC01AddUnitBuildsAnyDepth`, `TestAddUnitErrors`
+(its `AC-58/parent in another organisation` subtest included),
+`TestAC01RenameUnit`, `TestAC01MoveUnit` and `TestAC02SetBoundary`, with all
+their subtests, plus the earlier org tests.
 
 - [ ] **Step 5: Commit**
 
@@ -2015,7 +2153,7 @@ git commit -m "feat(org): add, rename and move units and set trading boundaries"
 
 ---
 
-### Task 8: Tracks and ranks (AC-03)
+### Task 8: Tracks and ranks (AC-03, AC-58)
 
 **What this task builds:**
 - **Rank order:** ranks are stored with a `level`, where 1 is the lowest.
@@ -2049,7 +2187,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/track"
 )
 
-func TestCreateAndList(t *testing.T) {
+func TestAC03CreateAndList(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
 	o, err := org.CreateOrg(ctx, pool, "Hospital")
@@ -2122,19 +2260,38 @@ func TestCreateErrors(t *testing.T) {
 	}
 }
 
-func TestSameTrackNameInAnotherOrganisation(t *testing.T) {
+// AC-58: each organisation has its own tracks. A name is unique only within
+// one organisation, and another organisation's tracks are hidden.
+func TestAC58EachOrganisationHasItsOwnTracks(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
+	var orgIDs, trackIDs []string
 	for _, name := range []string{"Hospital A", "Hospital B"} {
 		o, err := org.CreateOrg(ctx, pool, name)
 		if err != nil {
 			t.Fatal(err)
 		}
 		testdb.InOrg(t, pool, o.ID, func(tx pgx.Tx) error {
-			_, err := track.Create(ctx, tx, "Nursing", []string{"RN"})
-			return err
+			created, err := track.Create(ctx, tx, "Nursing", []string{"RN"})
+			if err != nil {
+				return err
+			}
+			trackIDs = append(trackIDs, created.ID)
+			return nil
 		})
+		orgIDs = append(orgIDs, o.ID)
 	}
+
+	testdb.InOrg(t, pool, orgIDs[0], func(tx pgx.Tx) error {
+		tracks, err := track.List(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if len(tracks) != 1 || tracks[0].ID != trackIDs[0] {
+			t.Errorf("tracks visible to Hospital A = %+v, want only its own %s", tracks, trackIDs[0])
+		}
+		return nil
+	})
 }
 ```
 
@@ -2297,9 +2454,11 @@ func List(ctx context.Context, tx pgx.Tx) ([]Track, error) {
 
 - [ ] **Step 5: Run the tests to verify that they pass**
 
-Run: `go test -count=1 ./internal/track/ -v`
-Expected: PASS for `TestCreateAndList`, all 5 `TestCreateErrors` subtests,
-and `TestSameTrackNameInAnotherOrganisation`.
+Run: `go test -count=1 ./internal/track/ ./internal/db/ -v`
+Expected: PASS for `TestAC03CreateAndList`, all 5 `TestCreateErrors`
+subtests, and `TestAC58EachOrganisationHasItsOwnTracks`, plus the `db`
+tests. `TestAC58EveryTableHasTheTenantPolicy` now checks `tracks` and
+`ranks` too.
 
 - [ ] **Step 6: Commit**
 
@@ -2310,7 +2469,7 @@ git commit -m "feat(track): store profession tracks with ordered ranks"
 
 ---
 
-### Task 9: People and memberships (AC-03, AC-05 data)
+### Task 9: People and memberships (AC-03, AC-05 data, AC-58)
 
 **What this task builds:**
 - **Persons:** one track and one rank each, with a foreign key that
@@ -2390,7 +2549,7 @@ func (f fixture) rn(staffID, homeUnitID string) people.NewPerson {
 	}
 }
 
-func TestCreateAndGet(t *testing.T) {
+func TestAC05CreateAndGet(t *testing.T) {
 	pool := testdb.New(t)
 	f := newFixture(t, pool)
 	ctx := context.Background()
@@ -2455,9 +2614,9 @@ func TestCreateErrors(t *testing.T) {
 	}{
 		{"missing name", noName, people.ErrMissingField},
 		{"duplicate staff ID", f.rn("N001", f.ward5B.ID), people.ErrDuplicateStaffID},
-		{"rank from another track", wrongRank, people.ErrRankNotInTrack},
-		{"track from another organisation", otherTrack, db.ErrNotFound},
-		{"home unit from another organisation", f.rn("N005", other.ward5A.ID), db.ErrNotFound},
+		{"AC-03/rank from another track", wrongRank, people.ErrRankNotInTrack},
+		{"AC-58/track from another organisation", otherTrack, db.ErrNotFound},
+		{"AC-58/home unit from another organisation", f.rn("N005", other.ward5A.ID), db.ErrNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2472,7 +2631,7 @@ func TestCreateErrors(t *testing.T) {
 	}
 }
 
-func TestAddSecondaryRejectsAnExistingMembership(t *testing.T) {
+func TestAC05AddSecondaryRejectsAnExistingMembership(t *testing.T) {
 	pool := testdb.New(t)
 	f := newFixture(t, pool)
 	ctx := context.Background()
@@ -2486,6 +2645,26 @@ func TestAddSecondaryRejectsAnExistingMembership(t *testing.T) {
 	})
 	if !errors.Is(err, people.ErrAlreadyMember) {
 		t.Errorf("AddSecondary on home unit: error = %v, want ErrAlreadyMember", err)
+	}
+}
+
+func TestAC58AnotherOrganisationsPersonIsNotFound(t *testing.T) {
+	pool := testdb.New(t)
+	a, b := newFixture(t, pool), newFixture(t, pool)
+	ctx := context.Background()
+	var nurse people.Person
+	testdb.InOrg(t, pool, b.org.ID, func(tx pgx.Tx) error {
+		var err error
+		nurse, err = people.Create(ctx, tx, b.rn("N001", b.ward5A.ID))
+		return err
+	})
+
+	err := db.InOrg(ctx, pool, a.org.ID, func(tx pgx.Tx) error {
+		_, err := people.Get(ctx, tx, nurse.ID)
+		return err
+	})
+	if !errors.Is(err, db.ErrNotFound) {
+		t.Errorf("Get of org B's person from org A: error = %v, want ErrNotFound", err)
 	}
 }
 ```
@@ -2689,9 +2868,13 @@ func Get(ctx context.Context, tx pgx.Tx, id string) (Person, error) {
 
 - [ ] **Step 5: Run the tests to verify that they pass**
 
-Run: `go test -count=1 ./internal/people/ -v`
-Expected: PASS for `TestCreateAndGet`, all 5 `TestCreateErrors` subtests,
-and `TestAddSecondaryRejectsAnExistingMembership`.
+Run: `go test -count=1 ./internal/people/ ./internal/db/ -v`
+Expected: PASS for `TestAC05CreateAndGet`, all 5 `TestCreateErrors`
+subtests (three named `AC-03/` or `AC-58/`),
+`TestAC05AddSecondaryRejectsAnExistingMembership` and
+`TestAC58AnotherOrganisationsPersonIsNotFound`, plus the `db` tests.
+`TestAC58EveryTableHasTheTenantPolicy` now checks `persons` and
+`memberships` too.
 
 - [ ] **Step 6: Commit**
 
@@ -2702,16 +2885,19 @@ git commit -m "feat(people): store staff with track, rank and memberships"
 
 ---
 
-### Task 10: AC-24 against PostgreSQL
+### Task 10: AC-23 and AC-24 against PostgreSQL
 
-An acceptance test that stores the AC-24 organisation through the real
-stores, loads it back, and checks every scenario. It covers the whole path
-from database to eligibility, and it adds no production code.
+Acceptance tests that store the AC-24 organisation through the real stores,
+load it back, and check eligibility. They cover the whole path from the
+database to eligibility, and they add no production code.
+- **AC-24:** every reference scenario.
+- **AC-23:** a stored secondary membership is evaluated on its own. It
+  reaches a unit that the person's home unit cannot reach.
 
 **Files:**
 - Test: `src/server/internal/eligibility/acceptance_test.go`
 
-- [ ] **Step 1: Write the test**
+- [ ] **Step 1: Write the tests**
 
 Create `src/server/internal/eligibility/acceptance_test.go`:
 
@@ -2723,6 +2909,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/eligibility"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
@@ -2731,94 +2918,154 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/track"
 )
 
-// TestAC24AgainstPostgres stores the AC-24 organisation through the real
-// stores, loads it back, and checks every reference scenario.
-func TestAC24AgainstPostgres(t *testing.T) {
-	pool := testdb.New(t)
+// storedOrg is the AC-24 organisation, stored through the real stores.
+type storedOrg struct {
+	id      string
+	unitIDs map[string]string // AC-24 unit key → stored unit ID
+	nursing track.Track
+}
+
+// storeAC24Org stores the AC-24 tree and a Nursing track in a new organisation.
+func storeAC24Org(t *testing.T, pool *pgxpool.Pool) storedOrg {
+	t.Helper()
 	ctx := context.Background()
 	o, err := org.CreateOrg(ctx, pool, "Hospital")
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	unitIDs := map[string]string{"hospital": o.RootUnitID}
-	personIDs := map[string]string{}
-	var nursing track.Track
+	s := storedOrg{id: o.ID, unitIDs: map[string]string{"hospital": o.RootUnitID}}
 	testdb.InOrg(t, pool, o.ID, func(tx pgx.Tx) error {
 		for _, u := range ac24Units {
-			created, err := org.AddUnit(ctx, tx, unitIDs[u.parent], u.name)
+			created, err := org.AddUnit(ctx, tx, s.unitIDs[u.parent], u.name)
 			if err != nil {
 				return err
 			}
 			if err := org.SetBoundary(ctx, tx, created.ID, u.boundary); err != nil {
 				return err
 			}
-			unitIDs[u.key] = created.ID
+			s.unitIDs[u.key] = created.ID
 		}
-		if nursing, err = track.Create(ctx, tx, "Nursing", []string{"PN", "RN", "Senior RN"}); err != nil {
+		s.nursing, err = track.Create(ctx, tx, "Nursing", []string{"PN", "RN", "Senior RN"})
+		return err
+	})
+	return s
+}
+
+// addRN stores an RN with a home unit and any secondary units, given as AC-24
+// unit keys, and returns the person's ID.
+func (s storedOrg) addRN(t *testing.T, pool *pgxpool.Pool, name, home string, secondary ...string) string {
+	t.Helper()
+	ctx := context.Background()
+	var id string
+	testdb.InOrg(t, pool, s.id, func(tx pgx.Tx) error {
+		p, err := people.Create(ctx, tx, people.NewPerson{
+			StaffID:    name,
+			Name:       name,
+			TrackID:    s.nursing.ID,
+			RankID:     s.nursing.Ranks[1].ID,
+			HomeUnitID: s.unitIDs[home],
+		})
+		if err != nil {
 			return err
 		}
-		for name, home := range ac24Homes {
-			p, err := people.Create(ctx, tx, people.NewPerson{
-				StaffID:    name,
-				Name:       name,
-				TrackID:    nursing.ID,
-				RankID:     nursing.Ranks[1].ID,
-				HomeUnitID: unitIDs[home],
-			})
-			if err != nil {
+		for _, unit := range secondary {
+			if err := people.AddSecondary(ctx, tx, p.ID, s.unitIDs[unit]); err != nil {
 				return err
 			}
-			personIDs[name] = p.ID
 		}
+		id = p.ID
 		return nil
 	})
+	return id
+}
+
+// evaluate loads the tree and the person back from the database, and checks
+// whether the person may book an RN-minimum Nursing shift in the unit.
+func (s storedOrg) evaluate(t *testing.T, pool *pgxpool.Pool, personID, shiftUnit string) eligibility.Result {
+	t.Helper()
+	ctx := context.Background()
+	var got eligibility.Result
+	testdb.InOrg(t, pool, s.id, func(tx pgx.Tx) error {
+		tree, err := org.LoadTree(ctx, tx)
+		if err != nil {
+			return err
+		}
+		p, err := people.Get(ctx, tx, personID)
+		if err != nil {
+			return err
+		}
+		got, err = eligibility.Evaluate(tree,
+			eligibility.Person{TrackID: p.TrackID, RankLevel: p.RankLevel, UnitIDs: p.UnitIDs()},
+			eligibility.Shift{UnitID: s.unitIDs[shiftUnit], TrackID: s.nursing.ID, MinRankLevel: s.nursing.Ranks[1].Level})
+		return err
+	})
+	return got
+}
+
+// TestAC24AgainstPostgres checks every AC-24 reference scenario against the
+// stored organisation.
+func TestAC24AgainstPostgres(t *testing.T) {
+	pool := testdb.New(t)
+	s := storeAC24Org(t, pool)
+	personIDs := map[string]string{}
+	for name, home := range ac24Homes {
+		personIDs[name] = s.addRN(t, pool, name, home)
+	}
 
 	for _, tc := range ac24Cases {
 		t.Run(tc.person+" books "+tc.shiftUnit, func(t *testing.T) {
-			testdb.InOrg(t, pool, o.ID, func(tx pgx.Tx) error {
-				tree, err := org.LoadTree(ctx, tx)
-				if err != nil {
-					return err
-				}
-				p, err := people.Get(ctx, tx, personIDs[tc.person])
-				if err != nil {
-					return err
-				}
-				subject := eligibility.Person{TrackID: p.TrackID, RankLevel: p.RankLevel, UnitIDs: p.UnitIDs()}
-				shift := eligibility.Shift{UnitID: unitIDs[tc.shiftUnit], TrackID: nursing.ID, MinRankLevel: nursing.Ranks[1].Level}
+			got := s.evaluate(t, pool, personIDs[tc.person], tc.shiftUnit)
+			if got.Allowed != tc.allowed {
+				t.Errorf("Allowed = %v, want %v (failures %+v)", got.Allowed, tc.allowed, got.Failures)
+			}
+		})
+	}
+}
 
-				got, err := eligibility.Evaluate(tree, subject, shift)
-				if err != nil {
-					return err
-				}
-				if got.Allowed != tc.allowed {
-					t.Errorf("Allowed = %v, want %v (failures %+v)", got.Allowed, tc.allowed, got.Failures)
-				}
-				return nil
-			})
+// TestAC23SecondaryMembershipAgainstPostgres checks that a stored secondary
+// membership reaches a unit that the home unit cannot.
+func TestAC23SecondaryMembershipAgainstPostgres(t *testing.T) {
+	pool := testdb.New(t)
+	s := storeAC24Org(t, pool)
+	tests := []struct {
+		name     string
+		personID string
+		allowed  bool
+	}{
+		{"home in Ward 5B alone cannot book Ward 3A", s.addRN(t, pool, "Cat", "ward-5b"), false},
+		{"a secondary membership in Medicine can book Ward 3A", s.addRN(t, pool, "Eve", "ward-5b", "medicine"), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := s.evaluate(t, pool, tt.personID, "ward-3a")
+			if got.Allowed != tt.allowed {
+				t.Errorf("Allowed = %v, want %v (failures %+v)", got.Allowed, tt.allowed, got.Failures)
+			}
 		})
 	}
 }
 ```
 
-- [ ] **Step 2: Run it, and confirm it can fail**
+- [ ] **Step 2: Run them, and confirm that they can fail**
 
-Run: `go test -count=1 ./internal/eligibility/ -run TestAC24AgainstPostgres -v`
-Expected: PASS for all 8 subtests.
+Run: `go test -count=1 ./internal/eligibility/ -run 'AgainstPostgres' -v`
+Expected: PASS for all 8 `TestAC24AgainstPostgres` subtests and both
+`TestAC23SecondaryMembershipAgainstPostgres` subtests.
 
-Because this test adds no new code, prove it isn't vacuous:
+Because these tests add no new code, prove that they aren't vacuous:
 1. In `scenarios_test.go`, temporarily change `{"Ann", "surgery", false}`
-   to `true`.
-2. Run the test again and confirm that `Ann_books_surgery` fails, showing a
-   `level` failure.
-3. Revert the change.
+   to `true`. In `acceptance_test.go`, temporarily remove `"medicine"` from
+   Eve's `addRN` call.
+2. Run the tests again. Confirm that `TestAC24AgainstPostgres/Ann_books_surgery`
+   fails with a `level` failure. Confirm that the second AC-23 subtest
+   fails with a `boundary` failure.
+3. Revert both changes.
 
 - [ ] **Step 3: Commit**
 
 ```bash
 git add internal/eligibility/acceptance_test.go
-git commit -m "test(eligibility): run AC-24 scenarios against PostgreSQL"
+git commit -m "test(eligibility): run AC-23 and AC-24 scenarios against PostgreSQL"
 ```
 
 ---
@@ -2951,19 +3198,21 @@ Run:
 ```bash
 export VEIN_MIGRATE_URL='postgres://vein:vein@localhost:55432/vein?sslmode=disable'
 export VEIN_DATABASE_URL='postgres://vein_app:vein_app@localhost:55432/vein?sslmode=disable'
+export VEIN_ADDR=127.0.0.1:18080
 go run ./cmd/vein-api migrate && echo migrated
-go build -o /tmp/vein-api ./cmd/vein-api
-/tmp/vein-api &
-sleep 1 && curl -s localhost:8080/healthz; echo
-kill %1
-/tmp/vein-api bogus; echo "exit=$?"
+bin="$(mktemp -d)/vein-api" && go build -o "$bin" ./cmd/vein-api
+"$bin" & pid=$!
+curl -s --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:18080/healthz
+kill "$pid"; wait "$pid"; echo "serve exit=$?"
+"$bin" bogus; echo "exit=$?"
 ```
 
-Expected: `migrated`, then `{"status":"ok"}`, then
-`vein-api: unknown command "bogus"` with `exit=1`. If port 8080 is taken,
-set `VEIN_ADDR=:18080` and curl that port instead. The server runs as a
-built binary rather than under `go run`, so `kill %1` reaches it directly
-and it shuts down cleanly.
+Expected: `migrated`, then `{"status":"ok"}`, then `serve exit=0`, then
+`vein-api: unknown command "bogus"` and `exit=1`.
+- The server runs as a built binary rather than under `go run`, so `kill`
+  reaches it directly and `serve exit=0` shows a clean shutdown.
+- If port 18080 is taken, change `VEIN_ADDR` and the curl URL together.
+- The smoke test needs no Docker, only the database from Task 4.
 
 - [ ] **Step 3: Commit**
 
@@ -2993,10 +3242,12 @@ and the delivery sequence in
 
 ## Run it
 
-Requires Go 1.25+ and Docker. Run every command from `src/server/`.
+Requires Go 1.25 or newer and PostgreSQL on `localhost:55432`. With an
+older Go, the default `GOTOOLCHAIN=auto` downloads Go 1.25. Run every
+command from `src/server/`.
 
 ```sh
-docker compose up -d --wait          # PostgreSQL on localhost:55432
+docker compose up -d --wait          # PostgreSQL 17 on localhost:55432
 go test -race ./...                  # unit and database tests
 
 export VEIN_MIGRATE_URL='postgres://vein:vein@localhost:55432/vein?sslmode=disable'
@@ -3006,8 +3257,32 @@ go run ./cmd/vein-api                # serve on :8080 (VEIN_ADDR to change)
 curl localhost:8080/healthz          # {"status":"ok"}
 ```
 
-Tests use the `vein_test` database. Override with `VEIN_TEST_ADMIN_URL` and
-`VEIN_TEST_APP_URL`. Reset everything with `docker compose down -v`.
+### Without Docker
+
+Any PostgreSQL 16 or newer works if it listens on `127.0.0.1:55432` and
+has what `compose.yaml` and `dev/initdb/01-roles.sql` create:
+- the superuser `vein`, with password `vein`;
+- the login role `vein_app`, with password `vein_app`;
+- the databases `vein` and `vein_test`.
+
+To set up a new server, run these as any superuser (often `postgres`):
+
+```sh
+psql -h 127.0.0.1 -p 55432 -U postgres -d postgres -c "CREATE ROLE vein SUPERUSER LOGIN PASSWORD 'vein'" -c 'CREATE DATABASE vein OWNER vein'
+PGPASSWORD=vein psql -h 127.0.0.1 -p 55432 -U vein -d vein -v ON_ERROR_STOP=1 -f dev/initdb/01-roles.sql
+```
+
+### Test database
+
+Tests use the `vein_test` database. To use another, set
+`VEIN_TEST_ADMIN_URL` (the schema owner) and `VEIN_TEST_APP_URL` (the
+application role). To start again from an empty test database:
+
+```sh
+PGPASSWORD=vein psql -h 127.0.0.1 -p 55432 -U vein -d vein -c 'DROP DATABASE IF EXISTS vein_test WITH (FORCE)' -c 'CREATE DATABASE vein_test OWNER vein'
+```
+
+With Docker, `docker compose down -v` resets everything.
 
 ## Layout
 
@@ -3035,6 +3310,10 @@ row-level security (AC-58). For every new tenant table:
    the existing tables.
 4. Query it only inside `db.InOrg`, and never write `org_id` by hand.
 
+`TestAC58EveryTableHasTheTenantPolicy` in `internal/db` fails for any table
+that lacks the policy. A table that holds no organisation's data goes in
+that test's `nonTenantTables`, with a review of why.
+
 The server connects as `vein_app`, which row-level security applies to.
 Migrations run as the schema owner. Never point `VEIN_DATABASE_URL` at the
 owner role: as owner (and superuser locally) it bypasses every policy.
@@ -3045,21 +3324,51 @@ owner role: as owner (and superuser locally) it bypasses every policy.
 Run:
 
 ```bash
-docker compose exec -T postgres psql -U vein -d vein -qc 'DROP DATABASE vein_test' -c 'CREATE DATABASE vein_test OWNER vein'
+PGPASSWORD=vein psql -h 127.0.0.1 -p 55432 -U vein -d vein -q -c 'DROP DATABASE IF EXISTS vein_test WITH (FORCE)' -c "CREATE DATABASE vein_test OWNER vein ENCODING 'UTF8' LOCALE_PROVIDER libc LOCALE 'C' TEMPLATE template0"
 gofmt -l . && go vet ./... && go test -race -count=1 ./...
 ```
+
+With Docker and no host `psql`, send the same two statements through
+`docker compose exec -T postgres psql -U vein -d vein -q -c '...' -c '...'`.
+The database must be UTF8, which the migrations' name checks need (see
+`src/server/README.md`); `TEMPLATE template0` lets it be, whatever the
+server's default encoding.
 
 Expected:
 - `gofmt` prints nothing.
 - `go vet` prints nothing.
-- Every package reports `ok`: `db`, `eligibility`, `httpapi`, `org`,
-  `people` and `track`.
-- `cmd/vein-api` and `testdb` report `[no test files]`.
+- Every package reports `ok`: `cmd/vein-api`, `db`, `eligibility`,
+  `httpapi`, `names`, `org`, `people`, `testdb` and `track`.
+
+*Corrected 2026-10-04 during Plan 2's system design: this step first
+created `vein_test` without UTF8, and expected `[no test files]` for
+`cmd/vein-api` and `testdb`, which VEIN-005, VEIN-011 and their QA rounds
+gave tests. The README this task created (VEIN-012) supersedes the draft
+in Step 1; `src/server/README.md` is the reference.*
 
 Starting from a fresh `vein_test` proves that concurrent first-time
-migration across packages works.
+migration across packages works. `WITH (FORCE)` closes any connection
+that a previous run left open.
 
-- [ ] **Step 3: Commit**
+- [ ] **Step 3: Check AC coverage for the plan**
+
+Run, from the repository root:
+
+```bash
+(cd ../.. && python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --run --plan docs/plans/2026-10-03-vein-m1-plan-1-foundation.md --check)
+```
+
+Expected:
+- The table lists AC-01, AC-02, AC-03, AC-05, AC-22, AC-23, AC-24 and AC-58.
+- AC-23 and AC-24 are `pass`.
+- The other six are `partial`, because their tickets defer the remaining
+  parts to Plans 2, 3 and 7.
+- The last line is `Check: PASS`.
+
+This step reads the plan's ticket files in `docs/ticket/`, so it works
+only after the design gate has created them.
+
+- [ ] **Step 4: Commit**
 
 ```bash
 git add README.md
@@ -3070,17 +3379,20 @@ git commit -m "docs(server): add README with run instructions and tenancy rules"
 
 ## Spec coverage
 
-| AC | Covered here | Remaining |
-|---|---|---|
-| AC-01 Unit tree | Any depth, one root, one parent each; add, rename and move with cycle and root protection (Tasks 2, 6, 7) | Admin UI (Plan 3) |
-| AC-02 Trading boundary | Flag, nearest boundary, root always a boundary, enforced in code and by a `CHECK` (Tasks 2, 6, 7) | Admin UI (Plan 3) |
-| AC-03 Tracks and ranks | Ordered ranks; one track and rank per person; the rank must be in the track; ranks compare within a track (Tasks 3, 8, 9) | Editing and reordering ranks (Plan 3) |
-| AC-05 People | Person with home and secondary memberships (Task 9) | Import, invites, deactivation (Plan 3) |
-| AC-22 Eligibility | Checks 1–3, every failure with its limit and actual value (Task 3) | Check 4, rules (Plan 7) |
-| AC-23 Memberships | Any membership is enough (Task 3) | — |
-| AC-24 Reference scenarios | In memory (Task 3) and on PostgreSQL (Task 10) | — |
-| AC-57 Time zone | `orgs.time_zone` defaults to Asia/Bangkok (Task 5) | Used for shift times (Plan 4) |
-| AC-58 Tenant isolation | Row-level security, composite same-org keys, cross-tenant reads return `ErrNotFound` (Tasks 5–9) | HTTP 404 mapping and permission checks (Plan 2) |
+Tests named with each AC id are what `.claude/scripts/ac_coverage.py`
+counts. Every AC below except AC-57 has such a test.
+
+| AC | Covered here | Tests named with it | Remaining |
+|---|---|---|---|
+| AC-01 Unit tree | Any depth, one root, one parent each; add, rename and move with cycle and root protection (Tasks 2, 6, 7) | `TestAC01*`, `TestCreateOrgMakesABoundaryRoot/AC-01/*` | Admin UI (Plan 3) |
+| AC-02 Trading boundary | Flag, nearest boundary, root always a boundary, enforced in code and by a `CHECK` (Tasks 2, 6, 7) | `TestAC02*`, `TestCreateOrgMakesABoundaryRoot/AC-02/*` | Admin UI (Plan 3) |
+| AC-03 Tracks and ranks | Ordered ranks; one track and rank per person; the rank must be in the track; ranks compare within a track (Tasks 3, 8, 9) | `TestAC03CreateAndList`, `*/AC-03/*` | Editing and reordering ranks (Plan 3) |
+| AC-05 People | Person with home and secondary memberships (Task 9) | `TestAC05*` | Import, invites, deactivation (Plan 3) |
+| AC-22 Eligibility | Checks 1–3, every failure with its limit and actual value (Task 3) | `TestAC22EvaluateReportsEachFailure` | Check 4, rules (Plan 7) |
+| AC-23 Memberships | Any membership is enough, in memory (Task 3) and on PostgreSQL (Task 10) | `TestAC23*`, `*/AC-23/*` | — |
+| AC-24 Reference scenarios | In memory (Task 3) and on PostgreSQL (Task 10) | `TestAC24ReferenceScenarios`, `TestAC24AgainstPostgres` | — |
+| AC-57 Time zone | Groundwork only: `orgs.time_zone` defaults to Asia/Bangkok (Task 5), checked by `TestCreateOrgMakesABoundaryRoot` | none; no Plan 1 ticket tracks AC-57 | Used for shift times (Plan 4) |
+| AC-58 Tenant isolation | Row-level security, composite same-org keys, cross-tenant reads return `ErrNotFound`, for every table (Tasks 5–9) | `TestAC58*`, `*/AC-58/*` | HTTP 404 mapping and permission checks (Plan 2) |
 
 ## Not in this plan
 

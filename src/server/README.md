@@ -1,0 +1,381 @@
+# Vein server
+
+The Vein API: a Go module backed by PostgreSQL. The design is in
+[`docs/stories/2026-10-03-vein-m1-design.md`](../../docs/stories/2026-10-03-vein-m1-design.md)
+and the delivery sequence in
+[`docs/plans/2026-10-03-vein-m1-roadmap.md`](../../docs/plans/2026-10-03-vein-m1-roadmap.md).
+
+## Run it
+
+**Warning:** these steps create a PostgreSQL superuser, `vein`, whose
+password is public; read [Credentials](#credentials) before running any
+of them.
+
+Requires a machine only you use (see [Credentials](#credentials)), Go 1.25
+or newer, and PostgreSQL 16 or newer on `127.0.0.1:55432`. From Go 1.21 on, the default `GOTOOLCHAIN=auto` downloads the toolchain
+`go.mod` names if yours is older. Run every command from `src/server/`.
+
+Start PostgreSQL 17 with Docker, or see [Without Docker](#without-docker),
+then run the unit and database tests:
+
+```sh
+docker compose up -d --wait
+go test -race ./...
+```
+
+Apply the migrations as the schema owner, then serve as the application
+role on `VEIN_ADDR`, which defaults to `:8080`.
+
+```sh
+export VEIN_MIGRATE_URL='postgres://vein:vein@localhost:55432/vein?sslmode=disable'
+export VEIN_DATABASE_URL='postgres://vein_app:vein_app@localhost:55432/vein?sslmode=disable'
+go run ./cmd/vein-api migrate
+go run ./cmd/vein-api
+```
+
+From another terminal, `curl localhost:8080/healthz` answers
+`{"status":"ok"}`.
+
+`vein-api` with no argument serves, and `vein-api migrate` migrates; it
+refuses any other argument. Serving never migrates. It connects through
+`db.OpenApp`, which refuses a role that row-level security does not
+restrict: a superuser, a role with `BYPASSRLS`, the owner of any table
+with row-level security, forced or not, or a role that is a member of one
+of these in any way, a membership granted `WITH INHERIT FALSE` or
+`WITH SET FALSE` included. It checks the connection's current role, its
+session role, which `RESET ROLE` returns to, and the role that logged it
+in, which `SET SESSION AUTHORIZATION` leaves in place and
+`RESET SESSION AUTHORIZATION` returns to, as `pg_stat_activity` shows it
+for the connection's own backend. It also refuses a database with no
+`tenant_isolation` policy yet, which only a migrated one has. `OpenApp`
+cannot tell whether every migration has run, so run `migrate` first. Its
+pool makes the same check on every connection it opens, not only the
+first, and closes one it refuses, so the call that needed it fails. With
+`db.OpenAppConfig`, the check runs after the configuration's own
+`AfterConnect`; it refuses only a role that row-level security does not
+restrict, not another server, database or role, so the configuration's
+hooks (`BeforeConnect`, `AfterConnect`), its `DialFunc` and its fallbacks
+must not change the role or the server a connection reaches. The pool also
+refuses a new connection that the configuration's `AfterConnect` left with
+any of the session state the release check looks for (rule 7).
+`OpenAppConfig` refuses a configuration that sets `PrepareConn` or
+`BeforeAcquire`, which pgxpool runs each time it lends a connection, after
+the release check. On
+SIGINT or SIGTERM the server stops accepting connections and waits up to 10
+seconds for requests in flight; a second signal ends it at once.
+
+### Without Docker
+
+Any PostgreSQL 16 or newer works if it has what `compose.yaml` and
+`dev/initdb/01-roles.sql` create:
+- the superuser `vein`, with password `vein`, which owns the schema;
+- the login role `vein_app`, with password `vein_app`, which the
+  migrations grant privileges to by name;
+- the databases `vein` and `vein_test`, owned by `vein`, in the UTF8
+  encoding the migrations' name checks need.
+
+To create such a server in a directory of your own, run these as yourself,
+not as root. They need only a POSIX shell and PostgreSQL's own programs,
+so they are the same on macOS and Linux. If your shell does not find
+`initdb` or `pg_ctl`, add your PostgreSQL installation's `bin` directory
+to `PATH`.
+
+```sh
+VEIN_PG="$HOME/.vein-pg"
+echo vein > "$VEIN_PG.pw"
+initdb -D "$VEIN_PG" -U vein --pwfile="$VEIN_PG.pw" -A scram-sha-256 -E UTF8 --locale=C \
+  -c port=55432 -c listen_addresses=127.0.0.1 -c unix_socket_directories="$VEIN_PG"
+rm "$VEIN_PG.pw"
+pg_ctl -D "$VEIN_PG" -l "$VEIN_PG/server.log" start
+PGPASSWORD=vein psql -h 127.0.0.1 -p 55432 -U vein -d postgres -c 'CREATE DATABASE vein'
+PGPASSWORD=vein psql -h 127.0.0.1 -p 55432 -U vein -d vein -v ON_ERROR_STOP=1 -f dev/initdb/01-roles.sql
+```
+
+To stop that server, run `pg_ctl -D "$HOME/.vein-pg" stop`; to start it
+again, `pg_ctl -D "$HOME/.vein-pg" -l "$HOME/.vein-pg/server.log" start`.
+
+To use a server you already run on `127.0.0.1:55432` instead, it must
+hold nothing else and listen only on loopback: as one of its superusers,
+run `SHOW listen_addresses;`, which must print only `localhost` or
+loopback addresses, such as `127.0.0.1` or `::1`. If it prints anything
+else, create the server above or use Docker instead. Otherwise run these
+as one of its superusers, then the `psql … -f dev/initdb/01-roles.sql`
+command from the block above:
+
+```sql
+CREATE ROLE vein SUPERUSER LOGIN PASSWORD 'vein';
+CREATE DATABASE vein OWNER vein ENCODING 'UTF8' LOCALE_PROVIDER libc LOCALE 'C' TEMPLATE template0;
+```
+
+Like `01-roles.sql` for `vein_test`, this makes `vein` UTF8, with the C
+locale every platform has, whatever the server's defaults.
+
+### Credentials
+
+`vein` is a superuser with a public password, and the server takes
+connections on `127.0.0.1:55432`, so any account on the machine can log in
+as `vein` and run programs, through `COPY … TO PROGRAM`, as the account
+that runs PostgreSQL: yours, if you followed
+[Without Docker](#without-docker). Run that server only on a machine no
+one else uses, and keep nothing else on it. To shut out the machine's
+other accounts too, give both roles new passwords once the server is up:
+
+```sh
+PGPASSWORD=vein psql -h 127.0.0.1 -p 55432 -U vein -d vein -c '\password vein' -c '\password vein_app'
+```
+
+Each `\password` asks for the new password twice and sends the server
+only its hash. Then put the new passwords in `VEIN_MIGRATE_URL`,
+`VEIN_DATABASE_URL`, `VEIN_TEST_ADMIN_URL` and `VEIN_TEST_APP_URL`,
+percent-encoding any character but a letter, digit, `-`, `.`, `_` or `~`,
+and use the new `vein` password wherever a command here has
+`PGPASSWORD=vein`. A new server, such as one after `docker compose down -v`,
+has the public passwords again.
+
+### Test database
+
+The tests use the `vein_test` database, which each package's test binary
+migrates on first use. They connect as the schema owner through
+`VEIN_TEST_ADMIN_URL`, which defaults to
+`postgres://vein:vein@localhost:55432/vein_test?sslmode=disable`, and as
+the application role through `VEIN_TEST_APP_URL`, which defaults to
+`postgres://vein_app:vein_app@localhost:55432/vein_test?sslmode=disable`.
+Both must be `postgres://` or `postgresql://` URLs with a user, and the
+owner must be a superuser. Under Docker, `vein` keeps the image's default
+locale, en_US.utf8, and only `vein_test` is C, so the tests cannot catch
+behaviour that differs under the image's locale, such as the order in
+which `track.List` returns tracks by name. Its tests' order assertions use
+ASCII names that sort the same under C and en_US, so none of them checks
+an order that depends on the locale.
+
+Some tests create databases and roles named `vein_scratch_…`, superuser
+and `BYPASSRLS` roles among them, and drop each when the test ends. A
+killed run leaves them behind: the `cmd/vein-api` tests drop their own
+scratch databases once over an hour old, if the `VEIN_TEST_ADMIN_URL` role
+owns them, but nothing drops the others or the roles. Run the tests only
+on a server you can lose.
+
+To start again from an empty test database:
+
+```sh
+PGPASSWORD=vein psql -h 127.0.0.1 -p 55432 -U vein -d vein -c 'DROP DATABASE IF EXISTS vein_test WITH (FORCE)' -c "CREATE DATABASE vein_test OWNER vein ENCODING 'UTF8' LOCALE_PROVIDER libc LOCALE 'C' TEMPLATE template0"
+```
+
+With Docker, `docker compose down -v` resets everything.
+
+## Layout
+
+| Path | Holds |
+|---|---|
+| `cmd/vein-api` | The server binary: serve (no argument) and `migrate` |
+| `internal/httpapi` | HTTP handlers; so far only `GET /healthz` |
+| `internal/db` | Connections (`Open`, and `OpenApp` and `OpenAppConfig`, which return the checked `AppPool`), `Migrate`, tenant scoping (`InOrg`), and the store helpers `CheckID`, `InSavepoint`, `ConstraintViolated` and `ErrNotFound` |
+| `internal/db/migrations` | Forward-only SQL migrations, applied in name order |
+| `internal/names` | Cleaning and checking the names every store takes |
+| `internal/org` | Organisations, the unit tree, trading boundaries |
+| `internal/track` | Profession tracks and rank ladders |
+| `internal/people` | Staff and unit memberships |
+| `internal/eligibility` | Who may book a shift (structural checks) |
+| `internal/testdb` | Test helpers: pools on the migrated test database, and error assertions |
+| `compose.yaml`, `dev/initdb` | Local PostgreSQL: the Docker service and the role script |
+
+## Tenancy rules
+
+All organisations share one database, and PostgreSQL row-level security
+keeps each to its own rows (AC-58). The migrations and stores follow these
+rules; where the code departs from one, the rule names the exception.
+
+**Tables.** In every tenant table:
+
+1. The column `org_id uuid NOT NULL DEFAULT current_org_id() CONSTRAINT <table>_org_id_fkey REFERENCES orgs (id)`,
+   with the foreign key named, so a store can map its refusal.
+   `current_org_id()` is the organisation `db.InOrg` set for the
+   transaction, and NULL outside one. An entity's ID is
+   `id uuid NOT NULL DEFAULT gen_random_uuid()`, never a number from a
+   sequence: every organisation would share the sequence, and its gaps
+   would show each the others' inserts. `db.CheckID` takes only UUIDs. In
+   `orgs` itself, `id` plays the part of `org_id`, and has no default:
+   `CreateOrg` sets it.
+2. Every primary key, unique constraint and unique index starts with
+   `org_id`, every exclusion constraint compares `org_id WITH =`, and an
+   entity's primary key is `(org_id, id)`. A key on `id` alone would tell
+   one organisation, through a duplicate-key error, that another has that
+   ID.
+3. Every other foreign key is composite with `org_id`, and named, such as
+   `CONSTRAINT units_parent_fk FOREIGN KEY (org_id, parent_id) REFERENCES units (org_id, id)`,
+   so a row reaches only rows of its own organisation.
+4. Row-level security is on, with this policy and no other permissive one:
+
+   ```sql
+   ALTER TABLE t ENABLE ROW LEVEL SECURITY;
+   CREATE POLICY tenant_isolation ON t
+       USING (org_id = current_org_id())
+       WITH CHECK (org_id = current_org_id());
+   ```
+
+   It is enabled, not forced, so the table's owner bypasses it. That is why
+   the server connects as `vein_app` and `db.OpenApp` refuses the owner.
+   Forcing it would not be enough, since the owner can turn it off again,
+   so `OpenApp` refuses the owner of a forced table too.
+5. `vein_app` holds `SELECT`, `INSERT`, `UPDATE` and `DELETE`, from the
+   default privileges in `0001_tenancy.sql`, which reach only tables that
+   `vein`, the role that runs the migrations, creates in schema `public`.
+   It never holds `TRUNCATE`, `REFERENCES`, `TRIGGER` or, from PostgreSQL
+   17, `MAINTAIN`, which row-level security does not restrict.
+6. No function is `SECURITY DEFINER`, and every view has
+   `security_invoker`; otherwise it reads tables as its owner. A trigger
+   function names each table it reads, and `public.current_org_id()`, with
+   their schema, so that nothing earlier in the session's `search_path`,
+   such as a temporary table, stands in for them, and sets
+   `search_path = pg_catalog, pg_temp`. A trigger that refuses a
+   row is a `BEFORE` row trigger, which runs ahead of the key and
+   foreign-key checks, so it refuses alike whichever ID the row names. A
+   check that must wait for the end of the transaction is a deferred
+   constraint trigger instead; if it reads tenant tables, it refuses a row
+   of another organisation rather than read it as absent, as
+   `persons_home_required` does.
+
+`TestAC58EveryTableHasTheTenantPolicy`, in `internal/db/db_test.go`,
+checks every table, view, materialized view, foreign table, key, rule and
+function outside PostgreSQL's own schemas, in one transaction. It fails if
+`public.current_org_id()` does not exist or differs from migration 0001's
+in body, result type, volatility, language, security, settings or owner;
+on a table that lacks row-level security or the policy of rule 4, or has
+another permissive policy; on a table on which `vein_app`, or any role it
+is a member of, holds `TRUNCATE`, `REFERENCES` or `TRIGGER`; on a unique
+index, primary key or foreign key of a tenant table that does not lead
+with, or carry, `org_id` (rules 2 and 3), unless listed in `reviewedKeys`;
+on a rewrite rule on any table, view or other relation, other than a
+view's own `SELECT` rule, since a rule's actions run as the relation's
+owner, even on a view with `security_invoker`; on a `SECURITY DEFINER` function; on a
+trigger function that does not set `search_path = pg_catalog, pg_temp`; on
+any schema but `pg_toast` and the temporary schemas, `pg_catalog` and
+`information_schema` included, that `vein_app`, or any role it is a
+member of, owns or holds `CREATE` on, and on `CREATE` on the database
+(the `TEMPORARY` privilege, which creates only in `pg_temp`, is fine), so
+that no function or operator of `vein_app`'s can stand ahead of
+`pg_catalog`'s on a `search_path`; on
+a view, materialized view or foreign table missing from
+`reviewedRelations`; on a listed view without `security_invoker`; and on a
+list entry naming something that does not exist or, in `reviewedKeys`, a
+key that needs no review. A materialized view or foreign table can carry
+neither `security_invoker` nor row-level security, so list one only if it
+holds no organisation's rows or `vein_app` cannot read it. A table that holds no organisation's data goes in
+`nonTenantTables` instead, and its migration runs
+`REVOKE ALL ON <table> FROM vein_app`, because the default privileges of
+rule 5 grant `vein_app` DML on every table `vein` creates in `public`; the
+test fails if `vein_app`, or any role it is a member of, holds any
+privilege on it but `MAINTAIN`. `nonTenantTables` and `reviewedRelations`
+are keyed `<schema>.<name>`, such as `public.schema_migrations`, and
+`reviewedKeys` `<schema>.<table>.<key>`. The test does not check rule 1,
+rule 2's exclusion constraints, that `vein_app` holds the privileges of
+rule 5 and not `MAINTAIN`, or rule 6's schema names and trigger
+conventions beyond the pinned `search_path`: review those, and every entry
+in every list.
+
+**Migrations** are forward-only. `db.Migrate` runs each file in
+`internal/db/migrations` that `schema_migrations` does not list, in name
+order, each in its own transaction, and records it there by its name
+without `.sql`, such as `0001_tenancy`. It never runs or checks an applied
+file again, so an edit to one reaches only the databases that have not
+applied it, such as a fresh clone's or one rebuilt by
+`docker compose down -v` or the reset above, which then differ from the
+rest with no error. Never edit a file a database may have applied: a fix
+is a new file, numbered after the last, such as `0006_<topic>.sql`, and
+its SHA-256 goes into `migrationPins` in
+`internal/db/migration_pins_test.go`: `TestEmbeddedMigrationsMatchTheirPins`
+fails on an unpinned file, an edited one and a removed one. A file
+must not contain a top-level `BEGIN`, `START TRANSACTION`, `COMMIT`, `END`,
+`ROLLBACK`, `ABORT` or `PREPARE TRANSACTION`, which
+`TestEmbeddedMigrationsHaveNoTransactionControl` fails on (`BEGIN … END`
+in a dollar-quoted body, such as a PL/pgSQL function's, is fine), nor a
+statement that cannot run in a transaction block, such as
+`CREATE INDEX CONCURRENTLY`.
+
+**Stores.**
+
+7. Query tenant tables only inside `db.InOrg`, through the `pgx.Tx` it
+   gives the store. `InOrg` takes only a `*db.AppPool`, which only
+   `db.OpenApp` and `db.OpenAppConfig` make, so it never runs on the schema
+   owner's pool. A transaction can leave state on its connection that
+   outlives `COMMIT` and would reach the next caller, scoped or not. So an
+   `AppPool` checks every connection released to it, with a timeout of 2
+   seconds, after the configuration's own `AfterRelease`, if any, has kept
+   it, and destroys one that holds any of these, or that it cannot check
+   (which it logs), instead of lending it again:
+   - a cursor declared `WITH HOLD`;
+   - a temporary table (`ON COMMIT PRESERVE ROWS`, the default) or other
+     temporary relation, a temporary type, such as an enum or domain, or a
+     temporary function;
+   - a channel the session listens on (`LISTEN`);
+   - a session-level advisory lock;
+   - a statement prepared with SQL `PREPARE`, or one prepared under any
+     name but the one pgx derives from the statement's own text:
+     `stmtcache_` (its statement cache) or `stmt_` (`Prepare` with the text
+     as the name), then the first 24 bytes of the text's SHA-256 in hex. A
+     name of that shape for another text does not count. pgx's own
+     statements are kept, and the next caller can read their text, so pass
+     every value as a parameter, never pasted into the SQL;
+   - a current or session role other than the ones the connection started
+     with, as a session-level `SET ROLE` leaves;
+   - `app.org_id` set for the session, as `set_config('app.org_id', …, false)`
+     or `SET app.org_id` does.
+
+   It does not find any other custom setting set for the session, such as
+   `SET app.note = …`: PostgreSQL does not list custom settings, so no
+   query can. Nor does it look for a temporary operator, collation or
+   text-search object, such as a text-search configuration or dictionary.
+   A plain `InOrg` commit, and ordinary queries, leave none of
+   these, and the connection is kept. `AppPool` lends no connection of its
+   own, only transactions and statements, so none goes back past the check;
+   but the `pgx.Tx` a transaction gives has `Conn()`, the connection itself:
+   never keep or use it after the transaction ends, when the connection may
+   be another caller's. Should a connection with a held cursor reach
+   `InOrg` anyway, `InOrg` closes every such cursor and returns
+   `db.ErrOpenCursor`. Never leave any of the state above on a connection,
+   nor a custom setting set for the session, nor a temporary operator,
+   collation or text-search object. Never set `org_id`, or compare it
+   with an ID of your own: the default fills it and the policy filters
+   it. The exception is `orgs.id`: `CreateOrg` sets it, and `org.lockOrg`
+   writes it back unchanged to lock the organisation's row.
+8. Check every ID with `db.CheckID` before any query. A malformed or nil
+   UUID then returns `db.ErrNotFound` without reaching PostgreSQL, whose
+   failed cast would abort the caller's transaction.
+9. Another organisation's row reads exactly as a missing one: the same
+   `db.ErrNotFound`, with the same text apart from the ID. Let row-level
+   security decide whether a row exists, by selecting it.
+10. In the caller's transaction, run every write the database may refuse
+    inside `db.InSavepoint`, so a refusal undoes only that write and the
+    transaction stays usable. Only `org.lockOrg` writes outside one, so
+    that a refused write, which rolls back only its savepoint, does not
+    release the organisation's lock; `CreateOrg` runs a transaction of its
+    own. A deferred constraint trigger (rule 6) runs at `COMMIT`, outside
+    every savepoint, so its refusal fails the whole transaction; `db.InOrg`
+    returns it wrapped, and `db.ConstraintViolated` still matches it. No
+    store sees that refusal, so the caller of `db.InOrg` maps it, with
+    `db.ConstraintViolated`. A store whose write such a trigger checks
+    leaves the rows passing it when its statement ends, as `people.Create`
+    does by writing a person and their home membership in one statement,
+    or documents that the commit may be refused.
+
+    Map every refusal a store expects to the package's own error with
+    `db.ConstraintViolated`, which matches the constraint's name, so name
+    every constraint a store reads, and give a trigger's `RAISE` a
+    `CONSTRAINT`. An unmapped refusal is a bug, with two exceptions:
+    `CreateOrg` maps none, and passes its inserts' errors on, wrapped; and
+    a serialization failure (SQLSTATE 40001), such as `lockOrg` meets at
+    repeatable read or serializable once another transaction has committed
+    an edit to the organisation since the snapshot, or a deadlock (SQLSTATE
+    40P01), such as a transaction re-scoped to another organisation
+    part-way may meet, is passed on, so that the caller can retry the
+    transaction, as `MoveUnit` documents for both. Every error a store or
+    `db.InOrg` returns unmapped, from `CreateOrg`, `lockOrg`, a read,
+    `db.InSavepoint`, a mapper's last arm or `InOrg`'s commit, where a
+    deferred trigger's refusal surfaces, may carry the row's values: log
+    it, and never show it to a client.
+11. Clean every name with `names.Clean`. Each name column has the same
+    rules: `CHECK (public.name_has_visible_char(name))`, from
+    `0005_harden_tenancy.sql`, and `char_length(name) <= 200`
+    (`names.MaxLength`). Never replace `name_has_visible_char`: PostgreSQL
+    does not re-check rows when a function a check calls changes. A
+    stricter rule is a new function and new checks.

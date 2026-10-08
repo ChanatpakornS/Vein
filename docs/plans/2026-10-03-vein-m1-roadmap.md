@@ -85,8 +85,8 @@ it builds on real code instead of guesses.
 
 | # | Plan | Covers | Ends with | Status |
 |---|---|---|---|---|
-| 1 | Foundation | AC-01–03 (data), AC-05 (people data), AC-22–24, AC-58 (database) | `go test ./...` passes: unit tree, eligibility, tenant isolation, AC-24 on PostgreSQL | [Written](2026-10-03-vein-m1-plan-1-foundation.md) |
-| 2 | Sign-in, RBAC, audit writer | AC-06, AC-09, AC-58 (server permissions), AC-50 (write side) | An invited person signs in to the React app; every endpoint checks roles | Not written |
+| 1 | Foundation | AC-01–03 (data), AC-05 (people data), AC-22–24, AC-58 (database) | `go test ./...` passes: unit tree, eligibility, tenant isolation, AC-24 on PostgreSQL | [Done](2026-10-03-vein-m1-plan-1-foundation.md) (VEIN-001–VEIN-012) |
+| 2 | Sign-in, RBAC, audit writer | AC-06, AC-09, AC-58 (server permissions), AC-50 (write side) | An invited person signs in to the React app; every endpoint checks roles | [Written](2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md) (VEIN-013–VEIN-027) |
 | 3 | Admin setup | AC-01–08 | An Org Admin completes the setup checklist in the browser, including people import | Not written |
 | 4 | Roster | AC-13–17, AC-57 | A Roster Manager imports, edits and publishes a month; members get an in-app notice | Not written |
 | 5 | Listing views and LINE link | AC-10–12, AC-18–21 (Stage 1 parts) | Staff browse dashboard → calendar → list → detail in Thai with พ.ศ. dates, with LINE linked | Not written |
@@ -105,6 +105,13 @@ it builds on real code instead of guesses.
 - Use test-driven steps that each end in a commit.
 - Name every test that proves an AC with the AC id, so
   `.claude/scripts/ac_coverage.py` counts it.
+
+**Gate waiver (2026-10-04):** for the rest of the M1 story the product
+owner waived the human gates: each remaining plan's design gate and the
+escalation after three feedback rounds. The orchestrator proceeds on the
+designer's recommended answers and records each decision. Plan 2 starts
+with VEIN-013 (tenant guard hardening carried over from VEIN-005). Source:
+[2026-10-04-m1-gate-waiver.md](../raw/2026-10-04-m1-gate-waiver.md).
 
 The human story gate comes once, after Plan 9, when the business analyst's
 review of the whole M1 story is ready.
