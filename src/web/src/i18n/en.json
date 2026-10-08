@@ -1,0 +1,14 @@
+{
+  "app": { "loading": "Loading…" },
+  "language": { "th": "ไทย", "en": "English", "label": "Language" },
+  "org": { "notFound": "No hospital uses this address. Check the web address." },
+  "home": { "welcome": "Welcome to {{org}}" },
+  "notFound": { "title": "Page not found", "home": "Back to the home page" },
+  "error": {
+    "unknown": "Something went wrong. Please try again.",
+    "internal": "Something went wrong. Please try again.",
+    "unavailable": "Vein is busy right now. Please try again.",
+    "not_found": "Not found.",
+    "bad_request": "The request was not valid."
+  }
+}

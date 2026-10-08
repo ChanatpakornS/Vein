@@ -58,11 +58,15 @@ type Deps struct {
 	// LINE is LINE Login, for linking accounts; nil answers linking with 503
 	// line_unavailable.
 	LINE line.Provider
+	// Web answers every path the API and /healthz do not take: the app,
+	// from NewWebApp or, in development, NewWebDevProxy. nil serves no app.
+	Web http.Handler
 }
 
-// NewServer returns the handler for all of Vein: GET /healthz and the JSON
-// API under /api/v1. It panics if d has no pool or no base domain, because
-// that is a wiring bug that must surface at startup.
+// NewServer returns the handler for all of Vein: GET /healthz, the JSON API
+// under /api/v1, and the app, d.Web, at every other path. It panics if d has
+// no pool or no base domain, because that is a wiring bug that must surface
+// at startup.
 func NewServer(d Deps) http.Handler {
 	return newServer(d, routes)
 }
@@ -96,6 +100,13 @@ func newServer(d Deps, table []route) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		writeError(w, errNotFound)
 	})
+	if d.Web != nil {
+		// "/" with no method, so the patterns above stay the more specific
+		// ones: "GET /" would conflict with "/api/", and ServeMux panics on
+		// conflicting patterns. The app refuses methods other than GET and
+		// HEAD itself.
+		mux.Handle("/", d.Web)
+	}
 	return mux
 }
 

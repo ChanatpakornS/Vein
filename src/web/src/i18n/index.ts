@@ -1,0 +1,39 @@
+import i18n from 'i18next';
+import { initReactI18next } from 'react-i18next';
+import en from './en.json';
+import th from './th.json';
+
+// The languages of the app. Thai is the default (AC-11); a choice of English
+// is kept in this browser.
+export const languages = ['th', 'en'] as const;
+export type Language = (typeof languages)[number];
+
+const storageKey = 'vein.language';
+
+// Every page is built in Thai, so the first render in the browser matches
+// the exported HTML; applyStoredLanguage then switches to a stored choice.
+// In development a hot update runs this module again, with the new texts;
+// it keeps the language the reader chose.
+void i18n.use(initReactI18next).init({
+  resources: { th: { translation: th }, en: { translation: en } },
+  lng: i18n.isInitialized ? i18n.language : 'th',
+  fallbackLng: 'th',
+  initAsync: false, // the texts are bundled, so the build renders them at once
+  interpolation: { escapeValue: false }, // React escapes what it renders
+});
+
+// setLanguage switches the app to language and keeps the choice.
+export function setLanguage(language: Language): void {
+  localStorage.setItem(storageKey, language);
+  void i18n.changeLanguage(language);
+  document.documentElement.lang = language;
+}
+
+// applyStoredLanguage switches to the language kept in this browser, if any.
+export function applyStoredLanguage(): void {
+  if (localStorage.getItem(storageKey) === 'en') {
+    setLanguage('en');
+  }
+}
+
+export { i18n };

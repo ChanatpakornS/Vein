@@ -8,7 +8,10 @@
 //	                  (default localhost, where the session cookie is not
 //	                  marked Secure, for development over plain HTTP); LINE
 //	                  linking uses the LINE Login channel in
-//	                  VEIN_LINE_CHANNEL_ID and VEIN_LINE_CHANNEL_SECRET, if set
+//	                  VEIN_LINE_CHANNEL_ID and VEIN_LINE_CHANNEL_SECRET, if set;
+//	                  the app is served from VEIN_WEB_DIR (src/web/out after
+//	                  pnpm build) or, in development, proxied to the Next dev
+//	                  server at VEIN_WEB_DEV_URL, if either is set
 //	vein-api migrate  apply the database migrations, connecting as the
 //	                  schema owner from VEIN_MIGRATE_URL
 //	vein-api create-org -name N -slug S -admin-staff-id ID -admin-name A [-track T] [-rank R]
@@ -30,6 +33,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"regexp"
@@ -200,9 +204,10 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 // VEIN_BASE_DOMAIN, and Secure session cookies everywhere but on the default
 // base domain, localhost, which development reaches over plain HTTP, and the
 // LINE Login channel from VEIN_LINE_CHANNEL_ID and VEIN_LINE_CHANNEL_SECRET;
-// without both, LINE linking answers that it is unavailable. It returns an
-// error if VEIN_BASE_DOMAIN is not a bare domain (see baseDomain), or if
-// only one of the LINE variables is set, naming them and never their values.
+// without both, LINE linking answers that it is unavailable; and the app
+// (see webApp). It returns an error if VEIN_BASE_DOMAIN is not a bare domain
+// (see baseDomain), if only one of the LINE variables is set, naming them
+// and never their values, or if the app's setting is refused.
 func serverDeps(pool *db.AppPool, getenv func(string) string) (httpapi.Deps, error) {
 	domain, err := baseDomain(getenv)
 	if err != nil {
@@ -222,7 +227,42 @@ func serverDeps(pool *db.AppPool, getenv func(string) string) (httpapi.Deps, err
 	case id != "" || secret != "":
 		return httpapi.Deps{}, errors.New("VEIN_LINE_CHANNEL_ID and VEIN_LINE_CHANNEL_SECRET must be set together")
 	}
+	if d.Web, err = webApp(getenv, domain); err != nil {
+		return httpapi.Deps{}, err
+	}
 	return d, nil
+}
+
+// webApp returns the handler for the app: the static export in VEIN_WEB_DIR,
+// read now, or, in development, a proxy to the Next dev server at
+// VEIN_WEB_DEV_URL; nil, serving no app, when neither is set. It returns an
+// error if both are set, if VEIN_WEB_DIR is not a build of the app, or if
+// VEIN_WEB_DEV_URL is not a plain http or https address or is set with a
+// base domain other than localhost: the dev server is for development only.
+func webApp(getenv func(string) string, domain string) (http.Handler, error) {
+	dir := strings.TrimSpace(getenv("VEIN_WEB_DIR"))
+	dev := strings.TrimSpace(getenv("VEIN_WEB_DEV_URL"))
+	switch {
+	case dir != "" && dev != "":
+		return nil, errors.New("set VEIN_WEB_DIR or VEIN_WEB_DEV_URL, not both")
+	case dir != "":
+		h, err := httpapi.NewWebApp(os.DirFS(dir))
+		if err != nil {
+			return nil, fmt.Errorf("VEIN_WEB_DIR: %w", err)
+		}
+		return h, nil
+	case dev != "":
+		u, err := url.Parse(dev)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
+			(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+			return nil, errors.New("VEIN_WEB_DEV_URL must be the dev server's address, such as http://127.0.0.1:3000")
+		}
+		if domain != defaultBaseDomain {
+			return nil, errors.New("VEIN_WEB_DEV_URL is for development only; it needs VEIN_BASE_DOMAIN unset or localhost")
+		}
+		return httpapi.NewWebDevProxy(u), nil
+	}
+	return nil, nil
 }
 
 // serveOn serves h on ln until ctx ends, and closes ln. Once ctx ends it

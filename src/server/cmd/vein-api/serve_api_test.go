@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -88,6 +90,43 @@ func TestAC09ServerDepsReadsTheLINEChannel(t *testing.T) {
 			}
 		}
 	})
+}
+
+// The app comes from VEIN_WEB_DIR, a build of src/web, or in development
+// from the Next dev server at VEIN_WEB_DEV_URL; a bad setting stops serve
+// at startup.
+func TestServerDepsReadsTheApp(t *testing.T) {
+	built := t.TempDir()
+	for _, name := range []string{"index.html", "404.html"} {
+		if err := os.WriteFile(filepath.Join(built, name), []byte("<!DOCTYPE html>"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		env    map[string]string
+		web    bool
+		refuse string // part of the error, if serverDeps refuses
+	}{
+		{"no app", nil, false, ""},
+		{"a build", map[string]string{"VEIN_WEB_DIR": built}, true, ""},
+		{"a directory that is not a build", map[string]string{"VEIN_WEB_DIR": t.TempDir()}, false, "index.html"},
+		{"the dev server", map[string]string{"VEIN_WEB_DEV_URL": "http://127.0.0.1:3000"}, true, ""},
+		{"both", map[string]string{"VEIN_WEB_DIR": built, "VEIN_WEB_DEV_URL": "http://127.0.0.1:3000"}, false, "not both"},
+		{"a dev address that is not one", map[string]string{"VEIN_WEB_DEV_URL": "127.0.0.1:3000"}, false, "VEIN_WEB_DEV_URL"},
+		{"a dev address with a path", map[string]string{"VEIN_WEB_DEV_URL": "http://127.0.0.1:3000/app"}, false, "VEIN_WEB_DEV_URL"},
+		{"the dev server off localhost", map[string]string{"VEIN_WEB_DEV_URL": "http://127.0.0.1:3000", "VEIN_BASE_DOMAIN": "vein.example"}, false, "development only"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, err := serverDeps(nil, envOf(tc.env))
+			switch {
+			case tc.refuse != "" && (err == nil || !strings.Contains(err.Error(), tc.refuse)):
+				t.Errorf("serverDeps = %v, want an error naming %q", err, tc.refuse)
+			case tc.refuse == "" && (err != nil || (d.Web != nil) != tc.web):
+				t.Errorf("serverDeps = app %v, %v; want an app: %v", d.Web != nil, err, tc.web)
+			}
+		})
+	}
 }
 
 // VEIN_BASE_DOMAIN is normalised as DNS reads it, and a value that is not a
