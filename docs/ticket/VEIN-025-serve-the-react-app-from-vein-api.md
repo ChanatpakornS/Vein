@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 13)
 acs: []
 deferred: []
 depends_on: [VEIN-014, VEIN-024]
-status: dev
+status: qa
 ---
 
 # VEIN-025 — Serve the Next.js app from vein-api
@@ -30,7 +30,13 @@ None — enabler for VEIN-026.
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `76dcb39` VEIN-025 feat(web): Next.js app scaffold, a static export served by vein-api on the API's origin
+- **Files:** Go: `internal/httpapi/web.go`, `web_test.go` (new), `api.go` (`Deps.Web` mounted at `/`), `cmd/vein-api/main.go` (`webApp()`, `VEIN_WEB_DIR`, `VEIN_WEB_DEV_URL`), `serve_api_test.go` (`TestServerDepsReadsTheApp`). Web: new `src/web` (package and lockfile, ESLint, tsconfig, Next, PostCSS and Vitest config, `scripts/api-types.mjs`, `scripts/check-export.mjs`, `app/layout.tsx`, `page.tsx`, `not-found.tsx`, `globals.css`, `src/i18n`, `src/api` with the generated `schema.ts`, `src/components`, `src/screens`, `src/test`). `.claude/skills/typescript-standards/SKILL.md` updated for Next.js.
+- **Checks:** red steps failed as the plan expects; `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0 (13 packages); `pnpm install --frozen-lockfile`, `format:check`, `lint`, `typecheck`, `test` (3), `build`, `check:api` exit 0; tsconfig unchanged by the build; coverage `--ticket VEIN-025 --check` PASS (no ACs). Served build: `/` 200 with `no-cache`, a CSP with 3 script hashes, ETag, `nosniff`, `same-origin`; `/index.txt` `text/plain`; `/nothing` 404. Headless Chromium: Thai heading, switch to English, no CSP violations; through `next dev` behind the proxy, `/_next/hmr` upgrades (101) and an edit hot-updates and stays English.
+- **Plan deviations:** the browser check used `vein_test` (one org, `dev0258113`, left there); the session-null-on-401 rule in the standards arrives with Task 14's session.
+- **Not done:** none.
 
 ## QA
 
