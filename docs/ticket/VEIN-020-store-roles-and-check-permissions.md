@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 8)
 acs: [AC-06, AC-58]
 deferred: [AC-06, AC-58]
 depends_on: [VEIN-019]
-status: dev
+status: qa
 ---
 
 # VEIN-020 — Store roles and check permissions
@@ -30,7 +30,13 @@ Built-in and custom roles, assignments at units covering their subtrees, and gra
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `915a625` feat(rbac): permission catalogue, built-in and custom roles, assignments and grants (prefixed `VEIN-020`)
+- **Files:** `internal/rbac/rbac.go`, `store.go`, `rbac_test.go`, `store_test.go` (new); `internal/db/migrations/0009_rbac.sql` (new, matches the plan's pin), `internal/db/migration_pins_test.go`
+- **Checks:** red step failed as the plan expects; `go test -race -count=3 ./internal/rbac/` exit 0 (the concurrent last-two-Org-Admins case three times); the tenant guard accepts `roles`, `role_permissions` and `role_assignments` with no list entry; `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0 (12 packages); coverage script `--ticket VEIN-020 --check` PASS.
+- **Plan deviations:** none; the plan's code fitted the current APIs as written.
+- **Not done:** none; the HTTP call to `CheckGrantable` and role audit events are VEIN-023's, the admin screens Plan 3's.
 
 ## QA
 
