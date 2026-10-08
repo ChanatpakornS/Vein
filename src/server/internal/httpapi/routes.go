@@ -19,6 +19,11 @@ var routes = []route{
 	{method: http.MethodGet, path: "/api/v1/session", access: signedIn, handle: getSession},
 	{method: http.MethodDelete, path: "/api/v1/session", access: signedIn, handle: signOut},
 	{method: http.MethodPut, path: "/api/v1/session/password", access: signedIn, body: bodyOf[setPasswordBody], handle: setPassword},
+	{method: http.MethodGet, path: "/api/v1/roles", access: permitted, perm: rbac.ManageRoles, handle: listRoles},
+	{method: http.MethodPost, path: "/api/v1/roles", access: permitted, perm: rbac.ManageRoles, body: bodyOf[newRoleBody], handle: createRole},
+	{method: http.MethodPost, path: "/api/v1/role-assignments", access: permitted, perm: rbac.ManageRoles, body: bodyOf[newAssignmentBody], handle: assignRole},
+	{method: http.MethodDelete, path: "/api/v1/role-assignments/{id}", access: permitted, perm: rbac.ManageRoles, handle: unassignRole},
+	{method: http.MethodPost, path: "/api/v1/people/{id}/invite", access: permitted, perm: rbac.ManagePeople, handle: invitePerson},
 }
 
 // bodyOf returns a new *T, for a route's body field.

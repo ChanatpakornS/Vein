@@ -9,6 +9,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/names"
+	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 )
 
 // apiError is an error the API answers with a status and a stable code, which
@@ -32,6 +33,7 @@ var (
 	errBadOrigin            = &apiError{status: http.StatusForbidden, code: "bad_origin"}
 	errUnsupportedMediaType = &apiError{status: http.StatusUnsupportedMediaType, code: "unsupported_media_type"}
 	errWrongPassword        = &apiError{status: http.StatusForbidden, code: "wrong_password"}
+	errPersonInactive       = &apiError{status: http.StatusConflict, code: "person_inactive"}
 	errInternal             = &apiError{status: http.StatusInternalServerError, code: "internal"}
 	errUnavailable          = &apiError{status: http.StatusServiceUnavailable, code: "unavailable"}
 )
@@ -55,6 +57,16 @@ var refusals = []refusal{
 	{auth.ErrPasswordInvalid, &apiError{status: http.StatusUnprocessableEntity, code: "password_invalid"}},
 	{auth.ErrPasswordIsStaffID, &apiError{status: http.StatusUnprocessableEntity, code: "password_is_staff_id"}},
 	{auth.ErrNoSession, errNoSession},
+	{auth.ErrInactive, errPersonInactive},
+	{rbac.ErrInactivePerson, errPersonInactive},
+	// An escalation answers as any other missing permission.
+	{rbac.ErrEscalation, errForbidden},
+	{rbac.ErrUnknownPermission, &apiError{status: http.StatusUnprocessableEntity, code: "unknown_permission"}},
+	{rbac.ErrNoPermissions, &apiError{status: http.StatusUnprocessableEntity, code: "no_permissions"}},
+	{rbac.ErrUnknownRole, &apiError{status: http.StatusUnprocessableEntity, code: "unknown_role"}},
+	{rbac.ErrDuplicateRoleName, &apiError{status: http.StatusConflict, code: "role_name_taken"}},
+	{rbac.ErrAlreadyAssigned, &apiError{status: http.StatusConflict, code: "already_assigned"}},
+	{rbac.ErrLastOrgAdmin, &apiError{status: http.StatusConflict, code: "last_org_admin"}},
 	{names.ErrEmpty, &apiError{status: http.StatusUnprocessableEntity, code: "name_required"}},
 	{names.ErrInvalid, &apiError{status: http.StatusUnprocessableEntity, code: "name_invalid"}},
 	{db.ErrNotFound, errNotFound},

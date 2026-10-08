@@ -138,7 +138,7 @@ type call struct {
 	now       time.Time
 	principal auth.Principal // zero without a session
 	grants    rbac.Grants    // a permitted route's caller's grants
-	tree      *org.Tree      // loaded by the first authorize
+	tree      *org.Tree      // loaded by the first loadTree
 	body      any            // the decoded request body, if the route reads one
 
 	authorized  bool           // authorize allowed the call
@@ -247,14 +247,11 @@ func (c *call) authorize(unitID string) error {
 	if c.route.access != permitted {
 		return fmt.Errorf("authorize on route %s %s, which is %s, not permitted", c.route.method, c.route.path, c.route.access)
 	}
-	if c.tree == nil {
-		tree, err := org.LoadTree(c.ctx, c.tx)
-		if err != nil {
-			return err
-		}
-		c.tree = tree
+	tree, err := c.loadTree()
+	if err != nil {
+		return err
 	}
-	ok, err := c.grants.Allows(c.tree, c.route.perm, strings.ToLower(unitID))
+	ok, err := c.grants.Allows(tree, c.route.perm, strings.ToLower(unitID))
 	if errors.Is(err, org.ErrUnknownUnit) {
 		return fmt.Errorf("unit: %w", db.ErrNotFound)
 	}
@@ -266,6 +263,19 @@ func (c *call) authorize(unitID string) error {
 	}
 	c.authorized = true
 	return nil
+}
+
+// loadTree returns the organisation's unit tree, loading it on the first
+// call.
+func (c *call) loadTree() (*org.Tree, error) {
+	if c.tree == nil {
+		tree, err := org.LoadTree(c.ctx, c.tx)
+		if err != nil {
+			return nil, err
+		}
+		c.tree = tree
+	}
+	return c.tree, nil
 }
 
 // authorizeAnywhere returns nil if the caller holds the route's permission

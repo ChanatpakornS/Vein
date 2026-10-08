@@ -82,6 +82,86 @@
           "429": { "$ref": "#/components/responses/Error" }
         }
       }
+    },
+    "/roles": {
+      "get": {
+        "operationId": "listRoles",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "roles.manage",
+        "summary": "The built-in and custom roles; needs roles.manage at any unit",
+        "responses": {
+          "200": { "description": "The roles", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Role" } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "post": {
+        "operationId": "createRole",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "roles.manage",
+        "summary": "Create a custom role from catalogue permissions (AC-06); needs roles.manage and every one of them at the root",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NewRole" } } } },
+        "responses": {
+          "201": { "description": "The role", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Role" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/role-assignments": {
+      "post": {
+        "operationId": "assignRole",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "roles.manage",
+        "summary": "Give a person a role at a unit and its subtree (AC-06); needs roles.manage and every permission of the role there",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NewAssignment" } } } },
+        "responses": {
+          "201": { "description": "The assignment", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Assignment" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/role-assignments/{id}": {
+      "delete": {
+        "operationId": "unassignRole",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "roles.manage",
+        "summary": "Remove an assignment (AC-06); needs roles.manage and every permission of its role at its unit",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "204": { "description": "Removed" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/people/{id}/invite": {
+      "post": {
+        "operationId": "invitePerson",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "people.manage",
+        "summary": "Give a person a new one-time code, shown once (AC-09); needs people.manage at their home unit",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "201": { "description": "The code, shown once", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Invite" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
     }
   },
   "components": {
@@ -152,6 +232,58 @@
         "required": ["password"],
         "additionalProperties": false,
         "properties": { "currentPassword": { "type": "string" }, "password": { "type": "string" } }
+      },
+      "RoleRef": {
+        "type": "object",
+        "description": "Exactly one of builtin and customId.",
+        "additionalProperties": false,
+        "properties": {
+          "builtin": { "type": "string", "enum": ["staff", "approver", "rule_override", "roster_manager", "org_admin"] },
+          "customId": { "type": "string", "format": "uuid" }
+        }
+      },
+      "Role": {
+        "type": "object",
+        "required": ["role", "permissions"],
+        "properties": {
+          "role": { "$ref": "#/components/schemas/RoleRef" },
+          "name": { "type": "string", "description": "A custom role's name; a built-in role has none." },
+          "permissions": { "type": "array", "items": { "$ref": "#/components/schemas/Permission" } }
+        }
+      },
+      "NewRole": {
+        "type": "object",
+        "required": ["name", "permissions"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "permissions": { "type": "array", "items": { "$ref": "#/components/schemas/Permission" } }
+        }
+      },
+      "NewAssignment": {
+        "type": "object",
+        "required": ["personId", "unitId", "role"],
+        "additionalProperties": false,
+        "properties": {
+          "personId": { "type": "string", "format": "uuid" },
+          "unitId": { "type": "string", "format": "uuid" },
+          "role": { "$ref": "#/components/schemas/RoleRef" }
+        }
+      },
+      "Assignment": {
+        "type": "object",
+        "required": ["id", "personId", "unitId", "role"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "personId": { "type": "string", "format": "uuid" },
+          "unitId": { "type": "string", "format": "uuid" },
+          "role": { "$ref": "#/components/schemas/RoleRef" }
+        }
+      },
+      "Invite": {
+        "type": "object",
+        "required": ["code", "expiresAt"],
+        "properties": { "code": { "type": "string" }, "expiresAt": { "type": "string", "format": "date-time" } }
       }
     }
   }
