@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 8)
 acs: [AC-06, AC-58]
 deferred: [AC-06, AC-58]
 depends_on: [VEIN-019]
-status: qa
+status: feedback
 ---
 
 # VEIN-020 — Store roles and check permissions
@@ -40,8 +40,26 @@ Built-in and custom roles, assignments at units covering their subtrees, and gra
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** the 0009 case list on a freshly migrated `vein_test` (one transaction, ROLLBACK) 168 pass, 0 fail; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (12 packages, 0 skipped); `-race -count=5 ./internal/rbac/` exit 0; coverage script `--ticket VEIN-020 --check` PASS (AC-06 partial, 244 tests; AC-58 pass, 943 tests).
+- **Tests added:** commit `9434db7`: `TestAC06AC58Migration0009Cases` (runs `internal/db/testdata/migration0009_cases.sql`, one subtest per case); `TestAC06CatalogueAndBuiltinRolesAreExact`, `TestAC06CheckGrantableUsesOnlyWhatIsHeldAtTheUnit` (`rbac_qa_acceptance_test.go`); `TestAC06CustomRolesThroughTheStore`, `TestAC06AlwaysAnActiveOrgAdminAtTheRoot` (two removals at once on separate connections, both orders, a rollback, 10 racing rounds, three admins), `TestAC58RolesAndAssignmentsOfAnotherOrganisation` (`store_qa_acceptance_test.go`).
+- **SQL case groups (0009):** defaults and structure 18, roles 20, role_permissions 19, assignment checks 16, uniqueness 9, composite foreign keys 10, row-level security 26, privileges 30, deletes and cascades 20: all pass. An unscoped insert is refused by row-level security (42501) before NOT NULL.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-06 | built-in roles and catalogue, custom roles, subtree coverage, no escalation, always an active Org Admin at the root (tests above and the developer's) | pass |
+| AC-58 | `TestAC58RolesStayInsideTheOrganisation/*`, `TestAC58RolesAndAssignmentsOfAnotherOrganisation/AC-58/*`, 0009 groups 1, 6, 7, 8 | pass |
+
+- **Line coverage:** rbac 85.1%, db 90.5%, audit 82.4%, auth 84.8%, org 95.8%, people 95.4%, track 95.2%, testdb 74.5%, eligibility 96.1%, names, httpapi, cmd/vein-api 100%.
+- **Note:** `Unassign` reads other admins' `persons.active` without locking those rows (Feedback 1).
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-08
+
+- **Blocking:**
+  1. `store.go:264-295`: the last-Org-Admin guard locks only the Org Admin assignments, not the holders' `persons` rows, so deactivating admin B while removing admin A's assignment can leave no active Org Admin at the root. Lock the holders' `persons` rows with the assignments, in ID order, and export one guard (for example `rbac.CheckNotLastOrgAdmin`) that deactivation (AC-05, Plan 3) must call under the same locks. (review; QA)
+  2. `store.go:277-294`: the guard refuses to remove an inactive person's Org Admin assignment when no active admin remains, although that person was never counted; refuse only when the target is active. (review)
+  3. `rbac.go:138-142`: `At` treats every `tree.Contains` error as "covers nothing"; skip only `org.ErrUnknownUnit` and return any other error. (review)
+- **Non-blocking:** ride along: `Assign` refuses an inactive person (`store.go:199-214`), and `GrantsOf`'s comment names the malformed-ID case. Carried to VEIN-023: removing an assignment needs the same escalation check as assigning (`CheckGrantable` with the role's permissions at the assignment's unit). Left: `Unassign` locks Org Admin rows even for other roles; the duplicated role-reference switch.
