@@ -275,7 +275,7 @@
         "operationId": "updateShiftType",
         "x-vein-access": "permitted",
         "x-vein-permission": "org.manage",
-        "summary": "Change every field of a shift type (AC-04); needs org.manage where it applies and where it will apply",
+        "summary": "Change every field of a shift type (AC-04); omitting unitId makes it organisation-wide; needs org.manage where it applies and where it will apply",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ShiftType" } } } },
         "responses": {

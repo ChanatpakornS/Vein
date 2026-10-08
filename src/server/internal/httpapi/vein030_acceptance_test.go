@@ -282,7 +282,10 @@ func TestAC04MatchResolvesACodeAtAUnitFromTheAPIsTypes(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			got, ok = shifttype.Match(tree, types, code, trackID, unitID)
+			got, ok, err = shifttype.Match(tree, types, code, trackID, unitID)
+			if err != nil {
+				t.Errorf("Match(%s, %s): %v", code, unitID, err)
+			}
 			return nil
 		})
 		return got, ok

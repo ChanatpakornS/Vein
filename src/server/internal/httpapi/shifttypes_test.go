@@ -159,3 +159,21 @@ func TestAC06AShiftTypeWriteIsAuthorisedAgainstTheTreeItWaitedFor(t *testing.T) 
 		t.Errorf("types = %+v, want only the first Morning, unchanged", types)
 	}
 }
+
+// AC-04: a change that changes nothing answers with the type and records no
+// audit event, as a unit's does.
+func TestAC04AShiftTypeChangeThatChangesNothingRecordsNoEvent(t *testing.T) {
+	s := setUpStaffed(t, newOrgFixture(t, testdb.New(t), nil))
+	body := map[string]any{"code": "ช", "label": "Morning", "start": "07:00", "lengthMinutes": 480, "colour": "#ffd700",
+		"trackId": s.track.ID, "unitId": s.ward.ID}
+	created := decodeBody[shiftTypeBody](t, s.admin.mustDo(http.MethodPost, "/api/v1/shift-types", body, http.StatusCreated))
+	before := s.auditCount(t)
+	body["code"], body["colour"] = " ช ", "#FFD700" // cleaned to what is stored
+	got := decodeBody[shiftTypeBody](t, s.admin.mustDo(http.MethodPut, "/api/v1/shift-types/"+created.ID, body, http.StatusOK))
+	if got != created {
+		t.Errorf("type = %+v, want %+v", got, created)
+	}
+	if n := s.auditCount(t); n != before {
+		t.Errorf("a change of nothing recorded %d audit events", n-before)
+	}
+}

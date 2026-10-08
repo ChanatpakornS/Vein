@@ -3,6 +3,7 @@ package shifttype_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -180,11 +181,57 @@ func TestAC04MatchPicksTheNearestUnitsType(t *testing.T) {
 		{"ด", "nursing", "ward-5a", ""},
 		{"ช", "pharmacy", "ward-5a", ""},
 	} {
-		got, ok := shifttype.Match(tree, types, c.code, c.track, c.unit)
-		if ok != (c.want != "") || got.ID != c.want {
-			t.Errorf("Match(%s, %s, %s) = %q, %v; want %q", c.code, c.track, c.unit, got.ID, ok, c.want)
+		got, ok, err := shifttype.Match(tree, types, c.code, c.track, c.unit)
+		if err != nil || ok != (c.want != "") || got.ID != c.want {
+			t.Errorf("Match(%s, %s, %s) = %q, %v, %v; want %q", c.code, c.track, c.unit, got.ID, ok, err, c.want)
 		}
 	}
+}
+
+// AC-04: Match cleans what a roster cell holds as a code is cleaned when it
+// is stored, takes IDs in any case, and refuses a unit the tree does not
+// have rather than falling back to the organisation's types.
+func TestAC04MatchCleansItsInputsAndRefusesAnUnknownUnit(t *testing.T) {
+	const hospital, ward = "6f1c0000-0000-4000-8000-000000000001", "6f1c0000-0000-4000-8000-00000000000a"
+	const nursing = "6f1c0000-0000-4000-8000-0000000000bb"
+	tree, err := org.NewTree([]org.Unit{
+		{ID: hospital, Name: "Hospital"},
+		{ID: ward, ParentID: hospital, Name: "Ward 5A"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	types := []shifttype.Type{
+		{ID: "org-wide", Code: "ช", TrackID: nursing},
+		{ID: "ward", Code: "ช", TrackID: nursing, UnitID: ward},
+	}
+	for _, c := range []struct {
+		name, code, track, unit string
+	}{
+		{"AC-04/a trailing space", "ช ", nursing, ward},
+		{"AC-04/a zero-width space", "\u200bช\u200b", nursing, ward},
+		{"AC-04/upper-case IDs", "ช", strings.ToUpper(nursing), strings.ToUpper(ward)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, ok, err := shifttype.Match(tree, types, c.code, c.track, c.unit)
+			if err != nil || !ok || got.ID != "ward" {
+				t.Errorf("Match(%q, %s, %s) = %q, %v, %v; want the ward's", c.code, c.track, c.unit, got.ID, ok, err)
+			}
+		})
+	}
+	t.Run("AC-04/an unknown unit is an error", func(t *testing.T) {
+		got, ok, err := shifttype.Match(tree, types, "ช", nursing, "6f1c0000-0000-4000-8000-0000000000ff")
+		if !errors.Is(err, org.ErrUnknownUnit) || ok {
+			t.Errorf("Match at an unknown unit = %q, %v, %v; want org.ErrUnknownUnit", got.ID, ok, err)
+		}
+	})
+	t.Run("AC-04/a code that is not one is an error", func(t *testing.T) {
+		for _, code := range []string{"", "  ", "a b", "\x00"} {
+			if _, ok, err := shifttype.Match(tree, types, code, nursing, ward); !errors.Is(err, shifttype.ErrInvalidCode) || ok {
+				t.Errorf("Match(%q) = %v, %v; want ErrInvalidCode", code, ok, err)
+			}
+		}
+	})
 }
 
 // AC-58: another organisation's track, unit and shift type read as missing.

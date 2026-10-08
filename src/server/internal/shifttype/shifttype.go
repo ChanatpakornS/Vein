@@ -229,9 +229,20 @@ func List(ctx context.Context, tx pgx.Tx) ([]Type, error) {
 // of track trackID (AC-04): of the track's types with that code, the one of
 // the nearest unit at or above unitID, or else the organisation-wide one. A
 // type of a unit that is not unitID or one of its ancestors does not match.
-func Match(tree *org.Tree, types []Type, code, trackID, unitID string) (Type, bool) {
-	var best Type
-	bestDepth, found := -1, false
+// It cleans code as Create does and takes the IDs in any case. A code
+// CleanCode refuses returns an error wrapping ErrInvalidCode, and a unit
+// tree does not have one wrapping org.ErrUnknownUnit; found is false with
+// a nil error only when no type matches.
+func Match(tree *org.Tree, types []Type, code, trackID, unitID string) (match Type, found bool, err error) {
+	code, err = CleanCode(code)
+	if err != nil {
+		return Type{}, false, fmt.Errorf("match shift type: %w", err)
+	}
+	trackID, unitID = strings.ToLower(trackID), strings.ToLower(unitID)
+	if _, err := tree.Depth(unitID); err != nil {
+		return Type{}, false, fmt.Errorf("match shift type: %w", err)
+	}
+	bestDepth := -1
 	for _, t := range types {
 		if t.Code != code || t.TrackID != trackID {
 			continue
@@ -248,10 +259,10 @@ func Match(tree *org.Tree, types []Type, code, trackID, unitID string) (Type, bo
 			depth++ // a type of the root still beats an organisation-wide one
 		}
 		if depth > bestDepth {
-			best, bestDepth, found = t, depth, true
+			match, bestDepth, found = t, depth, true
 		}
 	}
-	return best, found
+	return match, found, nil
 }
 
 // writeError returns the package's error for a write the table's
@@ -263,6 +274,14 @@ func writeError(err error) error {
 		return nil
 	case db.ConstraintViolated(err, "shift_types_code_unique"):
 		return ErrDuplicateCode
+	case db.ConstraintViolated(err, "shift_types_code_check"), db.ConstraintViolated(err, "shift_types_code_length"):
+		return ErrInvalidCode
+	case db.ConstraintViolated(err, "shift_types_start_check"):
+		return ErrInvalidStart
+	case db.ConstraintViolated(err, "shift_types_length_check"):
+		return ErrInvalidLength
+	case db.ConstraintViolated(err, "shift_types_colour_format"):
+		return ErrInvalidColour
 	case db.ConstraintViolated(err, "shift_types_track_fk"):
 		return fmt.Errorf("track: %w", db.ErrNotFound)
 	case db.ConstraintViolated(err, "shift_types_unit_fk"):

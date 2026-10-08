@@ -218,7 +218,7 @@ export interface paths {
       cookie?: never;
     };
     get?: never;
-    /** Change every field of a shift type (AC-04); needs org.manage where it applies and where it will apply */
+    /** Change every field of a shift type (AC-04); omitting unitId makes it organisation-wide; needs org.manage where it applies and where it will apply */
     put: operations['updateShiftType'];
     post?: never;
     delete?: never;

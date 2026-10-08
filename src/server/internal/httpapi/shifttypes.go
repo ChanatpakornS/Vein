@@ -76,8 +76,10 @@ func createShiftType(c *call) (int, any, error) {
 	return http.StatusCreated, shiftTypeOf(t), nil
 }
 
-// updateShiftType changes every field of a shift type. It needs org.manage
-// where the type applies now and where it will apply.
+// updateShiftType changes every field of a shift type; a body without unitId
+// makes the type organisation-wide. It needs org.manage where the type
+// applies now and where it will apply. A change that changes nothing records
+// no event.
 func updateShiftType(c *call) (int, any, error) {
 	in := c.body.(*shiftTypeBody)
 	if err := c.lockTree(); err != nil {
@@ -100,6 +102,9 @@ func updateShiftType(c *call) (int, any, error) {
 	after, err := shifttype.Update(c.ctx, c.tx, before.ID, f)
 	if err != nil {
 		return 0, nil, err
+	}
+	if after == before {
+		return http.StatusOK, shiftTypeOf(after), nil
 	}
 	if err := c.record(audit.Event{Action: "shift_type.updated", TargetType: "shift_type", TargetID: after.ID,
 		TargetLabel: after.Code + " " + after.Label, ScopeUnitID: after.UnitID,
