@@ -14,12 +14,15 @@ import (
 // these routes with the same access and permission.
 var routes = []route{
 	{method: http.MethodGet, path: "/api/v1/org", access: public, handle: getOrg},
-	{method: http.MethodPost, path: "/api/v1/session", access: public, handle: signIn},
-	{method: http.MethodPost, path: "/api/v1/session/code", access: public, handle: signInWithCode},
+	{method: http.MethodPost, path: "/api/v1/session", access: public, body: bodyOf[signInBody], handle: signIn},
+	{method: http.MethodPost, path: "/api/v1/session/code", access: public, body: bodyOf[signInWithCodeBody], handle: signInWithCode},
 	{method: http.MethodGet, path: "/api/v1/session", access: signedIn, handle: getSession},
 	{method: http.MethodDelete, path: "/api/v1/session", access: signedIn, handle: signOut},
-	{method: http.MethodPut, path: "/api/v1/session/password", access: signedIn, handle: setPassword},
+	{method: http.MethodPut, path: "/api/v1/session/password", access: signedIn, body: bodyOf[setPasswordBody], handle: setPassword},
 }
+
+// bodyOf returns a new *T, for a route's body field.
+func bodyOf[T any]() any { return new(T) }
 
 // orgBody is the public face of the organisation the host names.
 type orgBody struct {
@@ -90,10 +93,7 @@ type signInBody struct {
 }
 
 func signIn(c *call) (int, any, error) {
-	var in signInBody
-	if err := c.decode(&in); err != nil {
-		return 0, nil, err
-	}
+	in := c.body.(*signInBody)
 	s, err := auth.SignIn(c.ctx, c.tx, c.srv.Hasher, in.StaffID, in.Password, c.now)
 	if err != nil {
 		// A refused sign-in counts as a failed attempt; commit the count.
@@ -109,10 +109,7 @@ type signInWithCodeBody struct {
 }
 
 func signInWithCode(c *call) (int, any, error) {
-	var in signInWithCodeBody
-	if err := c.decode(&in); err != nil {
-		return 0, nil, err
-	}
+	in := c.body.(*signInWithCodeBody)
 	s, err := auth.SignInWithCode(c.ctx, c.tx, c.srv.Hasher, in.StaffID, in.Code, c.now)
 	if err != nil {
 		c.keepOnError = isSignInRefusal(err)
@@ -150,10 +147,7 @@ type setPasswordBody struct {
 }
 
 func setPassword(c *call) (int, any, error) {
-	var in setPasswordBody
-	if err := c.decode(&in); err != nil {
-		return 0, nil, err
-	}
+	in := c.body.(*setPasswordBody)
 	err := auth.SetPassword(c.ctx, c.tx, c.srv.Hasher, c.principal, in.CurrentPassword, in.Password, c.now)
 	switch {
 	case errors.Is(err, auth.ErrInvalidCredentials):

@@ -159,6 +159,7 @@ func TestAC58TheHostNamesTheOrganisation(t *testing.T) {
 		"x." + a.org.Slug + "." + testBaseDomain,           // two labels
 		testBaseDomain,                                     // no slug
 		a.org.Slug + "." + testBaseDomain + ".evil.example",
+		a.org.Slug + "." + testBaseDomain + "..", // more than one trailing dot
 	} {
 		t.Run("AC-58/host "+host+" answers not found", func(t *testing.T) {
 			c := a.client(t)
@@ -170,6 +171,14 @@ func TestAC58TheHostNamesTheOrganisation(t *testing.T) {
 		c := a.client(t)
 		c.host = strings.ToUpper(a.host) + ":8443"
 		c.mustDo(http.MethodGet, "/api/v1/org", nil, http.StatusOK)
+	})
+	t.Run("AC-58/the host may end in one dot, the root", func(t *testing.T) {
+		c := a.client(t)
+		c.host = a.host + ".:8443"
+		got := decodeBody[orgBody](t, c.mustDo(http.MethodGet, "/api/v1/org", nil, http.StatusOK))
+		if got.Slug != a.org.Slug {
+			t.Errorf("GET /org at %s = %+v, want %s", c.host, got, a.org.Slug)
+		}
 	})
 
 	t.Run("AC-58/a session of one organisation is no session at another", func(t *testing.T) {
@@ -187,7 +196,11 @@ func TestAC58TheHostNamesTheOrganisation(t *testing.T) {
 	})
 
 	t.Run("AC-58/an unknown API path answers not found", func(t *testing.T) {
-		expectError(t, a.client(t).do(http.MethodGet, "/api/v1/nothing-here", nil), http.StatusNotFound, "not_found")
+		resp := a.client(t).do(http.MethodGet, "/api/v1/nothing-here", nil)
+		if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+			t.Errorf("Cache-Control = %q, want no-store", got)
+		}
+		expectError(t, resp, http.StatusNotFound, "not_found")
 	})
 }
 
@@ -207,6 +220,8 @@ func TestUnsafeRequestsMustComeFromVeinsOwnPages(t *testing.T) {
 		{"another site's Origin", map[string]string{"Content-Type": "application/json", "Origin": "https://evil.example"}, http.StatusForbidden, "bad_origin"},
 		{"another organisation's Origin", map[string]string{"Content-Type": "application/json", "Origin": "https://other." + testBaseDomain}, http.StatusForbidden, "bad_origin"},
 		{"a cross-site fetch", map[string]string{"Content-Type": "application/json", "Sec-Fetch-Site": "cross-site"}, http.StatusForbidden, "bad_origin"},
+		{"a fetch from a sibling subdomain, another organisation", map[string]string{"Content-Type": "application/json", "Sec-Fetch-Site": "same-site"}, http.StatusForbidden, "bad_origin"},
+		{"a same-origin fetch", map[string]string{"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"}, http.StatusUnauthorized, "invalid_credentials"},
 		{"JSON from the same origin, refused only for its secret", map[string]string{"Content-Type": "application/json; charset=utf-8", "Origin": "https://" + f.host}, http.StatusUnauthorized, "invalid_credentials"},
 	}
 	for _, tc := range tests {
@@ -242,7 +257,7 @@ func TestUnsafeRequestsMustComeFromVeinsOwnPages(t *testing.T) {
 func TestAC09SetPasswordOnAnEndedSessionAnswersNoSession(t *testing.T) {
 	pool := testdb.New(t)
 	f := newOrgFixture(t, pool, testRoutes(route{method: http.MethodPut, path: "/api/v1/test/password-after-sign-out", access: signedIn,
-		handle: func(c *call) (int, any, error) {
+		body: bodyOf[setPasswordBody], handle: func(c *call) (int, any, error) {
 			// End the session after the dispatcher looked it up, as a
 			// concurrent sign-in with a new code would.
 			if err := auth.SignOut(c.ctx, c.tx, c.principal.SessionID); err != nil {

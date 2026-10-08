@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,10 @@ const requestTimeout = 15 * time.Second
 // maxBodyBytes is the largest request body the API reads.
 const maxBodyBytes = 64 << 10
 
+// defaultBodyTimeout is how long a request's body may take to arrive when
+// Deps.BodyTimeout is zero.
+const defaultBodyTimeout = 10 * time.Second
+
 // sessionCookie is the name of the cookie that holds the session token.
 const sessionCookie = "vein_session"
 
@@ -46,6 +51,9 @@ type Deps struct {
 	Hasher auth.Hasher
 	// Now returns the current time; nil means time.Now.
 	Now func() time.Time
+	// BodyTimeout bounds reading a request body, which happens before the
+	// request takes a database connection; zero means defaultBodyTimeout.
+	BodyTimeout time.Duration
 }
 
 // NewServer returns the handler for all of Vein: GET /healthz and the JSON
@@ -68,6 +76,9 @@ func newServer(d Deps, table []route) http.Handler {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
+	if d.BodyTimeout == 0 {
+		d.BodyTimeout = defaultBodyTimeout
+	}
 	d.BaseDomain = strings.ToLower(d.BaseDomain)
 	s := &server{Deps: d, routes: table}
 	mux := http.NewServeMux()
@@ -77,7 +88,10 @@ func newServer(d Deps, table []route) http.Handler {
 		mux.HandleFunc(rt.method+" "+rt.path, func(w http.ResponseWriter, r *http.Request) { s.serve(w, r, rt) })
 	}
 	// Any other path under /api answers as a missing thing does.
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, errNotFound) })
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeError(w, errNotFound)
+	})
 	return mux
 }
 
@@ -103,7 +117,11 @@ type route struct {
 	method, path string
 	access       access
 	// perm is the permission a permitted route needs.
-	perm   rbac.Permission
+	perm rbac.Permission
+	// body returns a pointer to a new value of the route's request body, a
+	// JSON object, for a route that reads one; serve decodes it into
+	// call.body before the transaction begins.
+	body   func() any
 	handle func(c *call) (status int, body any, err error)
 }
 
@@ -121,6 +139,7 @@ type call struct {
 	principal auth.Principal // zero without a session
 	grants    rbac.Grants    // a permitted route's caller's grants
 	tree      *org.Tree      // loaded by the first authorize
+	body      any            // the decoded request body, if the route reads one
 
 	authorized  bool           // authorize allowed the call
 	keepOnError bool           // commit even though the handler failed
@@ -143,7 +162,17 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
 		s.fail(ctx, w, r, rt, err)
 		return
 	}
-	c := &call{ctx: ctx, w: w, r: r, srv: s, route: rt, orgID: orgID, now: s.Now()}
+	c := &call{ctx: ctx, w: w, r: r, srv: s, route: rt, orgID: orgID}
+	if rt.body != nil {
+		// Read the whole body before taking a database connection, so a
+		// client that sends it slowly holds none.
+		c.body = rt.body()
+		if err := s.decode(w, r, c.body); err != nil {
+			s.fail(ctx, w, r, rt, err)
+			return
+		}
+	}
+	c.now = s.Now()
 	var status int
 	var body any
 	var refusal error // a refusal kept with a committed transaction
@@ -253,10 +282,26 @@ func (c *call) authorizeAnywhere() error {
 	return nil
 }
 
-// decode reads the request body, a JSON object, into v. Unknown fields,
-// trailing data and a body over maxBodyBytes are refused.
-func (c *call) decode(v any) error {
-	dec := json.NewDecoder(http.MaxBytesReader(c.w, c.r.Body, maxBodyBytes))
+// decode reads r's body, a JSON object, into v, within BodyTimeout. A body
+// over maxBodyBytes returns errPayloadTooLarge; one that is not a single JSON
+// object, with no unknown field, errBadRequest. A failure to read it, such
+// as the deadline passing, is returned as it is.
+func (s *server) decode(w http.ResponseWriter, r *http.Request, v any) error {
+	// A ResponseWriter that is not a connection's, as in tests, has no read
+	// deadline to set; any other failure is the server's.
+	err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.BodyTimeout))
+	if err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return fmt.Errorf("set the body's read deadline: %w", err)
+	}
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return errPayloadTooLarge
+	}
+	if err != nil {
+		return fmt.Errorf("read the request body: %w", err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return errBadRequest
@@ -291,6 +336,8 @@ func (s *server) orgOf(ctx context.Context, host string) (string, error) {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
+	// One trailing dot names the DNS root, and the same host.
+	host = strings.TrimSuffix(host, ".")
 	slug, ok := strings.CutSuffix(strings.ToLower(host), "."+s.BaseDomain)
 	if !ok || slug == "" || strings.Contains(slug, ".") {
 		return "", fmt.Errorf("organisation address: %w", db.ErrNotFound)
@@ -301,13 +348,15 @@ func (s *server) orgOf(ctx context.Context, host string) (string, error) {
 // checkUnsafe refuses a request that changes something unless it can only
 // have come from Vein's own pages: a body that is JSON, which a form on
 // another site cannot send without a preflight the server never answers,
-// and no Origin or Sec-Fetch-Site naming another site.
+// and no Origin or Sec-Fetch-Site naming another origin. same-site is
+// refused too: a sibling subdomain is another organisation.
 func checkUnsafe(r *http.Request) *apiError {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return nil
 	}
-	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "cross-site", "same-site":
 		return errBadOrigin
 	}
 	if o := r.Header.Get("Origin"); o != "" {
@@ -327,10 +376,12 @@ func checkUnsafe(r *http.Request) *apiError {
 }
 
 // fail writes err's response. An error the API does not know is logged with
-// the route and never shown: its text may carry a row's values.
+// the route and never shown: its text may carry a row's values. A request
+// whose deadline passed is logged too, since a slow database is the
+// server's to fix; one whose client went away is not.
 func (s *server) fail(ctx context.Context, w http.ResponseWriter, r *http.Request, rt *route, err error) {
 	ae, known := toAPIError(err)
-	if !known {
+	if !known || errors.Is(err, context.DeadlineExceeded) {
 		slog.ErrorContext(ctx, "api: internal error", "method", r.Method, "route", rt.path, "err", err)
 	}
 	writeError(w, ae)

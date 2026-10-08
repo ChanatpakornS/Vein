@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -50,11 +53,69 @@ func TestServerDepsMarksCookiesSecureOffLocalhost(t *testing.T) {
 	}{
 		{nil, "localhost", false},
 		{map[string]string{"VEIN_BASE_DOMAIN": "vein.example"}, "vein.example", true},
+		{map[string]string{"VEIN_BASE_DOMAIN": " LocalHost. "}, "localhost", false},
 	} {
-		d := serverDeps(nil, envOf(tc.env))
-		if d.BaseDomain != tc.domain || d.SecureCookies != tc.secure {
-			t.Errorf("serverDeps(%v) = domain %q, secure %v; want %q, %v", tc.env, d.BaseDomain, d.SecureCookies, tc.domain, tc.secure)
+		d, err := serverDeps(nil, envOf(tc.env))
+		if err != nil || d.BaseDomain != tc.domain || d.SecureCookies != tc.secure {
+			t.Errorf("serverDeps(%v) = domain %q, secure %v, error %v; want %q, %v", tc.env, d.BaseDomain, d.SecureCookies, err, tc.domain, tc.secure)
 		}
+	}
+}
+
+// VEIN_BASE_DOMAIN is normalised as DNS reads it, and a value that is not a
+// bare domain is refused, since every request would otherwise answer 404.
+func TestTheBaseDomainIsABareDomain(t *testing.T) {
+	for _, tc := range []struct{ value, want string }{
+		{"", "localhost"},
+		{"vein.example", "vein.example"},
+		{"  Vein.Example  ", "vein.example"},
+		{"vein.example.", "vein.example"},
+		{"xn--vein-8qa.example", "xn--vein-8qa.example"},
+		{"a-b.c1", "a-b.c1"},
+	} {
+		got, err := baseDomain(envOf(map[string]string{"VEIN_BASE_DOMAIN": tc.value}))
+		if err != nil || got != tc.want {
+			t.Errorf("baseDomain(%q) = %q, %v; want %q", tc.value, got, err, tc.want)
+		}
+	}
+	for _, bad := range []string{
+		"localhost:8080", "vein.example/", "https://vein.example", "admin@vein.example", "vein example",
+		".vein.example", "vein.example..", "vein..example", "   ", ".", "-vein.example", "vein-.example",
+		"vein_ex.example", strings.Repeat("a", 64) + ".example", strings.Repeat("abcdefghi.", 26) + "example",
+	} {
+		got, err := baseDomain(envOf(map[string]string{"VEIN_BASE_DOMAIN": bad}))
+		if err == nil || !strings.Contains(err.Error(), "VEIN_BASE_DOMAIN") {
+			t.Errorf("baseDomain(%q) = %q, %v; want an error naming VEIN_BASE_DOMAIN", bad, got, err)
+		}
+	}
+}
+
+// serve and create-org refuse a bad VEIN_BASE_DOMAIN before they connect to
+// the database or listen.
+func TestABadBaseDomainIsRefusedAtStartup(t *testing.T) {
+	env := envOf(map[string]string{"VEIN_DATABASE_URL": "postgres://nobody@127.0.0.1:1/none", "VEIN_BASE_DOMAIN": "localhost:8080"})
+	listen := func(context.Context, string, string) (net.Listener, error) {
+		t.Error("serve listened")
+		return nil, errors.New("not listening")
+	}
+	if err := serve(context.Background(), env, listen, nil); err == nil || !strings.Contains(err.Error(), "VEIN_BASE_DOMAIN") {
+		t.Errorf("serve = %v, want an error naming VEIN_BASE_DOMAIN", err)
+	}
+	var out bytes.Buffer
+	err := createOrg(context.Background(), []string{
+		"-name", "Wattana Hospital", "-slug", "wattana", "-admin-staff-id", "A0001", "-admin-name", "Somchai Jaidee",
+	}, env, &out, createdAt)
+	if err == nil || !strings.Contains(err.Error(), "VEIN_BASE_DOMAIN") || out.Len() != 0 {
+		t.Errorf("create-org = %v, output %q; want an error naming VEIN_BASE_DOMAIN and no output", err, out.String())
+	}
+}
+
+// The server bounds how long a request may take to arrive and how long an
+// idle connection is kept, so slow or idle clients cannot hold connections.
+func TestTheServerBoundsSlowAndIdleConnections(t *testing.T) {
+	srv := newHTTPServer(http.NotFoundHandler())
+	if srv.ReadHeaderTimeout <= 0 || srv.ReadTimeout <= 0 || srv.IdleTimeout <= 0 {
+		t.Errorf("ReadHeaderTimeout %v, ReadTimeout %v, IdleTimeout %v; want each bounded", srv.ReadHeaderTimeout, srv.ReadTimeout, srv.IdleTimeout)
 	}
 }
 

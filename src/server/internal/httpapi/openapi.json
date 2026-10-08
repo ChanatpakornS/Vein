@@ -3,7 +3,7 @@
   "info": {
     "title": "Vein API",
     "version": "1",
-    "description": "The JSON API of Vein. Every request names its organisation by its host, <slug>.<base domain>. Every operation declares who may call it in x-vein-access (public, signedIn, member or permitted) and, when permitted, the permission in x-vein-permission; internal/httpapi's TestRoutesMatchTheContract keeps them equal to the server's route table. Errors are {\"error\":{\"code\",\"params\"}}; the app translates the code."
+    "description": "The JSON API of Vein. Every request names its organisation by its host, <slug>.<base domain>. Every operation declares who may call it in x-vein-access (public, signedIn, member or permitted) and, when permitted, the permission in x-vein-permission; internal/httpapi's TestRoutesMatchTheContract keeps them equal to the server's route table. Errors are {\"error\":{\"code\",\"params\"}}; the app translates the code. A request body is one JSON object of at most 64 KiB: a larger one answers 413 payload_too_large, a malformed one 400 bad_request."
   },
   "servers": [{ "url": "/api/v1" }],
   "paths": {
@@ -26,7 +26,9 @@
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignIn" } } } },
         "responses": {
           "200": { "$ref": "#/components/responses/Session" },
+          "400": { "$ref": "#/components/responses/Error" },
           "401": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
           "429": { "$ref": "#/components/responses/Error" }
         }
       },
@@ -57,7 +59,9 @@
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignInWithCode" } } } },
         "responses": {
           "200": { "$ref": "#/components/responses/Session" },
+          "400": { "$ref": "#/components/responses/Error" },
           "401": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
           "429": { "$ref": "#/components/responses/Error" }
         }
       }
@@ -70,9 +74,12 @@
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SetPassword" } } } },
         "responses": {
           "200": { "$ref": "#/components/responses/Session" },
+          "400": { "$ref": "#/components/responses/Error" },
           "401": { "$ref": "#/components/responses/Error" },
           "403": { "$ref": "#/components/responses/Error" },
-          "422": { "$ref": "#/components/responses/Error" }
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" }
         }
       }
     }

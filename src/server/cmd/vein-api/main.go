@@ -163,6 +163,12 @@ func migrate(ctx context.Context, getenv func(string) string) error {
 // connections, so a test can find the port the system picked for VEIN_ADDR
 // 127.0.0.1:0.
 func serve(ctx context.Context, getenv func(string) string, listen listenFunc, ready func(addr string)) error {
+	// Read the settings first, so a bad one is refused before serve
+	// connects; the pool is filled in once open.
+	deps, err := serverDeps(nil, getenv)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
 	url, err := requireEnv(getenv, "VEIN_DATABASE_URL")
 	if err != nil {
 		return err
@@ -171,6 +177,7 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 	if err != nil {
 		return err
 	}
+	deps.Pool = pool
 	// Deferred before serveOn runs, so the pool outlives the shutdown that
 	// waits for requests using it.
 	defer pool.Close()
@@ -182,20 +189,24 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 	if ready != nil {
 		ready(ln.Addr().String())
 	}
-	return serveOn(ctx, ln, httpapi.NewServer(serverDeps(pool, getenv)), shutdownTimeout)
+	return serveOn(ctx, ln, httpapi.NewServer(deps), shutdownTimeout)
 }
 
 // serverDeps returns the server's settings: the pool, the base domain from
 // VEIN_BASE_DOMAIN, and Secure session cookies everywhere but on the default
-// base domain, localhost, which development reaches over plain HTTP.
-func serverDeps(pool *db.AppPool, getenv func(string) string) httpapi.Deps {
-	domain := baseDomain(getenv)
+// base domain, localhost, which development reaches over plain HTTP. It
+// returns an error if VEIN_BASE_DOMAIN is not a bare domain (see baseDomain).
+func serverDeps(pool *db.AppPool, getenv func(string) string) (httpapi.Deps, error) {
+	domain, err := baseDomain(getenv)
+	if err != nil {
+		return httpapi.Deps{}, err
+	}
 	return httpapi.Deps{
 		Pool:          pool,
 		BaseDomain:    domain,
 		SecureCookies: domain != defaultBaseDomain,
 		Hasher:        auth.DefaultHasher,
-	}
+	}, nil
 }
 
 // serveOn serves h on ln until ctx ends, and closes ln. Once ctx ends it
@@ -206,10 +217,7 @@ func serverDeps(pool *db.AppPool, getenv func(string) string) httpapi.Deps {
 // connections it accepted and returns that failure. It never returns with a
 // connection open.
 func serveOn(ctx context.Context, ln net.Listener, h http.Handler, timeout time.Duration) error {
-	srv := &http.Server{
-		Handler:           h,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
+	srv := newHTTPServer(h)
 	// Close cuts off every connection still open as serveOn returns: those
 	// Serve accepted before it failed, or the requests in flight when the
 	// timeout passed. After a clean Shutdown none is left. Its error, from
@@ -232,6 +240,26 @@ func serveOn(ctx context.Context, ln net.Listener, h http.Handler, timeout time.
 	}
 	// Shutdown has made Serve return ErrServerClosed.
 	return serveResult(<-served)
+}
+
+// The server's connection limits. A request's headers must arrive within
+// readHeaderTimeout, and the whole request within readTimeout, though the
+// API's handlers bound the body more tightly; a kept-alive connection is
+// closed after idleTimeout with no request.
+const (
+	readHeaderTimeout = 5 * time.Second
+	readTimeout       = 30 * time.Second
+	idleTimeout       = 60 * time.Second
+)
+
+// newHTTPServer returns the server for h, with its connection limits.
+func newHTTPServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		IdleTimeout:       idleTimeout,
+	}
 }
 
 // listenAddr returns the address VEIN_ADDR names, or defaultAddr if getenv

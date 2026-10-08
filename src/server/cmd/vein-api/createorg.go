@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -83,6 +84,10 @@ func createOrg(ctx context.Context, args []string, getenv func(string) string, o
 		return errors.New("create-org: -slug must be 3 to 40 lower-case letters, digits and hyphens, " +
 			"start with a letter, end with a letter or digit, have no \"--\", and not be reserved")
 	}
+	domain, err := baseDomain(getenv)
+	if err != nil {
+		return fmt.Errorf("create-org: %w", err)
+	}
 	url, err := requireEnv(getenv, "VEIN_DATABASE_URL")
 	if err != nil {
 		return err
@@ -144,7 +149,7 @@ func createOrg(ctx context.Context, args []string, getenv func(string) string, o
 	if err != nil {
 		return createOrgError(err)
 	}
-	host := o.Slug + "." + baseDomain(getenv)
+	host := o.Slug + "." + domain
 	_, err = fmt.Fprintf(out, "Created %s at %s.\nFirst Org Admin: %s (staff ID %s)\nOne-time code: %s (valid until %s)\n",
 		o.Name, host, admin.Name, admin.StaffID, code, expires.UTC().Format(time.RFC3339))
 	if err != nil {
@@ -185,10 +190,44 @@ func createOrgError(err error) error {
 // organisation is then served at <slug>.localhost, for development.
 const defaultBaseDomain = "localhost"
 
-// baseDomain returns VEIN_BASE_DOMAIN, or defaultBaseDomain.
-func baseDomain(getenv func(string) string) string {
-	if d := getenv("VEIN_BASE_DOMAIN"); d != "" {
-		return d
+// maxDomainLength is the longest domain name DNS carries, in characters.
+const maxDomainLength = 253
+
+// baseDomain returns VEIN_BASE_DOMAIN, or defaultBaseDomain if it is unset,
+// as DNS reads it: without surrounding spaces, in lower case, and without
+// the one trailing dot that names the root. It returns an error if the value
+// is not then a bare domain, such as one with a port, a scheme, a path, a
+// user or an empty label: every request would answer 404. The error does
+// not quote the value.
+func baseDomain(getenv func(string) string) (string, error) {
+	v := getenv("VEIN_BASE_DOMAIN")
+	if v == "" {
+		return defaultBaseDomain, nil
 	}
-	return defaultBaseDomain
+	d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(v)), ".")
+	if !validDomain(d) {
+		return "", errors.New("VEIN_BASE_DOMAIN must be a bare domain such as vein.example: " +
+			"labels of letters, digits and inner hyphens, with no port, scheme, path or spaces")
+	}
+	return d, nil
+}
+
+// validDomain reports whether d, in lower case, is a domain name: dot-separated
+// labels of 1 to 63 letters, digits and hyphens, none starting or ending
+// with a hyphen, and at most maxDomainLength characters in all.
+func validDomain(d string) bool {
+	if d == "" || len(d) > maxDomainLength {
+		return false
+	}
+	for label := range strings.SplitSeq(d, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }

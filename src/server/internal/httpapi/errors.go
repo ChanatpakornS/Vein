@@ -28,6 +28,7 @@ var (
 	errPasswordRequired     = &apiError{status: http.StatusForbidden, code: "password_required"}
 	errForbidden            = &apiError{status: http.StatusForbidden, code: "forbidden"}
 	errBadRequest           = &apiError{status: http.StatusBadRequest, code: "bad_request"}
+	errPayloadTooLarge      = &apiError{status: http.StatusRequestEntityTooLarge, code: "payload_too_large"}
 	errBadOrigin            = &apiError{status: http.StatusForbidden, code: "bad_origin"}
 	errUnsupportedMediaType = &apiError{status: http.StatusUnsupportedMediaType, code: "unsupported_media_type"}
 	errWrongPassword        = &apiError{status: http.StatusForbidden, code: "wrong_password"}
