@@ -209,39 +209,65 @@ func SignIn(ctx context.Context, tx pgx.Tx, h Hasher, staffID, password string, 
 // SetPassword sets the password of p's person, in the organisation tx is
 // scoped to, and ends their other sessions. A person who has a password must
 // give it as current; one who signed in with a code has none, and current is
-// ignored. A password CheckPassword refuses returns its error, and a wrong
-// current password ErrInvalidCredentials, as does one too long to be any
-// password, which is not hashed.
-func SetPassword(ctx context.Context, tx pgx.Tx, h Hasher, p Principal, current, password string) error {
+// ignored. A password CheckPassword refuses returns its error.
+//
+// p's session must still be live at now once the person's credentials are
+// locked, or SetPassword returns ErrNoSession: a sign-in with a new code that
+// ended it first wins. A wrong current password, or one too long to be any
+// password, which is not hashed, returns ErrInvalidCredentials and counts a
+// failed attempt toward the same lock as SignIn, and a locked person gets a
+// *LockedError: commit tx after either, to keep the count.
+func SetPassword(ctx context.Context, tx pgx.Tx, h Hasher, p Principal, current, password string, now time.Time) error {
 	if err := CheckPassword(password, p.StaffID); err != nil {
 		return fmt.Errorf("set password: %w", err)
 	}
-	var stored *string
-	err := tx.QueryRow(ctx, "SELECT password_hash FROM credentials WHERE person_id = $1 FOR UPDATE", p.PersonID).Scan(&stored)
+	if db.CheckID(p.PersonID) != nil || db.CheckID(p.SessionID) != nil {
+		return fmt.Errorf("set password: %w", ErrNoSession)
+	}
+	c := credentialsRow{personID: p.PersonID}
+	err := tx.QueryRow(ctx,
+		"SELECT password_hash, failed_attempts, locked_until FROM credentials WHERE person_id = $1 FOR UPDATE",
+		p.PersonID).Scan(&c.passwordHash, &c.failed, &c.lockedUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("set password: %w", ErrNoSession)
 	}
 	if err != nil {
 		return fmt.Errorf("set password: %w", err)
 	}
-	if stored != nil {
-		secret, ok := hashable(current)
+	// Read after the lock, so a sign-in with a new code that ended the
+	// session while this waited is seen.
+	var live bool
+	if err := tx.QueryRow(ctx,
+		"SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND person_id = $2 AND expires_at > $3)",
+		p.SessionID, p.PersonID, now).Scan(&live); err != nil {
+		return fmt.Errorf("set password: %w", err)
+	}
+	if !live {
+		return fmt.Errorf("set password: %w", ErrNoSession)
+	}
+	secret, ok := hashable(current)
+	if err := c.checkLock(h, secret, now); err != nil {
+		return fmt.Errorf("set password: %w", err)
+	}
+	if c.passwordHash != nil {
 		if ok {
-			if ok, err = h.Verify(secret, *stored); err != nil {
+			if ok, err = h.Verify(secret, *c.passwordHash); err != nil {
 				return fmt.Errorf("set password: %w", err)
 			}
 		} else {
 			h.Waste(secret)
 		}
 		if !ok {
-			return fmt.Errorf("set password: %w", ErrInvalidCredentials)
+			return fmt.Errorf("set password: %w", c.fail(ctx, tx, now))
 		}
 	}
 	hash, err := h.Hash(password)
 	if err != nil {
 		return fmt.Errorf("set password: %w", err)
 	}
-	if _, err := tx.Exec(ctx, "UPDATE credentials SET password_hash = $2 WHERE person_id = $1", p.PersonID, hash); err != nil {
+	if _, err := tx.Exec(ctx,
+		"UPDATE credentials SET password_hash = $2, failed_attempts = 0, locked_until = NULL WHERE person_id = $1",
+		p.PersonID, hash); err != nil {
 		return fmt.Errorf("set password: %w", err)
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE person_id = $1 AND id <> $2", p.PersonID, p.SessionID); err != nil {
@@ -295,6 +321,18 @@ type credentialsRow struct {
 	codeHash      *string
 	codeExpiresAt *time.Time
 	failed        int
+	lockedUntil   *time.Time
+}
+
+// checkLock returns a *LockedError if c's sign-in is locked at now, after
+// spending a hash's time on secret, so a locked person's attempt answers no
+// sooner than a wrong one and does not show that the staff ID exists.
+func (c credentialsRow) checkLock(h Hasher, secret string, now time.Time) error {
+	if c.lockedUntil != nil && now.Before(*c.lockedUntil) {
+		h.Waste(secret)
+		return &LockedError{Until: *c.lockedUntil}
+	}
+	return nil
 }
 
 // lockCredentials returns, locked until tx ends, the credentials of the
@@ -302,7 +340,7 @@ type credentialsRow struct {
 // counted one after another. A staff ID that names no active person with
 // credentials returns ErrInvalidCredentials after spending a hash's time on
 // secret, which callers pass through hashable first, and a locked person a
-// *LockedError.
+// *LockedError after spending the same.
 func lockCredentials(ctx context.Context, tx pgx.Tx, h Hasher, staffID, secret string, now time.Time) (credentialsRow, error) {
 	staffID, err := people.CleanStaffID(staffID)
 	if err != nil {
@@ -310,13 +348,12 @@ func lockCredentials(ctx context.Context, tx pgx.Tx, h Hasher, staffID, secret s
 		return credentialsRow{}, ErrInvalidCredentials
 	}
 	var c credentialsRow
-	var lockedUntil *time.Time
 	err = tx.QueryRow(ctx, `
 		SELECT c.person_id::text, c.password_hash, c.code_hash, c.code_expires_at, c.failed_attempts, c.locked_until
 		FROM persons p JOIN credentials c ON c.org_id = p.org_id AND c.person_id = p.id
 		WHERE p.staff_id = $1 AND p.active
 		FOR UPDATE OF c`, staffID,
-	).Scan(&c.personID, &c.passwordHash, &c.codeHash, &c.codeExpiresAt, &c.failed, &lockedUntil)
+	).Scan(&c.personID, &c.passwordHash, &c.codeHash, &c.codeExpiresAt, &c.failed, &c.lockedUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		h.Waste(secret)
 		return credentialsRow{}, ErrInvalidCredentials
@@ -324,8 +361,8 @@ func lockCredentials(ctx context.Context, tx pgx.Tx, h Hasher, staffID, secret s
 	if err != nil {
 		return credentialsRow{}, err
 	}
-	if lockedUntil != nil && now.Before(*lockedUntil) {
-		return credentialsRow{}, &LockedError{Until: *lockedUntil}
+	if err := c.checkLock(h, secret, now); err != nil {
+		return credentialsRow{}, err
 	}
 	return c, nil
 }

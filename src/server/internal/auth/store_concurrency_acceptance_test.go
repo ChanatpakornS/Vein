@@ -295,7 +295,7 @@ func TestAC58SessionsStayInsideTheOrganisation(t *testing.T) {
 			t.Fatal(err)
 		}
 		err = testdb.InOrgRolledBack(t, pool, b.org.ID, func(tx pgx.Tx) error {
-			return auth.SetPassword(context.Background(), tx, fastHasher, pA, "", "S0001-password")
+			return auth.SetPassword(context.Background(), tx, fastHasher, pA, "", "S0001-password", t0)
 		})
 		if !errors.Is(err, auth.ErrNoSession) {
 			t.Errorf("SetPassword of A's principal in B = %v, want ErrNoSession", err)

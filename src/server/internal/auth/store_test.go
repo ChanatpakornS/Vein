@@ -102,10 +102,19 @@ func (f fixture) lookup(t *testing.T, token string, now time.Time) (auth.Princip
 
 func (f fixture) setPassword(t *testing.T, p auth.Principal, current, password string) error {
 	t.Helper()
-	// Committed if it succeeds, rolled back if it is refused.
-	return db.InOrg(context.Background(), f.pool, f.org.ID, func(tx pgx.Tx) error {
-		return auth.SetPassword(context.Background(), tx, fastHasher, p, current, password)
+	return f.setPasswordAt(t, p, current, password, t0)
+}
+
+// setPasswordAt runs SetPassword at now in a transaction it commits whatever
+// the result, as the HTTP layer does, so a wrong current password is counted.
+func (f fixture) setPasswordAt(t *testing.T, p auth.Principal, current, password string, now time.Time) error {
+	t.Helper()
+	var result error
+	testdb.InOrg(t, f.pool, f.org.ID, func(tx pgx.Tx) error {
+		result = auth.SetPassword(context.Background(), tx, fastHasher, p, current, password, now)
+		return nil
 	})
+	return result
 }
 
 // AC-09: an invited person signs in with their staff ID and one-time code,
