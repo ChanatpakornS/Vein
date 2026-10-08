@@ -50,6 +50,21 @@ const columns = 5
 // expands into a huge one is refused.
 const unzipLimit = 64 << 20
 
+// maxSharedStrings bounds the workbook's shared strings, which excelize
+// decodes whole: 16 MiB is far more than the text of MaxRows people.
+const maxSharedStrings = 16 << 20
+
+// maxCellText bounds the text of one cell: Excel holds at most 32,767
+// characters in a cell, each at most 4 bytes in UTF-8.
+const maxCellText = 4 * 32767
+
+// maxDepth bounds how deeply a sheet's XML may nest; a sheet Excel writes
+// nests fewer than ten deep.
+const maxDepth = 32
+
+// cellTypes are the values a cell's t attribute may hold.
+var cellTypes = map[string]bool{"": true, "n": true, "s": true, "str": true, "inlineStr": true, "b": true, "e": true, "d": true}
+
 // Errors returned by Read.
 var (
 	// ErrUnreadable reports a file that is not an .xlsx workbook, or one
@@ -104,6 +119,11 @@ func Read(r io.Reader) ([]Row, error) {
 	// excelize reads the cut-down sheet in place of the whole one, so that
 	// shared strings, number formats and the like read as Excel shows them.
 	f.Pkg.Store(part, kept.xml)
+	if data, ok := f.Pkg.Load("xl/sharedStrings.xml"); ok {
+		if raw, _ := data.([]byte); len(raw) > maxSharedStrings {
+			return nil, fmt.Errorf("read staff list: %w: the shared strings are larger than a staff list's can be", ErrUnreadable)
+		}
+	}
 	cells, err := f.GetRows(sheets[0])
 	if err != nil {
 		return nil, fmt.Errorf("read staff list: %w: %w", ErrUnreadable, err)
@@ -190,42 +210,20 @@ type kept struct {
 
 // xmlCell is a sheet cell as its XML holds it.
 type xmlCell struct {
-	Ref   string  `xml:"r,attr"`
-	Style string  `xml:"s,attr"`
-	Type  string  `xml:"t,attr"`
-	Value *string `xml:"v"`
-	IS    *struct {
-		T    *string `xml:"t"`
-		Runs []struct {
-			T string `xml:"t"`
-		} `xml:"r"`
-	} `xml:"is"`
-}
-
-// text is the cell's inline string.
-func (c xmlCell) text() string {
-	if c.IS == nil {
-		return ""
-	}
-	var b strings.Builder
-	if c.IS.T != nil {
-		b.WriteString(*c.IS.T)
-	}
-	for _, r := range c.IS.Runs {
-		b.WriteString(r.T)
-	}
-	return b.String()
+	Ref, Style, Type string
+	// hasValue reports whether the cell has a <v>, and v is its text.
+	hasValue bool
+	v        []byte
+	// text is the cell's inline string: its <is><t> and <is><r><t>, in order.
+	text []byte
 }
 
 // value is the cell's raw value: its inline string, or its <v>.
 func (c xmlCell) value() string {
 	if c.Type == "inlineStr" {
-		return c.text()
+		return string(c.text)
 	}
-	if c.Value == nil {
-		return ""
-	}
-	return *c.Value
+	return string(c.v)
 }
 
 // notAnID reports whether the cell, as a staff ID, holds no ID as typed.
@@ -261,7 +259,8 @@ func keepColumns(sheet []byte, charset func(string, io.Reader) (io.Reader, error
 		}
 		return fmt.Errorf("%w: the sheet's XML is broken", ErrUnreadable)
 	}
-	line, col := 0, 0
+	tooDeep := fmt.Errorf("%w: the sheet's XML is nested too deep", ErrUnreadable)
+	line, col, depth := 0, 0, 0
 	inRow := false
 	for {
 		tok, err := d.Token()
@@ -273,6 +272,9 @@ func keepColumns(sheet []byte, charset func(string, io.Reader) (io.Reader, error
 		}
 		switch el := tok.(type) {
 		case xml.StartElement:
+			if depth++; depth > maxDepth {
+				return kept{}, tooDeep
+			}
 			switch el.Name.Local {
 			case "row":
 				next := line + 1
@@ -293,16 +295,23 @@ func keepColumns(sheet []byte, charset func(string, io.Reader) (io.Reader, error
 				if !inRow {
 					return kept{}, fmt.Errorf("%w: the sheet has a cell outside a row", ErrUnreadable)
 				}
-				var c xmlCell
-				if err := d.DecodeElement(&c, &el); err != nil {
-					return kept{}, broken(err)
+				c, err := readCell(d, el, depth)
+				if err != nil {
+					return kept{}, err
 				}
-				col++
+				depth-- // readCell read the cell's end
+				next := col + 1
 				if c.Ref != "" {
-					if col, _, err = excelize.CellNameToCoordinates(c.Ref); err != nil {
+					if next, _, err = excelize.CellNameToCoordinates(c.Ref); err != nil {
 						return kept{}, fmt.Errorf("%w: the sheet has a cell with a bad reference", ErrUnreadable)
 					}
 				}
+				// Each cell's column comes after the one before it, so a row
+				// holds each column once at most.
+				if next <= col {
+					return kept{}, fmt.Errorf("%w: the sheet's cells are out of order", ErrUnreadable)
+				}
+				col = next
 				hasValue := names.Trim(c.value()) != ""
 				if hasValue {
 					k.last = max(k.last, line)
@@ -317,6 +326,7 @@ func keepColumns(sheet []byte, charset func(string, io.Reader) (io.Reader, error
 				writeCell(&out, c, col, line)
 			}
 		case xml.EndElement:
+			depth--
 			if el.Name.Local == "sheetData" {
 				if inRow {
 					out.WriteString(`</row>`)
@@ -328,6 +338,74 @@ func keepColumns(sheet []byte, charset func(string, io.Reader) (io.Reader, error
 		}
 	}
 	return kept{}, fmt.Errorf("%w: the sheet has no rows", ErrUnreadable)
+}
+
+// readCell reads the cell that start opens, at depth, through its end. A
+// cell whose text is longer than Excel allows, whose type or style no sheet
+// holds, or whose XML is broken or nested too deep is unreadable. Its errors
+// never hold cell text.
+func readCell(d *xml.Decoder, start xml.StartElement, depth int) (xmlCell, error) {
+	c := xmlCell{Ref: attr(start, "r"), Style: attr(start, "s"), Type: attr(start, "t")}
+	if !cellTypes[c.Type] {
+		return xmlCell{}, fmt.Errorf("%w: the sheet has a cell of an unknown type", ErrUnreadable)
+	}
+	if c.Style != "" && !styleIndex(c.Style) {
+		return xmlCell{}, fmt.Errorf("%w: the sheet has a cell with a bad style", ErrUnreadable)
+	}
+	var open []string // the elements open inside the cell
+	size := 0
+	for {
+		tok, err := d.Token()
+		if err != nil {
+			var syntax *xml.SyntaxError
+			if errors.As(err, &syntax) {
+				return xmlCell{}, fmt.Errorf("%w: the sheet's XML is broken on its line %d", ErrUnreadable, syntax.Line)
+			}
+			return xmlCell{}, fmt.Errorf("%w: the sheet's XML is broken", ErrUnreadable)
+		}
+		switch el := tok.(type) {
+		case xml.StartElement:
+			if depth+len(open)+1 > maxDepth {
+				return xmlCell{}, fmt.Errorf("%w: the sheet's XML is nested too deep", ErrUnreadable)
+			}
+			open = append(open, el.Name.Local)
+			if len(open) == 1 && el.Name.Local == "v" {
+				c.hasValue = true
+			}
+		case xml.EndElement:
+			if len(open) == 0 {
+				return c, nil
+			}
+			open = open[:len(open)-1]
+		case xml.CharData:
+			var to *[]byte
+			switch strings.Join(open, "/") {
+			case "v":
+				to = &c.v
+			case "is/t", "is/r/t":
+				to = &c.text
+			default:
+				continue
+			}
+			if size += len(el); size > maxCellText {
+				return xmlCell{}, fmt.Errorf("%w: a cell is longer than Excel allows", ErrUnreadable)
+			}
+			*to = append(*to, el...)
+		}
+	}
+}
+
+// styleIndex reports whether s is a cell's style index: 1 to 9 ASCII digits.
+func styleIndex(s string) bool {
+	if len(s) == 0 || len(s) > 9 {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // writeCell writes c, at column col of line, as a cell excelize reads the
@@ -342,7 +420,7 @@ func writeCell(out *bytes.Buffer, c xmlCell, col, line int) {
 	}
 	if c.Type == "inlineStr" {
 		out.WriteString(` t="inlineStr"><is><t xml:space="preserve">`)
-		_ = xml.EscapeText(out, []byte(c.text()))
+		_ = xml.EscapeText(out, c.text)
 		out.WriteString(`</t></is></c>`)
 		return
 	}
@@ -352,9 +430,9 @@ func writeCell(out *bytes.Buffer, c xmlCell, col, line int) {
 		out.WriteString(`"`)
 	}
 	out.WriteString(`>`)
-	if c.Value != nil {
+	if c.hasValue {
 		out.WriteString(`<v>`)
-		_ = xml.EscapeText(out, []byte(*c.Value))
+		_ = xml.EscapeText(out, c.v)
 		out.WriteString(`</v>`)
 	}
 	out.WriteString(`</c>`)

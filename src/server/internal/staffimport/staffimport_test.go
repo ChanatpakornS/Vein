@@ -325,3 +325,95 @@ func TestAC05ReadStopsAtTheLastLineAListCanHave(t *testing.T) {
 		})
 	}
 }
+
+// readUnreadable runs Read on file and fails the test unless it returns
+// ErrUnreadable with an error holding want and never the text secret.
+func readUnreadable(t *testing.T, file []byte, want string) {
+	t.Helper()
+	rows, err := staffimport.Read(bytes.NewReader(file))
+	if !errors.Is(err, staffimport.ErrUnreadable) || rows != nil {
+		t.Fatalf("Read = %d rows, %.200v; want ErrUnreadable", len(rows), err)
+	}
+	if !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "secret") {
+		t.Errorf("Read error = %.200q; want it to say %q and hold no cell text", err, want)
+	}
+}
+
+// AC-05: within a row a cell's column must come after the one before it, so
+// a row cannot name column A again and again to get past the A to E cap.
+func TestAC05ReadRefusesCellsOutOfColumnOrder(t *testing.T) {
+	str := func(ref, s string) string {
+		return `<c r="` + ref + `" t="inlineStr"><is><t>` + s + `</t></is></c>`
+	}
+	for _, c := range []struct{ name, row string }{
+		{"AC-05/a column repeated", str("A2", "N001") + str("B2", "Ann") + str("B2", "secret")},
+		{"AC-05/a column before the one before it", str("C2", "Nursing") + str("A2", "secret")},
+		{"AC-05/a column named after an unnamed one", str("A2", "N001") + `<c t="inlineStr"><is><t>Ann</t></is></c>` + str("B2", "secret")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			readUnreadable(t, sheetFile(t, `<row r="2">`+c.row+`</row>`), "out of order")
+		})
+	}
+	t.Run("AC-05/columns start again on each row", func(t *testing.T) {
+		rows, err := staffimport.Read(bytes.NewReader(sheetFile(t,
+			`<row r="2">`+str("A2", "N001")+str("B2", "Ann")+`</row><row r="3">`+str("A3", "N002")+str("B3", "Bea")+`</row>`)))
+		if err != nil || len(rows) != 2 {
+			t.Errorf("Read = %+v, %v; want two people", rows, err)
+		}
+	})
+}
+
+// AC-05: a cell holds no more than Excel's longest text, and its type and
+// style are what a sheet can hold; anything else is unreadable.
+func TestAC05ReadRefusesCellsExcelCannotHold(t *testing.T) {
+	const longest = 4 * 32767
+	long := strings.Repeat("secret", longest/6+1)
+	for _, c := range []struct{ name, cell, want string }{
+		{"AC-05/a value longer than Excel allows", `<c r="A2"><v>` + long + `</v></c>`, "longer than Excel allows"},
+		{"AC-05/an inline string longer than Excel allows",
+			`<c r="A2" t="inlineStr"><is><t>` + long + `</t></is></c>`, "longer than Excel allows"},
+		{"AC-05/inline runs longer than Excel allows together",
+			`<c r="A2" t="inlineStr"><is><r><t>` + long[:longest/2+6] + `</t></r><r><t>` + long[:longest/2+6] + `</t></r></is></c>`,
+			"longer than Excel allows"},
+		{"AC-05/an unknown cell type", `<c r="A2" t="secret"><v>1</v></c>`, "type"},
+		{"AC-05/a style that is not a number", `<c r="A2" s="secret"><v>1</v></c>`, "style"},
+		{"AC-05/a style of ten digits", `<c r="A2" s="1234567890"><v>1</v></c>`, "style"},
+		{"AC-05/a signed style", `<c r="A2" s="+1"><v>1</v></c>`, "style"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			readUnreadable(t, sheetFile(t, `<row r="2">`+c.cell+`</row>`), c.want)
+		})
+	}
+	t.Run("AC-05/a cell of Excel's longest text is read", func(t *testing.T) {
+		text := strings.Repeat("x", longest)
+		rows, err := staffimport.Read(bytes.NewReader(sheetFile(t,
+			`<row r="2"><c r="A2" t="inlineStr" s="0"><is><t>`+text+`</t></is></c></row>`)))
+		if err != nil || len(rows) != 1 || rows[0].StaffID != text {
+			t.Errorf("Read = %d rows, %v; want the one cell whole", len(rows), err)
+		}
+	})
+}
+
+// AC-05: a sheet nested deeper than any sheet is is unreadable, inside a
+// cell or out of one.
+func TestAC05ReadRefusesXMLNestedTooDeep(t *testing.T) {
+	deep := strings.Repeat("<x>", 40) + "secret" + strings.Repeat("</x>", 40)
+	for _, c := range []struct{ name, data string }{
+		{"AC-05/in a cell", `<row r="2"><c r="A2" t="inlineStr"><is><t>N001</t>` + deep + `</is></c></row>`},
+		{"AC-05/in a row", `<row r="2">` + deep + `</row>`},
+		{"AC-05/between rows", `<row r="2"/>` + deep},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			readUnreadable(t, sheetFile(t, c.data), "nested too deep")
+		})
+	}
+}
+
+// AC-05: a workbook whose shared strings are larger than a staff list's can
+// be is unreadable before they are read.
+func TestAC05ReadRefusesHugeSharedStrings(t *testing.T) {
+	huge := `<?xml version="1.0" encoding="UTF-8"?>` +
+		`<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>` +
+		strings.Repeat("secret", (16<<20)/6+1) + `</t></si></sst>`
+	readUnreadable(t, rewritten(t, "xl/sharedStrings.xml", huge), "shared strings")
+}
