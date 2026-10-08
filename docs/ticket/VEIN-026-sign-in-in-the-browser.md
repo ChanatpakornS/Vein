@@ -13,7 +13,7 @@ status: todo
 
 ## Goal
 
-An invited person signs in with their code, sets a password, and is asked to link LINE with consent, in Thai by default.
+An invited person signs in at their subdomain with their code, sets a password, and is asked to link LINE with consent, in Thai by default.
 
 ## Acceptance criteria in scope
 
@@ -23,9 +23,10 @@ An invited person signs in with their code, sets a password, and is asked to lin
 
 ## Design notes
 
-- **Superseded in part (2026-10-08):** the product owner approved a Next.js static export with TanStack Query in place of Vite and React Router ([decision](../raw/2026-10-08-frontend-nextjs-decision.md)). Re-check Plan 2's Tasks 13–14 against it with the system designer before this ticket starts.
-- Screens: first sign-in, set password, link LINE, sign in, home; `SessionGate` redirects people with no session or no password yet.
-- Vitest results reach the coverage script through `pnpm test:json` (`--results src/web/test-results/vitest.json`).
+- Plan 2 Task 14 was rewritten on 2026-10-08 for the Next.js static export and verified in Chromium; follow the plan.
+- Pages `app/first-sign-in`, `app/set-password`, `app/sign-in`, `app/(member)/page.tsx`, `app/(member)/link-line`; screens in `src/screens/`; `SessionGate` in `app/(member)/layout.tsx` sends people without a session to sign in and people without a password to set one.
+- Tests use the `next/navigation` stand-in; Vitest results reach the coverage script through `pnpm test:json` (`--results src/web/test-results/vitest.json`).
+- Proof: Vitest tests named `AC-09 first sign-in …` and `TestAC09AnInvitedPersonSignsInToTheApp`.
 - Full steps and verified code: the plan, Task 14.
 
 ## Implementation
