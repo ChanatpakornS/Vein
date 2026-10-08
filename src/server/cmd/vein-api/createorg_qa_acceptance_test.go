@@ -128,7 +128,7 @@ func TestAC09TheCreateOrgProcessPrintsTheCodeOnStdoutOnlyAndExitsZero(t *testing
 
 	t.Run("AC-09/a second run with the same slug exits 1 and prints no code", func(t *testing.T) {
 		r := runMainProcess(t, args, map[string]string{"VEIN_DATABASE_URL": appURL})
-		if r.exitCode != 1 || r.stdout != "" || r.stderr != "vein-api: create-org: another organisation has this -slug\n" {
+		if r.exitCode != 1 || r.stdout != "" || r.stderr != "vein-api: create-org: -slug is already used by another organisation\n" {
 			t.Errorf("rerun: exit %d, stdout %q, stderr %q; want exit 1, nothing on stdout, the taken-slug refusal",
 				r.exitCode, r.stdout, r.stderr)
 		}
@@ -160,7 +160,7 @@ func TestAC09TheCreateOrgProcessRefusesWithoutEchoingTheConnectionURL(t *testing
 			map[string]string{"VEIN_DATABASE_URL": appURL}, "create-org: -slug must be "},
 		{"a pasted URL as an extra argument", append(append([]string{}, ok...), "postgres://vein:s3cret-qa@db.example/vein"),
 			map[string]string{"VEIN_DATABASE_URL": appURL}, "create-org: unknown flag"},
-		{"-h", []string{"create-org", "-h"}, map[string]string{"VEIN_DATABASE_URL": appURL}, "create-org: unknown flag"},
+		{"-h", []string{"create-org", "-h"}, map[string]string{"VEIN_DATABASE_URL": appURL}, "create-org: usage: "},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

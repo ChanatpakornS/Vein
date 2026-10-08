@@ -31,8 +31,14 @@ type createOrgFlags struct {
 var errCreateOrgUsage = errors.New("create-org: unknown flag, a flag without its value, or an extra argument; " +
 	"the flags are -name, -slug, -admin-staff-id, -admin-name, -track and -rank")
 
+// errCreateOrgHelp is create-org's answer to -h or -help: its usage line.
+// It is an error, as every answer but a created organisation is, so it goes
+// to stderr with exit status 1 and stdout carries only a one-time code.
+var errCreateOrgHelp = errors.New("create-org: usage: vein-api create-org " +
+	"-name N -slug S -admin-staff-id ID -admin-name A [-track T] [-rank R]")
+
 // parseCreateOrg reads create-org's flags. Every flag but -track and -rank
-// is required.
+// is required. It returns errCreateOrgHelp for -h or -help.
 func parseCreateOrg(args []string) (createOrgFlags, error) {
 	var f createOrgFlags
 	fs := flag.NewFlagSet("create-org", flag.ContinueOnError)
@@ -43,7 +49,11 @@ func parseCreateOrg(args []string) (createOrgFlags, error) {
 	fs.StringVar(&f.adminName, "admin-name", "", "the first Org Admin's name")
 	fs.StringVar(&f.track, "track", "Administration", "the first Org Admin's track")
 	fs.StringVar(&f.rank, "rank", "Administrator", "the first Org Admin's rank in that track")
-	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+	err := fs.Parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		return createOrgFlags{}, errCreateOrgHelp
+	}
+	if err != nil || fs.NArg() > 0 {
 		return createOrgFlags{}, errCreateOrgUsage
 	}
 	for _, req := range []struct{ flag, value string }{
@@ -61,8 +71,9 @@ func parseCreateOrg(args []string) (createOrgFlags, error) {
 // and gets a one-time code, all in one transaction, and records each change
 // in the audit log with the operator as actor. It connects as the
 // application role from VEIN_DATABASE_URL, so row-level security applies as
-// it does to the server. It writes the sign-in address and the code to out,
-// which is the operator's terminal and nowhere else.
+// it does to the server. It writes the sign-in address, the first Org Admin's
+// name and staff ID as stored, and the code to out, which is the operator's
+// terminal and nowhere else.
 func createOrg(ctx context.Context, args []string, getenv func(string) string, out io.Writer, now time.Time) error {
 	f, err := parseCreateOrg(args)
 	if err != nil {
@@ -87,6 +98,7 @@ func createOrg(ctx context.Context, args []string, getenv func(string) string, o
 		return fmt.Errorf("create-org: %w", err)
 	}
 	var o org.Org
+	var admin people.Person
 	var code string
 	var expires time.Time
 	err = db.InOrg(ctx, pool, id, func(tx pgx.Tx) error {
@@ -98,7 +110,7 @@ func createOrg(ctx context.Context, args []string, getenv func(string) string, o
 		if err != nil {
 			return err
 		}
-		admin, err := people.Create(ctx, tx, people.NewPerson{
+		admin, err = people.Create(ctx, tx, people.NewPerson{
 			StaffID: f.adminStaffID, Name: f.adminName, TrackID: tr.ID, RankID: tr.Ranks[0].ID, HomeUnitID: o.RootUnitID,
 		})
 		if err != nil {
@@ -134,9 +146,9 @@ func createOrg(ctx context.Context, args []string, getenv func(string) string, o
 	}
 	host := o.Slug + "." + baseDomain(getenv)
 	_, err = fmt.Fprintf(out, "Created %s at %s.\nFirst Org Admin: %s (staff ID %s)\nOne-time code: %s (valid until %s)\n",
-		o.Name, host, f.adminName, f.adminStaffID, code, expires.UTC().Format(time.RFC3339))
+		o.Name, host, admin.Name, admin.StaffID, code, expires.UTC().Format(time.RFC3339))
 	if err != nil {
-		return fmt.Errorf("create-org: created %s, but could not print the code; invite again: %w", host, err)
+		return fmt.Errorf("create-org: created %s, but could not print the one-time code, which is now lost: %w", host, err)
 	}
 	return nil
 }
@@ -160,7 +172,7 @@ func rankNames(tr track.Track) string {
 func createOrgError(err error) error {
 	switch {
 	case errors.Is(err, org.ErrSlugTaken):
-		return errors.New("create-org: another organisation has this -slug")
+		return errors.New("create-org: -slug is already used by another organisation")
 	case errors.Is(err, names.ErrEmpty), errors.Is(err, names.ErrInvalid):
 		return errors.New("create-org: -name, -admin-name, -track and -rank need a visible character and at most 200 characters")
 	case errors.Is(err, people.ErrMissingField), errors.Is(err, people.ErrInvalidStaffID):

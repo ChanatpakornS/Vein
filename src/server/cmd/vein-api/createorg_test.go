@@ -50,6 +50,16 @@ func TestAC09CreateOrgInvitesItsFirstOrgAdmin(t *testing.T) {
 		t.Fatalf("IDBySlug(%q): %v", slug, err)
 	}
 
+	t.Run("AC-09/the output never holds the database password or URL", func(t *testing.T) {
+		password := pool.Config().ConnConfig.Password
+		if password == "" {
+			t.Fatal("the test database URL has no password to look for")
+		}
+		if strings.Contains(out.String(), password) || strings.Contains(out.String(), pool.Config().ConnString()) {
+			t.Errorf("output = %q holds the database password or URL", out.String())
+		}
+	})
+
 	t.Run("AC-09/the printed code signs the first person in", func(t *testing.T) {
 		err := testdb.InOrgRolledBack(t, pool, orgID, func(tx pgx.Tx) error {
 			s, err := auth.SignInWithCode(ctx, tx, auth.DefaultHasher, "A0001", m[1], createdAt.Add(time.Hour))
@@ -156,7 +166,7 @@ func TestCreateOrgRefusesBeforeItCreatesAnything(t *testing.T) {
 		{"no admin", []string{"-name", "X", "-slug", fresh}, "create-org: -admin-staff-id is required"},
 		{"a slug that is not a DNS label", []string{"-name", "X", "-slug", "Not_A_Label", "-admin-staff-id", "A1", "-admin-name", "Ann"}, "create-org: -slug must be"},
 		{"a reserved slug", []string{"-name", "X", "-slug", "www", "-admin-staff-id", "A1", "-admin-name", "Ann"}, "create-org: -slug must be"},
-		{"a taken slug", []string{"-name", "X", "-slug", taken, "-admin-staff-id", "A1", "-admin-name", "Ann"}, "create-org: another organisation has this -slug"},
+		{"a taken slug", []string{"-name", "X", "-slug", taken, "-admin-staff-id", "A1", "-admin-name", "Ann"}, "create-org: -slug is already used by another organisation"},
 		{"a blank name", []string{"-name", "​", "-slug", fresh, "-admin-staff-id", "A1", "-admin-name", "Ann"}, "create-org: -name, -admin-name"},
 		{"a staff ID of two words", []string{"-name", "X", "-slug", fresh, "-admin-staff-id", "A 1", "-admin-name", "Ann"}, "create-org: -admin-staff-id must be"},
 	}
@@ -172,6 +182,75 @@ func TestCreateOrgRefusesBeforeItCreatesAnything(t *testing.T) {
 			}
 			if _, err := org.IDBySlug(ctx, pool, fresh); !errors.Is(err, db.ErrNotFound) {
 				t.Errorf("an organisation at %s exists after the refusal (%v)", fresh, err)
+			}
+		})
+	}
+}
+
+func TestAC09CreateOrgPrintsTheFirstOrgAdminAsStored(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	slug := "co-" + randomHexString(t, 5)
+	var out bytes.Buffer
+	env := envOf(map[string]string{"VEIN_DATABASE_URL": pool.Config().ConnString()})
+	err := createOrg(ctx, []string{
+		"-name", "Padded Hospital", "-slug", slug, "-admin-staff-id", " A0001\t", "-admin-name", "  Somchai Jaidee ",
+	}, env, &out, createdAt)
+	if err != nil {
+		t.Fatalf("create-org: %v", err)
+	}
+	if want := "\nFirst Org Admin: Somchai Jaidee (staff ID A0001)\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("output = %q, want the stored name and staff ID in %q", out.String(), want)
+	}
+	m := codeLine.FindStringSubmatch(out.String())
+	if m == nil {
+		t.Fatalf("output = %q, want a one-time code", out.String())
+	}
+	orgID, err := org.IDBySlug(ctx, pool, slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = testdb.InOrgRolledBack(t, pool, orgID, func(tx pgx.Tx) error {
+		_, err := auth.SignInWithCode(ctx, tx, auth.DefaultHasher, "A0001", m[1], createdAt.Add(time.Hour))
+		return err
+	})
+	if err != nil {
+		t.Errorf("sign in with the printed staff ID and code: %v", err)
+	}
+}
+
+// failingWriter fails every write, as a closed terminal does.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+func TestAC09CreateOrgSaysTheCodeIsLostWhenItCannotPrintIt(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	slug := "co-" + randomHexString(t, 5)
+	env := envOf(map[string]string{"VEIN_DATABASE_URL": pool.Config().ConnString(), "VEIN_BASE_DOMAIN": "vein.example"})
+	err := createOrg(ctx, []string{"-name", "X", "-slug", slug, "-admin-staff-id", "A1", "-admin-name", "Ann"},
+		env, failingWriter{}, createdAt)
+	want := "create-org: created " + slug + ".vein.example, but could not print the one-time code, which is now lost: broken pipe"
+	if err == nil || err.Error() != want {
+		t.Errorf("create-org = %v, want %q", err, want)
+	}
+	if _, err := org.IDBySlug(ctx, pool, slug); err != nil {
+		t.Errorf("the organisation was not kept after the print failed: %v", err)
+	}
+}
+
+func TestCreateOrgAnswersHelpWithItsUsage(t *testing.T) {
+	want := "create-org: usage: vein-api create-org -name N -slug S -admin-staff-id ID -admin-name A [-track T] [-rank R]"
+	for _, arg := range []string{"-h", "-help", "--help"} {
+		t.Run(arg, func(t *testing.T) {
+			var out bytes.Buffer
+			err := createOrg(context.Background(), []string{"-name", "X", arg}, noEnv(t), &out, createdAt)
+			if err == nil || err.Error() != want {
+				t.Errorf("create-org %s = %v, want %q", arg, err, want)
+			}
+			if out.Len() != 0 {
+				t.Errorf("output = %q, want none", out.String())
 			}
 		})
 	}
