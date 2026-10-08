@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 13)
 acs: []
 deferred: []
 depends_on: [VEIN-014, VEIN-024]
-status: feedback
+status: done
 ---
 
 # VEIN-025 — Serve the Next.js app from vein-api
@@ -37,6 +37,14 @@ None — enabler for VEIN-026.
 - **Checks:** red steps failed as the plan expects; `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0 (13 packages); `pnpm install --frozen-lockfile`, `format:check`, `lint`, `typecheck`, `test` (3), `build`, `check:api` exit 0; tsconfig unchanged by the build; coverage `--ticket VEIN-025 --check` PASS (no ACs). Served build: `/` 200 with `no-cache`, a CSP with 3 script hashes, ETag, `nosniff`, `same-origin`; `/index.txt` `text/plain`; `/nothing` 404. Headless Chromium: Thai heading, switch to English, no CSP violations; through `next dev` behind the proxy, `/_next/hmr` upgrades (101) and an edit hot-updates and stays English.
 - **Plan deviations:** the browser check used `vein_test` (one org, `dev0258113`, left there); the session-null-on-401 rule in the standards arrives with Task 14's session.
 - **Not done:** none.
+
+### Round 2
+
+- **Commits:** `b253e15` VEIN-025 fix: answer 404 for any path the build lacks, keep the dev proxy on loopback, show an unavailable notice, accept body-less replies, survive blocked storage, build under paths with spaces
+- **Files:** `internal/httpapi/web.go`, `web_test.go`; `cmd/vein-api/main.go`, `main_test.go`, `serve_api_test.go`; `src/web/scripts/check-export.mjs`, `src/api/client.ts`, `client.test.ts` (new), `src/i18n/index.ts`, `index.test.ts` (new), `th.json`, `en.json`, `src/components/Frame.tsx`, `Frame.test.tsx`, `src/screens/HomeScreen.tsx`
+- **Fixes:** (1) `serveFile` stats first; any stat or open error is not found except `ErrPermission` (logged, 503) (`TestTheAppAnswersNotFoundForWhatItCannotServe`; QA's three subtests pass unchanged). (2) the dev URL must be `localhost`, `127.0.0.1` or `::1`; with it, `VEIN_ADDR` defaults to `127.0.0.1:8080` and must be loopback, checked in `serve` before the database opens (`TestServeRefusesTheDevProxyOnEveryInterface`). (3) `HomeScreen` shows loading only while pending; `Frame` shows `org.unavailable` for errors other than not found. (4) `unwrap` decides by `response.ok`; new `unwrapEmpty` for 204s. (5) language switched first, storage calls wrapped. (6) `check-export.mjs` uses `fileURLToPath` and exits 1 with no page (shown building under a path with a space).
+- **Ride-alongs:** hidden segments (except `.well-known`) and non-regular files refused; `/404`, `/404.html`, `/_not-found` answer 404; a missing file under `_next/` gets a bodyless 404 (directories there keep the 404 page, as QA's test requires); script terminator `</script[\s/>]`, non-JavaScript types not hashed; a rebuild needs a restart, documented.
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0; pnpm `install --frozen-lockfile`, `format:check`, `lint`, `typecheck`, `test` (14), `build`, `check:api` exit 0; coverage `--ticket VEIN-025 --check` PASS.
 
 ## QA
 
@@ -69,3 +77,9 @@ None — enabler for VEIN-026.
   5. `i18n/index.ts:27,34`: unguarded `localStorage` throws where storage is blocked (LINE's in-app browser, Safari), unmounting the app. Change the language first, and wrap `getItem`/`setItem` in try/catch; test it. (review)
   6. `check-export.mjs:15`: `join(out.pathname, …)` uses the URL-encoded path, so a checkout under a path with a space fails the build; use `fileURLToPath`, and exit 1 when no page was checked. (review)
 - **Non-blocking** (ride along): refuse hidden path segments (except `.well-known`) and non-regular files before opening (review); say in `NewWebApp`'s doc and the usage text that a rebuild needs a restart (review); loosen the inline-script terminator to `</script[\s/>]` and skip non-JavaScript `type`s when hashing (review); `/404`, `/404.html` and `/_not-found` answer 404, and a missing `_next/` file gets a bodyless 404 (review; QA). Left: page-level 404 at unknown organisation hosts (a product question, no tenant data at risk); CSP on the 405 response; the `x/net/html` tokenizer for hashing.
+
+### Round 2 — 2026-10-08
+
+- **Checked by the orchestrator** (QA's tests unchanged, rerun in the full suite): `gofmt -l .` empty, `go vet ./...` exit 0, `go test -race -count=1 ./...` exit 0 with QA's three failing subtests now passing, pnpm `format:check`, `lint`, `typecheck`, `test`, `build`, `check:api` exit 0, coverage `--ticket VEIN-025 --check` PASS.
+- **Blocking:** none. All six round 1 items fixed, with the ride-alongs.
+- **Non-blocking** (left): page-level 404 at unknown organisation hosts (product question); CSP on the 405 response; the `x/net/html` tokenizer for hashing.

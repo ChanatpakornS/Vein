@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 14)
 acs: [AC-09]
 deferred: []
 depends_on: [VEIN-025]
-status: todo
+status: dev
 ---
 
 # VEIN-026 — Sign in in the browser
