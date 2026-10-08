@@ -147,6 +147,24 @@
         }
       }
     },
+    "/people/import": {
+      "post": {
+        "operationId": "importPeople",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "people.manage",
+        "summary": "Import a staff list (AC-05): the first sheet of an .xlsx file, a header row, then staff ID, name, track, rank and home unit in columns A to E, at most 5,000 people. Each row creates or updates one person, matched by staff ID ignoring the case of A to Z, with exactly one home membership; an update keeps the stored staff ID, and an import never changes whether a person is active. A list with any problem imports nothing and answers 422 import_invalid with params.problems (the first 200, each an ImportProblem) and params.count; an unreadable file answers 422 import_unreadable, an empty one import_empty, one of more than 5,000 people import_too_large. Needs people.manage at the home unit of everyone it creates or changes, before and after (403 otherwise, AC-06). A staff ID another request took first answers 409 staff_id_taken. The body may be up to 4 MiB.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ImportPeople" } } } },
+        "responses": {
+          "200": { "description": "What the import did", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ImportResult" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/people/{id}/invite": {
       "post": {
         "operationId": "invitePerson",
@@ -514,6 +532,27 @@
           "colour": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
           "trackId": { "type": "string", "format": "uuid" },
           "unitId": { "type": "string", "format": "uuid", "description": "Absent for a type that applies across the organisation" }
+        }
+      },
+      "ImportPeople": {
+        "type": "object",
+        "required": ["file"],
+        "additionalProperties": false,
+        "properties": { "file": { "type": "string", "contentEncoding": "base64", "description": "The .xlsx file" } }
+      },
+      "ImportResult": {
+        "type": "object",
+        "required": ["created", "updated", "unchanged"],
+        "properties": { "created": { "type": "integer" }, "updated": { "type": "integer" }, "unchanged": { "type": "integer" } }
+      },
+      "ImportProblem": {
+        "type": "object",
+        "description": "One problem of an import_invalid refusal's params.problems",
+        "required": ["line", "column", "code"],
+        "properties": {
+          "line": { "type": "integer" },
+          "column": { "type": "string", "enum": ["staffId", "name", "track", "rank", "homeUnit"] },
+          "code": { "type": "string", "enum": ["staff_id_missing", "staff_id_invalid", "staff_id_repeated", "name_missing", "name_invalid", "track_unknown", "rank_unknown", "unit_unknown", "unit_ambiguous"] }
         }
       },
       "StartLineLink": {

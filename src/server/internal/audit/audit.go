@@ -85,13 +85,28 @@ var (
 // db.ErrNotFound, as does a transaction no organisation scopes. Record
 // writes in a savepoint, so a refusal leaves tx usable.
 func Record(ctx context.Context, tx pgx.Tx, actor Actor, ev Event) error {
-	if !actionFormat.MatchString(ev.Action) || !targetTypeFormat.MatchString(ev.TargetType) {
-		return fmt.Errorf("record audit event: action or target type: %w", ErrInvalidEvent)
-	}
-	for _, id := range []string{ev.TargetID, ev.ScopeUnitID} {
-		if id != "" && db.CheckID(id) != nil {
-			return fmt.Errorf("record audit event: ID: %w", ErrInvalidEvent)
+	return RecordAll(ctx, tx, actor, []Event{ev})
+}
+
+// RecordAll appends evs, all made by actor, in their order, as Record
+// appends one, in one statement: an import's thousands of events cost one
+// round trip. It records all of them or, refused, none; an empty evs
+// records nothing.
+func RecordAll(ctx context.Context, tx pgx.Tx, actor Actor, evs []Event) error {
+	n := len(evs)
+	actions, types, targets, labels, scopes := make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n)
+	befores, afters := make([][]byte, n), make([][]byte, n)
+	for i, ev := range evs {
+		if !actionFormat.MatchString(ev.Action) || !targetTypeFormat.MatchString(ev.TargetType) {
+			return fmt.Errorf("record audit event: action or target type: %w", ErrInvalidEvent)
 		}
+		for _, id := range []string{ev.TargetID, ev.ScopeUnitID} {
+			if id != "" && db.CheckID(id) != nil {
+				return fmt.Errorf("record audit event: ID: %w", ErrInvalidEvent)
+			}
+		}
+		actions[i], types[i], targets[i], labels[i], scopes[i] = ev.Action, ev.TargetType, ev.TargetID, ev.TargetLabel, ev.ScopeUnitID
+		befores[i], afters[i] = marshal(ev.Before), marshal(ev.After)
 	}
 	switch actor.Kind {
 	case ActorPerson:
@@ -109,25 +124,30 @@ func Record(ctx context.Context, tx pgx.Tx, actor Actor, ev Event) error {
 	default:
 		return fmt.Errorf("record audit event: actor kind: %w", ErrInvalidEvent)
 	}
-	before, after := marshal(ev.Before), marshal(ev.After)
+	if n == 0 {
+		return nil
+	}
 	err := db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
 		// For a person, the name is copied from their row, which row-level
-		// security shows only if they are the organisation's.
+		// security shows only if they are the organisation's. The events go
+		// in in their order, so their clock_timestamp() times keep it.
 		tag, err := sp.Exec(ctx, `
 			INSERT INTO audit_events (actor_kind, actor_person_id, actor_name, action, target_type,
 			                          target_id, target_label, scope_unit_id, before, after)
-			SELECT $1, p.id, coalesce(p.name, $3), $4, $5, NULLIF($6, '')::uuid, $7, NULLIF($8, '')::uuid, $9, $10
-			FROM (SELECT 1) AS one
+			SELECT $1, p.id, coalesce(p.name, $3), e.action, e.target_type, NULLIF(e.target_id, '')::uuid, e.label,
+			       NULLIF(e.scope, '')::uuid, e.before, e.after
+			FROM unnest($4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::jsonb[], $10::jsonb[])
+			     WITH ORDINALITY AS e(action, target_type, target_id, label, scope, before, after, n)
 			LEFT JOIN persons p ON p.id = NULLIF($2, '')::uuid
-			WHERE current_org_id() IS NOT NULL AND ($1 = 'person') = (p.id IS NOT NULL)`,
-			string(actor.Kind), actor.PersonID, actor.Name, ev.Action, ev.TargetType,
-			ev.TargetID, ev.TargetLabel, ev.ScopeUnitID, before, after)
+			WHERE current_org_id() IS NOT NULL AND ($1 = 'person') = (p.id IS NOT NULL)
+			ORDER BY e.n`,
+			string(actor.Kind), actor.PersonID, actor.Name, actions, types, targets, labels, scopes, befores, afters)
 		if err != nil {
 			return writeError(err)
 		}
-		// No row: the person is not the organisation's, or no organisation
-		// scopes tx.
-		if tag.RowsAffected() == 0 {
+		// Fewer rows: the person is not the organisation's, or no
+		// organisation scopes tx.
+		if tag.RowsAffected() != int64(n) {
 			return fmt.Errorf("actor or organisation: %w", db.ErrNotFound)
 		}
 		return nil

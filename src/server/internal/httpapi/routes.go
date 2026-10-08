@@ -25,6 +25,8 @@ var routes = []route{
 	{method: http.MethodPost, path: "/api/v1/role-assignments", access: permitted, perm: rbac.ManageRoles, body: bodyOf[newAssignmentBody], handle: assignRole},
 	{method: http.MethodDelete, path: "/api/v1/role-assignments/{id}", access: permitted, perm: rbac.ManageRoles, handle: unassignRole},
 	{method: http.MethodPost, path: "/api/v1/people/{id}/invite", access: permitted, perm: rbac.ManagePeople, handle: invitePerson},
+	{method: http.MethodPost, path: "/api/v1/people/import", access: permitted, perm: rbac.ManagePeople, body: bodyOf[importBody],
+		maxBody: maxImportBytes, handle: importPeople},
 	{method: http.MethodGet, path: "/api/v1/units", access: member, handle: listUnits},
 	{method: http.MethodPost, path: "/api/v1/units", access: permitted, perm: rbac.ManageOrg, body: bodyOf[newUnitBody], handle: createUnit},
 	{method: http.MethodPatch, path: "/api/v1/units/{id}", access: permitted, perm: rbac.ManageOrg, body: bodyOf[unitChangeBody], handle: updateUnit},

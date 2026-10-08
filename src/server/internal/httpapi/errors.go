@@ -10,8 +10,10 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/names"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
+	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 	"github.com/ChanatpakornS/Vein/src/server/internal/shifttype"
+	"github.com/ChanatpakornS/Vein/src/server/internal/staffimport"
 	"github.com/ChanatpakornS/Vein/src/server/internal/track"
 )
 
@@ -85,6 +87,11 @@ var refusals = []refusal{
 	{shifttype.ErrInvalidLength, &apiError{status: http.StatusUnprocessableEntity, code: "shift_length_invalid"}},
 	{shifttype.ErrInvalidColour, &apiError{status: http.StatusUnprocessableEntity, code: "colour_invalid"}},
 	{shifttype.ErrDuplicateCode, &apiError{status: http.StatusConflict, code: "shift_code_taken"}},
+	{staffimport.ErrUnreadable, &apiError{status: http.StatusUnprocessableEntity, code: "import_unreadable"}},
+	{staffimport.ErrNoRows, &apiError{status: http.StatusUnprocessableEntity, code: "import_empty"}},
+	{staffimport.ErrTooManyRows, &apiError{status: http.StatusUnprocessableEntity, code: "import_too_large",
+		params: map[string]any{"max": staffimport.MaxRows}}},
+	{people.ErrDuplicateStaffID, &apiError{status: http.StatusConflict, code: "staff_id_taken"}},
 	{names.ErrEmpty, &apiError{status: http.StatusUnprocessableEntity, code: "name_required"}},
 	{names.ErrInvalid, &apiError{status: http.StatusUnprocessableEntity, code: "name_invalid"}},
 	{db.ErrNotFound, errNotFound},

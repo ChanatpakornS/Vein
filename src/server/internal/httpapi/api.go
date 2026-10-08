@@ -136,8 +136,11 @@ type route struct {
 	// body returns a pointer to a new value of the route's request body, a
 	// JSON object, for a route that reads one; serve decodes it into
 	// call.body before the transaction begins.
-	body   func() any
-	handle func(c *call) (status int, body any, err error)
+	body func() any
+	// maxBody is the largest body the route reads, in bytes; zero means
+	// maxBodyBytes.
+	maxBody int64
+	handle  func(c *call) (status int, body any, err error)
 	// failTo, for a route a browser navigates to, is the app page a caller
 	// the route's access refuses is sent to, with 303, instead of a JSON
 	// error.
@@ -194,9 +197,16 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
 		// Read the whole body before taking a database connection, so a
 		// client that sends it slowly holds none.
 		c.body = rt.body()
-		if err := s.decode(w, r, c.body); err != nil {
+		limit := rt.maxBody
+		if limit == 0 {
+			limit = maxBodyBytes
+		}
+		if err := s.decode(w, r, c.body, limit); err != nil {
 			s.fail(ctx, w, r, rt, err)
 			return
+		}
+		if p, ok := c.body.(preparer); ok {
+			p.prepare()
 		}
 	}
 	c.now = s.Now()
@@ -341,18 +351,24 @@ func (c *call) authorizeAnywhere() error {
 	return nil
 }
 
+// preparer is a request body with work to do once it is decoded, before the
+// transaction begins, such as reading an uploaded file, so that the work
+// holds no database connection. The handler reports any failure of it, once
+// it has checked the caller's access.
+type preparer interface{ prepare() }
+
 // decode reads r's body, a JSON object, into v, within BodyTimeout. A body
-// over maxBodyBytes returns errPayloadTooLarge; one that is not a single JSON
+// over limit bytes returns errPayloadTooLarge; one that is not a single JSON
 // object, with no unknown field, errBadRequest. A failure to read it, such
 // as the deadline passing, is returned as it is.
-func (s *server) decode(w http.ResponseWriter, r *http.Request, v any) error {
+func (s *server) decode(w http.ResponseWriter, r *http.Request, v any, limit int64) error {
 	// A ResponseWriter that is not a connection's, as in tests, has no read
 	// deadline to set; any other failure is the server's.
 	err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.BodyTimeout))
 	if err != nil && !errors.Is(err, http.ErrNotSupported) {
 		return fmt.Errorf("set the body's read deadline: %w", err)
 	}
-	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		return errPayloadTooLarge

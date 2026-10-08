@@ -122,6 +122,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/people/import': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Import a staff list (AC-05): the first sheet of an .xlsx file, a header row, then staff ID, name, track, rank and home unit in columns A to E, at most 5,000 people. Each row creates or updates one person, matched by staff ID ignoring the case of A to Z, with exactly one home membership; an update keeps the stored staff ID, and an import never changes whether a person is active. A list with any problem imports nothing and answers 422 import_invalid with params.problems (the first 200, each an ImportProblem) and params.count; an unreadable file answers 422 import_unreadable, an empty one import_empty, one of more than 5,000 people import_too_large. Needs people.manage at the home unit of everyone it creates or changes, before and after (403 otherwise, AC-06). A staff ID another request took first answers 409 staff_id_taken. The body may be up to 4 MiB. */
+    post: operations['importPeople'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/people/{id}/invite': {
     parameters: {
       query?: never;
@@ -420,6 +437,32 @@ export interface components {
        */
       unitId?: string;
     };
+    ImportPeople: {
+      /** @description The .xlsx file */
+      file: string;
+    };
+    ImportResult: {
+      created: number;
+      updated: number;
+      unchanged: number;
+    };
+    /** @description One problem of an import_invalid refusal's params.problems */
+    ImportProblem: {
+      line: number;
+      /** @enum {string} */
+      column: 'staffId' | 'name' | 'track' | 'rank' | 'homeUnit';
+      /** @enum {string} */
+      code:
+        | 'staff_id_missing'
+        | 'staff_id_invalid'
+        | 'staff_id_repeated'
+        | 'name_missing'
+        | 'name_invalid'
+        | 'track_unknown'
+        | 'rank_unknown'
+        | 'unit_unknown'
+        | 'unit_ambiguous';
+    };
     StartLineLink: {
       /** @description Must be true: the person agreed to link LINE. */
       consent: boolean;
@@ -676,6 +719,36 @@ export interface operations {
       403: components['responses']['Error'];
       404: components['responses']['Error'];
       409: components['responses']['Error'];
+    };
+  };
+  importPeople: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ImportPeople'];
+      };
+    };
+    responses: {
+      /** @description What the import did */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ImportResult'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
     };
   };
   invitePerson: {
