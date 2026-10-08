@@ -18,6 +18,7 @@ import (
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/line"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
@@ -91,6 +92,13 @@ func newOrgFixture(t *testing.T, pool *db.AppPool, table []route) orgFixture {
 		table = routes
 	}
 	f.srv = newServer(Deps{Pool: pool, BaseDomain: testBaseDomain, Hasher: fastHasher, Now: f.clock.Now}, table)
+	return f
+}
+
+// withLINE returns the fixture with its server answering LINE linking
+// through p.
+func (f orgFixture) withLINE(p line.Provider) orgFixture {
+	f.srv = newServer(Deps{Pool: f.pool, BaseDomain: testBaseDomain, Hasher: fastHasher, Now: f.clock.Now, LINE: p}, routes)
 	return f
 }
 

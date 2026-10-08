@@ -19,6 +19,7 @@ import (
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/line"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 )
@@ -54,6 +55,9 @@ type Deps struct {
 	// BodyTimeout bounds reading a request body, which happens before the
 	// request takes a database connection; zero means defaultBodyTimeout.
 	BodyTimeout time.Duration
+	// LINE is LINE Login, for linking accounts; nil answers linking with 503
+	// line_unavailable.
+	LINE line.Provider
 }
 
 // NewServer returns the handler for all of Vein: GET /healthz and the JSON
@@ -192,15 +196,24 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
 	for _, ck := range c.cookies {
 		http.SetCookie(w, ck)
 	}
-	switch {
-	case refusal != nil:
+	if refusal != nil {
 		s.fail(ctx, w, r, rt, refusal)
-	case body == nil:
+		return
+	}
+	switch b := body.(type) {
+	case nil:
+		w.WriteHeader(status)
+	case redirect:
+		w.Header().Set("Location", b.location)
 		w.WriteHeader(status)
 	default:
 		writeJSON(w, status, body)
 	}
 }
+
+// redirect is a handler's answer that sends the browser to location, a path
+// of the app, with the handler's status.
+type redirect struct{ location string }
 
 // run checks the caller's access and runs the handler.
 func (c *call) run() (int, any, error) {

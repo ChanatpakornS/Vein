@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
+	"github.com/ChanatpakornS/Vein/src/server/internal/line"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 )
@@ -24,6 +25,9 @@ var routes = []route{
 	{method: http.MethodPost, path: "/api/v1/role-assignments", access: permitted, perm: rbac.ManageRoles, body: bodyOf[newAssignmentBody], handle: assignRole},
 	{method: http.MethodDelete, path: "/api/v1/role-assignments/{id}", access: permitted, perm: rbac.ManageRoles, handle: unassignRole},
 	{method: http.MethodPost, path: "/api/v1/people/{id}/invite", access: permitted, perm: rbac.ManagePeople, handle: invitePerson},
+	{method: http.MethodPost, path: "/api/v1/line/link", access: member, body: bodyOf[startLinkBody], handle: startLineLink},
+	{method: http.MethodGet, path: "/api/v1/line/callback", access: member, handle: finishLineLink},
+	{method: http.MethodDelete, path: "/api/v1/line/link", access: member, handle: unlinkLine},
 }
 
 // bodyOf returns a new *T, for a route's body field.
@@ -45,9 +49,12 @@ func getOrg(c *call) (int, any, error) {
 
 // sessionBody is the signed-in person, as the app needs them.
 type sessionBody struct {
-	Person      personBody  `json:"person"`
-	PasswordSet bool        `json:"passwordSet"`
-	Grants      []grantBody `json:"grants"`
+	Person      personBody `json:"person"`
+	PasswordSet bool       `json:"passwordSet"`
+	// LineLinked is false until the person links LINE; the app then asks
+	// them to (AC-09).
+	LineLinked bool        `json:"lineLinked"`
+	Grants     []grantBody `json:"grants"`
 }
 
 type personBody struct {
@@ -67,9 +74,14 @@ func (c *call) session(p auth.Principal) (sessionBody, error) {
 	if err != nil {
 		return sessionBody{}, err
 	}
+	linked, err := line.Linked(c.ctx, c.tx, p.PersonID)
+	if err != nil {
+		return sessionBody{}, err
+	}
 	b := sessionBody{
 		Person:      personBody{ID: p.PersonID, StaffID: p.StaffID, Name: p.Name},
 		PasswordSet: p.PasswordSet,
+		LineLinked:  linked,
 		Grants:      make([]grantBody, 0, len(grants)),
 	}
 	for _, g := range grants {

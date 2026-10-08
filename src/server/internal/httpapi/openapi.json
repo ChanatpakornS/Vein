@@ -162,6 +162,50 @@
           "409": { "$ref": "#/components/responses/Error" }
         }
       }
+    },
+    "/line/link": {
+      "post": {
+        "operationId": "startLineLink",
+        "x-vein-access": "member",
+        "summary": "With the person's explicit consent, start linking LINE (AC-09): records the consent and its time, bound to the session, and answers LINE's consent screen to send them to. Without consent, 422 consent_required; without a LINE channel, 503 line_unavailable.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StartLineLink" } } } },
+        "responses": {
+          "200": { "description": "Where to send the browser", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LineAuthorize" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "delete": {
+        "operationId": "unlinkLine",
+        "x-vein-access": "member",
+        "summary": "Unlink LINE. Takes no body.",
+        "responses": {
+          "204": { "description": "Unlinked, or never linked" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/line/callback": {
+      "get": {
+        "operationId": "finishLineLink",
+        "x-vein-access": "member",
+        "summary": "Where LINE sends the browser back; the state works once, within ten minutes, for the session that consented. Redirects to /link-line?result=linked|cancelled|taken|failed",
+        "parameters": [
+          { "name": "state", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "code", "in": "query", "required": false, "schema": { "type": "string" } },
+          { "name": "error", "in": "query", "required": false, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "303": { "description": "Back to the app's LINE page" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
     }
   },
   "components": {
@@ -208,10 +252,11 @@
       },
       "Session": {
         "type": "object",
-        "required": ["person", "passwordSet", "grants"],
+        "required": ["person", "passwordSet", "lineLinked", "grants"],
         "properties": {
           "person": { "$ref": "#/components/schemas/Person" },
           "passwordSet": { "type": "boolean" },
+          "lineLinked": { "type": "boolean", "description": "False until the person links LINE; the app then asks them to (AC-09)" },
           "grants": { "type": "array", "items": { "$ref": "#/components/schemas/Grant" } }
         }
       },
@@ -284,6 +329,17 @@
         "type": "object",
         "required": ["code", "expiresAt"],
         "properties": { "code": { "type": "string" }, "expiresAt": { "type": "string", "format": "date-time" } }
+      },
+      "StartLineLink": {
+        "type": "object",
+        "required": ["consent"],
+        "additionalProperties": false,
+        "properties": { "consent": { "type": "boolean", "description": "Must be true: the person agreed to link LINE." } }
+      },
+      "LineAuthorize": {
+        "type": "object",
+        "required": ["authorizeUrl"],
+        "properties": { "authorizeUrl": { "type": "string", "format": "uri" } }
       }
     }
   }

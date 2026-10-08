@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ChanatpakornS/Vein/src/server/internal/line"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
 )
@@ -60,6 +61,33 @@ func TestServerDepsMarksCookiesSecureOffLocalhost(t *testing.T) {
 			t.Errorf("serverDeps(%v) = domain %q, secure %v, error %v; want %q, %v", tc.env, d.BaseDomain, d.SecureCookies, err, tc.domain, tc.secure)
 		}
 	}
+}
+
+// AC-09: LINE linking uses the LINE Login channel in VEIN_LINE_CHANNEL_ID
+// and VEIN_LINE_CHANNEL_SECRET; without both it is unavailable, and with
+// only one serve refuses to start, naming the variables but never their
+// values.
+func TestAC09ServerDepsReadsTheLINEChannel(t *testing.T) {
+	t.Run("AC-09/a channel gives a LINE Login client for it", func(t *testing.T) {
+		d, err := serverDeps(nil, envOf(map[string]string{"VEIN_LINE_CHANNEL_ID": "1660000000", "VEIN_LINE_CHANNEL_SECRET": "s3cret"}))
+		c, ok := d.LINE.(*line.LoginClient)
+		if err != nil || !ok || c.ChannelID != "1660000000" || c.ChannelSecret != "s3cret" {
+			t.Errorf("serverDeps with a channel = %+v, %v; want a LoginClient for it", d.LINE, err)
+		}
+	})
+	t.Run("AC-09/no channel leaves linking unavailable", func(t *testing.T) {
+		if d, err := serverDeps(nil, envOf(nil)); err != nil || d.LINE != nil {
+			t.Errorf("serverDeps without a channel = %+v, %v; want no LINE provider", d.LINE, err)
+		}
+	})
+	t.Run("AC-09/half a channel is refused without its value", func(t *testing.T) {
+		for _, half := range []map[string]string{{"VEIN_LINE_CHANNEL_ID": "1660000000"}, {"VEIN_LINE_CHANNEL_SECRET": "s3cret"}} {
+			_, err := serverDeps(nil, envOf(half))
+			if err == nil || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "1660000000") {
+				t.Errorf("serverDeps(%v) = %v, want a refusal that names the variables only", half, err)
+			}
+		}
+	})
 }
 
 // VEIN_BASE_DOMAIN is normalised as DNS reads it, and a value that is not a

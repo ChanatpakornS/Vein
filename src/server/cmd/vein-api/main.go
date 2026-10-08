@@ -6,7 +6,9 @@
 //	                  as the application role from VEIN_DATABASE_URL; each
 //	                  organisation is served at <slug>.<VEIN_BASE_DOMAIN>
 //	                  (default localhost, where the session cookie is not
-//	                  marked Secure, for development over plain HTTP)
+//	                  marked Secure, for development over plain HTTP); LINE
+//	                  linking uses the LINE Login channel in
+//	                  VEIN_LINE_CHANNEL_ID and VEIN_LINE_CHANNEL_SECRET, if set
 //	vein-api migrate  apply the database migrations, connecting as the
 //	                  schema owner from VEIN_MIGRATE_URL
 //	vein-api create-org -name N -slug S -admin-staff-id ID -admin-name A [-track T] [-rank R]
@@ -32,12 +34,14 @@ import (
 	"os/signal"
 	"regexp"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/httpapi"
+	"github.com/ChanatpakornS/Vein/src/server/internal/line"
 )
 
 // shutdownTimeout bounds how long serve waits for requests in flight once
@@ -194,19 +198,31 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 
 // serverDeps returns the server's settings: the pool, the base domain from
 // VEIN_BASE_DOMAIN, and Secure session cookies everywhere but on the default
-// base domain, localhost, which development reaches over plain HTTP. It
-// returns an error if VEIN_BASE_DOMAIN is not a bare domain (see baseDomain).
+// base domain, localhost, which development reaches over plain HTTP, and the
+// LINE Login channel from VEIN_LINE_CHANNEL_ID and VEIN_LINE_CHANNEL_SECRET;
+// without both, LINE linking answers that it is unavailable. It returns an
+// error if VEIN_BASE_DOMAIN is not a bare domain (see baseDomain), or if
+// only one of the LINE variables is set, naming them and never their values.
 func serverDeps(pool *db.AppPool, getenv func(string) string) (httpapi.Deps, error) {
 	domain, err := baseDomain(getenv)
 	if err != nil {
 		return httpapi.Deps{}, err
 	}
-	return httpapi.Deps{
+	d := httpapi.Deps{
 		Pool:          pool,
 		BaseDomain:    domain,
 		SecureCookies: domain != defaultBaseDomain,
 		Hasher:        auth.DefaultHasher,
-	}, nil
+	}
+	id := strings.TrimSpace(getenv("VEIN_LINE_CHANNEL_ID"))
+	secret := strings.TrimSpace(getenv("VEIN_LINE_CHANNEL_SECRET"))
+	switch {
+	case id != "" && secret != "":
+		d.LINE = &line.LoginClient{ChannelID: id, ChannelSecret: secret}
+	case id != "" || secret != "":
+		return httpapi.Deps{}, errors.New("VEIN_LINE_CHANNEL_ID and VEIN_LINE_CHANNEL_SECRET must be set together")
+	}
+	return d, nil
 }
 
 // serveOn serves h on ln until ctx ends, and closes ln. Once ctx ends it

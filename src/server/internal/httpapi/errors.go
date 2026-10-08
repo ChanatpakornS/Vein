@@ -34,6 +34,8 @@ var (
 	errUnsupportedMediaType = &apiError{status: http.StatusUnsupportedMediaType, code: "unsupported_media_type"}
 	errWrongPassword        = &apiError{status: http.StatusForbidden, code: "wrong_password"}
 	errPersonInactive       = &apiError{status: http.StatusConflict, code: "person_inactive"}
+	errConsentRequired      = &apiError{status: http.StatusUnprocessableEntity, code: "consent_required"}
+	errLINEUnavailable      = &apiError{status: http.StatusServiceUnavailable, code: "line_unavailable"}
 	errInternal             = &apiError{status: http.StatusInternalServerError, code: "internal"}
 	errUnavailable          = &apiError{status: http.StatusServiceUnavailable, code: "unavailable"}
 )
