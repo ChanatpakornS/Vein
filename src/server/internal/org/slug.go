@@ -24,12 +24,19 @@ var reservedSlugs = map[string]bool{
 	"help": true, "line": true, "mail": true, "static": true, "status": true, "support": true, "www": true,
 }
 
-// ValidSlug reports whether s can be an organisation's subdomain: 3 to 40
-// lower-case ASCII letters, digits and hyphens, starting with a letter and
-// ending with a letter or digit, with no "--", and not reserved. Migration
-// 0006 checks the same, apart from the reserved slugs.
+// ValidSlug reports whether s can be a new organisation's subdomain: it is
+// well formed (see wellFormedSlug) and not reserved. Migration 0006 checks
+// the same, apart from the reserved slugs.
 func ValidSlug(s string) bool {
-	if len(s) < 3 || len(s) > 40 || reservedSlugs[s] {
+	return wellFormedSlug(s) && !reservedSlugs[s]
+}
+
+// wellFormedSlug reports whether s has a subdomain's form: 3 to 40 lower-case
+// ASCII letters, digits and hyphens, starting with a letter and ending with a
+// letter or digit, with no "--". It does not consult the reserved slugs, so
+// an organisation that holds a slug reserved after it took it stays found.
+func wellFormedSlug(s string) bool {
+	if len(s) < 3 || len(s) > 40 {
 		return false
 	}
 	for i := 0; i < len(s); i++ {
@@ -54,10 +61,14 @@ func ValidSlug(s string) bool {
 // one read that crosses organisations, through the reviewed SECURITY DEFINER
 // function org_by_slug, and it learns nothing else about the organisation:
 // read the rest in a transaction scoped to the ID. A slug no organisation
-// has, and one ValidSlug refuses, return an error wrapping db.ErrNotFound;
-// a refused slug never reaches the database.
+// has, and a malformed one, return an error wrapping db.ErrNotFound; a
+// malformed slug never reaches the database. Only the slug's form is
+// checked, not the reserved slugs: they bind new addresses (Create, Insert),
+// so reserving a name later does not hide an organisation that holds it.
+// The match is exact, so the caller lowercases the host's first label before
+// calling, since DNS names are case-insensitive.
 func IDBySlug(ctx context.Context, pool *db.AppPool, slug string) (string, error) {
-	if !ValidSlug(slug) {
+	if !wellFormedSlug(slug) {
 		return "", fmt.Errorf("organisation address: %w", db.ErrNotFound)
 	}
 	var id *string

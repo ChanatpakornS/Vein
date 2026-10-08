@@ -86,6 +86,25 @@ func TestAC58IDBySlugGivesOnlyTheOrganisationsID(t *testing.T) {
 	})
 }
 
+// AC-58: the reserved slugs bind only new addresses. An organisation that
+// already holds one, such as a name reserved after it took it, is still found.
+func TestAC58IDBySlugFindsAnOrganisationWhoseSlugIsReserved(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	const slug = "status"
+	if org.ValidSlug(slug) {
+		t.Fatalf("premise: ValidSlug(%q) = true, want a reserved slug", slug)
+	}
+	// Written as the schema owner and deleted when the test ends.
+	o := committedOrg(t, testdb.Admin(t), slug)
+	t.Run("AC-58/a stored reserved slug is found", func(t *testing.T) {
+		got, err := org.IDBySlug(ctx, pool, slug)
+		if err != nil || got != o.ID {
+			t.Errorf("IDBySlug(%q) = %q, %v; want %q", slug, got, err, o.ID)
+		}
+	})
+}
+
 func TestCreateMapsEveryRefusal(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
