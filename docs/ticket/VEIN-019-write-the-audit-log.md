@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 7)
 acs: [AC-50]
 deferred: [AC-50]
 depends_on: [VEIN-018]
-status: dev
+status: qa
 ---
 
 # VEIN-019 — Write the audit log
@@ -29,7 +29,13 @@ status: dev
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `c024a8f` feat(audit): append-only audit log and its writer (prefixed `VEIN-019`)
+- **Files:** `internal/db/migrations/0008_audit.sql` (new, matches the plan's pin), `internal/audit/audit.go`, `audit_test.go` (new); `internal/db/db_test.go`, `tenant_guard_test.go`, `migration_pins_test.go`; `src/server/README.md`
+- **Checks:** red step failed as expected; `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0 (11 packages); `TestAC50RecordWritesTheEvent` (4), `TestAC50EventsCannotBeChangedOrDeleted` (6: `vein_app` 42501 on UPDATE, DELETE, TRUNCATE; the owner 23514 from `audit_events_append_only`), guard cases `AC-50/*` (5), `TestRecordRefusals` (6).
+- **Plan deviations:** `appendOnly` added to the current `guardLists`/`realGuardLists`, checked in `guardLeaks` with the existing `listed` helper, missing entries reported by the shared loop; `tenantLeaks` takes the lists as separate arguments; two extra guard cases (an append-only table that does not exist; one the app role cannot change passes); README text re-wrapped.
+- **Not done:** an owner's UPDATE or DELETE that matches no rows succeeds without effect (row trigger, as designed); TRUNCATE is refused even on an empty table.
 
 ## QA
 
