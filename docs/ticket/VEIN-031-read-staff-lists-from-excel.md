@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 4)
 acs: [AC-05]
 deferred: [AC-05]
 depends_on: [VEIN-028]
-status: qa
+status: feedback
 ---
 
 # VEIN-031 — Read staff lists from Excel
@@ -39,8 +39,29 @@ status: qa
 
 ## QA
 
-Pending.
+### Round 1 — FAIL
+
+- **Commands:** `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 1 (only `internal/staffimport`); coverage `--ticket VEIN-031 --check` FAIL (AC-05 fail).
+- **Tests added:** commit `33e26f2`, `internal/staffimport/staffimport_qa_test.go` (black-box, real workbooks): `TestAC05QAReadsRealWorkbooks`, `TestAC05QARefusesWhatIsNotAnXlsx`, `TestAC05QARefusesZipBombs`, `TestAC05QABadCharactersInCells`, `TestAC05QAResolvesUnitsTracksAndRanks`, `TestAC05QARepeatedStaffIDs`, `TestAC05QAEveryProblemFromAFile`.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-05 | headers in Thai or other case, blank rows with line numbers kept, numeric IDs, formulas, first sheet only, 5,000 rows accepted and 5,001 refused; non-xlsx refused; a large unzip refused; units by Thai name and path, ambiguity, unknowns; repeated IDs by `StaffIDKey(CleanStaffID(cell))`; every problem with line and column | pass |
+| AC-05 | `TestAC05QARefusesZipBombs/AC-05/cells in column XFD do not expand reading past the unzip limit` (a 7 KB file makes `Read` allocate 341 MiB: `GetRows` pads every row to column XFD before the row cap) | **fail** |
+| AC-05 | `TestAC05QABadCharactersInCells/AC-05/invalid UTF-8 in a cell does not silently drop the rows after it` (rows after the bad cell vanish with no error) | **fail** |
+| AC-05 | `TestAC05QAResolvesUnitsTracksAndRanks/AC-05/a unit whose name has a slash` (`ICU/CCU` is always split as a path) | **fail** |
+
+- **Line coverage:** staffimport 97.7%; others unchanged.
+- **Notes:** the header row is skipped unchecked (wording may vary, as the story allows); 16+ digit numbers read as `9.00719925474099E+15`; a formula with no saved value reads empty; merged cells report per line; a large sheet is refused after ~5 s.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-08
+
+- **Blocking:**
+  1. `staffimport.go:62`: `GetRows` loads and pads the whole sheet before the row cap, so a small hostile file allocates gigabytes. Stream with `f.Rows`, count every row consumed (blank ones too) against a ceiling, stop at the first row past it, and read only the columns used. (QA FAIL; review)
+  2. `staffimport.go`: a read error partway through the sheet (invalid UTF-8, bad XML) drops the remaining rows silently. Check the row iterator's error and return `ErrUnreadable`. (QA FAIL)
+  3. `staffimport.go:195`: a unit whose name contains "/" (common in Thai wards, "หอผู้ป่วย 5/1") can never be matched. Try the whole cell as a unit name first; fall back to the path only when that finds nothing; document it. (QA FAIL; review)
+  4. `staffimport.go:55,60,64`: the cause is discarded, so an I/O error, a password-protected file and a limit hit all read as "not an Excel workbook". Wrap the cause (`%w: %w`) keeping `ErrUnreadable` matchable, without cell text; a workbook with no sheet is `ErrUnreadable`. (review)
+  5. Staff ID cells that are not text can import a wrong ID: a 16+ digit number reads as `9.00719925474099E+15`, and an error value like `#N/A` passes `CleanStaffID`. Report both as `staff_id_invalid`, keeping QA's numeric and zero-padded cases passing, and say in the doc that the ID column should be text. (review; QA)
+- **Non-blocking** (ride along): state in comments that track names and rank names are unique per organisation and track (so no ambiguity code is needed). Left: header text is not checked, since the story lets wording vary (review asked for it; QA's tests rely on free wording); case-folded or NFC matching of names (QA's tests treat other-case unit names as they are now); the per-row unit scan cost.
