@@ -6,6 +6,10 @@
 //	                  as the application role from VEIN_DATABASE_URL
 //	vein-api migrate  apply the database migrations, connecting as the
 //	                  schema owner from VEIN_MIGRATE_URL
+//	vein-api create-org -name N -slug S -admin-staff-id ID -admin-name A [-track T] [-rank R]
+//	                  create an organisation at <S>.<VEIN_BASE_DOMAIN> with its
+//	                  first Org Admin, and print their one-time code; connects
+//	                  as the application role from VEIN_DATABASE_URL
 //
 // Migrations never run on serve, because the application role cannot change
 // the schema. Serving refuses a role that row-level security does not
@@ -89,11 +93,15 @@ func notifyContextWith(sigc chan os.Signal, release func(chan<- os.Signal)) (con
 }
 
 // run runs the command args names, reading its settings with getenv. No
-// argument serves; "migrate" migrates. It refuses any other argument, and
-// any argument after "migrate", before it reads a setting.
+// argument serves; "migrate" migrates; "create-org" creates an organisation
+// (see createOrg). It refuses any other command, and any argument after
+// "migrate", before it reads a setting.
 func run(ctx context.Context, args []string, getenv func(string) string) error {
 	if len(args) == 0 {
 		return serve(ctx, getenv, new(net.ListenConfig).Listen, nil)
+	}
+	if args[0] == "create-org" {
+		return createOrg(ctx, args[1:], getenv, os.Stdout, time.Now())
 	}
 	if args[0] != "migrate" {
 		return fmt.Errorf("unknown command %s", shown(args[0]))
