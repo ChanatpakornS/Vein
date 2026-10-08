@@ -196,11 +196,11 @@ func TestAC03APersonsRankIsOneOfTheirTracksRanks(t *testing.T) {
 			_, err := tx.Exec(ctx, insertPersonSQL, "N001", "Nurse Bea", f.nursing.ID, rn, f.ward5B.ID)
 			return err
 		}, "23505", "persons_staff_id_unique"},
-		{"staff IDs are case-sensitive", func(t *testing.T, tx pgx.Tx) error {
+		{"AC-05/staff IDs that differ only in case are one staff ID", func(t *testing.T, tx pgx.Tx) error {
 			insertPerson(t, tx, "N001", f.nursing.ID, rn, f.ward5A.ID)
-			insertPerson(t, tx, "n001", f.nursing.ID, rn, f.ward5B.ID)
-			return nil
-		}, "", ""},
+			_, err := tx.Exec(ctx, insertPersonSQL, "n001", "Nurse Bea", f.nursing.ID, rn, f.ward5B.ID)
+			return err
+		}, "23505", "persons_staff_id_key_unique"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -550,6 +550,7 @@ func TestPeopleKeysLeadWithTheOrganisation(t *testing.T) {
 		"persons_org_id_fkey: FOREIGN KEY (org_id) REFERENCES orgs(id)",
 		"persons_pkey: PRIMARY KEY (org_id, id)",
 		"persons_rank_in_track: FOREIGN KEY (org_id, track_id, rank_id) REFERENCES ranks(org_id, track_id, id)",
+		"persons_staff_id_key_unique: UNIQUE (org_id, staff_id_key)",
 		"persons_staff_id_unique: UNIQUE (org_id, staff_id)",
 		"persons_track_fk: FOREIGN KEY (org_id, track_id) REFERENCES tracks(org_id, id)",
 	}

@@ -125,6 +125,20 @@ func CleanStaffID(staffID string) (string, error) {
 	return staffID, nil
 }
 
+// StaffIDKey returns the form in which two staff IDs are compared: staffID
+// with the ASCII letters A to Z lowered and every other character as it is,
+// so that N001 and n001 are one person (AC-05) and sign in alike (AC-09).
+// It matches persons.staff_id_key, lower(staff_id COLLATE "C"), from
+// migration 0011, which is unique within an organisation.
+func StaffIDKey(staffID string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, staffID)
+}
+
 // Create adds a person with their home membership to the organisation tx is
 // scoped to, and returns them as Get does (AC-03, AC-05).
 //
@@ -345,7 +359,7 @@ func get(ctx context.Context, tx pgx.Tx, id string) (Person, error) {
 // the check and the schema came to disagree.
 func writeError(err error) error {
 	switch {
-	case db.ConstraintViolated(err, "persons_staff_id_unique"):
+	case db.ConstraintViolated(err, "persons_staff_id_unique"), db.ConstraintViolated(err, "persons_staff_id_key_unique"):
 		return ErrDuplicateStaffID
 	case db.ConstraintViolated(err, "persons_rank_in_track"):
 		return ErrRankNotInTrack

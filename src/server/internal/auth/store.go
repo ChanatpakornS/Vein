@@ -336,11 +336,12 @@ func (c credentialsRow) checkLock(h Hasher, secret string, now time.Time) error 
 }
 
 // lockCredentials returns, locked until tx ends, the credentials of the
-// active person whose staff ID is staffID, so concurrent attempts are
-// counted one after another. A staff ID that names no active person with
-// credentials returns ErrInvalidCredentials after spending a hash's time on
-// secret, which callers pass through hashable first, and a locked person a
-// *LockedError after spending the same.
+// active person whose staff ID is staffID, compared as people.StaffIDKey
+// compares them, so concurrent attempts are counted one after another. A
+// staff ID that names no active person with credentials returns
+// ErrInvalidCredentials after spending a hash's time on secret, which
+// callers pass through hashable first, and a locked person a *LockedError
+// after spending the same.
 func lockCredentials(ctx context.Context, tx pgx.Tx, h Hasher, staffID, secret string, now time.Time) (credentialsRow, error) {
 	staffID, err := people.CleanStaffID(staffID)
 	if err != nil {
@@ -351,8 +352,8 @@ func lockCredentials(ctx context.Context, tx pgx.Tx, h Hasher, staffID, secret s
 	err = tx.QueryRow(ctx, `
 		SELECT c.person_id::text, c.password_hash, c.code_hash, c.code_expires_at, c.failed_attempts, c.locked_until
 		FROM persons p JOIN credentials c ON c.org_id = p.org_id AND c.person_id = p.id
-		WHERE p.staff_id = $1 AND p.active
-		FOR UPDATE OF c`, staffID,
+		WHERE p.staff_id_key = $1 AND p.active
+		FOR UPDATE OF c`, people.StaffIDKey(staffID),
 	).Scan(&c.personID, &c.passwordHash, &c.codeHash, &c.codeExpiresAt, &c.failed, &c.lockedUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		h.Waste(secret)
