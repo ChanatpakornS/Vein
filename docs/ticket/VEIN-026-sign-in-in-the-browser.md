@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 14)
 acs: [AC-09]
 deferred: []
 depends_on: [VEIN-025]
-status: qa
+status: feedback
 ---
 
 # VEIN-026 — Sign in in the browser
@@ -41,8 +41,29 @@ An invited person signs in at their subdomain with their code, sets a password, 
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0; pnpm `install --frozen-lockfile`, `format:check`, `lint`, `typecheck`, `test` (46), `test:json`, `build`, `check:api` exit 0; coverage with `--results src/web/test-results/vitest.json --ticket VEIN-026 --check --list-tests` PASS (AC-09 pass, 325 tests); the new QA file three times, no flakes; Chromium at 360×740 against the served build and the test database, 63 of 63 checks.
+- **Tests added:** commit `8be46e1`, `src/web/src/screens/AC09Journey.qa.test.tsx` (11): the whole journey against a stateful fake API (unknown staff ID and wrong code read alike, lower-case code, no-password redirect, password rules, no call before consent, skip, sign-out, used code refused, password sign-in); each LINE `result` in Thai and English; an unknown `result`; lock with its time; English first sign-in; signing out leaves nothing on the page.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-09 | `TestAC09AnInvitedPersonSignsInToTheApp/AC-09/*` (8); `SessionGate`, `FirstSignInScreen`, `SetPasswordScreen`, `LinkLineScreen` `AC-09 …`; `AC09Journey.qa.test.tsx` (11); earlier tickets' AC-09 tests | pass |
+
+- **Browser run:** Thai by default, English kept after reload; wrong code, unknown staff ID and wrong password read alike; lock after 10 with its time; password rule tied to the field; no password sends member pages to set one; consent box gates the button; each `result` message; sign-out ends the session and Back shows no member data; another organisation's subdomain has no session; labels and `role="alert"` errors; no sideways scroll at 360 px; no CSP violations.
+- **Line coverage:** cmd/vein-api 97.6%, audit 82.4%, auth 84.8%, db 90.5%, eligibility 96.1%, httpapi 90.1%, line 80.8%, names 100.0%, org 95.8%, people 95.4%, rbac 83.5%, testdb 73.9%, track 95.2%.
+- **Notes:** focus does not move to errors; the "not the staff ID" password rule was not exercised in the browser; QA organisations left in `vein_test`.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-08
+
+- **Blocking:**
+  1. `queries.ts:20-38`, `HomeScreen.tsx:31-35`: a 401 or 403 `password_required` from a mutation never reaches the session cache, so a person whose session expired is stuck on Set password, Link LINE or Home; sign-out on a dead session throws and never leaves Home. Add a `MutationCache` with the same handling as the query cache, and treat 401 on sign-out as signed out. (review)
+  2. `SetPasswordScreen.tsx:32`: a failed `GET /session` shows "Loading…" forever; render the error. (review)
+  3. `SessionGate.tsx:29`: a failed background refetch with good data cached replaces the member area with an error; show the error only when there is no data. (review)
+  4. `th.json`, `en.json`: `bad_origin`, `payload_too_large` and `unsupported_media_type` fall back to "something went wrong"; add them in both languages (`bad_origin`: reload, or open the app from the hospital's own address), with a test per code. (review)
+  5. `ErrorMessage.tsx:17-22`: `locked` shows "Invalid Date" or an unfilled time without a valid `until`, and a time alone when the lock ends another day; skip the time when invalid and add the date when it is not today. (review)
+  6. `LinkLineScreen.tsx`: `?result=linked` is shown as fact from the URL alone; show success only when the session says `lineLinked`, otherwise the form with the failure text. The link button re-enables after success, so a second click starts a second state; keep it disabled once started, and follow `authorizeUrl` only if it is `https:`. (review)
+  7. `FirstSignInScreen.tsx:25-31`, `SignInScreen.tsx:23-30`, `SetPasswordScreen.tsx:46-49`: the submit button re-enables between success and navigation, so a second tap resends a used code or fails `wrong_password`; keep forms disabled on success and guard the submit handler. (review)
+- **Non-blocking** (ride along): latch `needsCurrent` so the current-password field does not flash in after success, and reset the server error before the mismatch check (review); `aria-invalid` and the error id in `aria-describedby` on fields, and move focus to the first invalid field or the alert after a failed submit (review; QA); tests for the failure paths listed by the review (wrong_password and no_session on PUT, a 500 on the gate, a failed sign-out, English error renders, cache cleared after sign-out). Left: a session-less return from LINE lands on sign-in without its result, because `/link-line` is inside the gate (review); clear member queries on sign-in as another person once member data exists beyond the session (review).
