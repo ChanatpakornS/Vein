@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 13)
 acs: []
 deferred: []
 depends_on: [VEIN-014, VEIN-024]
-status: qa
+status: feedback
 ---
 
 # VEIN-025 — Serve the Next.js app from vein-api
@@ -40,8 +40,32 @@ None — enabler for VEIN-026.
 
 ## QA
 
-Pending.
+### Round 1 — FAIL
+
+- **Commands:** `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 before QA's tests, exit 1 with them (3 subtests of `TestVEIN025PathsStayInsideTheBuild`); `pnpm install --frozen-lockfile`, `format:check`, `lint`, `typecheck`, `test` (3), `build`, `check:api` exit 0 from a clean `out` and `.next`; coverage `--ticket VEIN-025 --check` PASS (no ACs); headless Chromium against the built vein-api; curl `--path-as-is` on odd paths.
+- **Tests added:** commit `8d7af71`: `internal/httpapi/vein025_acceptance_test.go` (`TestVEIN025PathsStayInsideTheBuild`, `TestVEIN025EachPageAllowsExactlyItsInlineScripts`, `TestVEIN025HeadersOnEveryResponse`, `TestVEIN025TheAPIIsUnchangedByTheApp`, `TestVEIN025PagesAreTheSameAtEveryHost`); `cmd/vein-api/vein025_acceptance_test.go` (`TestVEIN025StartupRefusesABadAppSetting`).
+
+| Check | Result |
+|---|---|
+| One page per route, `404.html` with 404 | pass |
+| Each page's CSP lists exactly its inline scripts' hashes, no `unsafe-inline`; in Chromium the hashes match and there is no violation | pass |
+| nosniff, Referrer-Policy, `_next/static` immutable, everything else `no-cache` | pass |
+| AC-58: `/api/` and `/healthz` answer exactly as without the app, CSRF refusals included; pages are identical at every host and carry no tenant data | pass |
+| Traversal (`..`, `%2e%2e`, encoded slashes, `/_next/../../`, backslashes) never leaves the build | pass |
+| A path that names nothing gets the 404 page | **fail**: `/favicon.ico/x`, `/index.txt/anything` (ENOTDIR) and a segment over 255 bytes answer 503 and log at ERROR |
+| Startup refuses a bad build or dev-proxy setting | pass |
+
+- **Notes:** unknown organisation hosts get the pages (no tenant data; the API answers 404 and the app says so); `/404`, `/404.html`, `/_not-found` answer 200; a 405 has no CSP; the dev proxy's "off localhost" is judged by the base domain, not the dev URL's host; the browser check script is in the session scratchpad.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-08
+
+- **Blocking:**
+  1. `web.go:173` `serveFile`: only `ErrNotExist`/`ErrInvalid` mean "no such file", so ENOTDIR, ENAMETOOLONG and EINVAL answer 503 and log at ERROR for any anonymous client. Treat every open or stat error as not found except permission errors (logged, 503). (QA FAIL; review)
+  2. `main.go:193,260`: the dev proxy is "localhost only" by base domain alone, while `VEIN_ADDR` defaults to `:8080` on every interface and `VEIN_WEB_DEV_URL` may name another machine. Require a loopback target (`localhost`, `127.0.0.1`, `[::1]`), and when the dev proxy is on, refuse a non-loopback listen address or default it to `127.0.0.1:8080`. (review; QA)
+  3. `HomeScreen.tsx:10`, `Frame`: any `/org` error leaves "loading" forever, and a 5xx or network failure shows nothing. Branch on the query state; `Frame` shows a generic unavailable message (both languages) for errors other than `not_found`; test it. (review)
+  4. `client.ts:37` `unwrap`: a 2xx with no body (204 from sign-out and unassign) throws. Decide by `response.ok`, and add `unwrapEmpty` for body-less replies; test it. (review)
+  5. `i18n/index.ts:27,34`: unguarded `localStorage` throws where storage is blocked (LINE's in-app browser, Safari), unmounting the app. Change the language first, and wrap `getItem`/`setItem` in try/catch; test it. (review)
+  6. `check-export.mjs:15`: `join(out.pathname, …)` uses the URL-encoded path, so a checkout under a path with a space fails the build; use `fileURLToPath`, and exit 1 when no page was checked. (review)
+- **Non-blocking** (ride along): refuse hidden path segments (except `.well-known`) and non-regular files before opening (review); say in `NewWebApp`'s doc and the usage text that a rebuild needs a restart (review); loosen the inline-script terminator to `</script[\s/>]` and skip non-JavaScript `type`s when hashing (review); `/404`, `/404.html` and `/_not-found` answer 404, and a missing `_next/` file gets a bodyless 404 (review; QA). Left: page-level 404 at unknown organisation hosts (a product question, no tenant data at risk); CSP on the 405 response; the `x/net/html` tokenizer for hashing.
