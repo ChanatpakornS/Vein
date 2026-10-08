@@ -24,6 +24,7 @@ Invite, sign in with a code or password, set a password, look up a session and s
 
 ## Design notes
 
+- From VEIN-017: `SignIn` refuses a secret longer than `MaxPasswordLength*4` bytes before `Verify` or `Waste`, answering exactly as for a wrong password.
 - `0007_auth.sql` and `internal/auth/store.go`; only token hashes are stored.
 - Writes run in savepoints and map refusals (README rule 10); the caller commits even after a refusal so the failed attempt is counted.
 - Full steps and verified code: the plan, Task 6.
