@@ -52,6 +52,18 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 		ALTER TABLE {s}_orgs ENABLE ROW LEVEL SECURITY;
 		CREATE POLICY tenant_isolation ON {s}_orgs USING (id = current_org_id()) WITH CHECK (id = current_org_id());`
 	scratchOrgs := map[string]bool{"public.orgs": true, "public.{s}_orgs": true}
+	// appendOnlyTable is a tenant table the app role can neither update nor
+	// delete from; rowTrigger and truncateTrigger add the triggers that
+	// refuse every role, as migration 0008's do for audit_events. A case
+	// lists it beside audit_events with withScratch. The cases never touch
+	// audit_events' own triggers: that would lock the shared table.
+	const appendOnlyTable = isolatedTable + `
+		REVOKE UPDATE, DELETE ON {s} FROM {app};`
+	const rowTrigger = `
+		CREATE TRIGGER {s}_ro BEFORE UPDATE OR DELETE ON {s} FOR EACH ROW EXECUTE FUNCTION audit_events_append_only();`
+	const truncateTrigger = `
+		CREATE TRIGGER {s}_nt BEFORE TRUNCATE ON {s} FOR EACH STATEMENT EXECUTE FUNCTION audit_events_append_only();`
+	withScratch := map[string]bool{"public.audit_events": true, "public.{s}": true}
 	tests := []struct {
 		name         string
 		setup        string
@@ -409,10 +421,69 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 			setup:      "SELECT 1",
 			appendOnly: map[string]bool{"public.audit_events": true, "public.{s}": true},
 			leakFrom:   "{s}"},
-		{name: "AC-50/passes an append-only table no role the app role can become may update or delete",
-			setup: isolatedTable + `
-				REVOKE UPDATE, DELETE ON {s} FROM {app};`,
-			appendOnly: map[string]bool{"public.audit_events": true, "public.{s}": true}},
+		{name: "AC-50/flags an append-only table without the triggers that refuse UPDATE, DELETE and TRUNCATE",
+			setup:      appendOnlyTable,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table without a BEFORE TRUNCATE trigger",
+			setup:      appendOnlyTable + rowTrigger,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table without a BEFORE UPDATE OR DELETE row trigger",
+			setup:      appendOnlyTable + truncateTrigger,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table whose row trigger refuses UPDATE only",
+			setup: appendOnlyTable + truncateTrigger + `
+				CREATE TRIGGER {s}_ro BEFORE UPDATE ON {s} FOR EACH ROW EXECUTE FUNCTION audit_events_append_only();`,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table whose UPDATE OR DELETE trigger fires per statement, not per row",
+			setup: appendOnlyTable + truncateTrigger + `
+				CREATE TRIGGER {s}_ro BEFORE UPDATE OR DELETE ON {s} FOR EACH STATEMENT EXECUTE FUNCTION audit_events_append_only();`,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table whose triggers fire AFTER",
+			setup: appendOnlyTable + `
+				CREATE TRIGGER {s}_ro AFTER UPDATE OR DELETE ON {s} FOR EACH ROW EXECUTE FUNCTION audit_events_append_only();
+				CREATE TRIGGER {s}_nt AFTER TRUNCATE ON {s} FOR EACH STATEMENT EXECUTE FUNCTION audit_events_append_only();`,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table whose row trigger is disabled",
+			setup: appendOnlyTable + rowTrigger + truncateTrigger + `
+				ALTER TABLE {s} DISABLE TRIGGER {s}_ro;`,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table whose TRUNCATE trigger is disabled",
+			setup: appendOnlyTable + rowTrigger + truncateTrigger + `
+				ALTER TABLE {s} DISABLE TRIGGER {s}_nt;`,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table whose triggers fire only in replica mode",
+			setup: appendOnlyTable + rowTrigger + truncateTrigger + `
+				ALTER TABLE {s} ENABLE REPLICA TRIGGER {s}_ro;
+				ALTER TABLE {s} ENABLE REPLICA TRIGGER {s}_nt;`,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table whose row trigger has a WHEN condition",
+			setup: appendOnlyTable + truncateTrigger + `
+				CREATE TRIGGER {s}_ro BEFORE UPDATE OR DELETE ON {s} FOR EACH ROW WHEN (OLD.org_id IS NULL)
+					EXECUTE FUNCTION audit_events_append_only();`,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/flags an append-only table whose row trigger fires on UPDATE of one column only",
+			setup: appendOnlyTable + truncateTrigger + `
+				CREATE TRIGGER {s}_ro BEFORE UPDATE OF org_id OR DELETE ON {s} FOR EACH ROW EXECUTE FUNCTION audit_events_append_only();`,
+			appendOnly: withScratch,
+			leakFrom:   "{s}"},
+		{name: "AC-50/passes an append-only table no role the app role can become may change, with both triggers",
+			setup:      appendOnlyTable + rowTrigger + truncateTrigger,
+			appendOnly: withScratch},
+		{name: "AC-50/passes an append-only table with separate BEFORE UPDATE and BEFORE DELETE row triggers",
+			setup: appendOnlyTable + truncateTrigger + `
+				CREATE TRIGGER {s}_ru BEFORE UPDATE ON {s} FOR EACH ROW EXECUTE FUNCTION audit_events_append_only();
+				CREATE TRIGGER {s}_rd BEFORE DELETE ON {s} FOR EACH ROW EXECUTE FUNCTION audit_events_append_only();`,
+			appendOnly: withScratch},
 
 		{name: "AC-58/passes a tenant table with row-level security and tenant_isolation for all commands with USING and WITH CHECK",
 			setup: isolatedTable},

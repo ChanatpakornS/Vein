@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,7 +23,7 @@ import (
 // entry is an audit_events row as a test reads it.
 type entry struct {
 	ActorKind, ActorPersonID, ActorName, Action, TargetType, TargetID, TargetLabel, ScopeUnitID string
-	Before, After                                                                               map[string]any
+	Before, After                                                                               map[string]string
 	OccurredAt                                                                                  time.Time
 }
 
@@ -181,7 +182,8 @@ func TestRecordRefusals(t *testing.T) {
 			audit.Event{Action: "role.assigned", TargetType: "role_assignment", ScopeUnitID: other.RootUnitID}, db.ErrNotFound},
 		{"a malformed action", audit.Person(ann.ID), audit.Event{Action: "Assigned", TargetType: "role_assignment"}, audit.ErrInvalidEvent},
 		{"an operator without a name", audit.Actor{Kind: audit.ActorOperator}, audit.Event{Action: "org.created", TargetType: "org"}, audit.ErrInvalidEvent},
-		{"values that are not JSON", audit.Person(ann.ID), audit.Event{Action: "role.assigned", TargetType: "role_assignment", After: make(chan int)}, audit.ErrInvalidEvent},
+		{"a person actor with a name of its own", audit.Actor{Kind: audit.ActorPerson, PersonID: ann.ID, Name: "Someone Else"},
+			audit.Event{Action: "role.assigned", TargetType: "role_assignment"}, audit.ErrInvalidEvent},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -194,6 +196,17 @@ func TestRecordRefusals(t *testing.T) {
 			testdb.NoDatabaseError(t, err)
 		})
 	}
+	t.Run("AC-58/a transaction no organisation scopes is named in the refusal", func(t *testing.T) {
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		err = audit.Record(ctx, tx, audit.Operator, audit.Event{Action: "org.created", TargetType: "org"})
+		if !errors.Is(err, db.ErrNotFound) || !strings.Contains(err.Error(), "actor or organisation: ") {
+			t.Errorf("Record unscoped = %v, want \"actor or organisation\" wrapping db.ErrNotFound", err)
+		}
+	})
 	t.Run("an operator is recorded by name", func(t *testing.T) {
 		testdb.InOrg(t, pool, other.ID, func(tx pgx.Tx) error {
 			if err := audit.Record(ctx, tx, audit.Operator, audit.Event{Action: "org.created", TargetType: "org", TargetID: other.ID}); err != nil {
@@ -206,4 +219,51 @@ func TestRecordRefusals(t *testing.T) {
 			return nil
 		})
 	})
+}
+
+// AC-50: before and after are flat maps of names to values, so each field is
+// chosen by hand; no value at all, nil or empty, stores SQL NULL rather than
+// JSON null or {}.
+func TestAC50EmptyValuesStoreNull(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	o, ann := newOrgWithPerson(t, pool)
+
+	for _, tt := range []struct {
+		name          string
+		before, after map[string]string
+		wantBefore    string // the stored JSON, or "" for SQL NULL
+		wantAfter     string
+	}{
+		{"AC-50/nil maps store NULL", nil, nil, "", ""},
+		{"AC-50/empty maps store NULL", map[string]string{}, map[string]string{}, "", ""},
+		{"AC-50/a value is stored as a JSON object", nil, map[string]string{"role": "approver"}, "", `{"role": "approver"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			testdb.InOrg(t, pool, o.ID, func(tx pgx.Tx) error {
+				if err := audit.Record(ctx, tx, audit.Person(ann.ID), audit.Event{Action: "role.assigned", TargetType: "role_assignment",
+					Before: tt.before, After: tt.after}); err != nil {
+					return err
+				}
+				var before, after *string
+				if err := tx.QueryRow(ctx, "SELECT before::text, after::text FROM audit_events ORDER BY occurred_at DESC LIMIT 1").
+					Scan(&before, &after); err != nil {
+					return err
+				}
+				for _, v := range []struct {
+					name string
+					got  *string
+					want string
+				}{{"before", before, tt.wantBefore}, {"after", after, tt.wantAfter}} {
+					switch {
+					case v.want == "" && v.got != nil:
+						t.Errorf("%s = %s, want SQL NULL", v.name, *v.got)
+					case v.want != "" && (v.got == nil || *v.got != v.want):
+						t.Errorf("%s = %v, want %s", v.name, v.got, v.want)
+					}
+				}
+				return nil
+			})
+		})
+	}
 }

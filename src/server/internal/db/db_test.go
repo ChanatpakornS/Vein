@@ -137,7 +137,9 @@ var reviewedDefiners = map[string]definer{
 
 // appendOnlyTables are the tenant tables whose rows are never changed or
 // deleted, keyed schema.name. The app role, and every role it can become,
-// may hold neither UPDATE, on the table or any column, nor DELETE on them.
+// may hold neither UPDATE, on the table or any column, nor DELETE on them,
+// and enabled BEFORE triggers must refuse UPDATE, DELETE and TRUNCATE from
+// every role.
 var appendOnlyTables = map[string]bool{
 	"public.audit_events": true, // AC-50, migration 0008
 }
@@ -238,7 +240,8 @@ func tenantLeaks(t *testing.T, q catalog, appRole string, nonTenant, reviewed ma
 // column, and every foreign key pairs it with the tenant column of the table
 // it references, unless reviewed. No role the app role can act as may update
 // or delete the rows of an append-only table (see appendOnlyTables), on the
-// table or any column. No relation of any kind has a rewrite rule
+// table or any column, and each has enabled BEFORE triggers that refuse
+// UPDATE and DELETE of every row and TRUNCATE. No relation of any kind has a rewrite rule
 // other than a view's own SELECT rule, because a rule's actions run as the
 // relation's owner. A view, materialized view or foreign table is a leak
 // unless reviewed, and a reviewed view needs security_invoker.
@@ -450,6 +453,29 @@ func guardLeaks(t *testing.T, q catalog, appRole string, lists guardLists) (leak
 		ORDER BY 1`, appRole, listed(lists.appendOnly)) {
 		leaks = append(leaks, fmt.Sprintf("append-only table %s: role %s, or a role it can become, may update or delete its rows; want neither",
 			table, appRole))
+	}
+
+	// And triggers refuse every role, the owner included: for UPDATE and for
+	// DELETE an enabled BEFORE row trigger, and for TRUNCATE an enabled
+	// BEFORE trigger, each firing on every row or statement: no WHEN
+	// condition and no UPDATE OF columns. Enabled means in the normal
+	// (origin) session mode: ENABLE or ENABLE ALWAYS, not REPLICA.
+	// pg_trigger.tgtype bits: 1 row, 2 before, 8 delete, 16 update,
+	// 32 truncate, 64 instead of.
+	for _, missing := range collect(`
+		SELECT format('%s.%s has no enabled, unconditional BEFORE %s trigger', n.nspname, c.relname, e.name)
+		FROM pg_class c
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		CROSS JOIN (VALUES ('UPDATE row', 16, 1), ('DELETE row', 8, 1), ('TRUNCATE', 32, 0)) AS e(name, bit, row)
+		WHERE c.relkind IN ('r', 'p') AND n.nspname || '.' || c.relname = ANY ($1)
+		  AND NOT EXISTS (
+		      SELECT 1 FROM pg_trigger tg
+		      WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal AND tg.tgenabled IN ('O', 'A')
+		        AND tg.tgtype & e.bit <> 0 AND tg.tgtype & 1 = e.row AND tg.tgtype & 2 <> 0 AND tg.tgtype & 64 = 0
+		        AND tg.tgqual IS NULL AND cardinality(tg.tgattr::int2[]) = 0)
+		ORDER BY 1`, listed(lists.appendOnly)) {
+		leaks = append(leaks, fmt.Sprintf("append-only table %s, so a role that may change rows, the owner among them, can; "+
+			"want the triggers migration 0008 gives audit_events", missing))
 	}
 
 	// A view's own rule is its ON SELECT rule (ev_type 1), which the view

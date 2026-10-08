@@ -233,9 +233,12 @@ rules; where the code departs from one, the rule names the exception.
    17, `MAINTAIN`, which row-level security does not restrict. An
    append-only table, such as `audit_events` (AC-50), is the exception to
    the default grants: its migration runs
-   `REVOKE UPDATE, DELETE ON <table> FROM vein_app`, and a `BEFORE` trigger
-   refuses `UPDATE`, `DELETE` and `TRUNCATE` from every role, the schema
-   owner's included. The guard's `appendOnlyTables` lists such tables.
+   `REVOKE UPDATE, DELETE ON <table> FROM vein_app`, and `BEFORE` triggers
+   refuse `UPDATE`, `DELETE` and `TRUNCATE` from every role, the schema
+   owner's included. The guard's `appendOnlyTables` lists such tables and
+   requires, for each, an enabled `BEFORE UPDATE OR DELETE` row trigger and
+   an enabled `BEFORE TRUNCATE` trigger, with no `WHEN` condition or column
+   list.
 6. No function is `SECURITY DEFINER` unless it is reviewed into the
    guard's `reviewedDefiners`, because such a function runs as its owner,
    whom row-level security does not restrict. A reviewed one is

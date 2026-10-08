@@ -34,7 +34,8 @@ type Actor struct {
 	Kind ActorKind
 	// PersonID is the person, for ActorPerson. Record copies their name in.
 	PersonID string
-	// Name is the name to record for ActorOperator and ActorSystem.
+	// Name is the name to record for ActorOperator and ActorSystem; empty
+	// for ActorPerson.
 	Name string
 }
 
@@ -44,9 +45,7 @@ func Person(personID string) Actor { return Actor{Kind: ActorPerson, PersonID: p
 // Operator is the actor for a command run on the server.
 var Operator = Actor{Kind: ActorOperator, Name: "operator"}
 
-// Event is one change. Before and After are marshalled to JSON; they hold IDs
-// and display names only, never contact details, secrets, codes or hashes,
-// because the log is kept for the life of the contract and never scrubbed.
+// Event is one change.
 type Event struct {
 	// Action names the change as <thing>.<what happened>, such as
 	// role.assigned.
@@ -60,13 +59,18 @@ type Event struct {
 	// ScopeUnitID is the unit whose subtree the change concerns, or empty
 	// for the whole organisation.
 	ScopeUnitID string
-	Before      any
-	After       any
+	// Before and After are the changed values, field by field, stored as a
+	// flat JSON object; nil or empty stores none (SQL NULL). Each field is
+	// chosen by hand and holds an ID, a display name or a plain value only,
+	// never contact details, secrets, codes or hashes, because the log is
+	// kept for the life of the contract and never scrubbed (decision A5).
+	Before map[string]string
+	After  map[string]string
 }
 
 // ErrInvalidEvent reports an event Record cannot store: a malformed action,
-// target type or ID, an actor of an unknown kind, or values that are not
-// JSON.
+// target type or ID, or an actor of an unknown kind, a person actor with a
+// name of its own, or another actor without one.
 var ErrInvalidEvent = errors.New("invalid audit event")
 
 var (
@@ -94,6 +98,10 @@ func Record(ctx context.Context, tx pgx.Tx, actor Actor, ev Event) error {
 		if err := db.CheckID(actor.PersonID); err != nil {
 			return fmt.Errorf("record audit event: actor: %w", err)
 		}
+		// The name is copied from the person's row, never supplied.
+		if actor.Name != "" {
+			return fmt.Errorf("record audit event: actor: %w", ErrInvalidEvent)
+		}
 	case ActorOperator, ActorSystem:
 		if actor.Name == "" || actor.PersonID != "" {
 			return fmt.Errorf("record audit event: actor: %w", ErrInvalidEvent)
@@ -101,15 +109,8 @@ func Record(ctx context.Context, tx pgx.Tx, actor Actor, ev Event) error {
 	default:
 		return fmt.Errorf("record audit event: actor kind: %w", ErrInvalidEvent)
 	}
-	before, err := marshal(ev.Before)
-	if err != nil {
-		return fmt.Errorf("record audit event: before: %w", err)
-	}
-	after, err := marshal(ev.After)
-	if err != nil {
-		return fmt.Errorf("record audit event: after: %w", err)
-	}
-	err = db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
+	before, after := marshal(ev.Before), marshal(ev.After)
+	err := db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
 		// For a person, the name is copied from their row, which row-level
 		// security shows only if they are the organisation's.
 		tag, err := sp.Exec(ctx, `
@@ -124,8 +125,10 @@ func Record(ctx context.Context, tx pgx.Tx, actor Actor, ev Event) error {
 		if err != nil {
 			return writeError(err)
 		}
+		// No row: the person is not the organisation's, or no organisation
+		// scopes tx.
 		if tag.RowsAffected() == 0 {
-			return fmt.Errorf("actor: %w", db.ErrNotFound)
+			return fmt.Errorf("actor or organisation: %w", db.ErrNotFound)
 		}
 		return nil
 	})
@@ -135,16 +138,15 @@ func Record(ctx context.Context, tx pgx.Tx, actor Actor, ev Event) error {
 	return nil
 }
 
-// marshal returns v as JSON, or nil for nil.
-func marshal(v any) ([]byte, error) {
-	if v == nil {
-		return nil, nil
+// marshal returns m as a JSON object, or nil, which stores SQL NULL, for a
+// nil or empty m.
+func marshal(m map[string]string) []byte {
+	if len(m) == 0 {
+		return nil
 	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidEvent, err)
-	}
-	return b, nil
+	// The error is ignored because a map[string]string always marshals.
+	b, _ := json.Marshal(m)
+	return b
 }
 
 // writeError returns the package's error for an insert one of the table's
