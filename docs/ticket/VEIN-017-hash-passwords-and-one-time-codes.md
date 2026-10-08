@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 5)
 acs: [AC-09]
 deferred: [AC-09]
 depends_on: []
-status: feedback
+status: done
 ---
 
 # VEIN-017 — Hash passwords and one-time codes
@@ -37,6 +37,12 @@ Passwords and one-time codes are hashed with argon2id and checked; codes are typ
 - **Plan deviations:** none in the result; `golang.org/x/crypto v0.55.0` is a direct dependency, as the plan's `go.mod` shows.
 - **Not done:** none; the browser journey for AC-09 is VEIN-026's.
 
+### Round 2
+
+- **Commits:** `3587c03` fix: Waste verifies a fixed hash, codes refuse non-ASCII, Hash refuses bad parameters (prefixed `VEIN-017`)
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0; the non-ASCII cases (U+0131, U+017F) failed before the fix.
+- **Feedback addressed:** `Waste` runs `Verify` against a fixed hash made once per parameter set (`wasteHash`, a `sync.Map` keyed by `Hasher`), tested by `TestWasteVerifiesAgainstAFixedHashWithTheHashersParameters` and `TestWasteCostsAWrongPasswordsVerify`; `NormalizeCode` refuses any byte ≥ 0x80 before folding case (U+0131, U+017F, U+212A cases added to "anything else is not a code"); `Hash` returns `errBadParameters` for zero `Time` or `Threads`, `Memory` below 8×`Threads`, or values `Verify` would refuse, and `Verify` uses the same rule; `Waste` falls back to `DefaultHasher`'s hash for such a hasher; the shadowed `err` is gone.
+
 ## QA
 
 ### Round 1 — PASS
@@ -62,3 +68,8 @@ Passwords and one-time codes are hashed with argon2id and checked; codes are typ
   - `Verify` limits: cap memory near 256 MiB and the key at 64 bytes; `Sscanf` accepts trailing text (`hash.go:61-78`); tampered rows only.
   - Passwords are hashed without Unicode normalisation (NFKC); needs a product decision before any hash is stored; left as raw bytes for now.
   - Carried to VEIN-018: `SignIn` refuses a secret over `MaxPasswordLength*4` bytes before `Verify` or `Waste`, with the same answer as a wrong password.
+
+### Round 2 — 2026-10-08
+
+- **Blocking:** none. Focused check by the orchestrator: the diff touches only `internal/auth`; `gofmt`, `go vet`, `go test -race -count=3 ./internal/auth/` and the coverage script's full run (`--ticket VEIN-017 --check`, PASS) all clean; QA's `ac09_test.go` unchanged and passing.
+- **Still open (non-blocking):** `Verify`'s limits (256 MiB, 64-byte key) and `Sscanf` trailing text; NFKC normalisation of passwords waits for a product decision; the length cap rides with VEIN-018.
