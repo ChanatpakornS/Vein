@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 4)
 acs: [AC-58]
 deferred: [AC-58]
 depends_on: [VEIN-013, VEIN-014]
-status: dev
+status: qa
 ---
 
 # VEIN-016 — Address organisations by subdomain
@@ -39,7 +39,14 @@ Non-blocking items from VEIN-013's final review (see that ticket's Feedback, Rou
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `b26a3fe` feat(org): address organisations by subdomain through the reviewed org_by_slug (prefixed `VEIN-016`)
+- **Files:** `internal/db/migrations/0006_org_slugs.sql` (new), `internal/org/slug.go`, `slug_test.go` (new), `internal/org/store.go`; `internal/db/db.go`, `apppool.go`, `db_test.go`, `tenant_guard_test.go`, `migration_pins_test.go`, `openapp_config_test.go`, `connect_check_test.go`, `export_test.go`, `inorg_cursor_test.go`, `release_test.go`; `src/server/README.md`
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0 twice; new tests failed first for the expected reasons (`undefined: org.ValidSlug`, `undefined: definer`, `ShouldPing`/`AcquireTracer` accepted, refusal not naming the login role); AC-58 665 pass.
+- **Carried-in items:** `ShouldPing` and an `AcquireTracer` tracer refused in `startAppPool`; a `QueryTracer`/`ReleaseTracer`-only tracer accepted and documented; the refusal names the login role (`login role "vein" …`); `db.ConnectCheckTimeout` exported for tests; the deadline and timeout tests tightened; `inorg_cursor_test.go` cleans its rows; docs list ordinary session settings as unchecked and the deadline error.
+- **Plan deviations:** 0006's header comment cites AC-58 (sql-standards), so its pin is `b7d321a4…e801`, not the plan's `80d6b193…`; the guard keeps VEIN-013's names (`guardLeaks`, `guardLists`), with `definers` in `guardLists` and a separate `definerLeaks`; grantee names cast to `::text`; `public.orgs.orgs_slug_unique` added to two more guard cases that replace `reviewedKeys`; extra `TestInsertMapsARefusalAndLeavesTheTransactionUsable`.
+- **Not done:** QA's own round 2–3 tests still leave organisation rows (QA step); no test that a `ReleaseTracer`-only tracer is accepted.
 
 ## QA
 
