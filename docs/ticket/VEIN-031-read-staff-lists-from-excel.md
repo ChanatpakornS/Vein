@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 4)
 acs: [AC-05]
 deferred: [AC-05]
 depends_on: [VEIN-028]
-status: dev
+status: qa
 ---
 
 # VEIN-031 — Read staff lists from Excel
@@ -29,7 +29,13 @@ status: dev
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `f8dee4f` VEIN-031 feat: read staff lists from Excel
+- **Files:** `internal/staffimport/staffimport.go`, `staffimport_test.go` (new); `go.mod`, `go.sum` (excelize v2.11.0)
+- **Checks:** red step failed with no non-test Go files; `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0 (16 packages); coverage `--ticket VEIN-031 --check` PASS (AC-05).
+- **Plan deviations:** none; rows keyed by `StaffIDKey(CleanStaffID(cell))`; go.mod and go.sum match the plan.
+- **Not done:** API (VEIN-032) and screen (VEIN-038).
 
 ## QA
 
