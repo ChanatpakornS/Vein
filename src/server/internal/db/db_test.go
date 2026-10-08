@@ -107,9 +107,33 @@ var reviewedRelations = map[string]bool{}
 // tenant tables that a review has found safe although they do not lead with
 // the tenant column, keyed schema.table.name. A unique key without org_id
 // tells one organisation, through a duplicate-key error, what another holds,
-// and a foreign key without it can point into another organisation. Empty:
-// there are none yet.
-var reviewedKeys = map[string]bool{}
+// and a foreign key without it can point into another organisation.
+var reviewedKeys = map[string]bool{
+	// A slug is a public address, unique across organisations, that only an
+	// operator sets (migration 0006).
+	"public.orgs.orgs_slug_unique": true,
+}
+
+// definer is the reviewed definition of a SECURITY DEFINER function.
+type definer struct {
+	source  string // the body, exactly as pg_proc.prosrc holds it
+	returns string // the result type, as format_type writes it
+}
+
+// reviewedDefiners are the SECURITY DEFINER functions a review has found to
+// show no more than their purpose needs, keyed schema.name(argument types).
+// Such a function runs as its owner, whom row-level security does not
+// restrict, so the guard pins every part of it: its body and result type,
+// which may not be a set; LANGUAGE sql and STABLE; search_path set to
+// exactly pg_catalog, pg_temp, and no other setting, so only its
+// schema-qualified names reach tables; the owner of public.orgs as its
+// owner; and EXECUTE granted to the app role alone. Changing a body means
+// changing its entry here, in the same review.
+var reviewedDefiners = map[string]definer{
+	// The organisation for a subdomain, before anyone signs in; only its ID
+	// (migration 0006).
+	"public.org_by_slug(text)": {source: " SELECT o.id FROM public.orgs o WHERE o.slug = p_slug ", returns: "uuid"},
+}
 
 // organisationTables are the tables whose tenant column is id, not org_id,
 // keyed schema.name: each row is an organisation.
@@ -120,15 +144,18 @@ var organisationTables = map[string]bool{"public.orgs": true}
 // the organisations tables, so that it need not change the shared orgs.
 type guardLists struct {
 	nonTenant, reviewed, reviewedKeys, orgs map[string]bool
+	definers                                map[string]definer
 }
 
 // realGuardLists are the lists above, which the real guard uses.
-var realGuardLists = guardLists{nonTenant: nonTenantTables, reviewed: reviewedRelations, reviewedKeys: reviewedKeys, orgs: organisationTables}
+var realGuardLists = guardLists{nonTenant: nonTenantTables, reviewed: reviewedRelations, reviewedKeys: reviewedKeys, orgs: organisationTables,
+	definers: reviewedDefiners}
 
 // AC-58: a table without row-level security would show every organisation's
 // rows, so every table the migrations create must carry the tenant policy.
 // A view, materialized view, foreign table, rewrite rule or SECURITY DEFINER
-// function can also bypass it, so none may exist without review. The guard
+// function can also bypass it, so none may exist without review, and a
+// reviewed SECURITY DEFINER function must match its review exactly. The guard
 // runs in one transaction, so every catalog query sees one search_path and
 // one snapshot.
 func TestAC58EveryTableHasTheTenantPolicy(t *testing.T) {
@@ -178,11 +205,13 @@ const currentOrgIDSource = " SELECT NULLIF(current_setting('app.org_id', true), 
 // policyCommands names the commands pg_policy.polcmd stands for.
 var policyCommands = map[string]string{"*": "ALL", "r": "SELECT", "a": "INSERT", "w": "UPDATE", "d": "DELETE"}
 
-// tenantLeaks is guardLeaks with the real reviewedKeys and organisations
-// tables, for the cases that replace only the other two allowlists.
+// tenantLeaks is guardLeaks with the real reviewedKeys, reviewedDefiners and
+// organisations tables, for the cases that replace only the other two
+// allowlists.
 func tenantLeaks(t *testing.T, q catalog, appRole string, nonTenant, reviewed map[string]bool) (leaks []string, tenantTables int) {
 	t.Helper()
-	return guardLeaks(t, q, appRole, guardLists{nonTenant: nonTenant, reviewed: reviewed, reviewedKeys: reviewedKeys, orgs: organisationTables})
+	return guardLeaks(t, q, appRole, guardLists{nonTenant: nonTenant, reviewed: reviewed, reviewedKeys: reviewedKeys, orgs: organisationTables,
+		definers: reviewedDefiners})
 }
 
 // guardLeaks returns each way the objects in the database's own schemas (see
@@ -206,8 +235,9 @@ func tenantLeaks(t *testing.T, q catalog, appRole string, nonTenant, reviewed ma
 // unless reviewed, and a reviewed view needs security_invoker.
 // public.current_org_id() must be the function migration 0001 made. A
 // SECURITY DEFINER function runs as its owner, whom row-level security does
-// not restrict, so none may exist, and every trigger function pins its
-// search_path. No role the app role can act as may hold CREATE on, or own,
+// not restrict, so none may exist unless reviewed, and a reviewed one must
+// match its review exactly (see reviewedDefiners). Every trigger function
+// pins its search_path. No role the app role can act as may hold CREATE on, or own,
 // any schema but pg_toast and the temporary ones (pg_catalog and
 // information_schema included), or hold CREATE on the database, so the app
 // role can create nothing outside pg_temp, where no function or operator is
@@ -424,13 +454,7 @@ func guardLeaks(t *testing.T, q catalog, appRole string, lists guardLists) (leak
 		}
 	}
 
-	for _, fn := range collect(`
-		SELECT p.oid::regprocedure::text
-		FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-		WHERE ` + ownSchemas + ` AND p.prosecdef
-		ORDER BY 1`) {
-		leaks = append(leaks, fmt.Sprintf("function %s is SECURITY DEFINER, so it runs as its owner, bypassing row-level security", fn))
-	}
+	leaks = append(leaks, definerLeaks(t, q, appRole, lists.definers)...)
 
 	for _, fn := range collect(`
 		SELECT DISTINCT p.oid::regprocedure::text
@@ -463,6 +487,86 @@ func guardLeaks(t *testing.T, q catalog, appRole string, lists guardLists) (leak
 			"or operator that a search_path finds ahead of pg_catalog's; want none", where, appRole))
 	}
 	return leaks, tenantTables
+}
+
+// definerLeaks returns each SECURITY DEFINER function in the database's own
+// schemas that is not in reviewed, each part of a reviewed one that differs
+// from its review (see reviewedDefiners), and each entry of reviewed that
+// names no SECURITY DEFINER function.
+func definerLeaks(t *testing.T, q catalog, appRole string, reviewed map[string]definer) (leaks []string) {
+	t.Helper()
+	rows, err := q.Query(context.Background(), `
+		SELECT n.nspname || '.' || p.proname || '(' || oidvectortypes(p.proargtypes) || ')',
+		       p.prosrc, format_type(p.prorettype, NULL), p.proretset, l.lanname, p.provolatile::text,
+		       coalesce(p.proconfig, '{}'),
+		       p.proowner IS NOT DISTINCT FROM (SELECT relowner FROM pg_class WHERE oid = to_regclass('public.orgs')),
+		       ARRAY(SELECT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee)::text END
+		             FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+		             WHERE a.privilege_type = 'EXECUTE' AND a.grantee <> p.proowner
+		             ORDER BY 1)
+		FROM pg_proc p
+		JOIN pg_namespace n ON n.oid = p.pronamespace
+		JOIN pg_language l ON l.oid = p.prolang
+		WHERE `+ownSchemas+` AND p.prosecdef
+		ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type definerRow struct {
+		key, source, returns string
+		returnsSet           bool
+		language, volatility string
+		config               []string
+		ownedByOrgsOwner     bool
+		executors            []string
+	}
+	definers, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (definerRow, error) {
+		var d definerRow
+		err := row.Scan(&d.key, &d.source, &d.returns, &d.returnsSet, &d.language, &d.volatility,
+			&d.config, &d.ownedByOrgsOwner, &d.executors)
+		return d, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, d := range definers {
+		seen[d.key] = true
+		want, ok := reviewed[d.key]
+		if !ok {
+			leaks = append(leaks, fmt.Sprintf("function %s is SECURITY DEFINER, so it runs as its owner, bypassing row-level security; "+
+				"make it SECURITY INVOKER or review it into reviewedDefiners", d.key))
+			continue
+		}
+		var diffs []string
+		if d.source != want.source {
+			diffs = append(diffs, fmt.Sprintf("body %q, reviewed %q", d.source, want.source))
+		}
+		if d.returns != want.returns || d.returnsSet {
+			diffs = append(diffs, fmt.Sprintf("returns %s (set: %v), reviewed %s", d.returns, d.returnsSet, want.returns))
+		}
+		if d.language != "sql" || d.volatility != "s" {
+			diffs = append(diffs, fmt.Sprintf("language %s, volatility %s; want sql, STABLE", d.language, d.volatility))
+		}
+		if len(d.config) != 1 || d.config[0] != pinnedSearchPath {
+			diffs = append(diffs, fmt.Sprintf("settings %q; want exactly %q", d.config, pinnedSearchPath))
+		}
+		if !d.ownedByOrgsOwner {
+			diffs = append(diffs, "owner is not the owner of public.orgs")
+		}
+		if len(d.executors) != 1 || d.executors[0] != appRole {
+			diffs = append(diffs, fmt.Sprintf("EXECUTE granted to %q; want only %s", d.executors, appRole))
+		}
+		for _, diff := range diffs {
+			leaks = append(leaks, fmt.Sprintf("SECURITY DEFINER function %s differs from its review: %s", d.key, diff))
+		}
+	}
+	for key := range reviewed {
+		if !seen[key] {
+			leaks = append(leaks, fmt.Sprintf("reviewedDefiners lists %s, which does not exist or is not SECURITY DEFINER; remove it", key))
+		}
+	}
+	return leaks
 }
 
 // listed returns the names m lists, never as a nil slice: pgx sends nil as

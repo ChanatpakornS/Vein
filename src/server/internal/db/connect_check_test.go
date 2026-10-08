@@ -3,8 +3,10 @@ package db_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -398,6 +400,14 @@ func TestAC58TheConnectCheckHasADeadlineButNotTheConfigurationsAfterConnect(t *t
 	for _, e := range checks {
 		if !e.deadline {
 			t.Errorf("backend %d ran the check %q with no deadline", pid, e.what)
+			continue
+		}
+		// The deadline is the pool's own, set when the checks began: no
+		// later than ConnectCheckTimeout from when the statement started,
+		// and not yet past.
+		if e.left <= 0 || e.left > db.ConnectCheckTimeout {
+			t.Errorf("backend %d ran the check %q with %v left before its deadline; want more than 0 and at most %v",
+				pid, e.what, e.left, db.ConnectCheckTimeout)
 		}
 	}
 }
@@ -413,19 +423,24 @@ type deadlineLog struct {
 type deadlineEvent struct {
 	what     string
 	deadline bool
+	left     time.Duration // until the deadline, when the event happened
 }
 
 // add records what under conn's backend PID, with whether ctx has a
-// deadline.
+// deadline, and how long is left until it.
 func (l *deadlineLog) add(ctx context.Context, conn *pgx.Conn, what string) {
-	_, deadline := ctx.Deadline()
+	at, deadline := ctx.Deadline()
+	var left time.Duration
+	if deadline {
+		left = time.Until(at)
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.events == nil {
 		l.events = map[uint32][]deadlineEvent{}
 	}
 	pid := conn.PgConn().PID()
-	l.events[pid] = append(l.events[pid], deadlineEvent{what: what, deadline: deadline})
+	l.events[pid] = append(l.events[pid], deadlineEvent{what: what, deadline: deadline, left: left})
 }
 
 // of returns, in order, what was recorded under backend pid.
@@ -443,3 +458,31 @@ func (l *deadlineLog) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data 
 
 // TraceQueryEnd records nothing.
 func (l *deadlineLog) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// AC-58 (VEIN-016): when the role the check refuses is the one that logged
+// the session in, the refusal says so, since current_user and session_user
+// may both name another role, as after SET SESSION AUTHORIZATION, and a
+// refusal naming only the role would point at the wrong one.
+func TestAC58TheRefusalNamesTheLoginRoleWhenItIsTheOneRefused(t *testing.T) {
+	ctx := context.Background()
+	admin := testdb.Admin(t)
+	app := testdb.New(t)
+	appRole := currentUser(t, app)
+	owner := admin.Config().ConnConfig
+
+	cfg := app.Config()
+	cfg.ConnConfig.User, cfg.ConnConfig.Password = owner.User, owner.Password
+	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, "SET SESSION AUTHORIZATION "+pgx.Identifier{appRole}.Sanitize())
+		return err
+	}
+	pool, err := db.OpenAppConfig(ctx, cfg)
+	if err == nil {
+		pool.Close()
+		t.Fatalf("OpenAppConfig accepted a connection %q logged in behind SET SESSION AUTHORIZATION %s; want it refused", owner.User, appRole)
+	}
+	want := fmt.Sprintf("login role %q is a superuser", owner.User)
+	if !errors.Is(err, db.ErrRoleBypassesRLS) || !strings.Contains(err.Error(), want) {
+		t.Errorf("OpenAppConfig = %v, want ErrRoleBypassesRLS saying %q", err, want)
+	}
+}

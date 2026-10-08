@@ -521,8 +521,10 @@ func TestAC58TheReleaseCheckKeepsAStatementUnderTheNamePgxDerivesFromItsText(t *
 				}
 				return nil
 			})
+			// COLLATE "C" sorts by byte, as slices.Sort does, whatever the
+			// database's collation.
 			const query = `SELECT pg_catalog.pg_backend_pid(), ARRAY(SELECT s.name::text FROM pg_catalog.pg_prepared_statements s
-				WHERE NOT s.from_sql AND s.statement IN ($1, $2) ORDER BY 1)`
+				WHERE NOT s.from_sql AND s.statement IN ($1, $2) ORDER BY s.name::text COLLATE "C")`
 			want := []string{pgxStatementName("stmt_", byText), pgxStatementName("stmtcache_", cached)}
 			slices.Sort(want)
 			var pids [2]int32

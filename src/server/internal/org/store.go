@@ -13,8 +13,11 @@ import (
 
 // Org is a tenant: one hospital, or a group of hospitals.
 type Org struct {
-	ID         string
-	Name       string
+	ID   string
+	Name string
+	// Slug is the organisation's subdomain, such as wattana in
+	// wattana.vein.example, or empty for an organisation without an address.
+	Slug       string
 	TimeZone   string
 	RootUnitID string
 }
@@ -44,9 +47,34 @@ const unitColumns = "id::text, COALESCE(parent_id::text, ''), name, is_trading_b
 // longer than MaxNameLength once trimmed returns an error wrapping
 // ErrInvalidName.
 func CreateOrg(ctx context.Context, pool *db.AppPool, name string) (Org, error) {
-	name, err := names.Clean(name)
-	if err != nil {
+	return create(ctx, pool, NewOrg{Name: name}, false)
+}
+
+// NewOrg is the input to Create and Insert.
+type NewOrg struct {
+	Name string
+	// Slug is the organisation's subdomain (see ValidSlug); Create requires
+	// one, and Insert stores none if it is empty.
+	Slug string
+}
+
+// Create creates an organisation with its address and its root unit, as
+// CreateOrg does, in one transaction of its own. A slug ValidSlug refuses
+// returns an error wrapping ErrInvalidSlug, and one another organisation has,
+// one wrapping ErrSlugTaken.
+func Create(ctx context.Context, pool *db.AppPool, in NewOrg) (Org, error) {
+	return create(ctx, pool, in, true)
+}
+
+// create is Create, which needs a slug, and CreateOrg, which takes none.
+func create(ctx context.Context, pool *db.AppPool, in NewOrg, needSlug bool) (Org, error) {
+	// Every refusal that needs no database comes before the database is
+	// reached.
+	if _, err := names.Clean(in.Name); err != nil {
 		return Org{}, fmt.Errorf("create organisation: %w", err)
+	}
+	if needSlug && !ValidSlug(in.Slug) {
+		return Org{}, fmt.Errorf("create organisation: %w", ErrInvalidSlug)
 	}
 	// The ID comes first: InOrg scopes the transaction to it, and the orgs
 	// policy accepts only the row whose ID is the transaction's organisation.
@@ -54,24 +82,74 @@ func CreateOrg(ctx context.Context, pool *db.AppPool, name string) (Org, error) 
 	if err := pool.QueryRow(ctx, "SELECT gen_random_uuid()::text").Scan(&id); err != nil {
 		return Org{}, fmt.Errorf("create organisation: generate ID: %w", err)
 	}
-	o := Org{ID: id, Name: name}
-	err = db.InOrg(ctx, pool, id, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx,
-			"INSERT INTO orgs (id, name) VALUES ($1, $2) RETURNING time_zone", id, name,
-		).Scan(&o.TimeZone); err != nil {
-			return fmt.Errorf("insert organisation: %w", err)
-		}
-		if err := tx.QueryRow(ctx,
-			"INSERT INTO units (name, is_trading_boundary) VALUES ($1, true) RETURNING id::text", name,
-		).Scan(&o.RootUnitID); err != nil {
-			return fmt.Errorf("insert root unit: %w", err)
-		}
-		return nil
+	var o Org
+	err := db.InOrg(ctx, pool, id, func(tx pgx.Tx) error {
+		var err error
+		o, err = Insert(ctx, tx, in)
+		return err
 	})
 	if err != nil {
 		return Org{}, fmt.Errorf("create organisation: %w", err)
 	}
 	return o, nil
+}
+
+// Insert creates the organisation tx is scoped to, with its root unit, and
+// returns it. Its ID is the one db.InOrg scoped tx to. The name is cleaned as
+// CreateOrg cleans it. An empty slug stores none; any other is checked as
+// Create checks it. A refusal returns the package's error, never the
+// database's: ErrEmptyName, ErrInvalidName, ErrInvalidSlug, ErrSlugTaken, or
+// one wrapping db.ErrNotFound when no organisation scopes tx. Insert writes
+// in a savepoint, so a refusal leaves tx usable.
+func Insert(ctx context.Context, tx pgx.Tx, in NewOrg) (Org, error) {
+	name, err := names.Clean(in.Name)
+	if err != nil {
+		return Org{}, fmt.Errorf("insert organisation: %w", err)
+	}
+	if in.Slug != "" && !ValidSlug(in.Slug) {
+		return Org{}, fmt.Errorf("insert organisation: %w", ErrInvalidSlug)
+	}
+	o := Org{Name: name, Slug: in.Slug}
+	err = db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		err := sp.QueryRow(ctx,
+			"INSERT INTO orgs (id, name, slug) SELECT current_org_id(), $1, NULLIF($2, '') WHERE current_org_id() IS NOT NULL RETURNING id::text, time_zone",
+			name, in.Slug,
+		).Scan(&o.ID, &o.TimeZone)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("organisation: %w", db.ErrNotFound)
+		}
+		if err != nil {
+			return orgWriteError(err)
+		}
+		if err := sp.QueryRow(ctx,
+			"INSERT INTO units (name, is_trading_boundary) VALUES ($1, true) RETURNING id::text", name,
+		).Scan(&o.RootUnitID); err != nil {
+			return orgWriteError(err)
+		}
+		return nil
+	})
+	if err != nil {
+		return Org{}, fmt.Errorf("insert organisation: %w", err)
+	}
+	return o, nil
+}
+
+// orgWriteError returns the package's error for a write to orgs or units that
+// one of their constraints refused, and err itself for any other failure,
+// which callers log and never show. It does not pass the database's error on,
+// because its detail repeats the row's values.
+func orgWriteError(err error) error {
+	switch {
+	case db.ConstraintViolated(err, "orgs_slug_unique"):
+		return ErrSlugTaken
+	case db.ConstraintViolated(err, "orgs_slug_format"):
+		return ErrInvalidSlug
+	case db.ConstraintViolated(err, "orgs_name_check"), db.ConstraintViolated(err, "units_name_check"):
+		return ErrEmptyName
+	case db.ConstraintViolated(err, "orgs_name_length"), db.ConstraintViolated(err, "units_name_length"):
+		return ErrInvalidName
+	}
+	return err
 }
 
 // GetUnit returns a unit of the organisation tx is scoped to. A unit of

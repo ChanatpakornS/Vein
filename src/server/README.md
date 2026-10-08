@@ -50,7 +50,10 @@ for the connection's own backend. It also refuses a database with no
 `tenant_isolation` policy yet, which only a migrated one has. `OpenApp`
 cannot tell whether every migration has run, so run `migrate` first. Its
 pool makes the same check on every connection it opens, not only the
-first, and closes one it refuses, so the call that needed it fails. With
+first, within 5 seconds, and closes one it refuses or cannot check in
+time, so the call that needed it fails: with the refusal, or, for a check
+that ran out of time, with an error wrapping `context.DeadlineExceeded`.
+With
 `db.OpenAppConfig`, the check runs after the configuration's own
 `AfterConnect`; it refuses only a role that row-level security does not
 restrict, not another server, database or role, so the configuration's
@@ -58,9 +61,12 @@ hooks (`BeforeConnect`, `AfterConnect`), its `DialFunc` and its fallbacks
 must not change the role or the server a connection reaches. The pool also
 refuses a new connection that the configuration's `AfterConnect` left with
 any of the session state the release check looks for (rule 7).
-`OpenAppConfig` refuses a configuration that sets `PrepareConn` or
-`BeforeAcquire`, which pgxpool runs each time it lends a connection, after
-the release check. On
+`OpenAppConfig` refuses a configuration that sets `PrepareConn`,
+`BeforeAcquire` or `ShouldPing`, or whose `ConnConfig.Tracer` is a
+`pgxpool.AcquireTracer`, since pgxpool runs each of these on a connection
+each time it lends it, after the release check. A tracer that is only a
+`pgx.QueryTracer` or a `pgxpool.ReleaseTracer` is accepted: a release is
+traced before the release check runs. On
 SIGINT or SIGTERM the server stops accepting connections and waits up to 10
 seconds for requests in flight; a second signal ends it at once.
 
@@ -195,12 +201,15 @@ rules; where the code departs from one, the rule names the exception.
    sequence: every organisation would share the sequence, and its gaps
    would show each the others' inserts. `db.CheckID` takes only UUIDs. In
    `orgs` itself, `id` plays the part of `org_id`, and has no default:
-   `CreateOrg` sets it.
+   `org.Insert` sets it to `current_org_id()`.
 2. Every primary key, unique constraint and unique index starts with
    `org_id`, every exclusion constraint compares `org_id WITH =`, and an
    entity's primary key is `(org_id, id)`. A key on `id` alone would tell
    one organisation, through a duplicate-key error, that another has that
-   ID.
+   ID. An exception needs a review and an entry in the guard's
+   `reviewedKeys`; the only one is `orgs_slug_unique`, because a slug is a
+   public address, unique across organisations, that only an operator
+   sets.
 3. Every other foreign key is composite with `org_id`, and named, such as
    `CONSTRAINT units_parent_fk FOREIGN KEY (org_id, parent_id) REFERENCES units (org_id, id)`,
    so a row reaches only rows of its own organisation.
@@ -222,8 +231,18 @@ rules; where the code departs from one, the rule names the exception.
    `vein`, the role that runs the migrations, creates in schema `public`.
    It never holds `TRUNCATE`, `REFERENCES`, `TRIGGER` or, from PostgreSQL
    17, `MAINTAIN`, which row-level security does not restrict.
-6. No function is `SECURITY DEFINER`, and every view has
-   `security_invoker`; otherwise it reads tables as its owner. A trigger
+6. No function is `SECURITY DEFINER` unless it is reviewed into the
+   guard's `reviewedDefiners`, because such a function runs as its owner,
+   whom row-level security does not restrict. A reviewed one is
+   `LANGUAGE sql STABLE`, sets `search_path = pg_catalog, pg_temp` and no
+   other setting, names every table with its schema, is owned by the owner
+   of `orgs`, is executable by `vein_app` alone (`REVOKE ALL … FROM PUBLIC`,
+   then `GRANT EXECUTE … TO vein_app`), and returns no more than its
+   purpose needs, and not a set; the guard pins its body and all of these.
+   The only one is `org_by_slug` (migration 0006), which finds the
+   organisation for a subdomain before anyone signs in and returns only its
+   ID. Every view has `security_invoker`; otherwise it reads tables as its
+   owner. A trigger
    function names each table it reads, and `public.current_org_id()`, with
    their schema, so that nothing earlier in the session's `search_path`,
    such as a temporary table, stands in for them, and sets
@@ -247,7 +266,9 @@ index, primary key or foreign key of a tenant table that does not lead
 with, or carry, `org_id` (rules 2 and 3), unless listed in `reviewedKeys`;
 on a rewrite rule on any table, view or other relation, other than a
 view's own `SELECT` rule, since a rule's actions run as the relation's
-owner, even on a view with `security_invoker`; on a `SECURITY DEFINER` function; on a
+owner, even on a view with `security_invoker`; on a `SECURITY DEFINER`
+function missing from `reviewedDefiners` or differing from its entry, and
+on an entry naming no such function; on a
 trigger function that does not set `search_path = pg_catalog, pg_temp`; on
 any schema but `pg_toast` and the temporary schemas, `pg_catalog` and
 `information_schema` included, that `vein_app`, or any role it is a
@@ -323,8 +344,11 @@ statement that cannot run in a transaction block, such as
 
    It does not find any other custom setting set for the session, such as
    `SET app.note = …`: PostgreSQL does not list custom settings, so no
-   query can. Nor does it look for a temporary operator, collation or
-   text-search object, such as a text-search configuration or dictionary.
+   query can. Nor does it look at ordinary settings set for the session,
+   such as `search_path`, `application_name` or `statement_timeout`, which
+   reach the next caller as they were left. Nor does it look for a
+   temporary operator, collation or text-search object, such as a
+   text-search configuration or dictionary.
    A plain `InOrg` commit, and ordinary queries, leave none of
    these, and the connection is kept. `AppPool` lends no connection of its
    own, only transactions and statements, so none goes back past the check;
@@ -333,11 +357,14 @@ statement that cannot run in a transaction block, such as
    be another caller's. Should a connection with a held cursor reach
    `InOrg` anyway, `InOrg` closes every such cursor and returns
    `db.ErrOpenCursor`. Never leave any of the state above on a connection,
-   nor a custom setting set for the session, nor a temporary operator,
+   nor a custom or ordinary setting set for the session, nor a temporary operator,
    collation or text-search object. Never set `org_id`, or compare it
    with an ID of your own: the default fills it and the policy filters
-   it. The exception is `orgs.id`: `CreateOrg` sets it, and `org.lockOrg`
-   writes it back unchanged to lock the organisation's row.
+   it. The exception is `orgs.id`: `org.Insert` sets it to
+   `current_org_id()`, and `org.lockOrg` writes it back unchanged to lock
+   the organisation's row. The one read across organisations is
+   `org.IDBySlug`, through the reviewed `org_by_slug` (rule 6), outside
+   `InOrg`.
 8. Check every ID with `db.CheckID` before any query. A malformed or nil
    UUID then returns `db.ErrNotFound` without reaching PostgreSQL, whose
    failed cast would abort the caller's transaction.
@@ -348,8 +375,9 @@ statement that cannot run in a transaction block, such as
     inside `db.InSavepoint`, so a refusal undoes only that write and the
     transaction stays usable. Only `org.lockOrg` writes outside one, so
     that a refused write, which rolls back only its savepoint, does not
-    release the organisation's lock; `CreateOrg` runs a transaction of its
-    own. A deferred constraint trigger (rule 6) runs at `COMMIT`, outside
+    release the organisation's lock; `org.Create` and `CreateOrg` run a
+    transaction of their own, in which `org.Insert` writes in a savepoint.
+    A deferred constraint trigger (rule 6) runs at `COMMIT`, outside
     every savepoint, so its refusal fails the whole transaction; `db.InOrg`
     returns it wrapped, and `db.ConstraintViolated` still matches it. No
     store sees that refusal, so the caller of `db.InOrg` maps it, with
@@ -361,15 +389,14 @@ statement that cannot run in a transaction block, such as
     Map every refusal a store expects to the package's own error with
     `db.ConstraintViolated`, which matches the constraint's name, so name
     every constraint a store reads, and give a trigger's `RAISE` a
-    `CONSTRAINT`. An unmapped refusal is a bug, with two exceptions:
-    `CreateOrg` maps none, and passes its inserts' errors on, wrapped; and
-    a serialization failure (SQLSTATE 40001), such as `lockOrg` meets at
+    `CONSTRAINT`. An unmapped refusal is a bug, with one exception: a
+    serialization failure (SQLSTATE 40001), such as `lockOrg` meets at
     repeatable read or serializable once another transaction has committed
     an edit to the organisation since the snapshot, or a deadlock (SQLSTATE
     40P01), such as a transaction re-scoped to another organisation
     part-way may meet, is passed on, so that the caller can retry the
     transaction, as `MoveUnit` documents for both. Every error a store or
-    `db.InOrg` returns unmapped, from `CreateOrg`, `lockOrg`, a read,
+    `db.InOrg` returns unmapped, from `lockOrg`, a read,
     `db.InSavepoint`, a mapper's last arm or `InOrg`'s commit, where a
     deferred trigger's refusal surfaces, may carry the row's values: log
     it, and never show it to a client.

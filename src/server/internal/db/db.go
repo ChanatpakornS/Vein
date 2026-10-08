@@ -102,7 +102,8 @@ var ErrNotMigrated = errors.New("no tenant_isolation policy exists yet; run Migr
 // row-level security, forced or not, since an owner can turn it off. The
 // pool runs the check on every connection it opens, not only the first,
 // within 5 seconds, and closes one it refuses or cannot check in time, which
-// fails the call that needed the connection with the refusal.
+// fails the call that needed the connection: with the refusal, or, if the
+// check ran out of time, with an error wrapping context.DeadlineExceeded.
 //
 // The pool checks each connection released to it, within 2 seconds, and
 // destroys one that it cannot check, logging why, or that still holds any
@@ -113,9 +114,10 @@ var ErrNotMigrated = errors.New("no tenant_isolation policy exists yet; run Migr
 // prepares itself; a current or session role other than the ones the
 // connection started with; or app.org_id set for the session. It does not
 // see another custom setting set for the session, such as SET app.note = …,
-// which PostgreSQL does not list, nor a temporary operator, collation or
-// text-search object, which it does not look for; each of these reaches the
-// next caller on the connection.
+// which PostgreSQL does not list, nor an ordinary setting set for the
+// session, such as search_path, application_name or statement_timeout, nor a
+// temporary operator, collation or text-search object, which it does not
+// look for; each of these reaches the next caller on the connection.
 func OpenApp(ctx context.Context, url string) (*AppPool, error) {
 	cfg, err := parseConfig(url)
 	if err != nil {
@@ -131,9 +133,12 @@ func OpenApp(ctx context.Context, url string) (*AppPool, error) {
 // and one it would keep is still checked, as the hook left it. The pool
 // keeps a copy of cfg, so a change the caller makes to cfg afterwards, such
 // as another user, never reaches the connections the pool opens later.
-// OpenAppConfig refuses a cfg that sets PrepareConn or BeforeAcquire, which
-// pgxpool runs on a connection each time it lends it, after the release
-// check.
+// OpenAppConfig refuses a cfg that sets PrepareConn, BeforeAcquire or
+// ShouldPing, or whose ConnConfig.Tracer is a pgxpool.AcquireTracer, each of
+// which pgxpool runs on a connection each time it lends it, after the
+// release check. A tracer that is only a pgx.QueryTracer or a
+// pgxpool.ReleaseTracer is accepted: pgxpool traces a release before the
+// release check runs.
 //
 // The pool checks the role of every connection it opens, after cfg's own
 // AfterConnect hook, if any, has run on it. The check refuses a role that
@@ -187,12 +192,22 @@ func openAppWithoutReleaseCheck(ctx context.Context, cfg *pgxpool.Config) (*AppP
 func startAppPool(ctx context.Context, cfg *pgxpool.Config, afterRelease func(*pgx.Conn) bool) (*AppPool, error) {
 	// pgxpool runs these on a connection each time it is acquired, after the
 	// release check and before the caller's statement, so session state they
-	// leave would reach the caller unchecked.
+	// leave would reach the caller unchecked. Its default ShouldPing only
+	// pings, which leaves none.
 	if cfg.PrepareConn != nil {
 		return nil, errors.New("open database: the configuration sets PrepareConn, which would run after the release check")
 	}
 	if cfg.BeforeAcquire != nil {
 		return nil, errors.New("open database: the configuration sets BeforeAcquire, which would run after the release check")
+	}
+	if cfg.ShouldPing != nil {
+		return nil, errors.New("open database: the configuration sets ShouldPing, which would run after the release check")
+	}
+	// A ReleaseTracer is told of a release before the release check runs,
+	// so the check sees what it leaves; an AcquireTracer is handed the
+	// connection it lends, after the check.
+	if _, ok := cfg.ConnConfig.Tracer.(pgxpool.AcquireTracer); ok {
+		return nil, errors.New("open database: the configuration's connection tracer is a pgxpool.AcquireTracer, which would run after the release check")
 	}
 	app := &AppPool{afterConnect: cfg.AfterConnect, afterRelease: cfg.AfterRelease}
 	cfg.AfterConnect = checkEachConnection(app.afterConnect)
@@ -302,7 +317,9 @@ const connectCheckTimeout = 5 * time.Second
 //
 // It does not see a custom setting other than app.org_id set for the
 // session, such as SET app.note = …: PostgreSQL leaves custom settings out
-// of pg_settings and SHOW ALL, so no query can list them. Nor a temporary
+// of pg_settings and SHOW ALL, so no query can list them. Nor an ordinary
+// setting set for the session, such as search_path, application_name or
+// statement_timeout, which it does not look at. Nor a temporary
 // operator, collation or text-search object, such as a configuration or
 // dictionary, which leaves no relation, type or function in the temporary
 // schema and which it does not look for. Nor a row written to a table,
@@ -440,11 +457,17 @@ func checkAppRole(ctx context.Context, conn *pgx.Conn) error {
 	// describe names the role, and the role it is a member of if that is
 	// another one. It does not say the session can become that role: a
 	// membership granted WITH SET FALSE cannot, today.
+	// When the role is the one that logged the session in, it says so:
+	// current_user and session_user may both name another role.
 	describe := func(r role, what string) error {
-		if r.session == r.member {
-			return fmt.Errorf("role %q %s: %w", r.session, what, ErrRoleBypassesRLS)
+		kind := "role"
+		if r.login {
+			kind = "login role"
 		}
-		return fmt.Errorf("role %q is a member of %q, which %s: %w", r.session, r.member, what, ErrRoleBypassesRLS)
+		if r.session == r.member {
+			return fmt.Errorf("%s %q %s: %w", kind, r.session, what, ErrRoleBypassesRLS)
+		}
+		return fmt.Errorf("%s %q is a member of %q, which %s: %w", kind, r.session, r.member, what, ErrRoleBypassesRLS)
 	}
 	for _, r := range roles {
 		if r.super {

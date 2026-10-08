@@ -22,6 +22,7 @@ import (
 // stays on the connection InOrg gets.
 func TestAC58InOrgRefusesAndClosesACursorHeldOnItsConnection(t *testing.T) {
 	ctx := context.Background()
+	admin := testdb.Admin(t)
 	app := testdb.New(t)
 
 	tests := []struct {
@@ -45,7 +46,9 @@ func TestAC58InOrgRefusesAndClosesACursorHeldOnItsConnection(t *testing.T) {
 			}
 			defer single.Close()
 
+			// Only organisation A gets a row, which the test deletes.
 			orgA, orgB := testdb.NewID(t, single), testdb.NewID(t, single)
+			deleteOrgWhenDone(t, admin, orgA)
 			var leftPID int32
 			testdb.InOrg(t, single, orgA, func(tx pgx.Tx) error {
 				if _, err := tx.Exec(ctx, "INSERT INTO public.orgs (id, name) VALUES ($1, 'A')", orgA); err != nil {
