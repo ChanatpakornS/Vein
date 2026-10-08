@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 4)
 acs: [AC-58]
 deferred: [AC-58]
 depends_on: [VEIN-013, VEIN-014]
-status: todo
+status: dev
 ---
 
 # VEIN-016 — Address organisations by subdomain
