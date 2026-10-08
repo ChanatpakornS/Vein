@@ -109,6 +109,7 @@ func TestAC58EveryConnectionAnAppPoolLendsIsTheCheckedRole(t *testing.T) {
 // the release check and shows that the state then reaches B's callers.
 func TestAC58TheNextOrganisationOnAPooledConnectionSeesNothingTheLastOneLeft(t *testing.T) {
 	ctx := context.Background()
+	admin := testdb.Admin(t)
 	app := testdb.New(t)
 
 	// visibleOrgs selects the IDs of the rows the unqualified name orgs
@@ -212,6 +213,9 @@ func TestAC58TheNextOrganisationOnAPooledConnectionSeesNothingTheLastOneLeft(t *
 		}
 		defer pool.Close()
 		orgA, orgB = testdb.NewID(t, app), testdb.NewID(t, app)
+		// Both rows are committed, so the test deletes them when it ends.
+		deleteOrgWhenDone(t, admin, orgA)
+		deleteOrgWhenDone(t, admin, orgB)
 		// B's row is made on another pool, so that a table hiding orgs on
 		// this one cannot take it.
 		testdb.InOrg(t, app, orgB, func(tx pgx.Tx) error {
@@ -273,6 +277,7 @@ func TestAC58TheNextOrganisationOnAPooledConnectionSeesNothingTheLastOneLeft(t *
 // The pool has no release check, so the statement certainly survives.
 func TestAC58AStatementPreparedForOneOrganisationShowsTheNextOnlyItsOwnRows(t *testing.T) {
 	ctx := context.Background()
+	admin := testdb.Admin(t)
 	app := testdb.New(t)
 	cfg := app.Config()
 	cfg.MaxConns = 1
@@ -284,6 +289,9 @@ func TestAC58AStatementPreparedForOneOrganisationShowsTheNextOnlyItsOwnRows(t *t
 
 	const prepare = "PREPARE qa_ac58_orgs AS SELECT coalesce(string_agg(id::text, ','), '') FROM orgs"
 	orgA, orgB := testdb.NewID(t, app), testdb.NewID(t, app)
+	// Both rows are committed, so the test deletes them when it ends.
+	deleteOrgWhenDone(t, admin, orgA)
+	deleteOrgWhenDone(t, admin, orgB)
 	var leftPID int32
 	testdb.InOrg(t, pool, orgA, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "INSERT INTO orgs (id, name) VALUES ($1, 'A')", orgA); err != nil {

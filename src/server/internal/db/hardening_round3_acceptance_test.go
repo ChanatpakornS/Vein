@@ -312,6 +312,9 @@ func TestAC58TheNextOrganisationSeesNoSessionStateTheLastOneLeft(t *testing.T) {
 		defer pool.Close()
 		var s seen
 		s.orgA, s.orgB = testdb.NewID(t, app), testdb.NewID(t, app)
+		// Both rows are committed, so the test deletes them when it ends.
+		deleteOrgWhenDone(t, admin, s.orgA)
+		deleteOrgWhenDone(t, admin, s.orgB)
 		testdb.InOrg(t, app, s.orgB, func(tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, "INSERT INTO orgs (id, name) VALUES ($1, 'B')", s.orgB)
 			return err
@@ -459,6 +462,8 @@ func TestAC58PgxOwnStatementsDoNotChurnTheConnection(t *testing.T) {
 				own := 0
 				for round := range 3 {
 					orgID := testdb.NewID(t, pool)
+					// The row is committed, so the test deletes it when it ends.
+					deleteOrgWhenDone(t, admin, orgID)
 					testdb.InOrg(t, pool, orgID, func(tx pgx.Tx) error {
 						pids = append(pids, testdb.BackendPID(t, tx))
 						if _, err := tx.Exec(ctx, "INSERT INTO orgs (id, name) VALUES ($1, 'A')", orgID); err != nil {
