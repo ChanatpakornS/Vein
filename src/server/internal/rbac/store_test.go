@@ -401,3 +401,249 @@ func TestAnOrganisationKeepsAnOrgAdminAtItsRoot(t *testing.T) {
 		}
 	})
 }
+
+// deactivate marks person id inactive in tx, as deactivation will.
+func deactivate(ctx context.Context, tx pgx.Tx, id string) error {
+	_, err := tx.Exec(ctx, "UPDATE persons SET active = false WHERE id = $1", id)
+	return err
+}
+
+func TestAC06RemovingAnInactiveOrgAdminsAssignmentIsAllowed(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	s := newStored(t, pool)
+	ann, _ := orgAdmins(t, pool, s)
+	err := testdb.InOrgRolledBack(t, pool, s.org.ID, func(tx pgx.Tx) error {
+		if err := deactivate(ctx, tx, s.ann.ID); err != nil {
+			return err
+		}
+		if err := deactivate(ctx, tx, s.bee.ID); err != nil {
+			return err
+		}
+		// No active Org Admin remains, but Ann was never counted.
+		_, err := rbac.Unassign(ctx, tx, ann.ID)
+		return err
+	})
+	if err != nil {
+		t.Errorf("Unassign an inactive Org Admin's assignment = %v, want nil", err)
+	}
+}
+
+func TestAC06AssignRefusesAnInactivePerson(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	s := newStored(t, pool)
+	err := testdb.InOrgRolledBack(t, pool, s.org.ID, func(tx pgx.Tx) error {
+		if err := deactivate(ctx, tx, s.ann.ID); err != nil {
+			return err
+		}
+		_, err := rbac.Assign(ctx, tx, s.ann.ID, s.ward.ID, rbac.RoleRef{Builtin: rbac.Staff})
+		if _, err2 := rbac.ListRoles(ctx, tx); err2 != nil {
+			t.Errorf("transaction unusable after the refusal: %v", err2)
+		}
+		return err
+	})
+	if !errors.Is(err, rbac.ErrInactivePerson) {
+		t.Errorf("Assign an inactive person = %v, want ErrInactivePerson", err)
+	}
+	testdb.NoDatabaseError(t, err)
+}
+
+func TestAC06CheckNotLastOrgAdmin(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+
+	t.Run("AC-06/deactivating one of two Org Admins at the root is allowed", func(t *testing.T) {
+		s := newStored(t, pool)
+		orgAdmins(t, pool, s)
+		err := testdb.InOrgRolledBack(t, pool, s.org.ID, func(tx pgx.Tx) error {
+			if err := deactivate(ctx, tx, s.bee.ID); err != nil {
+				return err
+			}
+			return rbac.CheckNotLastOrgAdmin(ctx, tx, s.bee.ID)
+		})
+		if err != nil {
+			t.Errorf("CheckNotLastOrgAdmin = %v, want nil", err)
+		}
+	})
+	t.Run("AC-06/deactivating the last Org Admin at the root is refused, before or after the update", func(t *testing.T) {
+		s := newStored(t, pool)
+		orgAdmins(t, pool, s)
+		err := testdb.InOrgRolledBack(t, pool, s.org.ID, func(tx pgx.Tx) error {
+			if err := deactivate(ctx, tx, s.bee.ID); err != nil {
+				return err
+			}
+			if err := rbac.CheckNotLastOrgAdmin(ctx, tx, s.ann.ID); !errors.Is(err, rbac.ErrLastOrgAdmin) {
+				t.Errorf("CheckNotLastOrgAdmin before the update = %v, want ErrLastOrgAdmin", err)
+			}
+			if err := deactivate(ctx, tx, s.ann.ID); err != nil {
+				return err
+			}
+			return rbac.CheckNotLastOrgAdmin(ctx, tx, s.ann.ID)
+		})
+		if !errors.Is(err, rbac.ErrLastOrgAdmin) {
+			t.Errorf("CheckNotLastOrgAdmin after the update = %v, want ErrLastOrgAdmin", err)
+		}
+		testdb.NoDatabaseError(t, err)
+	})
+	t.Run("AC-06/a person who is no Org Admin at the root is never the last", func(t *testing.T) {
+		s := newStored(t, pool)
+		testdb.InOrg(t, pool, s.org.ID, func(tx pgx.Tx) error {
+			if _, err := rbac.Assign(ctx, tx, s.ann.ID, s.org.RootUnitID, rbac.RoleRef{Builtin: rbac.OrgAdmin}); err != nil {
+				return err
+			}
+			_, err := rbac.Assign(ctx, tx, s.bee.ID, s.ward.ID, rbac.RoleRef{Builtin: rbac.OrgAdmin})
+			return err
+		})
+		err := testdb.InOrgRolledBack(t, pool, s.org.ID, func(tx pgx.Tx) error {
+			return rbac.CheckNotLastOrgAdmin(ctx, tx, s.bee.ID)
+		})
+		if err != nil {
+			t.Errorf("CheckNotLastOrgAdmin = %v, want nil", err)
+		}
+	})
+
+	t.Run("AC-06/an Unassign holds the holders' rows: a deactivation waits, then its check refuses", func(t *testing.T) {
+		s := newStored(t, pool)
+		ann, _ := orgAdmins(t, pool, s)
+		first := testdb.BeginInOrg(t, pool, s.org.ID, pgx.ReadCommitted)
+		if _, err := rbac.Unassign(ctx, first, ann.ID); err != nil {
+			t.Fatal(err)
+		}
+		second := testdb.BeginInOrg(t, pool, s.org.ID, pgx.ReadCommitted)
+		secondPID, firstPID := testdb.BackendPID(t, second), testdb.BackendPID(t, first)
+		done := make(chan error, 1)
+		// The plain update waits on its own, before any check.
+		go func() { done <- deactivate(ctx, second, s.bee.ID) }()
+		testdb.WaitUntilBlockedBy(t, pool, secondPID, firstPID, done)
+		if err := first.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if err := rbac.CheckNotLastOrgAdmin(ctx, second, s.bee.ID); !errors.Is(err, rbac.ErrLastOrgAdmin) {
+			t.Errorf("CheckNotLastOrgAdmin = %v, want ErrLastOrgAdmin", err)
+		}
+		if err := second.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n := activeRootAdmins(t, pool, s); n != 1 {
+			t.Errorf("active Org Admins at the root = %d, want 1", n)
+		}
+	})
+
+	t.Run("AC-06/a checked deactivation holds the rows: an Unassign waits, then is refused", func(t *testing.T) {
+		s := newStored(t, pool)
+		ann, _ := orgAdmins(t, pool, s)
+		first := testdb.BeginInOrg(t, pool, s.org.ID, pgx.ReadCommitted)
+		if err := deactivate(ctx, first, s.bee.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := rbac.CheckNotLastOrgAdmin(ctx, first, s.bee.ID); err != nil {
+			t.Fatal(err)
+		}
+		second := testdb.BeginInOrg(t, pool, s.org.ID, pgx.ReadCommitted)
+		secondPID, firstPID := testdb.BackendPID(t, second), testdb.BackendPID(t, first)
+		done := make(chan error, 1)
+		go func() { _, err := rbac.Unassign(ctx, second, ann.ID); done <- err }()
+		testdb.WaitUntilBlockedBy(t, pool, secondPID, firstPID, done)
+		if err := first.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, rbac.ErrLastOrgAdmin) {
+			t.Errorf("Unassign = %v, want ErrLastOrgAdmin", err)
+		}
+		if err := second.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n := activeRootAdmins(t, pool, s); n != 1 {
+			t.Errorf("active Org Admins at the root = %d, want 1", n)
+		}
+	})
+
+	t.Run("AC-06/an Unassign that starts between a deactivation's update and its check does not deadlock", func(t *testing.T) {
+		s := newStored(t, pool)
+		ann, _ := orgAdmins(t, pool, s)
+		first := testdb.BeginInOrg(t, pool, s.org.ID, pgx.ReadCommitted)
+		if err := deactivate(ctx, first, s.bee.ID); err != nil {
+			t.Fatal(err)
+		}
+		second := testdb.BeginInOrg(t, pool, s.org.ID, pgx.ReadCommitted)
+		secondPID, firstPID := testdb.BackendPID(t, second), testdb.BackendPID(t, first)
+		done := make(chan error, 1)
+		go func() { _, err := rbac.Unassign(ctx, second, ann.ID); done <- err }()
+		testdb.WaitUntilBlockedBy(t, pool, secondPID, firstPID, done)
+		if err := rbac.CheckNotLastOrgAdmin(ctx, first, s.bee.ID); err != nil {
+			t.Fatalf("CheckNotLastOrgAdmin = %v, want nil", err)
+		}
+		if err := first.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, rbac.ErrLastOrgAdmin) {
+			t.Errorf("Unassign = %v, want ErrLastOrgAdmin", err)
+		}
+		if err := second.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n := activeRootAdmins(t, pool, s); n != 1 {
+			t.Errorf("active Org Admins at the root = %d, want 1", n)
+		}
+	})
+
+	t.Run("AC-06/two deactivations of the last two: the second check waits, then refuses", func(t *testing.T) {
+		s := newStored(t, pool)
+		orgAdmins(t, pool, s)
+		first := testdb.BeginInOrg(t, pool, s.org.ID, pgx.ReadCommitted)
+		second := testdb.BeginInOrg(t, pool, s.org.ID, pgx.ReadCommitted)
+		if err := deactivate(ctx, first, s.ann.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := deactivate(ctx, second, s.bee.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := rbac.CheckNotLastOrgAdmin(ctx, first, s.ann.ID); err != nil {
+			t.Fatal(err)
+		}
+		secondPID, firstPID := testdb.BackendPID(t, second), testdb.BackendPID(t, first)
+		done := make(chan error, 1)
+		go func() { done <- rbac.CheckNotLastOrgAdmin(ctx, second, s.bee.ID) }()
+		testdb.WaitUntilBlockedBy(t, pool, secondPID, firstPID, done)
+		if err := first.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, rbac.ErrLastOrgAdmin) {
+			t.Errorf("second CheckNotLastOrgAdmin = %v, want ErrLastOrgAdmin", err)
+		}
+		if err := second.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n := activeRootAdmins(t, pool, s); n != 1 {
+			t.Errorf("active Org Admins at the root = %d, want 1", n)
+		}
+	})
+}
+
+func TestAC06AnOrgAdminAssignmentBelowTheRootCanGoWhileItsHolderIsTheLastAtTheRoot(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	s := newStored(t, pool)
+	var ward rbac.Assignment
+	testdb.InOrg(t, pool, s.org.ID, func(tx pgx.Tx) error {
+		if _, err := rbac.Assign(ctx, tx, s.ann.ID, s.org.RootUnitID, rbac.RoleRef{Builtin: rbac.OrgAdmin}); err != nil {
+			return err
+		}
+		var err error
+		ward, err = rbac.Assign(ctx, tx, s.ann.ID, s.ward.ID, rbac.RoleRef{Builtin: rbac.OrgAdmin})
+		return err
+	})
+	// Ann is the only Org Admin at the root; her assignment at Ward 5A
+	// is not the one that keeps the organisation managed.
+	err := testdb.InOrgRolledBack(t, pool, s.org.ID, func(tx pgx.Tx) error {
+		_, err := rbac.Unassign(ctx, tx, ward.ID)
+		return err
+	})
+	if err != nil {
+		t.Errorf("Unassign Org Admin at Ward 5A = %v, want nil", err)
+	}
+}

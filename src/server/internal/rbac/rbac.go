@@ -97,6 +97,9 @@ var (
 	ErrUnknownRole       = errors.New("unknown role")
 	ErrDuplicateRoleName = errors.New("another role has this name")
 	ErrAlreadyAssigned   = errors.New("the person already holds this role at this unit")
+	// ErrInactivePerson reports assigning a role to a person who is not
+	// active.
+	ErrInactivePerson = errors.New("the person is not active")
 	// ErrLastOrgAdmin reports removing the last active person who holds Org
 	// Admin at the root, which would leave no one able to manage the
 	// organisation.
@@ -136,9 +139,12 @@ func (g Grants) At(tree *org.Tree, unitID string) ([]Permission, error) {
 	held := map[Permission]bool{}
 	for _, gr := range g {
 		covers, err := tree.Contains(gr.UnitID, unitID)
-		if err != nil {
+		if errors.Is(err, org.ErrUnknownUnit) {
 			// A grant at a unit the tree does not hold covers nothing.
 			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 		if covers {
 			for _, p := range gr.Permissions {

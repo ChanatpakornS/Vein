@@ -175,9 +175,10 @@ func known(texts []string) []Permission {
 // organisation's, one that exists nowhere or an ID that is not a UUID,
 // returns an error wrapping db.ErrNotFound, as does a transaction no
 // organisation scopes; a ref that names no role of the organisation, one
-// wrapping ErrUnknownRole; and a role the person already holds at the unit,
-// one wrapping ErrAlreadyAssigned. The assignment is written in a savepoint,
-// so a refusal leaves tx usable.
+// wrapping ErrUnknownRole; a person who is not active, one wrapping
+// ErrInactivePerson; and a role the person already holds at the unit, one
+// wrapping ErrAlreadyAssigned. The assignment is written in a savepoint, so
+// a refusal leaves tx usable.
 func Assign(ctx context.Context, tx pgx.Tx, personID, unitID string, ref RoleRef) (Assignment, error) {
 	for _, id := range []struct{ what, id string }{{"person", personID}, {"unit", unitID}} {
 		if err := db.CheckID(id.id); err != nil {
@@ -195,18 +196,21 @@ func Assign(ctx context.Context, tx pgx.Tx, personID, unitID string, ref RoleRef
 	err := db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
 		// Row-level security shows only the organisation's rows, so each
 		// EXISTS is false for another organisation's ID.
-		var personFound, unitFound, roleFound bool
+		var personFound, personActive, unitFound, roleFound bool
 		if err := sp.QueryRow(ctx, `
 			SELECT EXISTS (SELECT 1 FROM persons WHERE id = $1::uuid),
+			       EXISTS (SELECT 1 FROM persons WHERE id = $1::uuid AND active),
 			       EXISTS (SELECT 1 FROM units WHERE id = $2::uuid),
 			       $3 = '' OR EXISTS (SELECT 1 FROM roles WHERE id = NULLIF($3, '')::uuid)`,
 			personID, unitID, custom,
-		).Scan(&personFound, &unitFound, &roleFound); err != nil {
+		).Scan(&personFound, &personActive, &unitFound, &roleFound); err != nil {
 			return fmt.Errorf("check references: %w", err)
 		}
 		switch {
 		case !personFound:
 			return fmt.Errorf("person %q: %w", personID, db.ErrNotFound)
+		case !personActive:
+			return fmt.Errorf("person %q: %w", personID, ErrInactivePerson)
 		case !unitFound:
 			return fmt.Errorf("unit %q: %w", unitID, db.ErrNotFound)
 		case !roleFound:
@@ -246,24 +250,31 @@ func GetAssignment(ctx context.Context, tx pgx.Tx, id string) (Assignment, error
 
 // Unassign removes assignment id of the organisation tx is scoped to and
 // returns it. One that is not the organisation's returns an error wrapping
-// db.ErrNotFound. Removing the last Org Admin assignment at the root held by
-// an active person returns ErrLastOrgAdmin, so the organisation always has
-// someone who can manage it.
+// db.ErrNotFound. Removing an active person's Org Admin assignment at the
+// root when no other active person holds one returns ErrLastOrgAdmin, so the
+// organisation always has someone who can manage it. An inactive person's
+// assignment can always go: they were never counted.
 //
-// Unassign locks every Org Admin assignment of the organisation, in ID order,
-// before it counts them, so two transactions removing the last two Org
-// Admins take turns, and the second sees the first's removal and is refused;
-// neither deadlocks the other. It deletes in a savepoint, so a refusal leaves
-// tx usable.
+// Unassign takes the Org Admin locks (see CheckNotLastOrgAdmin) before it
+// counts, so it waits for any transaction removing or deactivating another
+// Org Admin, sees what that one did, and is refused if it left too few. It
+// deletes in a savepoint, so a refusal leaves tx usable.
 func Unassign(ctx context.Context, tx pgx.Tx, id string) (Assignment, error) {
 	if err := db.CheckID(id); err != nil {
 		return Assignment{}, fmt.Errorf("unassign role: %w", err)
 	}
 	var a Assignment
 	err := db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
-		if _, err := sp.Exec(ctx,
-			"SELECT id FROM role_assignments WHERE builtin_role = 'org_admin' ORDER BY id FOR UPDATE"); err != nil {
-			return fmt.Errorf("lock Org Admin assignments: %w", err)
+		// The holders' persons rows first, then the assignments, as
+		// CheckNotLastOrgAdmin takes them.
+		if _, err := sp.Exec(ctx, `
+			SELECT p.id FROM persons p
+			WHERE p.id IN (SELECT person_id FROM role_assignments WHERE builtin_role = 'org_admin')
+			ORDER BY p.id FOR UPDATE`); err != nil {
+			return fmt.Errorf("lock Org Admins: %w", err)
+		}
+		if err := lockOrgAdminAssignments(ctx, sp); err != nil {
+			return err
 		}
 		var err error
 		a, err = scanAssignment(sp.QueryRow(ctx,
@@ -275,22 +286,18 @@ func Unassign(ctx context.Context, tx pgx.Tx, id string) (Assignment, error) {
 			return err
 		}
 		if a.Role.Builtin == OrgAdmin {
-			// Only an Org Admin at the root counts: there the role covers
-			// the whole organisation.
-			var atRoot bool
-			var others int
+			// Only an active person's assignment at the root counts.
+			var counts bool
 			if err := sp.QueryRow(ctx, `
-				SELECT EXISTS (SELECT 1 FROM units WHERE id = $2::uuid AND parent_id IS NULL),
-				       (SELECT count(*)
-				        FROM role_assignments ra
-				        JOIN units u ON u.org_id = ra.org_id AND u.id = ra.unit_id AND u.parent_id IS NULL
-				        JOIN persons p ON p.org_id = ra.org_id AND p.id = ra.person_id AND p.active
-				        WHERE ra.builtin_role = 'org_admin' AND ra.id <> $1::uuid)`,
-				id, a.UnitID).Scan(&atRoot, &others); err != nil {
+				SELECT EXISTS (SELECT 1 FROM units WHERE id = $1::uuid AND parent_id IS NULL)
+				   AND EXISTS (SELECT 1 FROM persons WHERE id = $2::uuid AND active)`,
+				a.UnitID, a.PersonID).Scan(&counts); err != nil {
 				return err
 			}
-			if atRoot && others == 0 {
-				return ErrLastOrgAdmin
+			if counts {
+				if err := checkOthers(ctx, sp, a.PersonID); err != nil {
+					return err
+				}
 			}
 		}
 		_, err = sp.Exec(ctx, "DELETE FROM role_assignments WHERE id = $1", id)
@@ -302,9 +309,78 @@ func Unassign(ctx context.Context, tx pgx.Tx, id string) (Assignment, error) {
 	return a, nil
 }
 
+// CheckNotLastOrgAdmin returns ErrLastOrgAdmin if person personID holds Org
+// Admin at the root of the organisation tx is scoped to and no other active
+// person does, and nil otherwise. Deactivating a person (AC-05) calls it in
+// the same transaction, before or after its UPDATE of persons, and refuses on
+// an error; it counts the person as leaving whether or not the update has run.
+//
+// It locks personID's persons row, then every Org Admin assignment in ID
+// order, and holds them to the end of tx. Unassign locks every Org Admin's
+// persons row in ID order, then the same assignments. So of two transactions
+// removing or deactivating the last two Org Admins, the second waits for the
+// first, sees what it did, and is refused; and neither deadlocks the other,
+// because whoever holds the assignments' locks already holds every persons
+// row it needs.
+func CheckNotLastOrgAdmin(ctx context.Context, tx pgx.Tx, personID string) error {
+	if err := db.CheckID(personID); err != nil {
+		return fmt.Errorf("check last Org Admin: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT id FROM persons WHERE id = $1 FOR UPDATE", personID); err != nil {
+		return fmt.Errorf("check last Org Admin: lock person: %w", err)
+	}
+	if err := lockOrgAdminAssignments(ctx, tx); err != nil {
+		return fmt.Errorf("check last Org Admin: %w", err)
+	}
+	var holds bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM role_assignments ra
+		               JOIN units u ON u.org_id = ra.org_id AND u.id = ra.unit_id AND u.parent_id IS NULL
+		               WHERE ra.builtin_role = 'org_admin' AND ra.person_id = $1)`, personID).Scan(&holds); err != nil {
+		return fmt.Errorf("check last Org Admin: %w", err)
+	}
+	if !holds {
+		return nil
+	}
+	if err := checkOthers(ctx, tx, personID); err != nil {
+		return fmt.Errorf("check last Org Admin: %w", err)
+	}
+	return nil
+}
+
+// lockOrgAdminAssignments locks every Org Admin assignment of the
+// organisation tx is scoped to, in ID order.
+func lockOrgAdminAssignments(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx,
+		"SELECT id FROM role_assignments WHERE builtin_role = 'org_admin' ORDER BY id FOR UPDATE"); err != nil {
+		return fmt.Errorf("lock Org Admin assignments: %w", err)
+	}
+	return nil
+}
+
+// checkOthers returns ErrLastOrgAdmin unless an active person other than
+// personID holds Org Admin at the root. Only there does the role cover the
+// whole organisation. Callers hold the Org Admin locks, so the count, taken
+// after them, sees every committed change to those rows.
+func checkOthers(ctx context.Context, tx pgx.Tx, personID string) error {
+	var others bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM role_assignments ra
+		               JOIN units u ON u.org_id = ra.org_id AND u.id = ra.unit_id AND u.parent_id IS NULL
+		               JOIN persons p ON p.org_id = ra.org_id AND p.id = ra.person_id AND p.active
+		               WHERE ra.builtin_role = 'org_admin' AND ra.person_id <> $1)`, personID).Scan(&others); err != nil {
+		return err
+	}
+	if !others {
+		return ErrLastOrgAdmin
+	}
+	return nil
+}
+
 // GrantsOf returns the grants of person personID in the organisation tx is
 // scoped to: one per assignment, with its role's permissions. A person who is
-// not active, or not the organisation's, has none.
+// not active, or not the organisation's, has none, as does an ID that is not
+// a UUID: it names no one, so it returns no grants and no error.
 func GrantsOf(ctx context.Context, tx pgx.Tx, personID string) (Grants, error) {
 	if err := db.CheckID(personID); err != nil {
 		return nil, nil
