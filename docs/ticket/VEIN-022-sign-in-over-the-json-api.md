@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 10)
 acs: [AC-09, AC-58]
 deferred: [AC-09, AC-58]
 depends_on: [VEIN-021]
-status: todo
+status: dev
 ---
 
 # VEIN-022 — Sign in over the JSON API
