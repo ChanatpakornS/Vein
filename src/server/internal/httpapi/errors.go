@@ -11,6 +11,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/names"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
+	"github.com/ChanatpakornS/Vein/src/server/internal/shifttype"
 	"github.com/ChanatpakornS/Vein/src/server/internal/track"
 )
 
@@ -78,6 +79,12 @@ var refusals = []refusal{
 	{track.ErrNoRanks, &apiError{status: http.StatusUnprocessableEntity, code: "no_ranks"}},
 	{track.ErrDuplicateName, &apiError{status: http.StatusConflict, code: "track_name_taken"}},
 	{track.ErrDuplicateRank, &apiError{status: http.StatusUnprocessableEntity, code: "rank_name_repeated"}},
+	{shifttype.ErrInvalidCode, &apiError{status: http.StatusUnprocessableEntity, code: "shift_code_invalid",
+		params: map[string]any{"max": shifttype.MaxCodeLength}}},
+	{shifttype.ErrInvalidStart, &apiError{status: http.StatusUnprocessableEntity, code: "shift_start_invalid"}},
+	{shifttype.ErrInvalidLength, &apiError{status: http.StatusUnprocessableEntity, code: "shift_length_invalid"}},
+	{shifttype.ErrInvalidColour, &apiError{status: http.StatusUnprocessableEntity, code: "colour_invalid"}},
+	{shifttype.ErrDuplicateCode, &apiError{status: http.StatusConflict, code: "shift_code_taken"}},
 	{names.ErrEmpty, &apiError{status: http.StatusUnprocessableEntity, code: "name_required"}},
 	{names.ErrInvalid, &apiError{status: http.StatusUnprocessableEntity, code: "name_invalid"}},
 	{db.ErrNotFound, errNotFound},

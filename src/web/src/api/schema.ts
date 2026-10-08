@@ -192,6 +192,41 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/shift-types': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The shift types, by code (AC-04) */
+    get: operations['listShiftTypes'];
+    put?: never;
+    /** Add a shift type (AC-04); needs org.manage at its unit, or at the root when it has none. A code is unique per track and unit. */
+    post: operations['createShiftType'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/shift-types/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Change every field of a shift type (AC-04); needs org.manage where it applies and where it will apply */
+    put: operations['updateShiftType'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/line/link': {
     parameters: {
       query?: never;
@@ -363,6 +398,27 @@ export interface components {
     NewTrack: {
       name: string;
       ranks: string[];
+    };
+    ShiftType: {
+      /**
+       * Format: uuid
+       * @description Set in responses; ignored in requests
+       */
+      id?: string;
+      code: string;
+      label: string;
+      /** @description Local start time in the organisation's time zone */
+      start: string;
+      /** @description May run past midnight */
+      lengthMinutes: number;
+      colour: string;
+      /** Format: uuid */
+      trackId: string;
+      /**
+       * Format: uuid
+       * @description Absent for a type that applies across the organisation
+       */
+      unitId?: string;
     };
     StartLineLink: {
       /** @description Must be true: the person agreed to link LINE. */
@@ -776,6 +832,92 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['Track'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  listShiftTypes: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The shift types */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ShiftType'][];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+    };
+  };
+  createShiftType: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ShiftType'];
+      };
+    };
+    responses: {
+      /** @description The shift type */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ShiftType'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  updateShiftType: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ShiftType'];
+      };
+    };
+    responses: {
+      /** @description The shift type */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ShiftType'];
         };
       };
       400: components['responses']['Error'];

@@ -241,6 +241,55 @@
         }
       }
     },
+    "/shift-types": {
+      "get": {
+        "operationId": "listShiftTypes",
+        "x-vein-access": "member",
+        "summary": "The shift types, by code (AC-04)",
+        "responses": {
+          "200": { "description": "The shift types", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/ShiftType" } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "post": {
+        "operationId": "createShiftType",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Add a shift type (AC-04); needs org.manage at its unit, or at the root when it has none. A code is unique per track and unit.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ShiftType" } } } },
+        "responses": {
+          "201": { "description": "The shift type", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ShiftType" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/shift-types/{id}": {
+      "put": {
+        "operationId": "updateShiftType",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Change every field of a shift type (AC-04); needs org.manage where it applies and where it will apply",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ShiftType" } } } },
+        "responses": {
+          "200": { "description": "The shift type", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ShiftType" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/line/link": {
       "post": {
         "operationId": "startLineLink",
@@ -451,6 +500,21 @@
         "required": ["name", "ranks"],
         "additionalProperties": false,
         "properties": { "name": { "type": "string" }, "ranks": { "type": "array", "items": { "type": "string" }, "minItems": 1 } }
+      },
+      "ShiftType": {
+        "type": "object",
+        "required": ["code", "label", "start", "lengthMinutes", "colour", "trackId"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "format": "uuid", "description": "Set in responses; ignored in requests" },
+          "code": { "type": "string", "maxLength": 16 },
+          "label": { "type": "string" },
+          "start": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$", "description": "Local start time in the organisation's time zone" },
+          "lengthMinutes": { "type": "integer", "minimum": 1, "maximum": 1440, "description": "May run past midnight" },
+          "colour": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+          "trackId": { "type": "string", "format": "uuid" },
+          "unitId": { "type": "string", "format": "uuid", "description": "Absent for a type that applies across the organisation" }
+        }
       },
       "StartLineLink": {
         "type": "object",
