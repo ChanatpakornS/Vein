@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 2)
 acs: []
 deferred: []
 depends_on: []
-status: dev
+status: done
 ---
 
 # VEIN-014 — Add the SQL and TypeScript standards
@@ -28,12 +28,22 @@ None — enabler for VEIN-016 to VEIN-026.
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `88725fe` VEIN-014 docs: add SQL and TypeScript standards, and load every skill once per session
+- **Files:** `.claude/skills/sql-standards/SKILL.md` and `.claude/skills/typescript-standards/SKILL.md` (verbatim from the plan, Task 2 Step 2); `AGENTS.md` rows for `*.sql`, `*.ts` and `*.tsx`; `.claude/hooks/enforce_ai_skills.py` keys its marker by the skill's path (`skill_rel` with `/` as `__`); roadmap stack line and Standards note.
+- **Step 1 (bug shown, before the fix):** in a scratch copy with a `*.ts` row, `a.go` printed `Loaded .claude/skills/go-standards/SKILL.md`, then `b.ts` printed only a `Reminder`.
+- **Checks:** Step 4 run from the repository root: `a.go`, `b.sql`, `c.ts` each `Loaded .claude/skills/<name>/SKILL.md`; `d.tsx` and `e.go` `Reminder`. The hook's row regex reads exactly the four table rows. Claude Code registered `sql-standards` and `typescript-standards` as skills once the files existed.
+- **Plan deviations:** none.
+- **Not done:** the SQL standards name the guard's `reviewedDefiners` and `appendOnlyTables`, which Tasks 4 and 7 add; until then README rule 6 ("no function is `SECURITY DEFINER`") is what holds, and the skill says the README wins.
 
 ## QA
 
-Pending.
+Enabler with no ACs, so no acceptance test or coverage gate applies. The Step 4 hook check above is the proof; it was run after the commit with exit 0 and the expected output. No Go or SQL file changed, so the Go suite was not re-run.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-08
+
+- **Blocking:** none.
+- **Non-blocking:** none. The diff is the plan's verified text; the review was done by the orchestrator rather than a `code-improver` dispatch.
