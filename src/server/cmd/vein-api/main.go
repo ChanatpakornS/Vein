@@ -3,7 +3,10 @@
 // Usage:
 //
 //	vein-api          serve the API on VEIN_ADDR (default :8080), connecting
-//	                  as the application role from VEIN_DATABASE_URL
+//	                  as the application role from VEIN_DATABASE_URL; each
+//	                  organisation is served at <slug>.<VEIN_BASE_DOMAIN>
+//	                  (default localhost, where the session cookie is not
+//	                  marked Secure, for development over plain HTTP)
 //	vein-api migrate  apply the database migrations, connecting as the
 //	                  schema owner from VEIN_MIGRATE_URL
 //	vein-api create-org -name N -slug S -admin-staff-id ID -admin-name A [-track T] [-rank R]
@@ -32,6 +35,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/httpapi"
 )
@@ -178,7 +182,20 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 	if ready != nil {
 		ready(ln.Addr().String())
 	}
-	return serveOn(ctx, ln, httpapi.New(pool), shutdownTimeout)
+	return serveOn(ctx, ln, httpapi.NewServer(serverDeps(pool, getenv)), shutdownTimeout)
+}
+
+// serverDeps returns the server's settings: the pool, the base domain from
+// VEIN_BASE_DOMAIN, and Secure session cookies everywhere but on the default
+// base domain, localhost, which development reaches over plain HTTP.
+func serverDeps(pool *db.AppPool, getenv func(string) string) httpapi.Deps {
+	domain := baseDomain(getenv)
+	return httpapi.Deps{
+		Pool:          pool,
+		BaseDomain:    domain,
+		SecureCookies: domain != defaultBaseDomain,
+		Hasher:        auth.DefaultHasher,
+	}
 }
 
 // serveOn serves h on ln until ctx ends, and closes ln. Once ctx ends it

@@ -1,0 +1,151 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Vein API",
+    "version": "1",
+    "description": "The JSON API of Vein. Every request names its organisation by its host, <slug>.<base domain>. Every operation declares who may call it in x-vein-access (public, signedIn, member or permitted) and, when permitted, the permission in x-vein-permission; internal/httpapi's TestRoutesMatchTheContract keeps them equal to the server's route table. Errors are {\"error\":{\"code\",\"params\"}}; the app translates the code."
+  },
+  "servers": [{ "url": "/api/v1" }],
+  "paths": {
+    "/org": {
+      "get": {
+        "operationId": "getOrg",
+        "x-vein-access": "public",
+        "summary": "The organisation the host names",
+        "responses": {
+          "200": { "description": "The organisation", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Org" } } } },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/session": {
+      "post": {
+        "operationId": "signIn",
+        "x-vein-access": "public",
+        "summary": "Sign in with staff ID and password",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignIn" } } } },
+        "responses": {
+          "200": { "$ref": "#/components/responses/Session" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "get": {
+        "operationId": "getSession",
+        "x-vein-access": "signedIn",
+        "summary": "The signed-in person",
+        "responses": {
+          "200": { "$ref": "#/components/responses/Session" },
+          "401": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "delete": {
+        "operationId": "signOut",
+        "x-vein-access": "signedIn",
+        "summary": "Sign out",
+        "responses": {
+          "204": { "description": "Signed out" },
+          "401": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/session/code": {
+      "post": {
+        "operationId": "signInWithCode",
+        "x-vein-access": "public",
+        "summary": "Sign in for the first time with staff ID and one-time code (AC-09)",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignInWithCode" } } } },
+        "responses": {
+          "200": { "$ref": "#/components/responses/Session" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/session/password": {
+      "put": {
+        "operationId": "setPassword",
+        "x-vein-access": "signedIn",
+        "summary": "Set a password; the current one is required once set",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SetPassword" } } } },
+        "responses": {
+          "200": { "$ref": "#/components/responses/Session" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "Error": { "description": "A refusal", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Session": { "description": "The signed-in person", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } } }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["code"],
+            "properties": {
+              "code": { "type": "string" },
+              "params": { "type": "object", "additionalProperties": true }
+            }
+          }
+        }
+      },
+      "Org": {
+        "type": "object",
+        "required": ["name", "slug"],
+        "properties": { "name": { "type": "string" }, "slug": { "type": "string" } }
+      },
+      "Person": {
+        "type": "object",
+        "required": ["id", "staffId", "name"],
+        "properties": { "id": { "type": "string", "format": "uuid" }, "staffId": { "type": "string" }, "name": { "type": "string" } }
+      },
+      "Grant": {
+        "type": "object",
+        "required": ["unitId", "permissions"],
+        "properties": {
+          "unitId": { "type": "string", "format": "uuid" },
+          "permissions": { "type": "array", "items": { "$ref": "#/components/schemas/Permission" } }
+        }
+      },
+      "Permission": {
+        "type": "string",
+        "enum": ["roster.view", "trade.participate", "trade.approve", "vacancy.post", "shift.reassign", "rule.override", "roster.manage", "audit.view", "org.manage", "people.manage", "roles.manage"]
+      },
+      "Session": {
+        "type": "object",
+        "required": ["person", "passwordSet", "grants"],
+        "properties": {
+          "person": { "$ref": "#/components/schemas/Person" },
+          "passwordSet": { "type": "boolean" },
+          "grants": { "type": "array", "items": { "$ref": "#/components/schemas/Grant" } }
+        }
+      },
+      "SignIn": {
+        "type": "object",
+        "required": ["staffId", "password"],
+        "additionalProperties": false,
+        "properties": { "staffId": { "type": "string" }, "password": { "type": "string" } }
+      },
+      "SignInWithCode": {
+        "type": "object",
+        "required": ["staffId", "code"],
+        "additionalProperties": false,
+        "properties": { "staffId": { "type": "string" }, "code": { "type": "string" } }
+      },
+      "SetPassword": {
+        "type": "object",
+        "required": ["password"],
+        "additionalProperties": false,
+        "properties": { "currentPassword": { "type": "string" }, "password": { "type": "string" } }
+      }
+    }
+  }
+}

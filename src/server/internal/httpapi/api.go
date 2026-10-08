@@ -1,0 +1,337 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
+	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/org"
+	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
+)
+
+// requestTimeout bounds every API request, so a handler waiting on the
+// database ends, and serve's pool close is never held up for long.
+const requestTimeout = 15 * time.Second
+
+// maxBodyBytes is the largest request body the API reads.
+const maxBodyBytes = 64 << 10
+
+// sessionCookie is the name of the cookie that holds the session token.
+const sessionCookie = "vein_session"
+
+// Deps are what the server needs.
+type Deps struct {
+	// Pool is the application role's pool.
+	Pool *db.AppPool
+	// BaseDomain is the domain each organisation is a subdomain of, such as
+	// vein.example for wattana.vein.example, or localhost in development.
+	BaseDomain string
+	// SecureCookies marks the session cookie Secure. Set it whenever the
+	// server is reached over HTTPS, which is everywhere but development.
+	SecureCookies bool
+	// Hasher hashes passwords and one-time codes.
+	Hasher auth.Hasher
+	// Now returns the current time; nil means time.Now.
+	Now func() time.Time
+}
+
+// NewServer returns the handler for all of Vein: GET /healthz and the JSON
+// API under /api/v1. It panics if d has no pool or no base domain, because
+// that is a wiring bug that must surface at startup.
+func NewServer(d Deps) http.Handler {
+	return newServer(d, routes)
+}
+
+// server serves the routes of one route table.
+type server struct {
+	Deps
+	routes []route
+}
+
+func newServer(d Deps, table []route) http.Handler {
+	if d.Pool == nil || d.BaseDomain == "" {
+		panic("httpapi.NewServer: Pool and BaseDomain are required")
+	}
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	d.BaseDomain = strings.ToLower(d.BaseDomain)
+	s := &server{Deps: d, routes: table}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", healthz(d.Pool))
+	for i := range table {
+		rt := &table[i]
+		mux.HandleFunc(rt.method+" "+rt.path, func(w http.ResponseWriter, r *http.Request) { s.serve(w, r, rt) })
+	}
+	// Any other path under /api answers as a missing thing does.
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, errNotFound) })
+	return mux
+}
+
+// access says who may call a route.
+type access string
+
+// The access levels, from the most open.
+const (
+	// public needs no session: the organisation page and signing in.
+	public access = "public"
+	// signedIn needs a live session, even one whose person must still set a
+	// password.
+	signedIn access = "signedIn"
+	// member needs a live session whose person has set a password.
+	member access = "member"
+	// permitted is member plus one permission at the unit the handler acts
+	// on, which it names by calling call.authorize.
+	permitted access = "permitted"
+)
+
+// route is one endpoint.
+type route struct {
+	method, path string
+	access       access
+	// perm is the permission a permitted route needs.
+	perm   rbac.Permission
+	handle func(c *call) (status int, body any, err error)
+}
+
+// call is one request to a route, inside the transaction db.InOrg scoped to
+// the organisation the host names.
+type call struct {
+	ctx       context.Context
+	w         http.ResponseWriter
+	r         *http.Request
+	tx        pgx.Tx
+	srv       *server
+	route     *route
+	orgID     string
+	now       time.Time
+	principal auth.Principal // zero without a session
+	grants    rbac.Grants    // a permitted route's caller's grants
+	tree      *org.Tree      // loaded by the first authorize
+
+	authorized  bool           // authorize allowed the call
+	keepOnError bool           // commit even though the handler failed
+	cookies     []*http.Cookie // sent once the transaction commits
+}
+
+// serve runs rt for one request. The response, and any cookie, is written
+// only after the transaction commits, so a client never sees success for a
+// change that was rolled back.
+func (s *server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
+	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+	defer cancel()
+	w.Header().Set("Cache-Control", "no-store")
+	if refused := checkUnsafe(r); refused != nil {
+		writeError(w, refused)
+		return
+	}
+	orgID, err := s.orgOf(ctx, r.Host)
+	if err != nil {
+		s.fail(ctx, w, r, rt, err)
+		return
+	}
+	c := &call{ctx: ctx, w: w, r: r, srv: s, route: rt, orgID: orgID, now: s.Now()}
+	var status int
+	var body any
+	var refusal error // a refusal kept with a committed transaction
+	err = db.InOrg(ctx, s.Pool, orgID, func(tx pgx.Tx) error {
+		c.tx = tx
+		st, b, err := c.run()
+		if err != nil && !c.keepOnError {
+			return err
+		}
+		status, body, refusal = st, b, err
+		return nil
+	})
+	if err != nil {
+		s.fail(ctx, w, r, rt, err)
+		return
+	}
+	for _, ck := range c.cookies {
+		http.SetCookie(w, ck)
+	}
+	switch {
+	case refusal != nil:
+		s.fail(ctx, w, r, rt, refusal)
+	case body == nil:
+		w.WriteHeader(status)
+	default:
+		writeJSON(w, status, body)
+	}
+}
+
+// run checks the caller's access and runs the handler.
+func (c *call) run() (int, any, error) {
+	if ck, err := c.r.Cookie(sessionCookie); err == nil {
+		p, err := auth.Lookup(c.ctx, c.tx, ck.Value, c.now)
+		switch {
+		case err == nil:
+			c.principal = p
+		case !errors.Is(err, auth.ErrNoSession):
+			return 0, nil, err
+		}
+	}
+	if c.route.access != public {
+		if c.principal.PersonID == "" {
+			c.clearSession()
+			// The response clears the stale cookie; keep the transaction,
+			// which changed nothing, so the clearing is sent.
+			c.keepOnError = true
+			return 0, nil, errNoSession
+		}
+		if c.route.access != signedIn && !c.principal.PasswordSet {
+			return 0, nil, errPasswordRequired
+		}
+	}
+	if c.route.access == permitted {
+		var err error
+		if c.grants, err = rbac.GrantsOf(c.ctx, c.tx, c.principal.PersonID); err != nil {
+			return 0, nil, err
+		}
+	}
+	status, body, err := c.route.handle(c)
+	if err == nil && c.route.access == permitted && !c.authorized {
+		return 0, nil, fmt.Errorf("route %s %s returned without calling authorize", c.route.method, c.route.path)
+	}
+	return status, body, err
+}
+
+// authorize returns nil if the caller holds the route's permission at unit
+// unitID, which must be a unit of the organisation; a unit that is not
+// returns an error wrapping db.ErrNotFound, and a unit where the caller lacks
+// the permission, errForbidden. Every permitted route's handler calls it, or
+// authorizeAnywhere, before it reads or changes what the permission guards.
+func (c *call) authorize(unitID string) error {
+	if c.route.access != permitted {
+		return fmt.Errorf("authorize on route %s %s, which is %s, not permitted", c.route.method, c.route.path, c.route.access)
+	}
+	if c.tree == nil {
+		tree, err := org.LoadTree(c.ctx, c.tx)
+		if err != nil {
+			return err
+		}
+		c.tree = tree
+	}
+	ok, err := c.grants.Allows(c.tree, c.route.perm, strings.ToLower(unitID))
+	if errors.Is(err, org.ErrUnknownUnit) {
+		return fmt.Errorf("unit: %w", db.ErrNotFound)
+	}
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errForbidden
+	}
+	c.authorized = true
+	return nil
+}
+
+// authorizeAnywhere returns nil if the caller holds the route's permission
+// at some unit, for a route that lists what any holder may see, and
+// errForbidden otherwise.
+func (c *call) authorizeAnywhere() error {
+	if c.route.access != permitted {
+		return fmt.Errorf("authorizeAnywhere on route %s %s, which is %s, not permitted", c.route.method, c.route.path, c.route.access)
+	}
+	if !c.grants.Anywhere(c.route.perm) {
+		return errForbidden
+	}
+	c.authorized = true
+	return nil
+}
+
+// decode reads the request body, a JSON object, into v. Unknown fields,
+// trailing data and a body over maxBodyBytes are refused.
+func (c *call) decode(v any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(c.w, c.r.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return errBadRequest
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errBadRequest
+	}
+	return nil
+}
+
+// setSession sets the session cookie for s when the response is written.
+func (c *call) setSession(s auth.Session) {
+	c.cookies = append(c.cookies, &http.Cookie{
+		Name: sessionCookie, Value: s.Token, Path: "/", Expires: s.ExpiresAt,
+		MaxAge: int(s.ExpiresAt.Sub(c.now).Seconds()), HttpOnly: true, Secure: c.srv.SecureCookies,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// clearSession clears the session cookie when the response is written.
+func (c *call) clearSession() {
+	c.cookies = append(c.cookies, &http.Cookie{
+		Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: c.srv.SecureCookies,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// orgOf returns the ID of the organisation host names: <slug>.<BaseDomain>,
+// with or without a port. Any other host, and a slug no organisation has,
+// return an error wrapping db.ErrNotFound.
+func (s *server) orgOf(ctx context.Context, host string) (string, error) {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	slug, ok := strings.CutSuffix(strings.ToLower(host), "."+s.BaseDomain)
+	if !ok || slug == "" || strings.Contains(slug, ".") {
+		return "", fmt.Errorf("organisation address: %w", db.ErrNotFound)
+	}
+	return org.IDBySlug(ctx, s.Pool, slug)
+}
+
+// checkUnsafe refuses a request that changes something unless it can only
+// have come from Vein's own pages: a body that is JSON, which a form on
+// another site cannot send without a preflight the server never answers,
+// and no Origin or Sec-Fetch-Site naming another site.
+func checkUnsafe(r *http.Request) *apiError {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return nil
+	}
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		return errBadOrigin
+	}
+	if o := r.Header.Get("Origin"); o != "" {
+		u, err := url.Parse(o)
+		if err != nil || !strings.EqualFold(u.Host, r.Host) {
+			return errBadOrigin
+		}
+	}
+	if r.Method == http.MethodDelete && r.ContentLength == 0 {
+		return nil
+	}
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mt != "application/json" {
+		return errUnsupportedMediaType
+	}
+	return nil
+}
+
+// fail writes err's response. An error the API does not know is logged with
+// the route and never shown: its text may carry a row's values.
+func (s *server) fail(ctx context.Context, w http.ResponseWriter, r *http.Request, rt *route, err error) {
+	ae, known := toAPIError(err)
+	if !known {
+		slog.ErrorContext(ctx, "api: internal error", "method", r.Method, "route", rt.path, "err", err)
+	}
+	writeError(w, ae)
+}
