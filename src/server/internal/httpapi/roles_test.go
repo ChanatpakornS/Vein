@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -346,6 +347,9 @@ func TestAC50RoleAndInviteChangesAreAudited(t *testing.T) {
 			e.ScopeUnitID != s.ward.ID || inv.Code == "" {
 			t.Errorf("event = %+v, want person.invited of Tara", e)
 		}
+		if want := map[string]string{"codeExpiresAt": inv.ExpiresAt.Format(time.RFC3339)}; !maps.Equal(e.After, want) {
+			t.Errorf("after = %v, want %v", e.After, want)
+		}
 		raw, _ := json.Marshal(e)
 		if strings.Contains(string(raw), inv.Code) {
 			t.Errorf("event = %s, has the code %s", raw, inv.Code)
@@ -398,4 +402,104 @@ func TestAC58EveryRouteChecksAccess(t *testing.T) {
 			})
 		}
 	}
+}
+
+// AC-06: an invite replaces a person's code, and signing in with it resets
+// their password, so it is checked for escalation: the caller must hold, at
+// each of the person's assignments, every permission of its role.
+func TestAC06AnInviteIsCheckedForEscalation(t *testing.T) {
+	pool := testdb.New(t)
+	s := setUpStaffed(t, newOrgFixture(t, pool, nil))
+	auditCount := func() int {
+		var n int
+		testdb.InOrg(t, pool, s.org.ID, func(tx pgx.Tx) error {
+			return tx.QueryRow(context.Background(), "SELECT count(*) FROM audit_events").Scan(&n)
+		})
+		return n
+	}
+	invite := func(c *client, p people.Person) *http.Response {
+		return c.do(http.MethodPost, "/api/v1/people/"+p.ID+"/invite", nil)
+	}
+
+	t.Run("AC-06/a ward admin cannot invite an Org Admin homed in their ward", func(t *testing.T) {
+		olga := s.addPerson(t, "O"+randomHex(t, 4), "Olga", s.ward.ID)
+		s.assign(t, olga.ID, s.org.RootUnitID, rbac.RoleRef{Builtin: rbac.OrgAdmin})
+		code := s.invite(t, olga.ID)
+		before := auditCount()
+		expectError(t, invite(s.wardAdmin, olga), http.StatusForbidden, "forbidden")
+		if n := auditCount(); n != before {
+			t.Errorf("audit events went from %d to %d on a refused invite", before, n)
+		}
+		// Olga's own code still signs her in: the refused invite replaced
+		// nothing.
+		s.client(t).mustDo(http.MethodPost, "/api/v1/session/code", map[string]string{"staffId": olga.StaffID, "code": code}, http.StatusOK)
+	})
+	t.Run("AC-06/a ward admin cannot invite an Org Admin of their own ward", func(t *testing.T) {
+		olga := s.addPerson(t, "O"+randomHex(t, 4), "Olga", s.ward.ID)
+		s.assign(t, olga.ID, s.ward.ID, rbac.RoleRef{Builtin: rbac.OrgAdmin})
+		expectError(t, invite(s.wardAdmin, olga), http.StatusForbidden, "forbidden")
+	})
+	t.Run("AC-06/a ward admin cannot invite someone holding a role above their scope", func(t *testing.T) {
+		rob := s.addPerson(t, "R"+randomHex(t, 4), "Rob", s.ward.ID)
+		s.assign(t, rob.ID, s.org.RootUnitID, rbac.RoleRef{Builtin: rbac.Staff})
+		expectError(t, invite(s.wardAdmin, rob), http.StatusForbidden, "forbidden")
+	})
+	t.Run("AC-06/a ward admin invites someone holding nothing beyond them", func(t *testing.T) {
+		tara := s.addPerson(t, "T"+randomHex(t, 4), "Tara", s.ward.ID)
+		s.assign(t, tara.ID, s.ward.ID, rbac.RoleRef{Builtin: rbac.Staff})
+		s.assign(t, tara.ID, s.surgery.ID, rbac.RoleRef{CustomID: customRoleID(t, s, "Viewer", rbac.ViewRoster)})
+		if resp := invite(s.wardAdmin, tara); resp.StatusCode != http.StatusCreated {
+			t.Errorf("invite = %d %s, want 201", resp.StatusCode, readBody(t, resp))
+		}
+	})
+	t.Run("AC-06/a people admin without roles.manage invites someone holding nothing beyond them", func(t *testing.T) {
+		pam := s.addPerson(t, "P"+randomHex(t, 4), "Pam", s.ward.ID)
+		s.assign(t, pam.ID, s.surgery.ID, rbac.RoleRef{CustomID: customRoleID(t, s, "People admin", rbac.ManagePeople, rbac.ViewRoster, rbac.Trade)})
+		pamClient := s.signedIn(t, pam)
+		tara := s.addPerson(t, "T"+randomHex(t, 4), "Tara", s.ward.ID)
+		s.assign(t, tara.ID, s.ward.ID, rbac.RoleRef{Builtin: rbac.Staff})
+		if resp := invite(pamClient, tara); resp.StatusCode != http.StatusCreated {
+			t.Errorf("invite = %d %s, want 201", resp.StatusCode, readBody(t, resp))
+		}
+		// Approver adds trade.approve and more, which Pam does not hold.
+		s.assign(t, tara.ID, s.ward.ID, rbac.RoleRef{Builtin: rbac.Approver})
+		expectError(t, invite(pamClient, tara), http.StatusForbidden, "forbidden")
+	})
+}
+
+// AC-06: a custom role's ID is a UUID in any case; the assignment, its
+// response and its audit event carry it in lower case, as the store does.
+func TestAC06ACustomRoleIDIsLowerCased(t *testing.T) {
+	pool := testdb.New(t)
+	s := setUpStaffed(t, newOrgFixture(t, pool, nil))
+	roleID := customRoleID(t, s, "Viewer", rbac.ViewRoster)
+	tara := s.addPerson(t, "T0001", "Tara", s.ward.ID)
+	a := decodeBody[assignmentBody](t, s.admin.mustDo(http.MethodPost, "/api/v1/role-assignments",
+		map[string]any{"personId": tara.ID, "unitId": s.ward.ID, "role": map[string]string{"customId": strings.ToUpper(roleID)}}, http.StatusCreated))
+	if a.Role.CustomID != roleID {
+		t.Errorf("response role = %q, want %q", a.Role.CustomID, roleID)
+	}
+	var role string
+	testdb.InOrg(t, pool, s.org.ID, func(tx pgx.Tx) error {
+		return tx.QueryRow(context.Background(),
+			"SELECT after->>'role' FROM audit_events WHERE action = 'role.assigned' AND target_id = $1", a.ID).Scan(&role)
+	})
+	if role != roleID {
+		t.Errorf("audited role = %q, want %q", role, roleID)
+	}
+}
+
+// A route that reads no body takes an empty request without a
+// Content-Type; a route that reads one still needs JSON.
+func TestABodylessRouteTakesAnEmptyRequest(t *testing.T) {
+	pool := testdb.New(t)
+	s := setUpStaffed(t, newOrgFixture(t, pool, nil))
+	tara := s.addPerson(t, "T0001", "Tara", s.ward.ID)
+	if resp := s.admin.do(http.MethodPost, "/api/v1/people/"+tara.ID+"/invite", nil); resp.StatusCode != http.StatusCreated {
+		t.Errorf("invite with no body = %d %s, want 201", resp.StatusCode, readBody(t, resp))
+	}
+	expectError(t, s.admin.do(http.MethodPost, "/api/v1/roles", nil), http.StatusUnsupportedMediaType, "unsupported_media_type")
+	s.admin.header = http.Header{"Content-Type": {"application/json"}}
+	defer func() { s.admin.header = nil }()
+	expectError(t, s.admin.do(http.MethodPost, "/api/v1/roles", nil), http.StatusBadRequest, "bad_request")
 }

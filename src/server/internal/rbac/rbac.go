@@ -190,3 +190,22 @@ func (g Grants) CheckGrantable(tree *org.Tree, unitID string, perms []Permission
 	}
 	return nil
 }
+
+// CheckCovers returns nil if the person whose grants are g holds, at the
+// unit of each grant of other, every permission of that grant: acting as
+// other's person would give them nothing they lack. Otherwise it returns
+// ErrEscalation, or an error wrapping org.ErrUnknownUnit.
+func (g Grants) CheckCovers(tree *org.Tree, other Grants) error {
+	for _, o := range other {
+		held, err := g.At(tree, o.UnitID)
+		if err != nil {
+			return err
+		}
+		for _, p := range o.Permissions {
+			if !slices.Contains(held, p) {
+				return ErrEscalation
+			}
+		}
+	}
+	return nil
+}

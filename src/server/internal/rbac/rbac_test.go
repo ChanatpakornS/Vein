@@ -122,6 +122,36 @@ func TestCheckGrantableRefusesEscalation(t *testing.T) {
 	}
 }
 
+func TestCheckCoversRefusesActingAsSomeoneWhoHoldsMore(t *testing.T) {
+	tr := tree(t)
+	// A "people admin" at Surgery who holds what Staff holds, and no
+	// roles.manage.
+	peopleAdmin := rbac.Grants{{UnitID: "surgery", Permissions: []rbac.Permission{rbac.ManagePeople, rbac.ViewRoster, rbac.Trade}}}
+	tests := []struct {
+		name  string
+		g     rbac.Grants
+		other rbac.Grants
+		want  error
+	}{
+		{"AC-06/covers someone with no role", peopleAdmin, nil, nil},
+		{"AC-06/covers Staff inside its subtree", peopleAdmin, rbac.Grants{{UnitID: "5a", Permissions: rbac.Staff.Permissions()}}, nil},
+		{"AC-06/does not cover Staff above its subtree", peopleAdmin, rbac.Grants{{UnitID: "hospital", Permissions: rbac.Staff.Permissions()}}, rbac.ErrEscalation},
+		{"AC-06/does not cover an Org Admin", peopleAdmin, rbac.Grants{{UnitID: "5a", Permissions: rbac.OrgAdmin.Permissions()}}, rbac.ErrEscalation},
+		{"AC-06/does not cover one grant of several it lacks", peopleAdmin, rbac.Grants{
+			{UnitID: "5a", Permissions: rbac.Staff.Permissions()}, {UnitID: "5a", Permissions: rbac.Approver.Permissions()},
+		}, rbac.ErrEscalation},
+		{"AC-06/Org Admin at the root covers anyone", rbac.Grants{{UnitID: "hospital", Permissions: rbac.OrgAdmin.Permissions()}},
+			rbac.Grants{{UnitID: "hospital", Permissions: rbac.OrgAdmin.Permissions()}}, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.g.CheckCovers(tr, tc.other); !errors.Is(err, tc.want) {
+				t.Errorf("CheckCovers = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestKnownAndValid(t *testing.T) {
 	if !rbac.Known(rbac.ManageRoles) || rbac.Known("roles.everything") {
 		t.Error("Known does not match the catalogue")

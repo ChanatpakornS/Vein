@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -137,6 +138,34 @@ func TestAC09CreateOrgInvitesItsFirstOrgAdmin(t *testing.T) {
 			want := map[string]string{"name": "Administration", "ranks": `["Administrator"]`}
 			if len(after) != len(want) || after["name"] != want["name"] || after["ranks"] != want["ranks"] {
 				t.Errorf("track.created after = %q, want %q", after, want)
+			}
+			return nil
+		})
+	})
+
+	t.Run("AC-50/the first person's events name their fields in camelCase, as the API does", func(t *testing.T) {
+		testdb.InOrg(t, pool, orgID, func(tx pgx.Tx) error {
+			o, err := org.Get(ctx, tx)
+			if err != nil {
+				return err
+			}
+			var personID, assignmentID string
+			if err := tx.QueryRow(ctx, "SELECT person_id::text, id::text FROM role_assignments").Scan(&personID, &assignmentID); err != nil {
+				return err
+			}
+			want := map[string]map[string]string{
+				"person.created": {"staffId": "A0001", "name": "Somchai Jaidee", "homeUnitId": o.RootUnitID},
+				"role.assigned":  {"id": assignmentID, "personId": personID, "unitId": o.RootUnitID, "role": "org_admin"},
+				"person.invited": {"codeExpiresAt": "2026-10-07T09:00:00Z"},
+			}
+			for action, w := range want {
+				var after map[string]string
+				if err := tx.QueryRow(ctx, "SELECT after FROM audit_events WHERE action = $1", action).Scan(&after); err != nil {
+					return err
+				}
+				if !maps.Equal(after, w) {
+					t.Errorf("%s after = %q, want %q", action, after, w)
+				}
 			}
 			return nil
 		})

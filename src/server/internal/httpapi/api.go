@@ -153,7 +153,7 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
 	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 	defer cancel()
 	w.Header().Set("Cache-Control", "no-store")
-	if refused := checkUnsafe(r); refused != nil {
+	if refused := checkUnsafe(r, rt); refused != nil {
 		writeError(w, refused)
 		return
 	}
@@ -359,8 +359,11 @@ func (s *server) orgOf(ctx context.Context, host string) (string, error) {
 // have come from Vein's own pages: a body that is JSON, which a form on
 // another site cannot send without a preflight the server never answers,
 // and no Origin or Sec-Fetch-Site naming another origin. same-site is
-// refused too: a sibling subdomain is another organisation.
-func checkUnsafe(r *http.Request) *apiError {
+// refused too: a sibling subdomain is another organisation. A route that
+// reads no body takes an empty request whatever its Content-Type, leaning
+// on the origin checks and the Lax session cookie; a route that reads one
+// still needs JSON.
+func checkUnsafe(r *http.Request, rt *route) *apiError {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return nil
@@ -375,7 +378,7 @@ func checkUnsafe(r *http.Request) *apiError {
 			return errBadOrigin
 		}
 	}
-	if r.Method == http.MethodDelete && r.ContentLength == 0 {
+	if rt.body == nil && r.ContentLength == 0 {
 		return nil
 	}
 	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))

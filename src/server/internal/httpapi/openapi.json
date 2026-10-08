@@ -152,7 +152,7 @@
         "operationId": "invitePerson",
         "x-vein-access": "permitted",
         "x-vein-permission": "people.manage",
-        "summary": "Give a person a new one-time code, shown once (AC-09); needs people.manage at their home unit",
+        "summary": "Give a person a new one-time code, shown once (AC-09); needs people.manage at their home unit and, since the code resets their password, every permission of each of their roles at its unit (403 otherwise, AC-06). Takes no body.",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
         "responses": {
           "201": { "description": "The code, shown once", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Invite" } } } },

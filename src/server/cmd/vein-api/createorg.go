@@ -134,11 +134,11 @@ func createOrg(ctx context.Context, args []string, getenv func(string) string, o
 			{Action: "track.created", TargetType: "track", TargetID: tr.ID, TargetLabel: tr.Name, ScopeUnitID: o.RootUnitID,
 				After: map[string]string{"name": tr.Name, "ranks": rankNames(tr)}},
 			{Action: "person.created", TargetType: "person", TargetID: admin.ID, TargetLabel: admin.Name, ScopeUnitID: o.RootUnitID,
-				After: map[string]string{"staff_id": admin.StaffID, "name": admin.Name, "home_unit_id": o.RootUnitID}},
+				After: map[string]string{"staffId": admin.StaffID, "name": admin.Name, "homeUnitId": o.RootUnitID}},
 			{Action: "role.assigned", TargetType: "role_assignment", TargetID: assignment.ID, TargetLabel: admin.Name, ScopeUnitID: o.RootUnitID,
-				After: map[string]string{"person_id": admin.ID, "unit_id": o.RootUnitID, "role": string(rbac.OrgAdmin)}},
+				After: map[string]string{"id": assignment.ID, "personId": admin.ID, "unitId": o.RootUnitID, "role": string(rbac.OrgAdmin)}},
 			{Action: "person.invited", TargetType: "person", TargetID: admin.ID, TargetLabel: admin.Name, ScopeUnitID: o.RootUnitID,
-				After: map[string]string{"code_expires_at": expires.UTC().Format(time.RFC3339)}},
+				After: map[string]string{"codeExpiresAt": expires.UTC().Format(time.RFC3339)}},
 		} {
 			if err := audit.Record(ctx, tx, audit.Operator, ev); err != nil {
 				return err

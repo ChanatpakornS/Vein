@@ -147,14 +147,18 @@ func assignRole(c *call) (int, any, error) {
 	if err := c.authorize(unitID); err != nil {
 		return 0, nil, err
 	}
-	perms, err := rbac.RolePermissions(c.ctx, c.tx, in.Role.ref())
+	// A UUID may come in either case; the response and the event carry it
+	// as the store does.
+	ref := in.Role.ref()
+	ref.CustomID = strings.ToLower(ref.CustomID)
+	perms, err := rbac.RolePermissions(c.ctx, c.tx, ref)
 	if err != nil {
 		return 0, nil, err
 	}
 	if err := c.grants.CheckGrantable(c.tree, unitID, perms); err != nil {
 		return 0, nil, err
 	}
-	a, err := rbac.Assign(c.ctx, c.tx, p.ID, unitID, in.Role.ref())
+	a, err := rbac.Assign(c.ctx, c.tx, p.ID, unitID, ref)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -182,11 +186,11 @@ func unassignRole(c *call) (int, any, error) {
 	if err := c.grants.CheckGrantable(c.tree, a.UnitID, perms); err != nil {
 		return 0, nil, err
 	}
-	removed, err := rbac.Unassign(c.ctx, c.tx, a.ID)
+	p, err := people.Get(c.ctx, c.tx, a.PersonID)
 	if err != nil {
 		return 0, nil, err
 	}
-	p, err := people.Get(c.ctx, c.tx, removed.PersonID)
+	removed, err := rbac.Unassign(c.ctx, c.tx, a.ID)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -203,7 +207,10 @@ type inviteBody struct {
 
 // invitePerson gives a person a new one-time code to sign in with (AC-09),
 // for whoever holds people.manage at the person's home unit to hand over.
-// The code is shown once, in this response, and never recorded.
+// Signing in with the code resets the person's password, so the caller must
+// also hold every permission of each of the person's roles at its unit (no
+// escalation, AC-06). The code is shown once, in this response, and never
+// recorded.
 func invitePerson(c *call) (int, any, error) {
 	p, err := people.Get(c.ctx, c.tx, c.r.PathValue("id"))
 	if err != nil {
@@ -212,12 +219,23 @@ func invitePerson(c *call) (int, any, error) {
 	if err := c.authorize(p.HomeUnitID); err != nil {
 		return 0, nil, err
 	}
+	held, err := rbac.GrantsOf(c.ctx, c.tx, p.ID)
+	if err != nil {
+		return 0, nil, err
+	}
+	tree, err := c.loadTree()
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := c.grants.CheckCovers(tree, held); err != nil {
+		return 0, nil, err
+	}
 	code, expires, err := auth.Invite(c.ctx, c.tx, c.srv.Hasher, p.ID, c.now)
 	if err != nil {
 		return 0, nil, err
 	}
 	if err := c.record(audit.Event{Action: "person.invited", TargetType: "person", TargetID: p.ID, TargetLabel: p.Name,
-		ScopeUnitID: p.HomeUnitID, After: map[string]string{"code_expires_at": expires.UTC().Format(time.RFC3339)}}); err != nil {
+		ScopeUnitID: p.HomeUnitID, After: map[string]string{"codeExpiresAt": expires.UTC().Format(time.RFC3339)}}); err != nil {
 		return 0, nil, err
 	}
 	return http.StatusCreated, inviteBody{Code: code, ExpiresAt: expires.UTC()}, nil
