@@ -37,7 +37,8 @@ type Request struct {
 // Begin records, in the organisation tx is scoped to, that person personID,
 // signed in with session sessionID, consented at now to link LINE, and
 // returns the state to send to LINE, which only this session can use, once,
-// within RequestLifetime. A person or session that is not the
+// within RequestLifetime. It deletes the session's earlier requests, so
+// only the latest state is live. A person or session that is not the
 // organisation's returns an error wrapping db.ErrNotFound.
 func Begin(ctx context.Context, tx pgx.Tx, personID, sessionID string, now time.Time) (string, error) {
 	for _, id := range []string{personID, sessionID} {
@@ -52,6 +53,9 @@ func Begin(ctx context.Context, tx pgx.Tx, personID, sessionID string, now time.
 	state := base64.RawURLEncoding.EncodeToString(b)
 	sum := sha256.Sum256([]byte(state))
 	err := db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		if _, err := sp.Exec(ctx, "DELETE FROM line_link_requests WHERE session_id = $1", sessionID); err != nil {
+			return err
+		}
 		_, err := sp.Exec(ctx, `
 			INSERT INTO line_link_requests (person_id, session_id, state_hash, consented_at, expires_at)
 			VALUES ($1, $2, $3, $4, $5)`, personID, sessionID, sum[:], now, now.Add(RequestLifetime))

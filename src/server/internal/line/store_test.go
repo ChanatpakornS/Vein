@@ -176,6 +176,58 @@ func TestAC09LinksAndUnlinks(t *testing.T) {
 	})
 }
 
+// AC-09: a new start replaces the session's earlier request, so only the
+// latest state is live.
+func TestAC09OnlyTheLatestStateOfASessionIsLive(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	s := newSignedIn(t, pool)
+
+	var first, second, bees string
+	testdb.InOrg(t, pool, s.org.ID, func(tx pgx.Tx) error {
+		var err error
+		if bees, err = line.Begin(ctx, tx, s.bee.ID, s.beeS.ID, t0); err != nil {
+			return err
+		}
+		if first, err = line.Begin(ctx, tx, s.ann.ID, s.annS.ID, t0); err != nil {
+			return err
+		}
+		second, err = line.Begin(ctx, tx, s.ann.ID, s.annS.ID, t0.Add(time.Minute))
+		return err
+	})
+	testdb.InOrg(t, pool, s.org.ID, func(tx pgx.Tx) error {
+		var n int
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM line_link_requests WHERE session_id = $1", s.annS.ID).Scan(&n); err != nil {
+			return err
+		}
+		if n != 1 {
+			t.Errorf("Ann's session has %d requests, want 1", n)
+		}
+		return nil
+	})
+	claim := func(sessionID, state string) error {
+		return testdb.InOrgRolledBack(t, pool, s.org.ID, func(tx pgx.Tx) error {
+			_, err := line.Claim(ctx, tx, sessionID, state, t0.Add(2*time.Minute))
+			return err
+		})
+	}
+	t.Run("AC-09/the earlier state is dead", func(t *testing.T) {
+		if err := claim(s.annS.ID, first); !errors.Is(err, line.ErrUnknownState) {
+			t.Errorf("Claim the first state = %v, want ErrUnknownState", err)
+		}
+	})
+	t.Run("AC-09/the latest state works", func(t *testing.T) {
+		if err := claim(s.annS.ID, second); err != nil {
+			t.Errorf("Claim the latest state = %v", err)
+		}
+	})
+	t.Run("AC-09/another session's request is untouched", func(t *testing.T) {
+		if err := claim(s.beeS.ID, bees); err != nil {
+			t.Errorf("Claim Bee's state = %v", err)
+		}
+	})
+}
+
 // AC-50: relinking reports the consent of the link it replaced, so the
 // audit event can say a link was replaced.
 func TestAC50LinkReportsTheConsentItReplaces(t *testing.T) {

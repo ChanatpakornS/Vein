@@ -426,13 +426,17 @@ func TestAC09LINELinkingOverRealHTTPWithAFakeLINEServer(t *testing.T) {
 		if len(s1) < 43 || s1 == s2 {
 			t.Errorf("states %q and %q: want two different states of 32 random bytes", s1, s2)
 		}
-		sum := sha256.Sum256([]byte(s1))
+		sum := sha256.Sum256([]byte(s2))
 		tokSum := sha256.Sum256([]byte(tok))
 		n := w.count(o, `SELECT count(*) FROM line_link_requests r JOIN sessions s ON s.org_id = r.org_id AND s.id = r.session_id
 			WHERE r.state_hash = $1 AND r.person_id = $2 AND s.token_hash = $3 AND r.consented_at = $4 AND r.expires_at = $5`,
 			sum[:], p.ID, tokSum[:], qaT0, qaT0.Add(10*time.Minute))
 		if n != 1 {
-			t.Errorf("no request for the state's hash, this session, consented at %v, expiring ten minutes later", qaT0)
+			t.Errorf("no request for the second start's state hash, this session, consented at %v, expiring ten minutes later", qaT0)
+		}
+		firstSum := sha256.Sum256([]byte(s1))
+		if n := w.count(o, "SELECT count(*) FROM line_link_requests WHERE state_hash = $1", firstSum[:]); n != 0 {
+			t.Errorf("%d requests left for the first start's state, want 0: only the latest state is live", n)
 		}
 		if n := w.count(o, "SELECT count(*) FROM line_link_requests WHERE position(convert_to($1, 'UTF8') IN state_hash) > 0", s1); n != 0 {
 			t.Error("the state is stored in clear")

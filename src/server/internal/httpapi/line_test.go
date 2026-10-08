@@ -285,6 +285,22 @@ func TestAC09ACallbackWithoutASessionGoesToTheFailurePage(t *testing.T) {
 	}
 }
 
+// AC-09: starting again replaces the session's earlier request, so only the
+// latest state links.
+func TestAC09OnlyTheLatestStartLinks(t *testing.T) {
+	pool := testdb.New(t)
+	f := newOrgFixture(t, pool, nil).withLINE(fakeLINE{})
+	c := f.signedIn(t, f.addPerson(t, "N0001", "Ann", f.ward.ID))
+	first, _ := startLink(t, c)
+	second, _ := startLink(t, c)
+	if got := comeBack(t, c, url.Values{"code": {"code-for-" + lineUserID(1)}, "state": {first}}); got != lineFailed {
+		t.Errorf("the earlier state sends the browser to %q, want %q", got, lineFailed)
+	}
+	if got := comeBack(t, c, url.Values{"code": {"code-for-" + lineUserID(1)}, "state": {second}}); got != lineLinked {
+		t.Errorf("the latest state sends the browser to %q, want %q", got, lineLinked)
+	}
+}
+
 // AC-09: an unknown or expired state is logged at warn, with the route and
 // the person, and never the state.
 func TestAC09AnUnknownStateIsLoggedWithoutTheState(t *testing.T) {
