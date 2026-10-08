@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 6)
 acs: [AC-05, AC-06]
 deferred: [AC-05, AC-06]
 depends_on: [VEIN-032]
-status: dev
+status: qa
 ---
 
 # VEIN-033 — Manage people and list role assignments
@@ -30,7 +30,13 @@ Admins list people, add and remove secondary units, and deactivate or reactivate
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `6756c59` VEIN-033 feat: manage people and list role assignments
+- **Files:** `internal/people/manage.go`, `manage_test.go`, `internal/auth/end_sessions_test.go`, `internal/httpapi/manage_people_test.go` (new); `internal/auth/store.go` (`EndSessions`), `internal/rbac/store.go` (`Listed`, `ListAssignments`), `internal/httpapi/people.go`, `roles.go`, `routes.go`, `errors.go` (`home_membership`), `openapi.json`, `admin_qa_helpers_test.go` (`rbacOrg.member`), `vein023_acceptance_test.go` (five AC-58 targets); `src/web/src/api/schema.ts`
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0; `pnpm check:api`, `typecheck`, `test` pass; coverage `--ticket VEIN-033 --check` PASS (AC-05, AC-06).
+- **Plan deviations:** reactivating checks cover of the roles the person gets back, after the update in the same transaction (`TestAC06ReactivatingNeedsCoverOfTheRolesTheyGetBack`); `SetActive` locks the row and writes only on a change, and setting the same state records no event; people writes take `c.lockTree()` in `managedPerson`; membership events are recorded under the home unit.
+- **Not done:** no store-level test for `rbac.ListAssignments` (covered over HTTP); screens are VEIN-038 and VEIN-039.
 
 ## QA
 
