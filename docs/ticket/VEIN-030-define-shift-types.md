@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 3)
 acs: [AC-04]
 deferred: [AC-04]
 depends_on: [VEIN-029]
-status: feedback
+status: done
 ---
 
 # VEIN-030 — Define shift types
@@ -37,6 +37,14 @@ Shift types (code, label, start, length, colour, track, optional unit) are store
 - **Plan deviations:** create and update take the organisation lock before authorising (`TestAC06AShiftTypeWriteIsAuthorisedAgainstTheTreeItWaitedFor`, fails without the lock); no guard list change; diffs placed by content.
 - **Not done:** screens (VEIN-037); `Match` is called by Plan 4's roster import.
 
+### Round 2
+
+- **Commits:** `768c717` VEIN-030 fix: no event for an unchanged shift type, clean Match inputs and refuse an unknown unit
+- **Files:** `internal/shifttype/shifttype.go`, `shifttype_test.go`, `writeerror_internal_test.go` (new); `internal/httpapi/shifttypes.go`, `shifttypes_test.go`, `openapi.json`, `vein030_acceptance_test.go` (QA's, `Match` call site only); `src/web/src/api/schema.ts` regenerated
+- **Fixes:** (1) a PUT that changes nothing answers 200 and records nothing (`TestAC04AShiftTypeChangeThatChangesNothingRecordsNoEvent`). (2) `Match(tree, types, code, trackID, unitID) (Type, bool, error)` cleans the code, lowercases the IDs, and errors on an unknown unit or an uncleanable code (`TestAC04MatchCleansItsInputsAndRefusesAnUnknownUnit`); Plan 4's import must skip empty cells before calling it.
+- **Ride-alongs:** `writeError` maps the table's code, length, start and colour checks (`TestAC04WriteErrorMapsTheTablesChecks`); the `updateShiftType` summary says omitting `unitId` makes the type organisation-wide.
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0; `pnpm check:api`, `typecheck`, `test` exit 0; coverage `--ticket VEIN-030 --check` PASS (AC-04, 210 tests). QA's `Match` call site takes the extra error; no assertion changed.
+
 ## QA
 
 ### Round 1 — PASS
@@ -61,3 +69,9 @@ Shift types (code, label, start, length, colour, track, optional unit) are store
   1. `shifttypes.go:104`: a PUT that changes nothing writes `shift_type.updated` with identical before and after, against the rule `updateUnit` follows. Skip the event when nothing changed; still answer 200. (review)
   2. `shifttype.go:232-255` `Match`: inputs are not cleaned (a roster cell with a trailing space or zero-width character, or upper-case IDs, matches nothing), and an unknown unit is swallowed, leaving only organisation-wide types. Clean the code with `CleanCode`, lowercase both IDs, and return an error for an unknown unit (`(Type, bool, error)`), before Plan 4 depends on it. (review)
 - **Non-blocking** (ride along): map `shift_types_colour_format`, `_start_check`, `_length_check`, `_code_check` in `writeError` to their `ErrInvalid*` (review); say in the `updateShiftType` summary that omitting `unitId` makes the type organisation-wide (review). Left: event scope on a moved or organisation-wide type, for Plan 9 with VEIN-029's (review; QA); the order of 404/403 vs 422 checks (review).
+
+### Round 2 — 2026-10-08
+
+- **Checked by the orchestrator:** `gofmt -l .` empty, `go vet ./...` exit 0, `go test -race -count=1` for `httpapi` and `shifttype` ok, coverage `--ticket VEIN-030 --check` PASS.
+- **Blocking:** none. Both round 1 items fixed, with the ride-alongs.
+- **Non-blocking** (left): event scope of a moved or organisation-wide type (Plan 9); the order of 404/403 and 422 checks.

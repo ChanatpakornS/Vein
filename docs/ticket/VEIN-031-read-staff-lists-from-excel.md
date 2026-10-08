@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 4)
 acs: [AC-05]
 deferred: [AC-05]
 depends_on: [VEIN-028]
-status: todo
+status: dev
 ---
 
 # VEIN-031 — Read staff lists from Excel
