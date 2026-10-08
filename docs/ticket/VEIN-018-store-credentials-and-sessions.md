@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 6)
 acs: [AC-09, AC-58]
 deferred: [AC-09, AC-58]
 depends_on: [VEIN-016, VEIN-017]
-status: feedback
+status: done
 ---
 
 # VEIN-018 — Store credentials and sessions
@@ -39,6 +39,13 @@ Invite, sign in with a code or password, set a password, look up a session and s
 - **Plan deviations:** the VEIN-017 carry-over: `maxSecretBytes` (512) and `hashable`; an over-long secret is never hashed, reads as a wrong password, counts toward the lock, in `SignIn` and also in `SignInWithCode` and `SetPassword`'s current password; extra subtests ("a secret too long to be a password reads and counts as a wrong one", "the longest password in bytes still signs in") and `TestHashableRefusesOnlySecretsLongerThanAnyPassword`; the 0006 pin kept at `b7d321…` (the plan's diff context was stale).
 - **Not done:** none; no timing test proves an over-long secret is not hashed (the boundary test and review carry it).
 
+### Round 2
+
+- **Commits:** `5b0bb87` fix: count and lock SetPassword, waste a hash when locked, re-check the session (prefixed `VEIN-018`)
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0; `-count=5 -run TestAC09 ./internal/auth/` exit 0; all five new subtests failed first.
+- **Feedback addressed:** `SetPassword` locks the row with `failed_attempts` and `locked_until`, refuses with `LockedError` while locked, counts a wrong or over-long current password through `credentialsRow.fail`, and resets the count on success; `checkLock` spends `Waste` before `LockedError` in `SignIn`, `SignInWithCode` and `SetPassword`; after the lock, `SetPassword` checks the session exists, is the person's and is unexpired, else `ErrNoSession`. Tests in `store_set_password_test.go` (wrong current passwords count with wrong sign-ins; refused while locked; a locked sign-in spends a hash; an expired session cannot set a password; a sign-in with a new code wins over a password set from the old session).
+- **Plan deviations:** `SetPassword` takes `now`; QA's `store_concurrency_acceptance_test.go` gains that one argument; the `setPassword` test helper commits whatever the result, as the HTTP layer must.
+
 ## QA
 
 ### Round 1 — PASS
@@ -65,3 +72,8 @@ Invite, sign in with a code or password, set a password, look up a session and s
 - **Non-blocking:**
   - Expired sessions are never deleted (`store.go:285`); the plan accepts this until the jobs table (A4).
   - `SignOut` treats a malformed session ID as success (`store.go:282`), as documented.
+
+### Round 2 — 2026-10-08
+
+- **Blocking:** none. Focused check by the orchestrator: the only QA-file change is the added `now` argument; `gofmt`, `go vet`, `go test -race -count=3 ./internal/auth/` and the coverage script's full run (`--ticket VEIN-018 --check`, PASS: AC-09 and AC-58) all clean.
+- **Carried to VEIN-022:** the HTTP layer commits after `ErrInvalidCredentials` or `LockedError` from `SignIn`, `SignInWithCode` and `SetPassword`, so failures are counted.

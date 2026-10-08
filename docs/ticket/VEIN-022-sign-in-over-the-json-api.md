@@ -24,6 +24,7 @@ status: todo
 
 ## Design notes
 
+- From VEIN-018: commit the transaction after `ErrInvalidCredentials` or `LockedError` from `SignIn`, `SignInWithCode` and `SetPassword`, so failed attempts are counted; `SetPassword` takes `now`.
 - `internal/httpapi` (`api.go`, `routes.go`, `errors.go`, `session.go`, `openapi.json`): one route table declares each route's access; each request runs in one `InOrg` transaction and the response is written after commit.
 - Unsafe requests must be same-origin JSON; every request has a 15-second deadline under `r.Context()` (VEIN-011 carry-over).
 - From VEIN-016: lowercase the host's first label before `org.IDBySlug`, which matches exactly (DNS names are case-insensitive).

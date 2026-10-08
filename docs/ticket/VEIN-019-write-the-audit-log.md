@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 7)
 acs: [AC-50]
 deferred: [AC-50]
 depends_on: [VEIN-018]
-status: todo
+status: dev
 ---
 
 # VEIN-019 — Write the audit log
