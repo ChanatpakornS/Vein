@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 6)
 acs: [AC-05, AC-06]
 deferred: [AC-05, AC-06]
 depends_on: [VEIN-032]
-status: todo
+status: dev
 ---
 
 # VEIN-033 — Manage people and list role assignments
