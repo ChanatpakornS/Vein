@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md (Task 5)
 acs: [AC-09]
 deferred: [AC-09]
 depends_on: []
-status: dev
+status: qa
 ---
 
 # VEIN-017 — Hash passwords and one-time codes
@@ -29,7 +29,13 @@ Passwords and one-time codes are hashed with argon2id and checked; codes are typ
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `d6a171d` feat(auth): argon2id hashing, password rules, one-time codes and session tokens (prefixed `VEIN-017`)
+- **Files:** `src/server/go.mod`, `go.sum`; `internal/auth/hash.go`, `secrets.go`, `hash_test.go`, `secrets_test.go`
+- **Checks:** red step failed as the plan expects ("no non-test Go files"); `go test -race ./internal/auth/` exit 0 (`TestHasherHashesAndVerifies`, `TestVerifyRefusesAHashItCannotRead`, `TestCheckPassword`, `TestTokens`, `TestAC09OneTimeCodes/AC-09/*`); `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0 (10 packages).
+- **Plan deviations:** none in the result; `golang.org/x/crypto v0.55.0` is a direct dependency, as the plan's `go.mod` shows.
+- **Not done:** none; the browser journey for AC-09 is VEIN-026's.
 
 ## QA
 

@@ -23,6 +23,7 @@ An invited person signs in with their code, sets a password, and is asked to lin
 
 ## Design notes
 
+- **Superseded in part (2026-10-08):** the product owner approved a Next.js static export with TanStack Query in place of Vite and React Router ([decision](../raw/2026-10-08-frontend-nextjs-decision.md)). Re-check Plan 2's Tasks 13–14 against it with the system designer before this ticket starts.
 - Screens: first sign-in, set password, link LINE, sign in, home; `SessionGate` redirects people with no session or no password yet.
 - Vitest results reach the coverage script through `pnpm test:json` (`--results src/web/test-results/vitest.json`).
 - Full steps and verified code: the plan, Task 14.

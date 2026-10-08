@@ -21,6 +21,7 @@ None — enabler for VEIN-026.
 
 ## Design notes
 
+- **Superseded in part (2026-10-08):** the product owner approved a Next.js static export with TanStack Query in place of Vite and React Router ([decision](../raw/2026-10-08-frontend-nextjs-decision.md)). Re-check Plan 2's Tasks 13–14 against it with the system designer before this ticket starts.
 - Vite, React 19, React Router, TanStack Query, i18next, Tailwind 4, Vitest with Testing Library, ESLint, Prettier, openapi-typescript and openapi-fetch, pinned exactly.
 - `pnpm gen:api` and `check:api` keep the generated types in step with `openapi.json`; `internal/httpapi/web.go` serves the build with the `index.html` fallback, mounted at `/` without a method (a `GET /` pattern panics beside `/api/`).
 - Full steps and verified code: the plan, Task 13.
