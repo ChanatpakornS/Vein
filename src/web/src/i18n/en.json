@@ -48,6 +48,10 @@
       "failed": "LINE could not be linked. Please try again."
     }
   },
+  "lock": {
+    "later": "Too many wrong tries. Please try again later.",
+    "onDate": "Too many wrong tries. Try again after {{time}} on {{date}}."
+  },
   "error": {
     "unknown": "Something went wrong. Please try again.",
     "internal": "Something went wrong. Please try again.",
@@ -66,6 +70,9 @@
     "person_inactive": "This account has been switched off. Please contact your administrator.",
     "consent_required": "Please agree before linking LINE.",
     "line_unavailable": "LINE cannot be linked yet. You can skip this for now.",
-    "forbidden": "You are not allowed to do this."
+    "forbidden": "You are not allowed to do this.",
+    "bad_origin": "This request did not come from the hospital's own address. Reload the page, or open the app from the hospital's own web address.",
+    "payload_too_large": "What was sent is too large.",
+    "unsupported_media_type": "Vein cannot read what was sent. Reload the page and try again."
   }
 }

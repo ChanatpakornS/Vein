@@ -26,7 +26,9 @@ export function SessionGate({ children }: { children: ReactNode }) {
       router.replace(to);
     }
   }, [router, to]);
-  if (session.isError) {
+  // A failed refetch keeps the session it had; only with none is there
+  // nothing to show but the error.
+  if (session.data === undefined && session.isError) {
     return <ErrorMessage error={session.error} />;
   }
   if (!session.data?.passwordSet) {

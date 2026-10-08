@@ -1,18 +1,29 @@
 'use client';
 
-import { useId } from 'react';
+import { useId, type Ref } from 'react';
 
-// Field is a labelled text input.
-export function Field(props: {
+// Field is a labelled text input. An invalid field says so with
+// aria-invalid and names the message that says why, errorId, in its
+// description after its hint.
+export function Field({
+  ref,
+  ...props
+}: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   type?: 'text' | 'password';
   autoComplete: string;
   hint?: string;
+  invalid?: boolean;
+  errorId?: string;
+  ref?: Ref<HTMLInputElement>;
 }) {
   const id = useId();
   const hintId = useId();
+  const describedBy = [props.hint ? hintId : '', props.invalid ? (props.errorId ?? '') : '']
+    .filter(Boolean)
+    .join(' ');
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="font-medium">
@@ -20,12 +31,14 @@ export function Field(props: {
       </label>
       <input
         id={id}
+        ref={ref}
         type={props.type ?? 'text'}
         value={props.value}
         autoComplete={props.autoComplete}
-        aria-describedby={props.hint ? hintId : undefined}
+        aria-invalid={props.invalid ? true : undefined}
+        aria-describedby={describedBy || undefined}
         required
-        className="rounded border border-slate-400 px-3 py-2"
+        className="rounded border border-slate-400 px-3 py-2 aria-invalid:border-red-700"
         onChange={(e) => {
           props.onChange(e.target.value);
         }}

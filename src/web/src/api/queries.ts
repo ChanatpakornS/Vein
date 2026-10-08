@@ -1,4 +1,5 @@
 import {
+  MutationCache,
   QueryCache,
   QueryClient,
   useMutation,
@@ -15,17 +16,22 @@ export const keys = {
 
 // newQueryClient returns the app's query cache: data is fresh for a minute,
 // and a refusal (4xx) is never retried, since asking again changes nothing.
-// A 401 from any query means the session has ended, so the cached session
-// becomes null and SessionGate sends the person to sign in.
+// A refusal that says the session has ended or has no password, from a query
+// or a mutation alike, is kept as the session, so SessionGate sends the
+// person to sign in or to set a password.
 export function newQueryClient(): QueryClient {
+  const onError = (error: unknown) => {
+    if (endsSession(error)) {
+      client.setQueryData(keys.session, null);
+    } else if (error instanceof ApiError && error.code === 'password_required') {
+      client.setQueryData<Session | null>(keys.session, (s) =>
+        s ? { ...s, passwordSet: false } : s,
+      );
+    }
+  };
   const client: QueryClient = new QueryClient({
-    queryCache: new QueryCache({
-      onError: (error) => {
-        if (error instanceof ApiError && error.status === 401) {
-          client.setQueryData(keys.session, null);
-        }
-      },
-    }),
+    queryCache: new QueryCache({ onError }),
+    mutationCache: new MutationCache({ onError }),
     defaultOptions: {
       queries: {
         staleTime: 60_000,
@@ -35,6 +41,13 @@ export function newQueryClient(): QueryClient {
     },
   });
   return client;
+}
+
+// endsSession reports whether error says there is no session: any 401 but a
+// refused sign-in, which says only that the staff ID, password or code is
+// wrong.
+function endsSession(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401 && error.code !== 'invalid_credentials';
 }
 
 // useOrg is the organisation this page's host names.
@@ -90,12 +103,16 @@ export function useSetPassword() {
   );
 }
 
-// useSignOut ends the session and forgets everything the cache holds.
+// useSignOut ends the session and forgets everything the cache holds but
+// the organisation. A session that has already ended is signed out too.
 export function useSignOut() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async () => {
-      unwrapEmpty(await api.DELETE('/session'));
+      const result = await api.DELETE('/session');
+      if (result.response.status !== 401) {
+        unwrapEmpty(result);
+      }
     },
     onSuccess: () => {
       client.removeQueries({ predicate: (q) => q.queryKey[0] !== keys.org[0] });
@@ -105,9 +122,25 @@ export function useSignOut() {
 }
 
 // useStartLineLink records the person's consent and returns LINE's consent
-// screen to send them to (AC-09).
+// screen to send them to (AC-09). An address that is not https is refused
+// rather than followed.
 export function useStartLineLink() {
   return useMutation({
-    mutationFn: async () => unwrap(await api.POST('/line/link', { body: { consent: true } })),
+    mutationFn: async () => {
+      const result = await api.POST('/line/link', { body: { consent: true } });
+      const link = unwrap(result);
+      if (!isHttps(link.authorizeUrl)) {
+        throw new ApiError(result.response.status, 'unknown');
+      }
+      return link;
+    },
   });
+}
+
+function isHttps(url: string): boolean {
+  try {
+    return new URL(url).protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
