@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 2)
 acs: [AC-01, AC-02, AC-03, AC-06]
 deferred: [AC-01, AC-02, AC-03, AC-06]
 depends_on: [VEIN-028]
-status: todo
+status: dev
 ---
 
 # VEIN-029 — Edit units and tracks over the API

@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 1)
 acs: [AC-05]
 deferred: [AC-05]
 depends_on: [VEIN-027]
-status: feedback
+status: done
 ---
 
 # VEIN-028 — Match staff IDs ignoring case
@@ -38,6 +38,14 @@ Sign-in and the import treat `n001` and `N001` as one staff ID; the stored ID ke
 - **Plan deviations:** `TestAC09SignInIgnoresTheCaseOfTheStaffID` also signs in with a password under the other case; the case-sensitive schema case now expects 23505 `persons_staff_id_key_unique`; no guard list change needed.
 - **Not done:** import and screens (VEIN-032, VEIN-038).
 
+### Round 2
+
+- **Commits:** `498953f` VEIN-028 fix: key staff IDs bytewise, lock persons in 0011, scope sign-in lookup
+- **Files:** `internal/people/people.go`, `staffid_test.go`, `people_internal_test.go`; `internal/auth/store.go`, `staffid_case_test.go`; `internal/db/migrations/0011_staff_id_case.sql`, `migration_pins_test.go` (pin `6607f5c0…5812`); plan 3 Task 1's migration text and pin
+- **Fixes:** `StaffIDKey` lowers A–Z bytewise (`TestAC05StaffIDKeyKeepsBytesThatAreNotUTF8`); Go and SQL keys compared for every non-surrogate code point; `writeError` table row; `lockCredentials` filters `p.org_id = current_org_id()` (`TestAC09SignInLooksUpOnlyTheScopedOrganisation`); 0011 locks `persons` before its check (`TestAC05TheCaseMigrationLocksPersonsBeforeItsCheck`).
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0; coverage `--ticket VEIN-028 --check` PASS. QA's tests unchanged.
+- **Note:** the plan's Task 1 still quotes round 1's `StaffIDKey` and `lockCredentials`; the code is authoritative.
+
 ## QA
 
 ### Round 1 — PASS
@@ -60,3 +68,8 @@ Sign-in and the import treat `n001` and `N001` as one staff ID; the stored ID ke
 - **Blocking:**
   1. `people.go:133` `StaffIDKey` maps invalid UTF-8 bytes to U+FFFD, so two different malformed IDs share a key while PostgreSQL refuses both; the importer (VEIN-031) will key rows by it. Lower A–Z bytewise instead, and say in its doc that callers pass `CleanStaffID`'s result. (review)
 - **Non-blocking** (ride along): compare Go and SQL keys for every non-surrogate code point instead of 8 samples (review); add `persons_staff_id_key_unique` to the `writeError` table test (review); `lockCredentials` adds `p.org_id = current_org_id()` beside RLS (review); `LOCK TABLE persons IN SHARE ROW EXCLUSIVE MODE` before 0011's duplicate check, updating its pin (unshipped), keeping the message free of organisation and staff IDs as QA's test expects (review). The shared lockout across case variants the review asked to test is proven by QA's `TestAC09QASignInStaffIDCase`.
+
+### Round 2 — 2026-10-08
+
+- **Checked by the orchestrator** (QA's tests unchanged): `gofmt -l .` empty, `go vet ./...` exit 0, `go test -race -count=1` for `people`, `auth`, `db` ok, coverage `--ticket VEIN-028 --check` PASS.
+- **Blocking:** none. The round 1 item and all ride-alongs are fixed.
