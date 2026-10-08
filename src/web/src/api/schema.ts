@@ -313,6 +313,42 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/settings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The organisation's settings (AC-08); needs org.manage at the root */
+    get: operations['getSettings'];
+    /** Set the trade cutoff (1 to 720 hours) and the default language (AC-08); needs org.manage at the root */
+    put: operations['updateSettings'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/settings/line': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Connect the organisation's LINE Official Account (AC-08): its LINE Login channel, which linking uses from then on, and its Messaging API channel access token. The secret and token are never answered or audited. Needs org.manage at the root. */
+    put: operations['connectLine'];
+    post?: never;
+    /** Disconnect the organisation's LINE Official Account; needs org.manage at the root. Takes no body. */
+    delete: operations['disconnectLine'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/line/link': {
     parameters: {
       query?: never;
@@ -363,7 +399,10 @@ export interface components {
     Org: {
       name: string;
       slug: string;
+      defaultLanguage: components['schemas']['Language'];
     };
+    /** @enum {string} */
+    Language: 'th' | 'en';
     Person: {
       /** Format: uuid */
       id: string;
@@ -563,6 +602,25 @@ export interface components {
       role: components['schemas']['RoleRef'];
       staffId: string;
       personName: string;
+    };
+    Settings: {
+      tradeCutoffHours: number;
+      defaultLanguage: components['schemas']['Language'];
+      line: {
+        connected: boolean;
+        loginChannelId?: string;
+        /** Format: date-time */
+        connectedAt?: string;
+      };
+    };
+    SettingsChange: {
+      tradeCutoffHours: number;
+      defaultLanguage: components['schemas']['Language'];
+    };
+    LineConnect: {
+      loginChannelId: string;
+      loginChannelSecret: string;
+      messagingAccessToken: string;
     };
     StartLineLink: {
       /** @description Must be true: the person agreed to link LINE. */
@@ -1236,6 +1294,106 @@ export interface operations {
       409: components['responses']['Error'];
       413: components['responses']['Error'];
       422: components['responses']['Error'];
+    };
+  };
+  getSettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The settings */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Settings'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+    };
+  };
+  updateSettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SettingsChange'];
+      };
+    };
+    responses: {
+      /** @description The settings */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Settings'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  connectLine: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['LineConnect'];
+      };
+    };
+    responses: {
+      /** @description The settings */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Settings'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  disconnectLine: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Disconnected, or never connected */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
     };
   };
   startLineLink: {

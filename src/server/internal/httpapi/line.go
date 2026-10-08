@@ -37,14 +37,18 @@ func startLineLink(c *call) (int, any, error) {
 	if !in.Consent {
 		return 0, nil, errConsentRequired
 	}
-	if c.srv.LINE == nil {
+	provider, err := c.lineProvider()
+	if err != nil {
+		return 0, nil, err
+	}
+	if provider == nil {
 		return 0, nil, errLINEUnavailable
 	}
 	state, err := line.Begin(c.ctx, c.tx, c.principal.PersonID, c.principal.SessionID, c.now)
 	if err != nil {
 		return 0, nil, err
 	}
-	return http.StatusOK, authorizeBody{AuthorizeURL: c.srv.LINE.AuthorizeURL(state, c.lineRedirectURI())}, nil
+	return http.StatusOK, authorizeBody{AuthorizeURL: provider.AuthorizeURL(state, c.lineRedirectURI())}, nil
 }
 
 // finishLineLink is where LINE sends the browser back. It claims the
@@ -56,7 +60,11 @@ func startLineLink(c *call) (int, any, error) {
 // goes to the log.
 func finishLineLink(c *call) (int, any, error) {
 	q := c.r.URL.Query()
-	if c.srv.LINE == nil {
+	provider, err := c.lineProvider()
+	if err != nil {
+		return 0, nil, err
+	}
+	if provider == nil {
 		return back(lineFailed)
 	}
 	req, err := line.Claim(c.ctx, c.tx, c.principal.SessionID, q.Get("state"), c.now)
@@ -73,7 +81,7 @@ func finishLineLink(c *call) (int, any, error) {
 	if q.Get("error") != "" || q.Get("code") == "" {
 		return back(lineCancelled)
 	}
-	c.after = func() (int, any, error) { return c.confirmLink(req, q.Get("code")) }
+	c.after = func() (int, any, error) { return c.confirmLink(provider, req, q.Get("code")) }
 	return back(lineFailed) // replaced by after's answer
 }
 
@@ -83,8 +91,8 @@ func back(to string) (int, any, error) { return http.StatusSeeOther, redirect{lo
 // confirmLink has LINE turn code into the person's LINE user ID, with no
 // transaction held, then links them under the consent req records and
 // audits it in a transaction of its own.
-func (c *call) confirmLink(req line.Request, code string) (int, any, error) {
-	userID, err := c.srv.LINE.UserID(c.ctx, code, c.lineRedirectURI())
+func (c *call) confirmLink(provider line.Provider, req line.Request, code string) (int, any, error) {
+	userID, err := provider.UserID(c.ctx, code, c.lineRedirectURI())
 	if err != nil {
 		slog.WarnContext(c.ctx, "api: LINE did not confirm a link", "route", c.route.path, "person", req.PersonID, "err", err)
 		return back(lineFailed)

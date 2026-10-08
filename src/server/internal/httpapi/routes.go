@@ -32,6 +32,10 @@ var routes = []route{
 	{method: http.MethodPut, path: "/api/v1/people/{id}/active", access: permitted, perm: rbac.ManagePeople, body: bodyOf[activeBody], handle: setPersonActive},
 	{method: http.MethodPost, path: "/api/v1/people/import", access: permitted, perm: rbac.ManagePeople, body: bodyOf[importBody],
 		maxBody: maxImportBytes, handle: importPeople},
+	{method: http.MethodGet, path: "/api/v1/settings", access: permitted, perm: rbac.ManageOrg, handle: getSettings},
+	{method: http.MethodPut, path: "/api/v1/settings", access: permitted, perm: rbac.ManageOrg, body: bodyOf[settingsChangeBody], handle: updateSettings},
+	{method: http.MethodPut, path: "/api/v1/settings/line", access: permitted, perm: rbac.ManageOrg, body: bodyOf[lineConnectBody], handle: connectLine},
+	{method: http.MethodDelete, path: "/api/v1/settings/line", access: permitted, perm: rbac.ManageOrg, handle: disconnectLine},
 	{method: http.MethodGet, path: "/api/v1/units", access: member, handle: listUnits},
 	{method: http.MethodPost, path: "/api/v1/units", access: permitted, perm: rbac.ManageOrg, body: bodyOf[newUnitBody], handle: createUnit},
 	{method: http.MethodPatch, path: "/api/v1/units/{id}", access: permitted, perm: rbac.ManageOrg, body: bodyOf[unitChangeBody], handle: updateUnit},
@@ -48,10 +52,12 @@ var routes = []route{
 // bodyOf returns a new *T, for a route's body field.
 func bodyOf[T any]() any { return new(T) }
 
-// orgBody is the public face of the organisation the host names.
+// orgBody is the public face of the organisation the host names, with the
+// language the app starts in (AC-08).
 type orgBody struct {
-	Name string `json:"name"`
-	Slug string `json:"slug"`
+	Name            string `json:"name"`
+	Slug            string `json:"slug"`
+	DefaultLanguage string `json:"defaultLanguage"`
 }
 
 func getOrg(c *call) (int, any, error) {
@@ -59,7 +65,11 @@ func getOrg(c *call) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	return http.StatusOK, orgBody{Name: o.Name, Slug: o.Slug}, nil
+	s, err := org.GetSettings(c.ctx, c.tx)
+	if err != nil {
+		return 0, nil, err
+	}
+	return http.StatusOK, orgBody{Name: o.Name, Slug: o.Slug, DefaultLanguage: s.DefaultLanguage}, nil
 }
 
 // sessionBody is the signed-in person, as the app needs them.

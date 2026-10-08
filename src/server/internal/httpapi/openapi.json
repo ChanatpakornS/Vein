@@ -389,6 +389,62 @@
         }
       }
     },
+    "/settings": {
+      "get": {
+        "operationId": "getSettings",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "The organisation's settings (AC-08); needs org.manage at the root",
+        "responses": {
+          "200": { "description": "The settings", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Settings" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "put": {
+        "operationId": "updateSettings",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Set the trade cutoff (1 to 720 hours) and the default language (AC-08); needs org.manage at the root",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SettingsChange" } } } },
+        "responses": {
+          "200": { "description": "The settings", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Settings" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/settings/line": {
+      "put": {
+        "operationId": "connectLine",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Connect the organisation's LINE Official Account (AC-08): its LINE Login channel, which linking uses from then on, and its Messaging API channel access token. The secret and token are never answered or audited. Needs org.manage at the root.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LineConnect" } } } },
+        "responses": {
+          "200": { "description": "The settings", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Settings" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectLine",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Disconnect the organisation's LINE Official Account; needs org.manage at the root. Takes no body.",
+        "responses": {
+          "204": { "description": "Disconnected, or never connected" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/line/link": {
       "post": {
         "operationId": "startLineLink",
@@ -454,9 +510,14 @@
       },
       "Org": {
         "type": "object",
-        "required": ["name", "slug"],
-        "properties": { "name": { "type": "string" }, "slug": { "type": "string" } }
+        "required": ["name", "slug", "defaultLanguage"],
+        "properties": {
+          "name": { "type": "string" },
+          "slug": { "type": "string" },
+          "defaultLanguage": { "$ref": "#/components/schemas/Language" }
+        }
       },
+      "Language": { "type": "string", "enum": ["th", "en"] },
       "Person": {
         "type": "object",
         "required": ["id", "staffId", "name"],
@@ -672,6 +733,42 @@
           "role": { "$ref": "#/components/schemas/RoleRef" },
           "staffId": { "type": "string" },
           "personName": { "type": "string" }
+        }
+      },
+      "Settings": {
+        "type": "object",
+        "required": ["tradeCutoffHours", "defaultLanguage", "line"],
+        "properties": {
+          "tradeCutoffHours": { "type": "integer", "minimum": 1, "maximum": 720 },
+          "defaultLanguage": { "$ref": "#/components/schemas/Language" },
+          "line": {
+            "type": "object",
+            "required": ["connected"],
+            "properties": {
+              "connected": { "type": "boolean" },
+              "loginChannelId": { "type": "string" },
+              "connectedAt": { "type": "string", "format": "date-time" }
+            }
+          }
+        }
+      },
+      "SettingsChange": {
+        "type": "object",
+        "required": ["tradeCutoffHours", "defaultLanguage"],
+        "additionalProperties": false,
+        "properties": {
+          "tradeCutoffHours": { "type": "integer", "minimum": 1, "maximum": 720 },
+          "defaultLanguage": { "$ref": "#/components/schemas/Language" }
+        }
+      },
+      "LineConnect": {
+        "type": "object",
+        "required": ["loginChannelId", "loginChannelSecret", "messagingAccessToken"],
+        "additionalProperties": false,
+        "properties": {
+          "loginChannelId": { "type": "string", "pattern": "^[0-9]{6,20}$" },
+          "loginChannelSecret": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+          "messagingAccessToken": { "type": "string" }
         }
       },
       "StartLineLink": {

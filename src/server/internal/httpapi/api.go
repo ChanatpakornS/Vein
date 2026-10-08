@@ -59,9 +59,13 @@ type Deps struct {
 	// BodyTimeout bounds reading a request body, which happens before the
 	// request takes a database connection; zero means defaultBodyTimeout.
 	BodyTimeout time.Duration
-	// LINE is LINE Login, for linking accounts; nil answers linking with 503
-	// line_unavailable.
+	// LINE is LINE Login for linking accounts at an organisation that has
+	// not connected its own channel (AC-08); nil answers linking there with
+	// 503 line_unavailable.
 	LINE line.Provider
+	// NewLINE returns LINE Login for an organisation's own channel; nil
+	// means a line.LoginClient.
+	NewLINE func(channelID, channelSecret string) line.Provider
 	// Web answers every path the API and /healthz do not take: the app,
 	// from NewWebApp or, in development, NewWebDevProxy. nil serves no app.
 	Web http.Handler
@@ -97,6 +101,9 @@ func newServer(d Deps, table []route) *server {
 	}
 	if d.BodyTimeout == 0 {
 		d.BodyTimeout = defaultBodyTimeout
+	}
+	if d.NewLINE == nil {
+		d.NewLINE = func(id, secret string) line.Provider { return &line.LoginClient{ChannelID: id, ChannelSecret: secret} }
 	}
 	d.BaseDomain = strings.ToLower(d.BaseDomain)
 	mux := http.NewServeMux()

@@ -8,6 +8,7 @@ import (
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/line"
 	"github.com/ChanatpakornS/Vein/src/server/internal/names"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
@@ -95,6 +96,10 @@ var refusals = []refusal{
 	{people.ErrAlreadyMember, &apiError{status: http.StatusConflict, code: "already_member"}},
 	{people.ErrHomeMembership, &apiError{status: http.StatusConflict, code: "home_membership"}},
 	{people.ErrRankNotInTrack, &apiError{status: http.StatusUnprocessableEntity, code: "rank_not_in_track"}},
+	{org.ErrInvalidCutoff, &apiError{status: http.StatusUnprocessableEntity, code: "cutoff_invalid",
+		params: map[string]any{"max": org.MaxTradeCutoffHours}}},
+	{org.ErrInvalidLanguage, &apiError{status: http.StatusUnprocessableEntity, code: "language_invalid"}},
+	{line.ErrInvalidChannel, &apiError{status: http.StatusUnprocessableEntity, code: "line_channel_invalid"}},
 	{names.ErrEmpty, &apiError{status: http.StatusUnprocessableEntity, code: "name_required"}},
 	{names.ErrInvalid, &apiError{status: http.StatusUnprocessableEntity, code: "name_invalid"}},
 	{db.ErrNotFound, errNotFound},

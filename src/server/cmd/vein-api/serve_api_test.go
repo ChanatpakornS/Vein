@@ -39,7 +39,7 @@ func TestServeAnswersTheAPIAtAnOrganisationsSubdomain(t *testing.T) {
 	}
 	req.Host = slug + ".vein.example"
 	a := do(client, req)
-	if a.err != nil || a.status != http.StatusOK || a.body != `{"name":"Serve Hospital","slug":"`+slug+`"}` {
+	if a.err != nil || a.status != http.StatusOK || a.body != `{"name":"Serve Hospital","slug":"`+slug+`","defaultLanguage":"th"}` {
 		t.Errorf("GET /api/v1/org at %s = %d %q (error %v), want %s", req.Host, a.status, a.body, a.err, o.Name)
 	}
 	req.Host = slug + ".localhost"

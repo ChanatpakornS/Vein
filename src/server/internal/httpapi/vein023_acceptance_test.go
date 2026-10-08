@@ -417,7 +417,11 @@ func TestAC58EveryPermittedRouteRefusesAMissingPermissionWith403(t *testing.T) {
 				full, body = strings.ReplaceAll(full, "{id}", a.ward.ID), `{"name":"Probe `+target.StaffID+`"}`
 			case "POST /tracks":
 				body = `{"name":"Probe ` + target.StaffID + `","ranks":["R1"]}`
-			case "GET /people", "GET /role-assignments":
+			case "GET /people", "GET /role-assignments", "GET /settings", "DELETE /settings/line":
+			case "PUT /settings":
+				body = `{"tradeCutoffHours":12,"defaultLanguage":"en"}`
+			case "PUT /settings/line":
+				body = `{"loginChannelId":"1234567890","loginChannelSecret":"0123456789abcdef0123456789abcdef","messagingAccessToken":"abcdefghijklmnopqrstuvwxyz"}`
 			case "POST /people/{id}/memberships":
 				full, body = strings.ReplaceAll(full, "{id}", target.ID), `{"unitId":"`+a.medicine.ID+`"}`
 			case "DELETE /people/{id}/memberships/{unitId}":
