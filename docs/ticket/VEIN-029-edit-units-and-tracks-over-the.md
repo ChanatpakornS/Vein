@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 2)
 acs: [AC-01, AC-02, AC-03, AC-06]
 deferred: [AC-01, AC-02, AC-03, AC-06]
 depends_on: [VEIN-028]
-status: qa
+status: feedback
 ---
 
 # VEIN-029 — Edit units and tracks over the API
@@ -42,8 +42,27 @@ The API serves `GET`/`POST /units`, `PATCH /units/{id}` (name, parent, boundary)
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0, 0 skipped; coverage `--ticket VEIN-029 --check` PASS (pass 4).
+- **Tests added:** commit `c0a66aa`, `internal/httpapi/vein029_acceptance_test.go` over real HTTP: `TestAC01UnitTreeOverHTTP`, `TestAC02TradingBoundaryOverHTTP`, `TestAC03TracksAndRanksOverHTTP`, `TestAC06StructureWritesNeedOrgManageAtTheirScope`, `TestAC06AnotherOrganisationsStructureIsNotFound`, `TestAC01StructureChangesAreAuditedFlat`, `TestAC01StructureResponsesMatchTheContract` (75 subtests).
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-01 | developer's tree tests; `TestAC01UnitTreeOverHTTP/AC-01/*` (add deep, rename, move with subtree, root and cycle refusals, whole-PATCH rollback, sibling names), audit and contract tests | pass |
+| AC-02 | `TestAC02AnOrgAdminMarksTradingBoundaries`; `TestAC02TradingBoundaryOverHTTP/AC-02/*` (nearest boundary wins, moves with its unit, root stays a boundary) | pass |
+| AC-03 | `TestAC03AnOrgAdminDefinesATrackWithOrderedRanks`; `TestAC03TracksAndRanksOverHTTP/AC-03/*` (order kept, refusals) | pass |
+| AC-06 | `TestAC06OrgManageAppliesToItsSubtree`; `TestAC06StructureWritesNeedOrgManageAtTheirScope/AC-06/*`; `TestAC06AnotherOrganisationsStructureIsNotFound/AC-06/*` | pass |
+
+- **Line coverage:** cmd/vein-api 97.6%, audit 82.4%, auth 84.8%, db 90.5%, eligibility 96.1%, httpapi 90.1%, line 80.8%, names 100.0%, org 96.0%, people 95.6%, rbac 83.5%, testdb 73.9%, track 95.2%.
+- **Notes:** rename-plus-move to a name taken under the old parent but free under the new one answers 409 (reproduced); a no-op PATCH writes an event; `unit.created` scopes to the new unit.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-08
+
+- **Blocking:**
+  1. `structure.go:78-89`: the tree used to authorise and the `before` snapshot are read before the organisation lock, so a concurrent move by another admin can take the unit or the new parent out of the caller's scope between the check and the write. Take the organisation lock first (export it from `org`), drop the cached tree, then read the unit and authorise. (review)
+  2. `structure.go:90-99`: rename then move are two statements, so a valid rename-plus-move whose new name is taken only under the old parent answers 409. Do both in one `UPDATE` (e.g. `org.UpdateUnit`) so the unique constraint sees only the final state; keep `CheckMove`. (review; QA)
+  3. `structure.go:82-89`: a move is authorised at the unit and the new parent, not the old parent, so a holder of `org.manage` at a ward and elsewhere can take the ward out of a department they do not manage. Authorise the old parent too when the parent changes (skip for the root, which `MoveUnit` refuses). (review)
+- **Non-blocking** (ride along): skip the audit event for a PATCH that changes nothing (review; QA); refuse a present `null` in PATCH fields with 400 and say so in the `UnitChange` schema (review); an empty `parentId` answers 400 before any lookup (review); list 404 on `POST /tracks` in the contract (review). Left: which unit an event is scoped to on a move or create, until the audit viewer (Plan 9) decides how scope is read.
