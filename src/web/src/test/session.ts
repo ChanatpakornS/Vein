@@ -16,7 +16,7 @@ export function session(overrides: Partial<Session> = {}): Session {
 }
 
 // serve mocks the API: the organisation every page's frame asks for, no
-// notices for the home screen, and the given replies.
+// notices and no shifts for the home screen, and the given replies.
 export function serve(replies: Record<string, Reply>) {
   return mockFetch({
     'GET /api/v1/org': () =>
@@ -27,6 +27,9 @@ export function serve(replies: Record<string, Reply>) {
         timeZone: 'Asia/Bangkok',
       }),
     'GET /api/v1/notifications': () => json({ unread: 0, notices: [] }),
+    'GET /api/v1/my-shifts': () => json({ timeZone: 'Asia/Bangkok', shifts: [] }),
+    'GET /api/v1/units': () => json([]),
+    'GET /api/v1/shift-types': () => json([]),
     ...replies,
   });
 }

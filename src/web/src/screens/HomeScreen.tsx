@@ -5,11 +5,13 @@ import { useRouter } from 'next/navigation';
 import { useTranslation } from 'react-i18next';
 import { useOrg, useSession, useSignOut } from '../api/queries';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { NextWeek } from '../components/NextWeek';
 import { Notices } from '../components/Notices';
 
-// HomeScreen welcomes the signed-in person to their hospital, leads them to
-// their roster and shows their notices (AC-14), and leads a person who may manage the organisation
-// to its setup (AC-07). SessionGate
+// HomeScreen is the person's dashboard (AC-18): it welcomes them to their
+// hospital, lists their shifts of the next seven days, leads them to their
+// calendar and roster, shows their notices (AC-14), and leads a person who
+// may manage the organisation to its setup (AC-07). SessionGate
 // lets only a person who has set a password reach it. It shows loading only
 // while the hospital is on its way; if the hospital cannot be loaded, Frame
 // says why.
@@ -26,6 +28,7 @@ export function HomeScreen() {
       </h1>
       {org.isPending && <p>{t('app.loading')}</p>}
       {org.data && <p>{t('home.welcome', { org: org.data.name })}</p>}
+      {session.data && <NextWeek />}
       <Link href="/roster" className="self-start underline">
         {t('home.roster')}
       </Link>
