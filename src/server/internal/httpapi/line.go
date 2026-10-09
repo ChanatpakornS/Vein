@@ -171,3 +171,16 @@ func (c *call) lineRedirectURI() string {
 	}
 	return scheme + "://" + c.host + "/api/v1/line/callback"
 }
+
+// lineAvailable reports whether LINE can be linked at the organisation: it
+// has connected its own channel, or the server has one (AC-10). A failure
+// to read the organisation's channel is logged and reads as false, so that
+// the session, which says it, still answers.
+func (c *call) lineAvailable() bool {
+	provider, _, err := c.lineProvider()
+	if err != nil {
+		slog.ErrorContext(c.ctx, "api: could not read the organisation's LINE channel", "route", c.route.path, "err", err)
+		return false
+	}
+	return provider != nil
+}

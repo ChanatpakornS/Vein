@@ -528,7 +528,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** The caller's own newest 50 in-app notices, newest first, and how many of theirs are unread (AC-14) */
+    /** 50 of the caller's own in-app notices, unread first, then newest first, and how many of theirs are unread (AC-10, AC-14): once the listed ones are read, the next listing shows older unread ones */
     get: operations['listNotifications'];
     put?: never;
     post?: never;
@@ -640,6 +640,8 @@ export interface components {
       passwordSet: boolean;
       /** @description False until the person links LINE; the app then asks them to (AC-09) */
       lineLinked: boolean;
+      /** @description Whether LINE can be linked here: the organisation has connected its own channel, or the server has one. Without it, the app does not prompt the person to link LINE (AC-10) */
+      lineAvailable: boolean;
       grants: components['schemas']['Grant'][];
       /** @description The units the person is a member of, whose rosters they see (AC-14): the home unit first, when there is one, then the secondary units ordered by ID, each unit once */
       units: string[];

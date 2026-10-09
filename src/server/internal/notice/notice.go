@@ -58,8 +58,10 @@ func RosterPublished(ctx context.Context, tx pgx.Tx, rosterID string) (int, erro
 	return int(tag.RowsAffected()), nil
 }
 
-// List returns person personID's newest MaxListed notices, newest first,
-// and how many of all theirs are unread.
+// List returns MaxListed of person personID's notices, unread first, then
+// newest first, and how many of all theirs are unread. Listing unread
+// notices first means none is out of reach: once the listed ones are
+// marked read, the next List shows the older unread ones (AC-10).
 func List(ctx context.Context, tx pgx.Tx, personID string) (list []Notice, unread int, err error) {
 	if err := db.CheckID(personID); err != nil {
 		return nil, 0, fmt.Errorf("list notices: %w", err)
@@ -70,7 +72,7 @@ func List(ctx context.Context, tx pgx.Tx, personID string) (list []Notice, unrea
 		FROM notifications n
 		LEFT JOIN rosters r ON r.org_id = n.org_id AND r.id = n.roster_id
 		WHERE n.person_id = $1
-		ORDER BY n.created_at DESC, n.id DESC
+		ORDER BY n.read_at IS NULL DESC, n.created_at DESC, n.id DESC
 		LIMIT $2`, personID, MaxListed)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list notices: %w", err)

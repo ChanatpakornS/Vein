@@ -187,3 +187,45 @@ func TestAC58AnotherOrganisationsNoticesAreNotSeen(t *testing.T) {
 		return nil
 	})
 }
+
+// AC-10: unread notices come first, so that none is out of reach: once the
+// listed ones are read, the next list shows the older unread ones.
+func TestAC10ListShowsUnreadNoticesFirst(t *testing.T) {
+	f := newFixture(t, testdb.New(t))
+	ctx := context.Background()
+	testdb.InOrg(t, f.pool, f.org.ID, func(tx pgx.Tx) error {
+		for range notice.MaxListed + 2 {
+			if _, err := notice.RosterPublished(ctx, tx, f.roster.ID); err != nil {
+				return err
+			}
+		}
+		first, _, err := notice.List(ctx, tx, f.ann.ID)
+		if err != nil {
+			return err
+		}
+		ids := make([]string, 0, len(first))
+		for _, n := range first {
+			ids = append(ids, n.ID)
+		}
+		if marked, err := notice.MarkRead(ctx, tx, f.ann.ID, ids); err != nil || marked != notice.MaxListed {
+			t.Fatalf("MarkRead = %d, %v", marked, err)
+		}
+		next, unread, err := notice.List(ctx, tx, f.ann.ID)
+		if err != nil {
+			return err
+		}
+		if unread != 2 || len(next) != notice.MaxListed || !next[0].ReadAt.IsZero() || !next[1].ReadAt.IsZero() ||
+			next[2].ReadAt.IsZero() {
+			t.Errorf("after reading the first %d: %d unread, list starts %+v; want the 2 older unread first",
+				notice.MaxListed, unread, next[:3])
+		}
+		for _, n := range next[:2] {
+			for _, id := range ids {
+				if n.ID == id {
+					t.Errorf("notice %s was listed and read before", id)
+				}
+			}
+		}
+		return nil
+	})
+}

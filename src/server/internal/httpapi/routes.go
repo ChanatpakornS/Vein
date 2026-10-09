@@ -101,8 +101,12 @@ type sessionBody struct {
 	PasswordSet bool       `json:"passwordSet"`
 	// LineLinked is false until the person links LINE; the app then asks
 	// them to (AC-09).
-	LineLinked bool        `json:"lineLinked"`
-	Grants     []grantBody `json:"grants"`
+	LineLinked bool `json:"lineLinked"`
+	// LineAvailable says whether LINE can be linked here: the organisation
+	// has connected its own channel, or the server has one. Without it, the
+	// app does not prompt a person to link LINE (AC-10).
+	LineAvailable bool        `json:"lineAvailable"`
+	Grants        []grantBody `json:"grants"`
 	// Units are the units the person is a member of, whose rosters they see
 	// (AC-14): the home unit first, when there is one, then the secondary
 	// units ordered by ID, each unit once. Never null.
@@ -135,11 +139,12 @@ func (c *call) session(p auth.Principal) (sessionBody, error) {
 		return sessionBody{}, err
 	}
 	b := sessionBody{
-		Person:      personBody{ID: p.PersonID, StaffID: p.StaffID, Name: p.Name},
-		PasswordSet: p.PasswordSet,
-		LineLinked:  linked,
-		Grants:      make([]grantBody, 0, len(grants)),
-		Units:       sessionUnits(me),
+		Person:        personBody{ID: p.PersonID, StaffID: p.StaffID, Name: p.Name},
+		PasswordSet:   p.PasswordSet,
+		LineLinked:    linked,
+		LineAvailable: c.lineAvailable(),
+		Grants:        make([]grantBody, 0, len(grants)),
+		Units:         sessionUnits(me),
 	}
 	for _, g := range grants {
 		b.Grants = append(b.Grants, grantBody{UnitID: g.UnitID, Permissions: g.Permissions})

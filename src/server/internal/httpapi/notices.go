@@ -27,15 +27,15 @@ type noticeRosterBody struct {
 	Month    string `json:"month"`
 }
 
-// noticesBody is the caller's newest notices, newest first, and how many
-// of theirs are unread.
+// noticesBody is notice.MaxListed of the caller's notices, unread first,
+// then newest first, and how many of theirs are unread.
 type noticesBody struct {
 	Unread  int          `json:"unread"`
 	Notices []noticeBody `json:"notices"`
 }
 
-// listNotices answers the caller's own newest notices (AC-14), their
-// times in the organisation's time zone (AC-57).
+// listNotices answers the caller's own notices, unread first (AC-10,
+// AC-14), their times in the organisation's time zone (AC-57).
 func listNotices(c *call) (int, any, error) {
 	list, unread, err := notice.List(c.ctx, c.tx, c.principal.PersonID)
 	if err != nil {
