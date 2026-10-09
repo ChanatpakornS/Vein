@@ -61,7 +61,7 @@ describe('AC-14 QA: in-app notices on the home screen', () => {
     expect(first).toHaveTextContent('The roster of ICU for December 2026 is published.');
     expect(second).not.toHaveTextContent('Unread:');
     expect(third).toHaveTextContent(/^Unread:/);
-    expect(within(s).queryByText(/older unread/)).not.toBeInTheDocument();
+    expect(within(s).queryByText(/more unread/)).not.toBeInTheDocument();
     expect(within(first).getByRole('link', { name: 'Open the roster' })).toHaveAttribute(
       'href',
       `/roster?unit=${ward.id}&month=2026-12`,
@@ -124,12 +124,14 @@ describe('AC-14 QA: in-app notices on the home screen', () => {
     expect(screen.queryByRole('button', { name: 'Mark all as read' })).not.toBeInTheDocument();
   });
 
-  it('AC-14 says "1 older unread notice" in the singular', async () => {
+  it('AC-14 says "1 more unread notice" in the singular', async () => {
     serve({
       'GET /api/v1/session': () => json(session()),
       'GET /api/v1/notifications': () => json({ unread: 2, notices: [notice(1, false)] }),
     });
     renderAt(<HomeScreen />, '/');
-    expect(await screen.findByText('1 older unread notice is not shown here.')).toBeInTheDocument();
+    expect(
+      await screen.findByText('1 more unread notice will show once you mark these as read.'),
+    ).toBeInTheDocument();
   });
 });
