@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 11)
 acs: [AC-05]
 deferred: []
 depends_on: [VEIN-037]
-status: feedback
+status: done
 ---
 
 # VEIN-038 — Import and manage people in the browser
@@ -36,6 +36,14 @@ status: feedback
 - **Plan deviations:** problems read through a type guard, with "…and N more" past the first 200; a file over 3,145,719 bytes (its base64 fits the 4 MiB request) is refused before sending; notes instead of the import form with no tracks and instead of the invite for a switched-off person; empty states; the person panel takes focus and forgets its code when closed; texts for every import and people error code in both languages.
 - **Not done:** "Add a unit" hides only the home unit, not units the person is already in (a repeat answers `already_member`); focus does not return to the manage button when the panel closes.
 
+### Round 2
+
+- **Commits:** `15ef8fa` VEIN-038 fix: unreadable file, stale results, reload on refusal, latest error, code expiry
+- **Files (src/web):** `src/api/admin.ts`, `src/screens/PeopleScreen.tsx`, `PeopleScreen.test.tsx`, `src/i18n/en.json`, `th.json`
+- **Fixes:** a file that can no longer be read answers `file_unreadable`; a new file clears the last result; `useChange` invalidates on settle; the panel shows only the latest action's error; the code shows only while the person is active and the code unexpired; the invite mutation has `gcTime: 0`; `rank_not_in_track` has text. Ride-alongs: generic texts for unknown problem codes and columns; the size note rounds down (decimal MB); an unreadable expiry is left out.
+- **Checks:** `pnpm format:check`, `lint`, `typecheck`, `check:api`, `test:json` (209), `build` pass; coverage `--ticket VEIN-038 --check` PASS. QA's tests unchanged.
+- **Not done:** QA's tests used a fixed code expiry of 2026-10-12, which round 2 would hide after that date; QA made it relative to now in `be11cca`.
+
 ## QA
 
 ### Round 1 — PASS
@@ -62,3 +70,10 @@ status: feedback
   6. `admin.ts:164`: the code stays in the mutation cache for five minutes after the panel closes. Give the invite mutation `gcTime: 0`. (review)
   7. `en.json`, `th.json`: no text for `rank_not_in_track`, which the import can answer. Add it in both languages. (review)
 - **Non-blocking** (ride along): unknown problem codes and columns fall back to a generic text, not the raw code; the size message rounds down; an unparsable expiry is left out. Left: "Add a unit" offers units the person is already in; focus does not return to the manage button; a repeated staff ID is reported on the repeat line only.
+
+### Round 2 — 2026-10-09
+
+- **Checked by the orchestrator:** QA's fixed expiry dates made relative in `be11cca` (checked with a clock past 2026-10-13); `pnpm typecheck` and `pnpm test:json` pass; coverage with Vitest results `--ticket VEIN-038 --check` PASS (AC-05 pass).
+- **Blocking:** none.
+- **Non-blocking** (left): "Add a unit" offers units the person is already in; focus does not return to the manage button; a repeated staff ID is reported on the repeat line only.
+
