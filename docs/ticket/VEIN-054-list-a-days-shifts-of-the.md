@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 2)
 acs: [AC-20]
 deferred: []
 depends_on: [VEIN-053]
-status: dev
+status: qa
 ---
 
 # VEIN-054 — List a day's shifts of the person's units over the API
@@ -28,7 +28,27 @@ status: dev
 
 ## Implementation
 
-Pending.
+### Round 1
+
+**Commit:** `e1fdc52` VEIN-054 feat: list a day's shifts of the person's units
+
+**Files:**
+- `internal/roster/views.go`: adds `OnDay`
+- `internal/roster/views_test.go`
+- `internal/httpapi/veins.go`: adds `listUnitShifts`
+- `internal/httpapi/veins_test.go`
+- `internal/httpapi/routes.go`
+- `internal/httpapi/openapi.json`
+- `src/web/src/api/schema.ts`
+
+**Checks (developer):**
+- `gofmt` and `go vet` are clean.
+- `go test -race ./...` passes.
+- `gen:api`, `check:api` and `typecheck` pass.
+- The coverage check for VEIN-054 passes, with 7 AC-20 tests.
+
+**Deviations:** none.
+
 
 ## QA
 
