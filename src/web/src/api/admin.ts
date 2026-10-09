@@ -1,13 +1,20 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { api, unwrap } from './client';
 import type { components } from './schema';
 
 export type SetupStepName = components['schemas']['SetupStepName'];
 export type Setup = components['schemas']['Setup'];
+export type Unit = components['schemas']['Unit'];
+export type UnitChange = components['schemas']['UnitChange'];
+export type Track = components['schemas']['Track'];
+export type ShiftType = components['schemas']['ShiftType'];
 
 // adminKeys are the query keys of the setup screens' data (Plan 3).
 export const adminKeys = {
   setup: ['setup'] as const,
+  units: ['units'] as const,
+  tracks: ['tracks'] as const,
+  shiftTypes: ['shift-types'] as const,
 };
 
 // stepPages are the screens of the setup checklist's steps (AC-07).
@@ -41,5 +48,80 @@ export function useMarkStep() {
       await client.cancelQueries({ queryKey: adminKeys.setup });
       client.setQueryData(adminKeys.setup, setup);
     },
+  });
+}
+
+// useChange runs a change and then reloads the data under key, so every
+// screen shows what the API holds.
+function useChange<T, R>(key: QueryKey, call: (input: T) => Promise<R>) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: call,
+    onSuccess: () => client.invalidateQueries({ queryKey: key }),
+  });
+}
+
+// useUnits is the unit tree, depth first from the root (AC-01).
+export function useUnits() {
+  return useQuery({
+    queryKey: adminKeys.units,
+    queryFn: async () => unwrap(await api.GET('/units')),
+  });
+}
+
+export function useAddUnit() {
+  return useChange(adminKeys.units, async (body: { parentId: string; name: string }) =>
+    unwrap(await api.POST('/units', { body })),
+  );
+}
+
+// useChangeUnit renames, moves or marks a unit as a trading boundary
+// (AC-01, AC-02).
+export function useChangeUnit() {
+  return useChange(adminKeys.units, async ({ id, ...body }: UnitChange & { id: string }) =>
+    unwrap(await api.PATCH('/units/{id}', { params: { path: { id } }, body })),
+  );
+}
+
+// useTracks is every track with its ranks in order (AC-03).
+export function useTracks() {
+  return useQuery({
+    queryKey: adminKeys.tracks,
+    queryFn: async () => unwrap(await api.GET('/tracks')),
+  });
+}
+
+export function useAddTrack() {
+  return useChange(adminKeys.tracks, async (body: { name: string; ranks: string[] }) =>
+    unwrap(await api.POST('/tracks', { body })),
+  );
+}
+
+// useShiftTypes is every shift type (AC-04).
+export function useShiftTypes() {
+  return useQuery({
+    queryKey: adminKeys.shiftTypes,
+    queryFn: async () => unwrap(await api.GET('/shift-types')),
+  });
+}
+
+// useSaveShiftType adds a shift type, or changes every field of the one
+// its id names.
+export function useSaveShiftType() {
+  return useChange(adminKeys.shiftTypes, async ({ id, ...body }: ShiftType) =>
+    id
+      ? unwrap(await api.PUT('/shift-types/{id}', { params: { path: { id } }, body }))
+      : unwrap(await api.POST('/shift-types', { body })),
+  );
+}
+
+// withDepth gives each unit of a depth-first list its depth: the root's is
+// 0.
+export function withDepth(units: Unit[]): (Unit & { depth: number })[] {
+  const depth = new Map<string, number>();
+  return units.map((u) => {
+    const d = u.parentId === undefined ? 0 : (depth.get(u.parentId) ?? 0) + 1;
+    depth.set(u.id, d);
+    return { ...u, depth: d };
   });
 }

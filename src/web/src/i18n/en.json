@@ -83,7 +83,21 @@
     "forbidden": "You are not allowed to do this.",
     "bad_origin": "This request did not come from the hospital's own address. Reload the page, or open the app from the hospital's own web address.",
     "payload_too_large": "What was sent is too large.",
-    "unsupported_media_type": "Vein cannot read what was sent. Reload the page and try again."
+    "unsupported_media_type": "Vein cannot read what was sent. Reload the page and try again.",
+    "unit_name_taken": "Another unit under the same parent has this name.",
+    "root_boundary": "The organisation is always a trading boundary.",
+    "move_root": "The organisation cannot be moved.",
+    "move_cycle": "A unit cannot move under itself or one of its own units.",
+    "no_ranks": "A track needs at least one rank.",
+    "track_name_taken": "Another track has this name.",
+    "rank_name_repeated": "Each rank of a track needs its own name.",
+    "shift_code_invalid": "A code is one word of at most {{max}} characters.",
+    "shift_start_invalid": "The start time is not a time of day.",
+    "shift_length_invalid": "A shift lasts 1 to 1440 minutes.",
+    "colour_invalid": "Pick a colour.",
+    "shift_code_taken": "This track already has a shift type with this code here.",
+    "name_required": "Please enter a name.",
+    "name_invalid": "The name has a character that cannot be used."
   },
   "admin": {
     "title": "Set up your hospital",
@@ -102,5 +116,43 @@
       "rules": "Rules",
       "settings": "Settings"
     }
+  },
+  "units": {
+    "title": "Unit tree",
+    "boundary": "Trading boundary",
+    "edit": "Edit {{name}}",
+    "editTitle": "Edit {{name}}",
+    "add": "Add a unit",
+    "addSubmit": "Add unit",
+    "name": "Name",
+    "parent": "Under",
+    "isBoundary": "Trading boundary: staff trade only within it",
+    "save": "Save",
+    "cancel": "Cancel"
+  },
+  "tracks": {
+    "title": "Tracks and ranks",
+    "add": "Add a track",
+    "addSubmit": "Add track",
+    "name": "Track name",
+    "ranks": "Ranks, one per line, from the lowest to the highest"
+  },
+  "shiftTypes": {
+    "title": "Shift types",
+    "code": "Code",
+    "label": "Label",
+    "hours": "Hours",
+    "start": "Start time",
+    "length": "Length in minutes",
+    "colour": "Colour",
+    "track": "Track",
+    "unit": "Unit",
+    "everywhere": "Whole organisation",
+    "nextDay": "(next day)",
+    "edit": "Edit {{code}}",
+    "editTitle": "Edit {{code}}",
+    "add": "Add a shift type",
+    "save": "Save",
+    "cancel": "Cancel"
   }
 }
