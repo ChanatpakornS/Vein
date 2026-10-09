@@ -517,6 +517,29 @@
         }
       }
     },
+    "/units/{id}/rosters/{month}/import": {
+      "post": {
+        "operationId": "importRoster",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "roster.manage",
+        "summary": "Preview, or with apply write, a roster file for a unit and month (AC-13, AC-16); needs roster.manage at the unit (403 forbidden). The file becomes the roster, a Draft if the month has none: shifts it names that the roster has are kept, new ones added, others removed. Cells with problems (unknown staff IDs, unknown codes, people who are not members of the unit, shifts that overlap another of the holder's, the same code twice in one cell included) are left out and listed; the rest is saved. A traded shift or a vacancy is never changed or removed, and is listed as a conflict. apply needs the revision the preview answered, 0 for a month with no roster (409 roster_stale when it changed since). An import that changes nothing is not counted or audited. A body without file, apply or revision answers 400 bad_request. A file that is not a workbook answers 422 import_unreadable, one with no people import_empty, more than 5,000 import_too_large, and a header that does not number the month's days roster_header_invalid with the column at fault; a month that is not YYYY-MM from 2000 to 2099, 422 month_invalid. Times are in the organisation's time zone (AC-57).",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "month", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RosterImport" } } } },
+        "responses": {
+          "200": { "description": "What the file does, or would do", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RosterImportResult" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/shifts/{id}": {
       "put": {
         "operationId": "changeShift",
@@ -1047,6 +1070,58 @@
         "required": ["ids"],
         "additionalProperties": false,
         "properties": { "ids": { "type": "array", "maxItems": 50, "items": { "type": "string", "format": "uuid" } } }
+      },
+      "RosterImport": {
+        "type": "object",
+        "required": ["file", "apply", "revision"],
+        "additionalProperties": false,
+        "properties": {
+          "file": { "type": "string", "format": "byte", "description": "The .xlsx file, in base64" },
+          "apply": { "type": "boolean", "description": "false previews what the file would do" },
+          "revision": { "type": "integer", "description": "The revision the preview answered; 0 for a month with no roster" }
+        }
+      },
+      "ImportedShift": {
+        "type": "object",
+        "required": ["date", "shiftTypeId", "startsAt", "endsAt"],
+        "properties": {
+          "date": { "type": "string", "format": "date" },
+          "shiftTypeId": { "type": "string", "format": "uuid" },
+          "holderId": { "type": "string", "format": "uuid" },
+          "startsAt": { "type": "string", "format": "date-time" },
+          "endsAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "RosterProblem": {
+        "type": "object",
+        "required": ["line", "column", "code"],
+        "properties": {
+          "line": { "type": "integer" },
+          "column": { "type": "string", "description": "A for the staff ID, a day's column, or empty for the whole row" },
+          "day": { "type": "integer" },
+          "code": {
+            "type": "string",
+            "enum": ["staff_id_invalid", "staff_id_missing", "staff_id_repeated", "staff_id_unknown", "holder_inactive", "not_member",
+              "cell_outside_template", "day_outside_month", "too_many_codes", "code_unknown", "shift_overlap"]
+          }
+        }
+      },
+      "RosterImportResult": {
+        "type": "object",
+        "required": ["applied", "status", "revision", "addedCount", "removedCount", "kept", "added", "removed", "problemCount", "problems", "conflicts"],
+        "properties": {
+          "applied": { "type": "boolean" },
+          "status": { "$ref": "#/components/schemas/RosterStatus" },
+          "revision": { "type": "integer" },
+          "addedCount": { "type": "integer" },
+          "removedCount": { "type": "integer" },
+          "kept": { "type": "integer" },
+          "added": { "type": "array", "maxItems": 500, "items": { "$ref": "#/components/schemas/ImportedShift" } },
+          "removed": { "type": "array", "maxItems": 500, "items": { "$ref": "#/components/schemas/ImportedShift" } },
+          "problemCount": { "type": "integer" },
+          "problems": { "type": "array", "maxItems": 200, "items": { "$ref": "#/components/schemas/RosterProblem" } },
+          "conflicts": { "type": "array", "description": "Traded shifts and vacancies the file would change, which stay as they are (AC-16)", "items": { "$ref": "#/components/schemas/Shift" } }
+        }
       },
       "StartLineLink": {
         "type": "object",

@@ -201,6 +201,7 @@
     "shift_code_taken": "This track already has a shift type with this code here.",
     "shift_type_in_use": "Rosters use this shift type, so it keeps its track.",
     "roster_stale": "Someone changed this roster since you opened it. Reload it and try again.",
+    "roster_header_invalid": "The first row must number the month’s days from 1 in C1 to its last day, with nothing after; {{column}}1 is not right. Download the month’s template to start from.",
     "month_invalid": "A month is written YYYY-MM, from 2000 to 2099.",
     "date_invalid": "This date is not in the roster’s month.",
     "holder_inactive": "This person is switched off, so they cannot hold a shift.",

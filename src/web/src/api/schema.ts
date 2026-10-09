@@ -417,6 +417,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/units/{id}/rosters/{month}/import': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Preview, or with apply write, a roster file for a unit and month (AC-13, AC-16); needs roster.manage at the unit (403 forbidden). The file becomes the roster, a Draft if the month has none: shifts it names that the roster has are kept, new ones added, others removed. Cells with problems (unknown staff IDs, unknown codes, people who are not members of the unit, shifts that overlap another of the holder's, the same code twice in one cell included) are left out and listed; the rest is saved. A traded shift or a vacancy is never changed or removed, and is listed as a conflict. apply needs the revision the preview answered, 0 for a month with no roster (409 roster_stale when it changed since). An import that changes nothing is not counted or audited. A body without file, apply or revision answers 400 bad_request. A file that is not a workbook answers 422 import_unreadable, one with no people import_empty, more than 5,000 import_too_large, and a header that does not number the month's days roster_header_invalid with the column at fault; a month that is not YYYY-MM from 2000 to 2099, 422 month_invalid. Times are in the organisation's time zone (AC-57). */
+    post: operations['importRoster'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/shifts/{id}': {
     parameters: {
       query?: never;
@@ -888,6 +905,62 @@ export interface components {
     };
     ReadNotifications: {
       ids: string[];
+    };
+    RosterImport: {
+      /**
+       * Format: byte
+       * @description The .xlsx file, in base64
+       */
+      file: string;
+      /** @description false previews what the file would do */
+      apply: boolean;
+      /** @description The revision the preview answered; 0 for a month with no roster */
+      revision: number;
+    };
+    ImportedShift: {
+      /** Format: date */
+      date: string;
+      /** Format: uuid */
+      shiftTypeId: string;
+      /** Format: uuid */
+      holderId?: string;
+      /** Format: date-time */
+      startsAt: string;
+      /** Format: date-time */
+      endsAt: string;
+    };
+    RosterProblem: {
+      line: number;
+      /** @description A for the staff ID, a day's column, or empty for the whole row */
+      column: string;
+      day?: number;
+      /** @enum {string} */
+      code:
+        | 'staff_id_invalid'
+        | 'staff_id_missing'
+        | 'staff_id_repeated'
+        | 'staff_id_unknown'
+        | 'holder_inactive'
+        | 'not_member'
+        | 'cell_outside_template'
+        | 'day_outside_month'
+        | 'too_many_codes'
+        | 'code_unknown'
+        | 'shift_overlap';
+    };
+    RosterImportResult: {
+      applied: boolean;
+      status: components['schemas']['RosterStatus'];
+      revision: number;
+      addedCount: number;
+      removedCount: number;
+      kept: number;
+      added: components['schemas']['ImportedShift'][];
+      removed: components['schemas']['ImportedShift'][];
+      problemCount: number;
+      problems: components['schemas']['RosterProblem'][];
+      /** @description Traded shifts and vacancies the file would change, which stay as they are (AC-16) */
+      conflicts: components['schemas']['Shift'][];
     };
     StartLineLink: {
       /** @description Must be true: the person agreed to link LINE. */
@@ -1766,6 +1839,40 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['Shift'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  importRoster: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        month: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RosterImport'];
+      };
+    };
+    responses: {
+      /** @description What the file does, or would do */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RosterImportResult'];
         };
       };
       400: components['responses']['Error'];

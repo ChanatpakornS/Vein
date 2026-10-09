@@ -14,6 +14,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
+	"github.com/ChanatpakornS/Vein/src/server/internal/rosterimport"
 	"github.com/ChanatpakornS/Vein/src/server/internal/shifttype"
 	"github.com/ChanatpakornS/Vein/src/server/internal/staffimport"
 	"github.com/ChanatpakornS/Vein/src/server/internal/track"
@@ -123,6 +124,11 @@ func toAPIError(err error) (*apiError, bool) {
 	var ae *apiError
 	if errors.As(err, &ae) {
 		return ae, true
+	}
+	var header *rosterimport.HeaderError
+	if errors.As(err, &header) {
+		return &apiError{status: http.StatusUnprocessableEntity, code: "roster_header_invalid",
+			params: map[string]any{"column": header.Column, "want": header.Want}}, true
 	}
 	var locked *auth.LockedError
 	if errors.As(err, &locked) {
