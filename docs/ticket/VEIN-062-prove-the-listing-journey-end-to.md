@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 10)
 acs: [AC-10, AC-18, AC-19, AC-20, AC-21]
 deferred: []
 depends_on: [VEIN-061]
-status: dev
+status: qa
 ---
 
 # VEIN-062 — Prove the listing journey end to end
@@ -32,7 +32,25 @@ One Go test drives the session's LINE flag, a Draft hidden from staff, publishin
 
 ## Implementation
 
-Pending.
+### Round 1
+
+**Commit:** `3ed15f3` VEIN-062 feat: prove the listing journey end to end
+
+**Files:** `src/server/cmd/vein-api/listing_journey_test.go` (new) and `src/server/README.md`, which gains the new routes.
+
+**Checks (developer):**
+- `gofmt` and `go vet` are clean.
+- `go test -race ./...` passes.
+- The journey test passed 3 runs out of 3. Making `listMyShifts` answer an empty list made the AC-18 subtest fail.
+- The coverage check for VEIN-062 passes for AC-10, AC-18, AC-19, AC-20 and AC-21.
+
+**Deviations:**
+- **Unread first:** proved by publishing a second month, reading the newer notice, and checking the older unread one is listed first.
+- **AC-18 and AC-19:** split into their own subtests. AC-19 also checks a reversed range answers 422.
+- **Extra Draft checks:** the ward's day is empty for staff, and the Roster Manager can open the Draft's shift.
+- **History:** its actors and the start time are checked.
+- **Commit subject:** "feat", not the plan's "test".
+
 
 ## QA
 
