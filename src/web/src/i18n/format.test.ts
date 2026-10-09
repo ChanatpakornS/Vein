@@ -1,6 +1,7 @@
 import { browserZone } from '../test/zone';
 import {
   addMonths,
+  dateAt,
   dateOf,
   daysIn,
   formatDate,
@@ -35,6 +36,12 @@ describe('AC-57 times in the organisation’s time zone', () => {
     expect(formatInstant('2026-12-01T08:00:00+07:00', 'Asia/Bangkok', 'en')).toBe(
       'Dec 1, 2026, 08:00',
     );
+  });
+
+  it('takes an instant’s date from the organisation’s zone', () => {
+    // 08:00 on 1 December in Bangkok is still 30 November in New York.
+    expect(dateAt('2026-12-01T08:00:00+07:00', 'Asia/Bangkok')).toBe('2026-12-01');
+    expect(dateAt('2026-12-01T08:00:00+07:00', 'America/New_York')).toBe('2026-11-30');
   });
 
   it('takes the month from the organisation’s zone at a month’s turn', () => {

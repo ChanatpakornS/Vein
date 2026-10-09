@@ -112,3 +112,19 @@ export function formatInstant(iso: string, timeZone: string, language: string): 
     timeZone,
   }).format(new Date(iso));
 }
+
+// dateAt is the date of instant iso in timeZone, YYYY-MM-DD, such as the
+// day a night shift ends on at the hospital.
+export function dateAt(iso: string, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en', {
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    calendar: 'gregory',
+    numberingSystem: 'latn',
+    timeZone,
+  }).formatToParts(new Date(iso));
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? '';
+  return `${part('year')}-${part('month').padStart(2, '0')}-${part('day').padStart(2, '0')}`;
+}

@@ -1,14 +1,17 @@
 'use client';
 
 import Link from 'next/link';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShiftTypes, useUnits, type ShiftType } from '../api/admin';
+import { ApiError } from '../api/client';
 import { useOrg, useSession } from '../api/queries';
-import { rosterUnits, useRoster, type Roster } from '../api/roster';
+import { rosterUnits, usePublish, useRoster, type Roster } from '../api/roster';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { UnitSelect } from '../components/UnitSelect';
 import {
   addMonths,
+  dateAt,
   dateOf,
   daysIn,
   formatDate,
@@ -19,6 +22,7 @@ import {
   isTimeZone,
   monthAt,
 } from '../i18n/format';
+import { ShiftEditor } from './ShiftEditor';
 import { useRosterParams } from './useRosterParams';
 
 // RosterScreen shows a unit's roster for a month (AC-14): the person's own
@@ -29,7 +33,9 @@ import { useRosterParams } from './useRosterParams';
 // shown (AC-57). A unit the URL names counts only when it is one whose
 // roster the person sees, so nothing is asked for until the units and the
 // session have loaded. The grid scrolls sideways within its own region, so
-// the page itself fits a phone (AC-12).
+// the page itself fits a phone (AC-12). A Roster Manager picks a person's
+// day on the grid to add, change or remove their shifts, and publishes a
+// Draft.
 export function RosterScreen() {
   const { t, i18n } = useTranslation();
   const org = useOrg();
@@ -47,6 +53,14 @@ export function RosterScreen() {
   const badZone = org.data !== undefined && !isTimeZone(zone);
   const month = isMonth(params.month) ? params.month : org.data ? monthAt(new Date(), zone) : '';
   const roster = useRoster(unitId, month);
+  // here are the roster's unit and the units above it, where a shift type
+  // applies to its shifts.
+  const parentOf = new Map(units.data?.map((u) => [u.id, u.parentId]));
+  const here = new Set<string>();
+  for (let at: string | undefined = unitId; at; at = parentOf.get(at)) {
+    here.add(at);
+  }
+  const typesHere = (types.data ?? []).filter((st) => !st.unitId || here.has(st.unitId));
   const error = org.error ?? session.error ?? units.error ?? types.error ?? roster.error;
   const loading =
     !error &&
@@ -106,8 +120,10 @@ export function RosterScreen() {
       <ErrorMessage error={error} />
       {roster.data && session.data && types.data && unit && (
         <RosterView
+          key={`${roster.data.unitId} ${roster.data.month}`}
           roster={roster.data}
           types={types.data}
+          typesHere={typesHere}
           personId={session.data.person.id}
           unitName={unit.name}
         />
@@ -117,20 +133,26 @@ export function RosterScreen() {
 }
 
 // RosterView is one roster of unit unitName: its status, the person's own
-// shifts and the grid. A roster in a zone the browser cannot read says so
-// rather than failing.
+// shifts and the grid, and for a Roster Manager the day picked on it and
+// the way to publish a Draft. typesHere are the shift types that apply at
+// the unit. A roster in a zone the browser cannot read says so rather than
+// failing.
 function RosterView({
   roster,
   types,
+  typesHere,
   personId,
   unitName,
 }: {
   roster: Roster;
   types: ShiftType[];
+  typesHere: ShiftType[];
   personId: string;
   unitName: string;
 }) {
   const { t, i18n } = useTranslation();
+  const [picked, setPicked] = useState<{ personId: string; date: string } | null>(null);
+  const publish = usePublish();
   const lng = i18n.language;
   const zone = roster.timeZone;
   if (!isTimeZone(zone)) {
@@ -143,6 +165,7 @@ function RosterView({
   const typeOf = new Map(types.map((st) => [st.id, st]));
   const mine = roster.shifts.filter((s) => s.holderId === personId);
   const days = Array.from({ length: daysIn(roster.month) }, (_, i) => i + 1);
+  const pickedPerson = roster.people.find((p) => p.id === picked?.personId);
   return (
     <>
       <p>
@@ -152,12 +175,31 @@ function RosterView({
             ? t('roster.draft')
             : t(roster.canManage ? 'roster.noneManage' : 'roster.none')}
       </p>
+      {roster.status === 'published' && publish.data && (
+        <p role="status">{t('roster.notified', { count: publish.data.notified })}</p>
+      )}
+      {roster.canManage && roster.status === 'draft' && roster.id && (
+        <PublishBar
+          error={publish.error}
+          pending={publish.isPending}
+          onPublish={() => {
+            publish.mutate({ id: roster.id ?? '', revision: roster.revision });
+          }}
+        />
+      )}
       {mine.length > 0 && (
         <div className="flex flex-col gap-1">
           <h2 className="font-semibold">{t('roster.mine')}</h2>
           <ul className="flex flex-col gap-1">
             {mine.map((s) => (
-              <li key={s.id}>
+              // The day a shift ends on, when it is not the day it starts
+              // on, is shown after its times by the stylesheet, from
+              // data-next-day, so the item's own text stays as it is.
+              <li
+                key={s.id}
+                data-next-day={dateAt(s.endsAt, zone) !== s.date ? t('roster.nextDay') : undefined}
+                className="after:ms-1 after:content-[attr(data-next-day)]"
+              >
                 {t('roster.myShift', {
                   date: formatDate(s.date, lng),
                   code: typeOf.get(s.shiftTypeId)?.code ?? '?',
@@ -203,10 +245,29 @@ function RosterView({
                     const date = dateOf(roster.month, d);
                     const codes = roster.shifts
                       .filter((s) => s.holderId === p.id && s.date === date)
-                      .map((s) => typeOf.get(s.shiftTypeId)?.code ?? '?');
+                      .map((s) => typeOf.get(s.shiftTypeId)?.code ?? '?')
+                      .join(' ');
                     return (
                       <td key={d} className="px-1 text-center">
-                        {codes.join(' ')}
+                        {roster.canManage ? (
+                          <button
+                            type="button"
+                            aria-label={t(codes ? 'roster.cell' : 'roster.cellEmpty', {
+                              name: p.name,
+                              date: formatDate(date, lng),
+                              codes,
+                            })}
+                            aria-pressed={picked?.personId === p.id && picked.date === date}
+                            className="min-h-8 w-full rounded aria-pressed:bg-slate-200"
+                            onClick={() => {
+                              setPicked({ personId: p.id, date });
+                            }}
+                          >
+                            {codes}
+                          </button>
+                        ) : (
+                          codes
+                        )}
                       </td>
                     );
                   })}
@@ -216,6 +277,56 @@ function RosterView({
           </table>
         </div>
       )}
+      {roster.canManage && picked && pickedPerson && (
+        <ShiftEditor
+          key={`${picked.personId} ${picked.date}`}
+          roster={roster}
+          person={pickedPerson}
+          date={picked.date}
+          types={types}
+          typesHere={typesHere}
+          onClose={() => {
+            setPicked(null);
+          }}
+        />
+      )}
     </>
+  );
+}
+
+// PublishBar offers a Draft's publishing to its Roster Manager (AC-14). A
+// refusal because the roster changed since says it is reloaded, as useChange
+// does, so the next press publishes what is then shown; once published, the
+// roster's status line says so and the bar is gone.
+function PublishBar({
+  error,
+  pending,
+  onPublish,
+}: {
+  error: unknown;
+  pending: boolean;
+  onPublish: () => void;
+}) {
+  const { t } = useTranslation();
+  const stale = error instanceof ApiError && error.code === 'roster_stale';
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-sm text-slate-600">{t('roster.publishHint')}</p>
+      {stale ? (
+        <p role="alert" className="text-red-700">
+          {t('roster.publishStale')}
+        </p>
+      ) : (
+        <ErrorMessage error={error} />
+      )}
+      <button
+        type="button"
+        disabled={pending}
+        className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
+        onClick={onPublish}
+      >
+        {t('roster.publish')}
+      </button>
+    </div>
   );
 }

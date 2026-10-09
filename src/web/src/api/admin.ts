@@ -68,7 +68,11 @@ export function useMarkStep() {
 // also, whether the API made the change or refused it, so every screen shows
 // what the API holds: a refusal often means the list is out of date. The
 // change stays pending until the reloads are done.
-function useChange<T, R>(key: QueryKey, call: (input: T) => Promise<R>, also: QueryKey[] = []) {
+export function useChange<T, R>(
+  key: QueryKey,
+  call: (input: T) => Promise<R>,
+  also: QueryKey[] = [],
+) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: call,
