@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 3)
 acs: [AC-13]
 deferred: [AC-13]
 depends_on: [VEIN-043]
-status: dev
+status: qa
 ---
 
 # VEIN-044 — Read roster workbooks
@@ -30,7 +30,13 @@ An uploaded .xlsx roster is read and matched to staff IDs and shift codes, with 
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `7e3c12c` VEIN-044 feat: read roster workbooks
+- **Files:** `internal/sheet/sheet.go`, `sheet_test.go`, `internal/rosterimport/rosterimport.go`, `rosterimport_test.go` (new); `internal/staffimport/staffimport.go` (uses the shared reader)
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0 (18 packages; staffimport's tests unchanged); coverage `--ticket VEIN-044 --check` PASS (AC-13 220).
+- **Plan deviations:** `Resolve` compares unit ids in any case, as `roster.Build` does since VEIN-042; a whole number in column A whose format shows more than digits (a date format) reads as its digits, in the shared reader, while a digits-only format such as `00000` keeps its padding (`TestReadTakesAWholeNumberInColumnAAsItsDigits`); no i18n texts, since the problem codes' texts land with Task 9.
+- **Not done:** overlap detection and the API route (VEIN-046), the template (VEIN-047).
 
 ## QA
 
