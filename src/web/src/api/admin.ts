@@ -8,6 +8,8 @@ export type Unit = components['schemas']['Unit'];
 export type UnitChange = components['schemas']['UnitChange'];
 export type Track = components['schemas']['Track'];
 export type ShiftType = components['schemas']['ShiftType'];
+export type PersonDetail = components['schemas']['PersonDetail'];
+export type ImportProblem = components['schemas']['ImportProblem'];
 
 // adminKeys are the query keys of the setup screens' data (Plan 3).
 export const adminKeys = {
@@ -15,6 +17,7 @@ export const adminKeys = {
   units: ['units'] as const,
   tracks: ['tracks'] as const,
   shiftTypes: ['shift-types'] as const,
+  people: ['people'] as const,
 };
 
 // stepPages are the screens of the setup checklist's steps (AC-07).
@@ -124,4 +127,68 @@ export function withDepth(units: Unit[]): (Unit & { depth: number })[] {
     depth.set(u.id, d);
     return { ...u, depth: d };
   });
+}
+
+// usePeople is everyone at home where the caller manages people (AC-05).
+export function usePeople() {
+  return useQuery({
+    queryKey: adminKeys.people,
+    queryFn: async () => unwrap(await api.GET('/people')),
+  });
+}
+
+// maxImportFileBytes is the largest staff list the import takes: the API
+// reads at most 4 MiB of body, the file in base64 inside {"file":"…"}.
+export const maxImportFileBytes = Math.floor(((4 << 20) - '{"file":""}'.length) / 4) * 3;
+
+// base64Of is file's bytes in base64, as the import takes them. It encodes
+// in chunks, so a large file does not overflow the call stack.
+export async function base64Of(file: Blob): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+// useImportPeople imports a staff list, an .xlsx file (AC-05).
+export function useImportPeople() {
+  return useChange(adminKeys.people, async (file: Blob) =>
+    unwrap(await api.POST('/people/import', { body: { file: await base64Of(file) } })),
+  );
+}
+
+// useInvite gives a person a new one-time code, shown once.
+export function useInvite() {
+  return useMutation({
+    mutationFn: async (id: string) =>
+      unwrap(await api.POST('/people/{id}/invite', { params: { path: { id } } })),
+  });
+}
+
+// useSetActive switches a person off or back on (AC-05).
+export function useSetActive() {
+  return useChange(adminKeys.people, async ({ id, active }: { id: string; active: boolean }) =>
+    unwrap(await api.PUT('/people/{id}/active', { params: { path: { id } }, body: { active } })),
+  );
+}
+
+// useAddMembership gives a person another unit besides their home unit.
+export function useAddMembership() {
+  return useChange(adminKeys.people, async ({ id, unitId }: { id: string; unitId: string }) =>
+    unwrap(
+      await api.POST('/people/{id}/memberships', { params: { path: { id } }, body: { unitId } }),
+    ),
+  );
+}
+
+// useRemoveMembership ends a person's membership of a unit other than their
+// home unit.
+export function useRemoveMembership() {
+  return useChange(adminKeys.people, async ({ id, unitId }: { id: string; unitId: string }) =>
+    unwrap(
+      await api.DELETE('/people/{id}/memberships/{unitId}', { params: { path: { id, unitId } } }),
+    ),
+  );
 }
