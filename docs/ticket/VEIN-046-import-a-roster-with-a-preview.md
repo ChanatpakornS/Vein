@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 5)
 acs: [AC-13, AC-16]
 deferred: [AC-13, AC-16]
 depends_on: [VEIN-045]
-status: qa
+status: feedback
 ---
 
 # VEIN-046 — Import a roster with a preview
@@ -42,8 +42,26 @@ A Roster Manager uploads a workbook and sees a preview of changes and every prob
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (19 packages, 0 skipped); coverage `--ticket VEIN-046 --check` PASS (AC-13 381, AC-16 13).
+- **Tests added:** commit `501ccc5`, `internal/httpapi/vein046_acceptance_test.go` over real HTTP with workbooks built in the tests: `TestAC13AnAppliedImportSavesExactlyWhatItsPreviewShowedOverHTTP`, `TestAC13ABadHeaderNamesItsColumnOverHTTP`, `TestAC13ADayPastAShortMonthIsReportedByColumnOverHTTP`, `TestAC13OnlyARosterManagerOfTheUnitMayImportOverHTTP`, `TestAC13AStaleImportIsRefusedAndWritesNothingOverHTTP`, `TestAC13AnImportUploadIsBoundedOverHTTP`, `TestAC13AnApplyReportsAnOverlapThatAroseElsewhereSinceThePreviewOverHTTP`, `TestAC16AReImportAfterPublishLeavesTradedShiftsAndVacanciesAloneOverHTTP`, `TestAC58AnImportNeverReachesAnotherOrganisationOverHTTP`.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-13 | preview equals apply, problems by line and column, bad header, short month, who may import, stale apply, upload bounds | pass |
+| AC-16 | `TestAC16AReImportAfterPublishLeavesTradedShiftsAndVacanciesAloneOverHTTP` | pass |
+| AC-58 | `TestAC58AnImportNeverReachesAnotherOrganisationOverHTTP` | pass |
+
+- **Line coverage:** roster 88.9%, httpapi 87.3%, rosterimport 98.1%.
+- **Notes:** an apply after a shift was added for the same person in another unit's roster answers 200 and leaves the overlapping shift out (reported as `shift_overlap`); `cell_outside_template` has an empty column (VEIN-044's accepted behaviour).
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-09
+
+- **Decision (orchestrator):** an apply whose recomputed plan differs from its preview is refused 409 `roster_stale`, not saved in part (the story: applying saves exactly what was previewed). QA updates `TestAC13AnApplyReportsAnOverlapThatAroseElsewhereSinceThePreviewOverHTTP` to the decided behaviour.
+- **Blocking:**
+  1. `roster/import.go:63-74`: a cell or row with a problem is left out of `wanted`, so that person's existing shift on that day (or, for a row problem such as `holder_inactive` or `not_member`, the whole month) is removed on apply. Problem cells and rows must leave the current shifts alone (D3: left out and reported). (review)
+  2. `httpapi/roster_import.go:185-188`: apply recomputes the plan from inputs that do not bump the roster's revision (other rosters' shifts, people, shift types), so it can save something other than the preview. The preview returns a plan fingerprint (sorted adds, removals, problems); apply requires it and answers 409 `roster_stale` when the recomputed one differs; `openapi.json` and `schema.ts` updated. (review; QA note 1)
+- **Non-blocking** (ride along): index `PlanImport`'s matching and overlap loops by holder and slot (quadratic under the org lock for 5,000 people); cap `conflicts` at `maxChanges` with a count; dedupe holders case-insensitively with a set. Left: the 400 for a missing field comes before authorization (as publish); `cell_outside_template` has no column (VEIN-044).
