@@ -64,6 +64,10 @@ func (s setupState) done() map[string]bool {
 // with a trading boundary, a track with ranks, a shift type, a staff list
 // imported from Excel, a role, the rules and the settings, marking each step
 // done; then reopens one. Vitest checks the screens that send these calls.
+//
+// The subtests are one ordered sequence, each building on the ones before:
+// never run them filtered with -run. The sequence stops at the first that
+// fails, which reports the failure itself.
 func TestAC07AnOrgAdminCompletesTheSetupChecklist(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
@@ -87,7 +91,20 @@ func TestAC07AnOrgAdminCompletesTheSetupChecklist(t *testing.T) {
 	t.Cleanup(b.client.CloseIdleConnections)
 	b.expect(http.MethodPost, "/api/v1/session/code", map[string]string{"staffId": "a0001", "code": m[1]}, http.StatusOK)
 	b.expect(http.MethodPut, "/api/v1/session/password", map[string]string{"password": "correct horse 1"}, http.StatusOK)
-	mark := func(step string) {
+	// step runs one subtest of the sequence, pointing b at its t, unless an
+	// earlier one failed.
+	ok := true
+	step := func(name string, f func(t *testing.T)) {
+		t.Helper()
+		if !ok {
+			return
+		}
+		ok = t.Run(name, func(t *testing.T) {
+			b.t = t
+			f(t)
+		})
+	}
+	mark := func(t *testing.T, step string) {
 		t.Helper()
 		_, raw := b.expect(http.MethodPut, "/api/v1/setup/steps/"+step, map[string]bool{"done": true}, http.StatusOK)
 		if !decodeAs[setupState](t, raw).done()[step] {
@@ -95,7 +112,7 @@ func TestAC07AnOrgAdminCompletesTheSetupChecklist(t *testing.T) {
 		}
 	}
 
-	t.Run("AC-07/a new organisation's checklist has every step open, in order", func(t *testing.T) {
+	step("AC-07/a new organisation's checklist has every step open, in order", func(t *testing.T) {
 		_, raw := b.expect(http.MethodGet, "/api/v1/setup", nil, http.StatusOK)
 		s := decodeAs[setupState](t, raw)
 		var order []string
@@ -117,9 +134,13 @@ func TestAC07AnOrgAdminCompletesTheSetupChecklist(t *testing.T) {
 		Boundary bool   `json:"boundary"`
 	}
 	var medicine unit
-	t.Run("AC-01/AC-02/the tree: units at any depth, one a trading boundary", func(t *testing.T) {
+	step("AC-01/AC-02/the tree: units at any depth, one a trading boundary", func(t *testing.T) {
 		_, raw := b.expect(http.MethodGet, "/api/v1/units", nil, http.StatusOK)
-		root := decodeAs[[]unit](t, raw)[0]
+		units := decodeAs[[]unit](t, raw)
+		if len(units) == 0 {
+			t.Fatalf("units = %s, want the root", raw)
+		}
+		root := units[0]
 		_, raw = b.expect(http.MethodPost, "/api/v1/units", map[string]string{"parentId": root.ID, "name": "Medicine"}, http.StatusCreated)
 		medicine = decodeAs[unit](t, raw)
 		b.expect(http.MethodPost, "/api/v1/units", map[string]string{"parentId": medicine.ID, "name": "Ward 5"}, http.StatusCreated)
@@ -127,26 +148,26 @@ func TestAC07AnOrgAdminCompletesTheSetupChecklist(t *testing.T) {
 		if !decodeAs[unit](t, raw).Boundary {
 			t.Errorf("Medicine = %s, want a boundary", raw)
 		}
-		mark("tree")
+		mark(t, "tree")
 	})
 
 	var trackID string
-	t.Run("AC-03/tracks and ranks", func(t *testing.T) {
+	step("AC-03/tracks and ranks", func(t *testing.T) {
 		_, raw := b.expect(http.MethodPost, "/api/v1/tracks", map[string]any{"name": "Nursing", "ranks": []string{"PN", "RN"}}, http.StatusCreated)
 		trackID = decodeAs[struct {
 			ID string `json:"id"`
 		}](t, raw).ID
-		mark("tracks")
+		mark(t, "tracks")
 	})
 
-	t.Run("AC-04/shift types", func(t *testing.T) {
+	step("AC-04/shift types", func(t *testing.T) {
 		b.expect(http.MethodPost, "/api/v1/shift-types", map[string]any{"code": "ด", "label": "Night", "start": "20:00",
 			"lengthMinutes": 720, "colour": "#1e3a8a", "trackId": trackID}, http.StatusCreated)
-		mark("shift_types")
+		mark(t, "shift_types")
 	})
 
 	var nurseID string
-	t.Run("AC-05/people, imported from an Excel staff list", func(t *testing.T) {
+	step("AC-05/people, imported from an Excel staff list", func(t *testing.T) {
 		file := xlsxOf(t, []any{"N001", "Malee", "Nursing", "RN", "Medicine / Ward 5"}, []any{"N002", "Suda", "Nursing", "PN", "Medicine"})
 		_, raw := b.expect(http.MethodPost, "/api/v1/people/import", map[string][]byte{"file": file}, http.StatusOK)
 		if r := decodeAs[map[string]int](t, raw); r["created"] != 2 || r["updated"] != 0 {
@@ -171,32 +192,47 @@ func TestAC07AnOrgAdminCompletesTheSetupChecklist(t *testing.T) {
 			t.Fatalf("people = %s, want N001", raw)
 		}
 		b.expect(http.MethodPost, "/api/v1/people/"+nurseID+"/invite", nil, http.StatusCreated)
-		mark("people")
+		mark(t, "people")
 	})
 
-	t.Run("AC-06/roles", func(t *testing.T) {
+	step("AC-06/roles", func(t *testing.T) {
 		b.expect(http.MethodPost, "/api/v1/role-assignments", map[string]any{"personId": nurseID, "unitId": medicine.ID,
 			"role": map[string]string{"builtin": "approver"}}, http.StatusCreated)
-		mark("roles")
-		mark("rules")
+		mark(t, "roles")
 	})
 
-	t.Run("AC-08/settings: the trade cutoff, LINE and the default language", func(t *testing.T) {
+	// Before Plan 7 the rules step only shows AC-44's defaults: marking it
+	// done is all it offers.
+	step("AC-07/the rules step", func(t *testing.T) {
+		mark(t, "rules")
+	})
+
+	step("AC-08/settings: the trade cutoff, LINE and the default language", func(t *testing.T) {
 		b.expect(http.MethodPut, "/api/v1/settings", map[string]any{"tradeCutoffHours": 12, "defaultLanguage": "en"}, http.StatusOK)
 		b.expect(http.MethodPut, "/api/v1/settings/line", map[string]string{"loginChannelId": "1650000000",
 			"loginChannelSecret": "0123456789abcdef0123456789abcdef", "messagingAccessToken": "journey-token-0123456789"}, http.StatusOK)
-		mark("settings")
-		_, raw := b.expect(http.MethodGet, "/api/v1/org", nil, http.StatusOK)
+		mark(t, "settings")
+		_, raw := b.expect(http.MethodGet, "/api/v1/settings", nil, http.StatusOK)
+		if s := decodeAs[struct {
+			TradeCutoffHours int `json:"tradeCutoffHours"`
+		}](t, raw); s.TradeCutoffHours != 12 {
+			t.Errorf("settings = %s, want the trade cutoff 12 hours", raw)
+		}
+		_, raw = b.expect(http.MethodGet, "/api/v1/org", nil, http.StatusOK)
 		if decodeAs[map[string]string](t, raw)["defaultLanguage"] != "en" {
 			t.Errorf("org = %s, want the default language en", raw)
 		}
 	})
 
-	t.Run("AC-07/every step is done, and any can be reopened", func(t *testing.T) {
+	step("AC-07/every step is done, and any can be reopened", func(t *testing.T) {
 		_, raw := b.expect(http.MethodGet, "/api/v1/setup", nil, http.StatusOK)
-		for step, done := range decodeAs[setupState](t, raw).done() {
-			if !done {
-				t.Errorf("step %s is open after the walkthrough", step)
+		done := decodeAs[setupState](t, raw).done()
+		if len(done) != 7 {
+			t.Errorf("setup = %s, want seven steps", raw)
+		}
+		for st, d := range done {
+			if !d {
+				t.Errorf("step %s is open after the walkthrough", st)
 			}
 		}
 		_, raw = b.expect(http.MethodPut, "/api/v1/setup/steps/tree", map[string]bool{"done": false}, http.StatusOK)
