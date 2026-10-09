@@ -434,6 +434,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/units/{id}/rosters/{month}/template': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The template of a unit's roster for a month (AC-13), an .xlsx file: a Roster sheet with the header the import reads and a row for each active member of the unit, by staff ID written as text, filled in with the codes of the roster's shifts under the person the roster gave each to, a traded one included (AC-16), and a Codes sheet of the codes that apply at the unit with their times. Importing it unchanged changes nothing, but removes the untraded shifts of anyone who is no longer an active member, who is no row of it. Needs roster.manage at the unit (403 forbidden); a unit that is not the organisation's answers 404 not_found, and a month that is not YYYY-MM from 2000 to 2099, 422 month_invalid. The file name drops characters a file name cannot hold. */
+    get: operations['rosterTemplate'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/shifts/{id}': {
     parameters: {
       query?: never;
@@ -966,6 +983,15 @@ export interface components {
       conflicts: components['schemas']['Shift'][];
       /** @description Names the plan this answer shows: every shift added and removed and every problem. Send it back with apply to save exactly this plan. */
       planFingerprint: string;
+    };
+    RosterTemplate: {
+      /** @description The name to save the file as, such as "Ward 5A 2026-11.xlsx" */
+      fileName: string;
+      /**
+       * Format: byte
+       * @description The .xlsx file, in base64
+       */
+      file: string;
     };
     StartLineLink: {
       /** @description Must be true: the person agreed to link LINE. */
@@ -1886,6 +1912,33 @@ export interface operations {
       404: components['responses']['Error'];
       409: components['responses']['Error'];
       413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  rosterTemplate: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        month: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The template */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RosterTemplate'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
       422: components['responses']['Error'];
     };
   };

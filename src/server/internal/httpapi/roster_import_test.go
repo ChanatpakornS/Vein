@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,8 +14,10 @@ import (
 	"github.com/xuri/excelize/v2"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
+	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rosterimport"
+	"github.com/ChanatpakornS/Vein/src/server/internal/shifttype"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
 )
 
@@ -489,4 +493,180 @@ func TestAC13AnApplyWhosePlanChangedSinceItsPreviewIsRefused(t *testing.T) {
 			t.Errorf("roster = %+v, want Ann's 6th alone", got.Shifts)
 		}
 	})
+}
+
+// template returns Ward 5A's roster template for the month as c gets it.
+func (r rostered) template(t *testing.T, c *client) templateBody {
+	t.Helper()
+	return decodeBody[templateBody](t, c.mustDo(http.MethodGet, r.rosterPath(r.ward.ID)+"/template", nil, http.StatusOK))
+}
+
+// templateSheet returns the rows of sheet name of a template file.
+func templateSheet(t *testing.T, file []byte, name string) [][]string {
+	t.Helper()
+	book, err := excelize.OpenReader(bytes.NewReader(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	rows, err := book.GetRows(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// AC-13: the template lists the ward's active members, by staff ID as
+// typed, with the roster's codes, and comes back as the roster it was
+// written from: a traded shift under the person the roster gave it to
+// (AC-16), and the shifts of a former member removed, since they are no
+// row of it (open question 8).
+func TestAC13TheTemplateComesBackAsTheRoster(t *testing.T) {
+	r := setUpRostered(t, newOrgFixture(t, testdb.New(t), nil))
+	ctx := context.Background()
+	zed := r.addPerson(t, "00123", "Zed", r.ward.ID)
+	r.addPerson(t, "AB12c", "Yan", r.ward.ID)
+	eve := r.addPerson(t, "E0001", "Eve", r.ward.ID)
+	testdb.InOrg(t, r.pool, r.org.ID, func(tx pgx.Tx) error {
+		if _, err := shifttype.Create(ctx, tx, shifttype.Fields{Code: "บ", Label: "Evening", Start: 16 * 60, Length: 8 * 60,
+			Colour: "#ff8800", TrackID: r.track.ID, UnitID: r.surgery.ID}); err != nil {
+			return err
+		}
+		medicine, err := org.AddUnit(ctx, tx, r.org.RootUnitID, "Medicine")
+		if err != nil {
+			return err
+		}
+		_, err = shifttype.Create(ctx, tx, shifttype.Fields{Code: "ม", Label: "Medicine morning", Start: 7 * 60, Length: 8 * 60,
+			Colour: "#00ff00", TrackID: r.track.ID, UnitID: medicine.ID})
+		return err
+	})
+	empty := r.template(t, r.manager)
+	if empty.FileName != "Ward 5A "+r.month.String()+".xlsx" {
+		t.Errorf("fileName = %q", empty.FileName)
+	}
+	t.Run("AC-13/an empty month's template lists the ward's active members and nothing to import", func(t *testing.T) {
+		got := r.importRoster(t, r.manager, empty.File, false, 0)
+		if got.AddedCount != 0 || got.RemovedCount != 0 || got.ProblemCount != 0 {
+			t.Errorf("preview = %+v", got)
+		}
+		rows := templateSheet(t, empty.File, "Roster")
+		var ids []string
+		for _, row := range rows[1:] {
+			ids = append(ids, row[0])
+		}
+		slices.Sort(ids)
+		want := []string{"00123", "AB12c", "E0001", "N0001", "N0002", "P0001", "R0001", "S0001", "W0001", "X0001"}
+		if len(rows[0]) != 2+r.month.Days() || !slices.Equal(ids, want) {
+			t.Errorf("rows = %q; want a header and the ward's ten members", rows)
+		}
+	})
+	t.Run("AC-13/the codes sheet lists the codes that apply at the ward", func(t *testing.T) {
+		var codes []string
+		for _, row := range templateSheet(t, empty.File, "Codes")[1:] {
+			codes = append(codes, row[0])
+		}
+		slices.Sort(codes)
+		if !slices.Equal(codes, []string{"ช", "ด", "บ"}) {
+			t.Errorf("codes = %q, want ช, ด and Surgery's บ, not Medicine's ม", codes)
+		}
+	})
+	first := r.importRoster(t, r.manager, rosterFile(t, r.month.Days(),
+		rosterLine{"N0001", map[int]string{1: "ช", 2: "ช ด"}},
+		rosterLine{"N0002", map[int]string{3: "ด"}},
+		rosterLine{"00123", map[int]string{4: "ช", 8: "บ"}},
+		rosterLine{"AB12c", map[int]string{5: "ด", 7: "ช"}},
+		rosterLine{"E0001", map[int]string{6: "ช"}},
+	), true, 0)
+	if !first.Applied || first.AddedCount != 9 || first.ProblemCount != 0 {
+		t.Fatalf("first import = %+v", first)
+	}
+	testdb.InOrg(t, r.pool, r.org.ID, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE shifts SET holder_id = $1, traded_at = now()
+			WHERE holder_id = $2 AND shift_date = $3::date`, r.cat.ID, r.ann.ID, r.month.Date(1)); err != nil {
+			return err
+		}
+		_, err := people.SetActive(ctx, tx, eve.ID, false)
+		return err
+	})
+	tmpl := r.template(t, r.manager)
+	got := r.importRoster(t, r.manager, tmpl.File, false, first.Revision)
+	if got.Kept != 8 || got.AddedCount != 0 || got.ProblemCount != 0 || got.ConflictCount != 0 || got.Revision != first.Revision ||
+		got.RemovedCount != 1 || got.Removed[0].HolderID != eve.ID || got.Removed[0].Date != r.month.Date(6) {
+		t.Errorf("the template imported again = %+v, want everything kept but the former member's shift", got)
+	}
+	t.Run("AC-13/staff IDs are text cells as typed", func(t *testing.T) {
+		book, err := excelize.OpenReader(bytes.NewReader(tmpl.File))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer book.Close()
+		rows, err := book.GetRows("Roster")
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := 0
+		for i, row := range rows[1:] {
+			if row[0] != "00123" && row[0] != "AB12c" {
+				continue
+			}
+			found++
+			cell := fmt.Sprintf("A%d", i+2)
+			if typ, err := book.GetCellType("Roster", cell); err != nil || typ == excelize.CellTypeNumber || typ == excelize.CellTypeUnset {
+				t.Errorf("%s (%s) is of type %v, %v; want text", cell, row[0], typ, err)
+			}
+			if row[0] == zed.StaffID && (row[2+3] != "ช" || row[2+7] != "บ") {
+				t.Errorf("Zed's row = %q", row)
+			}
+		}
+		if found != 2 {
+			t.Errorf("rows = %q, want 00123 and AB12c", rows)
+		}
+		for _, row := range rows[1:] {
+			if row[0] == "E0001" {
+				t.Errorf("the former member Eve is a row: %q", row)
+			}
+		}
+	})
+	t.Run("AC-13/the template applied unchanged removes the former member's shift alone", func(t *testing.T) {
+		applied := r.importRoster(t, r.manager, tmpl.File, true, first.Revision)
+		if !applied.Applied || applied.Kept != 8 || applied.RemovedCount != 1 || applied.AddedCount != 0 {
+			t.Errorf("applied = %+v", applied)
+		}
+		again := r.importRoster(t, r.manager, r.template(t, r.manager).File, false, applied.Revision)
+		if again.Kept != 8 || again.AddedCount != 0 || again.RemovedCount != 0 || again.ProblemCount != 0 {
+			t.Errorf("the next template = %+v, want everything kept", again)
+		}
+	})
+}
+
+// AC-13: the template needs roster.manage at the unit, a month written
+// YYYY-MM, and a unit of the organisation.
+func TestAC13TheTemplateIsTheRosterManagers(t *testing.T) {
+	r := setUpRostered(t, newOrgFixture(t, testdb.New(t), nil))
+	expectError(t, r.staff.do(http.MethodGet, r.rosterPath(r.ward.ID)+"/template", nil), http.StatusForbidden, "forbidden")
+	expectError(t, r.manager.do(http.MethodGet, r.rosterPath(r.surgery.ID)+"/template", nil), http.StatusForbidden, "forbidden")
+	expectError(t, r.manager.do(http.MethodGet, "/api/v1/units/"+r.ward.ID+"/rosters/2026-13/template", nil),
+		http.StatusUnprocessableEntity, "month_invalid")
+	expectError(t, r.manager.do(http.MethodGet, "/api/v1/units/00000000-0000-4000-8000-000000000000/rosters/"+r.month.String()+"/template", nil),
+		http.StatusNotFound, "not_found")
+	upper := decodeBody[templateBody](t, r.manager.mustDo(http.MethodGet,
+		"/api/v1/units/"+strings.ToUpper(r.ward.ID)+"/rosters/"+r.month.String()+"/template", nil, http.StatusOK))
+	if upper.FileName != "Ward 5A "+r.month.String()+".xlsx" || len(upper.File) == 0 {
+		t.Errorf("template by an upper-case unit ID = %q, %d bytes", upper.FileName, len(upper.File))
+	}
+}
+
+// A template's file name holds no character a file name cannot.
+func TestTemplateFileNameDropsWhatAFileNameCannotHold(t *testing.T) {
+	m := roster.Month{Year: 2026, Month: time.November}
+	for name, want := range map[string]string{
+		"Ward 5A":          "Ward 5A 2026-11.xlsx",
+		`ICU: A/B\C*?"<>|`: "ICU- A-B-C------ 2026-11.xlsx",
+		"หอผู้ป่วย\t5ก\n":  "หอผู้ป่วย-5ก- 2026-11.xlsx",
+		"":                 "2026-11.xlsx",
+	} {
+		if got := templateFileName(name, m); got != want {
+			t.Errorf("templateFileName(%q) = %q, want %q", name, got, want)
+		}
+	}
 }

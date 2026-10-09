@@ -449,6 +449,8 @@ func TestAC58EveryPermittedRouteRefusesAMissingPermissionWith403(t *testing.T) {
 			case "POST /units/{id}/rosters/{month}/import":
 				full = strings.NewReplacer("{id}", a.ward.ID, "{month}", nextMonth(t)).Replace(full)
 				body = `{"file":"","apply":false,"revision":0}`
+			case "GET /units/{id}/rosters/{month}/template":
+				full = strings.NewReplacer("{id}", a.ward.ID, "{month}", nextMonth(t)).Replace(full)
 			case "POST /rosters/{id}/publish":
 				full, body = strings.ReplaceAll(full, "{id}", a.draft()), `{"revision":1}`
 			default:

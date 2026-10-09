@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/audit"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
@@ -18,6 +19,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rosterimport"
 	"github.com/ChanatpakornS/Vein/src/server/internal/shifttype"
+	"github.com/ChanatpakornS/Vein/src/server/internal/track"
 )
 
 // rosterImportBody is a roster file to preview, or to apply. File, Apply
@@ -339,4 +341,150 @@ func (c *call) writeImport(unitID string, m roster.Month, im roster.Import, shif
 		return roster.Roster{}, err
 	}
 	return r, nil
+}
+
+// templateBody is a roster template: its file name and the .xlsx file, in
+// base64.
+type templateBody struct {
+	FileName string `json:"fileName"`
+	File     []byte `json:"file"`
+}
+
+// rosterTemplate answers the template of unit unitID's roster for a month
+// (AC-13): a row for each active member of the unit, by staff ID, filled
+// in with the codes of the roster's shifts under the person the roster gave
+// each to, so that a traded shift is recognised when the file comes back
+// (AC-16), and a second sheet of the codes that apply at the unit.
+// Importing it unchanged changes nothing, but for the shifts of anyone who
+// is no longer an active member, who is no row of it and whose shifts it
+// so removes, a traded one aside (open question 8). It needs roster.manage
+// at the unit, and reads without the organisation's lock. The workbook is
+// written once the transaction has ended.
+func rosterTemplate(c *call) (int, any, error) {
+	unitID := strings.ToLower(c.r.PathValue("id"))
+	if err := c.authorize(unitID); err != nil {
+		return 0, nil, err
+	}
+	m, err := roster.ParseMonth(c.r.PathValue("month"))
+	if err != nil {
+		return 0, nil, err
+	}
+	tree, err := c.loadTree()
+	if err != nil {
+		return 0, nil, err
+	}
+	u, ok := tree.Unit(unitID)
+	if !ok {
+		return 0, nil, fmt.Errorf("roster template: unit %s: %w", unitID, org.ErrUnknownUnit)
+	}
+	var shifts []roster.Shift
+	r, err := roster.Find(c.ctx, c.tx, unitID, m)
+	switch {
+	case errors.Is(err, roster.ErrNoRoster):
+	case err != nil:
+		return 0, nil, err
+	default:
+		if shifts, err = roster.Shifts(c.ctx, c.tx, r.ID); err != nil {
+			return 0, nil, err
+		}
+	}
+	// The types are read after the shifts, so every shift's type is among
+	// them: a type in use cannot be deleted.
+	types, err := shifttype.List(c.ctx, c.tx)
+	if err != nil {
+		return 0, nil, err
+	}
+	tracks, err := track.List(c.ctx, c.tx)
+	if err != nil {
+		return 0, nil, err
+	}
+	members, err := people.Members(c.ctx, c.tx, unitID)
+	if err != nil {
+		return 0, nil, err
+	}
+	rows, err := templateRows(m, members, shifts, types)
+	if err != nil {
+		return 0, nil, err
+	}
+	codes := unitCodes(tree, unitID, types, tracks)
+	name := templateFileName(u.Name, m)
+	c.after = func() (int, any, error) {
+		file, err := rosterimport.Template(m, rows, codes)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, templateBody{FileName: name, File: file}, nil
+	}
+	return http.StatusOK, nil, nil
+}
+
+// templateRows returns a template row for each active person of members,
+// in their order, with the codes of the shifts of month m that the roster
+// gave them, those since traded included. A shift the roster gave no
+// active member, or no one, is no row's.
+func templateRows(m roster.Month, members []people.Person, shifts []roster.Shift, types []shifttype.Type) ([]rosterimport.TemplateRow, error) {
+	codeOf := make(map[string]string, len(types))
+	for _, t := range types {
+		codeOf[strings.ToLower(t.ID)] = t.Code
+	}
+	rowOf := make(map[string]int, len(members))
+	rows := make([]rosterimport.TemplateRow, 0, len(members))
+	for _, p := range members {
+		if p.Active {
+			rowOf[strings.ToLower(p.ID)] = len(rows)
+			rows = append(rows, rosterimport.TemplateRow{StaffID: p.StaffID, Name: p.Name})
+		}
+	}
+	for _, s := range shifts {
+		i, ok := rowOf[strings.ToLower(s.RosteredHolderID)]
+		if !ok || s.RosteredHolderID == "" {
+			continue
+		}
+		code, ok := codeOf[strings.ToLower(s.TypeID)]
+		if !ok {
+			// A type in use cannot be deleted, so this is a bug, not a
+			// missing row.
+			return nil, fmt.Errorf("roster template: shift %s: type %s is not among the types read", s.ID, s.TypeID)
+		}
+		d, err := m.Day(s.Date)
+		if err != nil {
+			return nil, fmt.Errorf("roster template: shift %s of roster %s: %v", s.ID, m, err) // not the caller's date
+		}
+		rows[i].Days[d-1] = append(rows[i].Days[d-1], code)
+	}
+	return rows, nil
+}
+
+// unitCodes returns the codes of types that apply at unit unitID, those of
+// the whole organisation and those of unitID or a unit above it, in the
+// order of types, each with its track's name.
+func unitCodes(tree *org.Tree, unitID string, types []shifttype.Type, tracks []track.Track) []rosterimport.Code {
+	trackName := make(map[string]string, len(tracks))
+	for _, t := range tracks {
+		trackName[strings.ToLower(t.ID)] = t.Name
+	}
+	var codes []rosterimport.Code
+	for _, t := range types {
+		if t.UnitID != "" {
+			if inside, err := tree.Contains(t.UnitID, unitID); err != nil || !inside {
+				continue
+			}
+		}
+		codes = append(codes, rosterimport.Code{Code: t.Code, Label: t.Label, Track: trackName[strings.ToLower(t.TrackID)],
+			Start: t.Start, Length: t.Length})
+	}
+	return codes
+}
+
+// templateFileName is the name a template of unit unitName's roster for
+// month m is saved as, each character a file name cannot hold, a control
+// character included, written as "-".
+func templateFileName(unitName string, m roster.Month) string {
+	clean := strings.Map(func(r rune) rune {
+		if strings.ContainsRune(`/\:*?"<>|`, r) || unicode.IsControl(r) {
+			return '-'
+		}
+		return r
+	}, unitName)
+	return strings.TrimSpace(clean+" "+m.String()) + ".xlsx"
 }
