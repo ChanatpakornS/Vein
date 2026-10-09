@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 7)
 acs: [AC-57, AC-14]
 deferred: [AC-14]
 depends_on: [VEIN-047]
-status: todo
+status: dev
 ---
 
 # VEIN-048 — Open a unit's roster in the browser
