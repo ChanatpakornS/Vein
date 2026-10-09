@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 6)
 acs: [AC-20, AC-11, AC-57]
 deferred: []
 depends_on: [VEIN-057]
-status: feedback
+status: dev
 ---
 
 # VEIN-058 — Show a day's vein list
