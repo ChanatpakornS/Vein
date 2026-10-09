@@ -445,6 +445,37 @@
         }
       }
     },
+    "/setup": {
+      "get": {
+        "operationId": "getSetup",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "The setup checklist, each step in order with its completion state (AC-07); needs org.manage at the root",
+        "responses": {
+          "200": { "description": "The checklist", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Setup" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/setup/steps/{step}": {
+      "put": {
+        "operationId": "markSetupStep",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Mark a step of the setup checklist done, or reopen it (AC-07); needs org.manage at the root. An unknown step answers 404.",
+        "parameters": [{ "name": "step", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/SetupStepName" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StepChange" } } } },
+        "responses": {
+          "200": { "description": "The checklist", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Setup" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/line/link": {
       "post": {
         "operationId": "startLineLink",
@@ -770,6 +801,29 @@
           "loginChannelSecret": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
           "messagingAccessToken": { "type": "string" }
         }
+      },
+      "SetupStepName": { "type": "string", "enum": ["tree", "tracks", "shift_types", "people", "roles", "rules", "settings"] },
+      "SetupStep": {
+        "type": "object",
+        "required": ["step", "done"],
+        "additionalProperties": false,
+        "properties": {
+          "step": { "$ref": "#/components/schemas/SetupStepName" },
+          "done": { "type": "boolean" },
+          "doneAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "Setup": {
+        "type": "object",
+        "required": ["steps"],
+        "additionalProperties": false,
+        "properties": { "steps": { "type": "array", "items": { "$ref": "#/components/schemas/SetupStep" } } }
+      },
+      "StepChange": {
+        "type": "object",
+        "required": ["done"],
+        "additionalProperties": false,
+        "properties": { "done": { "type": "boolean" } }
       },
       "StartLineLink": {
         "type": "object",

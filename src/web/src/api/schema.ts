@@ -349,6 +349,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/setup': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The setup checklist, each step in order with its completion state (AC-07); needs org.manage at the root */
+    get: operations['getSetup'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/setup/steps/{step}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Mark a step of the setup checklist done, or reopen it (AC-07); needs org.manage at the root. An unknown step answers 404. */
+    put: operations['markSetupStep'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/line/link': {
     parameters: {
       query?: never;
@@ -621,6 +655,20 @@ export interface components {
       loginChannelId: string;
       loginChannelSecret: string;
       messagingAccessToken: string;
+    };
+    /** @enum {string} */
+    SetupStepName: 'tree' | 'tracks' | 'shift_types' | 'people' | 'roles' | 'rules' | 'settings';
+    SetupStep: {
+      step: components['schemas']['SetupStepName'];
+      done: boolean;
+      /** Format: date-time */
+      doneAt?: string;
+    };
+    Setup: {
+      steps: components['schemas']['SetupStep'][];
+    };
+    StepChange: {
+      done: boolean;
     };
     StartLineLink: {
       /** @description Must be true: the person agreed to link LINE. */
@@ -1394,6 +1442,59 @@ export interface operations {
       };
       401: components['responses']['Error'];
       403: components['responses']['Error'];
+    };
+  };
+  getSetup: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The checklist */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Setup'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+    };
+  };
+  markSetupStep: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        step: components['schemas']['SetupStepName'];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['StepChange'];
+      };
+    };
+    responses: {
+      /** @description The checklist */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Setup'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      413: components['responses']['Error'];
     };
   };
   startLineLink: {

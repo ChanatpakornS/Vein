@@ -36,6 +36,8 @@ var routes = []route{
 	{method: http.MethodPut, path: "/api/v1/settings", access: permitted, perm: rbac.ManageOrg, body: bodyOf[settingsChangeBody], handle: updateSettings},
 	{method: http.MethodPut, path: "/api/v1/settings/line", access: permitted, perm: rbac.ManageOrg, body: bodyOf[lineConnectBody], handle: connectLine},
 	{method: http.MethodDelete, path: "/api/v1/settings/line", access: permitted, perm: rbac.ManageOrg, handle: disconnectLine},
+	{method: http.MethodGet, path: "/api/v1/setup", access: permitted, perm: rbac.ManageOrg, handle: getSetup},
+	{method: http.MethodPut, path: "/api/v1/setup/steps/{step}", access: permitted, perm: rbac.ManageOrg, body: bodyOf[stepChangeBody], handle: markSetupStep},
 	{method: http.MethodGet, path: "/api/v1/units", access: member, handle: listUnits},
 	{method: http.MethodPost, path: "/api/v1/units", access: permitted, perm: rbac.ManageOrg, body: bodyOf[newUnitBody], handle: createUnit},
 	{method: http.MethodPatch, path: "/api/v1/units/{id}", access: permitted, perm: rbac.ManageOrg, body: bodyOf[unitChangeBody], handle: updateUnit},

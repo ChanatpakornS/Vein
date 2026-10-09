@@ -417,7 +417,9 @@ func TestAC58EveryPermittedRouteRefusesAMissingPermissionWith403(t *testing.T) {
 				full, body = strings.ReplaceAll(full, "{id}", a.ward.ID), `{"name":"Probe `+target.StaffID+`"}`
 			case "POST /tracks":
 				body = `{"name":"Probe ` + target.StaffID + `","ranks":["R1"]}`
-			case "GET /people", "GET /role-assignments", "GET /settings", "DELETE /settings/line":
+			case "GET /people", "GET /role-assignments", "GET /settings", "DELETE /settings/line", "GET /setup":
+			case "PUT /setup/steps/{step}":
+				full, body = strings.ReplaceAll(full, "{step}", "tree"), `{"done":true}`
 			case "PUT /settings":
 				body = `{"tradeCutoffHours":12,"defaultLanguage":"en"}`
 			case "PUT /settings/line":
