@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 9)
 acs: [AC-07, AC-08]
 deferred: [AC-07, AC-08]
 depends_on: [VEIN-035]
-status: feedback
+status: done
 ---
 
 # VEIN-036 — Open admin home with the checklist
@@ -38,6 +38,13 @@ status: feedback
 - **Plan deviations:** none; `LinkLineScreen` and `HomeScreen` test expectations changed as the plan says (`?next=`, `defaultLanguage`).
 - **Not done:** none.
 
+### Round 2
+
+- **Commits:** `a254f82` VEIN-036 fix: follow only a same-origin next after sign-in; refusal-only admin home on 403
+- **Files (src/web):** `src/screens/SignInScreen.tsx`, `SignInScreen.test.tsx`, `AdminHomeScreen.tsx`, `AdminHomeScreen.test.tsx`, `src/api/admin.ts`
+- **Fixes:** `safeNext` parses `next` against the page's origin and follows only a same-origin path, query and hash; it runs in the sign-in success handler, not during render. Ride-alongs: a 403 shows only the refusal on admin home; a mark cancels in-flight `/setup` reads before writing its answer.
+- **Checks:** `pnpm format:check`, `lint`, `typecheck`, `check:api`, `test:json` (110), `build` pass; `go test` on `cmd/vein-api` pass; coverage `--ticket VEIN-036 --check` PASS. QA's tests unchanged; its failing test now passes.
+
 ## QA
 
 ### Round 1 — FAIL
@@ -60,3 +67,10 @@ status: feedback
 - **Blocking:**
   1. `SignInScreen.tsx:90`: `safeNext` passes a tab, newline or carriage return after the first `/`, which browsers strip, so `?next=%2F%09%2Fevil.example` sends a person to another site right after they sign in. Validate by parsing: `new URL(next, window.location.origin)`, follow only a same-origin result (its path, query and hash), otherwise go home. (QA FAIL; review)
 - **Non-blocking** (ride along): on a 403 admin home shows only the refusal, not the heading (`AdminHomeScreen.tsx:22`); cancel in-flight `/setup` queries before writing a mark's answer to the cache (`admin.ts:39`). Left: home shows the admin link for `org.manage` at any unit while the checklist needs it at the root (needs the root unit in the session; QA's test asserts the current link rule).
+
+### Round 2 — 2026-10-09
+
+- **Checked by the orchestrator** (QA's tests unchanged): `pnpm typecheck` and `pnpm test:json` pass, including `AC-07/no next can leave this origin, however it is spelled`; coverage with Vitest results `--ticket VEIN-036 --check` PASS (AC-07, AC-08 pass).
+- **Blocking:** none.
+- **Non-blocking** (left): home's admin link for `org.manage` at any unit while the checklist needs it at the root.
+

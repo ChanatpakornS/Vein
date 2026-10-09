@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 10)
 acs: [AC-01, AC-02, AC-03, AC-04]
 deferred: []
 depends_on: [VEIN-036]
-status: todo
+status: dev
 ---
 
 # VEIN-037 — Edit the tree, tracks and shift types in the browser
