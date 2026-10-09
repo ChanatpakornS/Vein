@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 1)
 acs: [AC-13, AC-15, AC-57]
 deferred: [AC-13, AC-15, AC-57]
 depends_on: [VEIN-041]
-status: qa
+status: done
 ---
 
 # VEIN-042 — Store rosters and shifts
@@ -54,20 +54,19 @@ The database stores monthly rosters and their shifts per unit, with times worked
 
 ## QA
 
-### Round 1 — FAIL
+### Round 2 — PASS
 
-- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` run 1 exit 1 (one failure, below), run 2 exit 0 (16 packages); `TestAC06CheckNotLastOrgAdmin` alone ×3 and `-count=20` exit 0; coverage `--ticket VEIN-042 --check` PASS (AC-13 156, AC-15 167, AC-57 153).
-- **Tests added:** commit `8ea1014`: `internal/db/migration0015_qa_acceptance_test.go` with `testdata/migration0015_cases.sql` (sql-tester cases 1–40, 139 rows, plus case 37 as a Go subtest); `internal/roster/store_qa_acceptance_test.go` (`TestAC13AC57QAOverlapsAcrossMidnightAndTheMonthsEnd`, `TestAC13QAAddWritesEveryShiftOrNone`, `TestAC15QAMinimumRankIsFixedWhenTheShiftIsSaved`, `TestAC58QAAnotherOrganisationsShiftsCannotBeWritten`).
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 twice (16 packages, 0 skipped); `go test -race -count=3 -p 4 ./internal/rbac/ ./internal/people/ ./internal/org/` exit 0; coverage `--ticket VEIN-042 --check` PASS.
+- **Tests added:** commit `28d9a5e`: QA's rbac race tests use `testdb.WaitUntilWaitingOn`; `internal/roster/store_qa_round2_acceptance_test.go` (`TestAC13AC57QAABatchOverlapAcrossMidnightIsRefused`, `TestQATouchRefusesTheSecondOfTwoConcurrentChanges`). Round 1's tests (`8ea1014`, migration0015 cases 1–40 and roster QA tests) still pass.
 
 | AC | Tests | Result |
 |---|---|---|
-| AC-13 | `TestAC13AC57QAOverlapsAcrossMidnightAndTheMonthsEnd/AC-13/*`, `TestAC13QAAddWritesEveryShiftOrNone`, migration cases, `TestAC15BuildChecksTheHolderAndTheType/AC-13/*` | pass |
-| AC-15 | `TestAC15QAMinimumRankIsFixedWhenTheShiftIsSaved/*`, migration cases 19, 20, 22, 23, existing `TestAC15*` | pass |
-| AC-57 | `TestAC13AC57QAOverlapsAcrossMidnightAndTheMonthsEnd/AC-57/*`, migration case 11, `TestAC57ShiftTimesAreInTheOrganisationsTimeZone` | pass |
+| AC-13 | `TestAC13AC57QAABatchOverlapAcrossMidnightIsRefused/*`, `TestAC13AC57QAOverlapsAcrossMidnightAndTheMonthsEnd/AC-13/*`, `TestAC13QAAddWritesEveryShiftOrNone`, `TestAC13AC15AC57AC58Migration0015Cases/*`, `TestAC13AddRefusesABatchWithTwoOverlappingShiftsOfOneHolder/*`, `TestAC13IDsInUpperCaseNameTheSameShiftPersonAndUnit/*` | pass (169) |
+| AC-15 | `TestAC15QAMinimumRankIsFixedWhenTheShiftIsSaved/*`, migration0015 cases 19, 20, 22, 23, `TestAC15RostersAndShiftsAreStored/*`, `TestAC15BuildChecksTheHolderAndTheType/*` | pass (167) |
+| AC-57 | `TestAC13AC57QAOverlapsAcrossMidnightAndTheMonthsEnd/AC-57/*`, migration0015 case 11, `TestAC57ShiftTimesAreInTheOrganisationsTimeZone/*`, `TestAC57AShiftOfADayIsKeptOnTheDayTheClockGoesForward/*` | pass (160) |
 
-- **Blocking:** `rbac TestAC06CheckNotLastOrgAdmin/AC-06/an_Unassign_that_starts_between_a_deactivation's_update_and_its_check_does_not_deadlock` timed out once under full-suite load ("did not wait for a lock backend holds within 30s"); outside this ticket's diff.
-- **Line coverage:** roster 84.4%, shifttype 86.4%, db 90.5%, httpapi 88.8%, rbac 79.2%.
-- **Notes (INFO):** a holder of another track can hold a shift in SQL (only `Build` checks); a published roster can go back to draft in SQL; roster and shift ids can be updated (no immutability trigger); deleting a track is refused by `persons_track_fk` first; unscoped `vein_app` gets 42501 before 23502; no index serves `shifts_min_rank_fk`.
+- **Line coverage:** roster 87.0%, shifttype 86.4%, db 90.5%, httpapi 88.8%, rbac 79.2%, testdb 74.8%.
+- **Notes:** `Add` checks in-batch overlaps before `db.CheckID`, so a malformed overlapping batch answers `ErrOverlap`; other packages' tests (`auth/store_concurrency_acceptance_test.go:70`, `org/units_test.go:726,812`) still use `WaitUntilBlockedBy` and could stall the same way if they lock `persons`. Round 1 INFO notes stand.
 
 ## Feedback
 
@@ -81,3 +80,9 @@ The database stores monthly rosters and their shifts per unit, with times worked
   5. `roster/check.go:57,64`: the roster's unit id is not lower-cased, so an upper-case id answers `not_member`/`type_not_at_unit`; an unknown roster unit is swallowed into `ErrTypeNotAtUnit` instead of `org.ErrUnknownUnit`. (review)
   6. `rbac TestAC06CheckNotLastOrgAdmin` deadlock subtest flakes under full-suite load; make it robust without depending on timing (no skip). (QA)
 - **Non-blocking** (ride along): `roster.ErrRankNotInTrack` answers 500, reuse or map it; read dates with `to_char(..., 'YYYY-MM-DD')` instead of `::text`; reword the DST-gap comment in `roster.go` with the elapsed-time meaning. Left: membership checked on a snapshot (confirm `people` membership writes hold `lockTree`; Plan 4 callers take it); refusals for the other roster errors land with their routes (VEIN-043+); no DB overlap constraint (D1); no id-immutability triggers; published-to-draft not refused in SQL; no index for `shifts_min_rank_fk`.
+
+### Round 2 — 2026-10-09
+
+- **Checked by the orchestrator:** QA round 2 PASS; coverage `--ticket VEIN-042 --check` PASS (AC-13, AC-15, AC-57 pass).
+- **Blocking:** none. All six round 1 items fixed, with the ride-alongs.
+- **Non-blocking** (left): round 1's left items; in-batch overlap checked before id validation; other packages' `WaitUntilBlockedBy` waits and the people tests' DDL on the shared persons table (follow-up); later handlers pass `r.Revision` to `roster.Touch`.
