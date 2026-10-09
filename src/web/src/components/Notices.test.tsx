@@ -106,7 +106,9 @@ describe('AC-14 in-app notices', () => {
     });
     renderAt(<HomeScreen />, '/');
     expect(await screen.findByRole('heading', { name: 'Notices (53 unread)' })).toBeInTheDocument();
-    expect(screen.getByText('52 older unread notices are not shown here.')).toBeInTheDocument();
+    expect(
+      screen.getByText('52 more unread notices will show once you mark these as read.'),
+    ).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Mark all as read' }));
     await waitFor(() => {
       expect(seen).toContainEqual({

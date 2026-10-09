@@ -9,15 +9,15 @@ import { formatInstant, formatMonth, isMonth, isTimeZone } from '../i18n/format'
 import { ErrorMessage } from './ErrorMessage';
 import { LineBanner } from './LineBanner';
 
-// Notices lists the person's newest in-app notices, the unread ones marked
-// as such, each leading to what it is about: a published roster of one of
+// Notices lists the person's in-app notices, the unread ones first and
+// marked as such, each leading to what it is about: a published roster of one of
 // their units (AC-14). A person without LINE linked is prompted to link it
 // (AC-10); LINE delivery is Plan 9's.
 //
-// The API lists only the newest notices but counts every unread one, and
-// can mark only notices it has listed. "Mark all as read" marks the unread
-// ones shown; unread notices older than the list are counted, said to be
-// there, and left as they are, since no listing can reach them.
+// The API lists at most 50 notices, unread first, and counts every unread
+// one. "Mark all as read" marks the unread ones shown; the list then
+// reloads, and shows the unread ones it had no room for, so every notice is
+// within reach.
 export function Notices() {
   const { t, i18n } = useTranslation();
   const lng = i18n.language;

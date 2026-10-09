@@ -460,8 +460,8 @@
     "rosterPublished": "The roster of {{unit}} for {{month}} is published.",
     "other": "A notice Vein cannot show yet.",
     "open": "Open the roster",
-    "older": "{{count}} older unread notices are not shown here.",
-    "older_one": "1 older unread notice is not shown here.",
+    "older": "{{count}} more unread notices will show once you mark these as read.",
+    "older_one": "1 more unread notice will show once you mark these as read.",
     "markRead": "Mark all as read",
     "lineOnlyHere": "For now Vein can tell you only here in the app. Link LINE to get your notices in LINE too.",
     "linkLine": "Link LINE"
