@@ -127,10 +127,17 @@ shifts and vacancies it never changes; applying it needs the preview's
 `revision` and `planFingerprint`, and answers 409 `roster_stale` when the
 roster or the plan has changed since. They edit single shifts and publish
 the Draft (`POST /api/v1/rosters/{id}/publish`). Each active member of the
-unit then gets an in-app notice (`GET /api/v1/notifications`, the newest
-50 and the unread count; `POST /api/v1/notifications/read` marks up to 50
-read). Times are worked out and shown in the organisation's time zone,
-`Asia/Bangkok` by default.
+unit then gets an in-app notice (`GET /api/v1/notifications`, the unread
+first, then the newest, 50 at most, and the unread count;
+`POST /api/v1/notifications/read` marks up to 50 read). Times are worked
+out and shown in the organisation's time zone, `Asia/Bangkok` by default.
+
+Staff then see their published shifts: their own over a range of up to 42
+days (`GET /api/v1/my-shifts?from=&to=`), every shift of their units on one
+day (`GET /api/v1/unit-shifts?date=`), and one shift with its history
+(`GET /api/v1/shifts/{id}`, 404 for a shift they may not see). A Draft's
+shifts show only to those who manage its roster. The session says whether
+LINE can be linked at all (`lineAvailable`).
 
 ### Without Docker
 
