@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 1)
 acs: [AC-18, AC-19]
 deferred: []
 depends_on: [VEIN-052]
-status: todo
+status: dev
 ---
 
 # VEIN-053 — List a person's own shifts over the API
