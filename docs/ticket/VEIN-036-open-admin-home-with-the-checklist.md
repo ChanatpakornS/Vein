@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 9)
 acs: [AC-07, AC-08]
 deferred: [AC-07, AC-08]
 depends_on: [VEIN-035]
-status: todo
+status: dev
 ---
 
 # VEIN-036 — Open admin home with the checklist

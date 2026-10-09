@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 8)
 acs: [AC-07]
 deferred: [AC-07]
 depends_on: [VEIN-034]
-status: qa
+status: done
 ---
 
 # VEIN-035 — Track the setup checklist
@@ -39,8 +39,22 @@ status: qa
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (15 packages, 0 skipped); new API tests 5 runs and the concurrency test 25 runs pass; coverage `--ticket VEIN-035 --check` PASS (AC-07 153 tests).
+- **Tests added:** commit `b2608b1`: `internal/db/testdata/migration0014_cases.sql`, `migration0014_qa_acceptance_test.go` (`TestAC07AC58Migration0014Cases`, the sql-tester's 23 cases); `internal/httpapi/vein035_acceptance_test.go`: `TestAC07WhoMayReadAndMarkTheChecklist`, `TestAC07MarkingRemarkingAndReopeningSteps`, `TestAC07UnknownStepsAndBadBodiesAreRefused`, `TestAC58TheChecklistIsTheOrganisationsOwn`, `TestAC07ConcurrentMarksRecordAtMostOneEvent`.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-07 | migration cases; who may read and mark; mark, re-mark and reopen with audit; unknown steps and bad bodies; concurrent marks record one event | pass |
+| AC-58 | migration RLS and privilege cases; the checklist per organisation | pass |
+
+- **Line coverage:** httpapi 88.8%, org 94.0%; others unchanged.
+- **Notes:** the coverage script's "AC-841" warning comes from `TestAC09TheRedirectURIUsesTheNormalisedHost` (`line_test.go:243`), whose subtest names carry a random upper-case hex host that can contain `AC` and three digits; a body without `done` answers 400 before authorisation, as `createUnit` does.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-09
+
+- **Blocking:** none.
+- **Non-blocking** (left): authorise before validating the body in `markSetupStep` (`setup.go:57-63`, same pattern as `createUnit`); a reopen event could carry `Before`/`After` `done` values (`setup.go:74-75`); rename the shadowed `at` in `org/setup.go:34,44`; completion is a manual flag only, so any later automatic marking should go through `MarkStep`; name `TestAC09TheRedirectURIUsesTheNormalisedHost`'s subtests without the random host, so the coverage script stops reading a stray AC number.
