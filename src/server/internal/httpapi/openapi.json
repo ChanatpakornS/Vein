@@ -735,7 +735,7 @@
           "passwordSet": { "type": "boolean" },
           "lineLinked": { "type": "boolean", "description": "False until the person links LINE; the app then asks them to (AC-09)" },
           "grants": { "type": "array", "items": { "$ref": "#/components/schemas/Grant" } },
-          "units": { "type": "array", "description": "The units the person is a member of, home first, whose rosters they see (AC-14)", "items": { "type": "string", "format": "uuid" } }
+          "units": { "type": "array", "description": "The units the person is a member of, whose rosters they see (AC-14): the home unit first, when there is one, then the secondary units ordered by ID, each unit once", "items": { "type": "string", "format": "uuid" } }
         }
       },
       "SignIn": {

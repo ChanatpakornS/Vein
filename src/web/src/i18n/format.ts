@@ -20,11 +20,36 @@ function partsOf(month: string): [number, number] {
   return [Number(m[1]), Number(m[2])];
 }
 
-// monthAt is the month it is at instant now in timeZone.
+// isTimeZone reports whether timeZone is a zone this browser can show times
+// in, such as Asia/Bangkok.
+export function isTimeZone(timeZone: string): boolean {
+  if (timeZone === '') {
+    return false;
+  }
+  try {
+    new Intl.DateTimeFormat('en', { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// monthAt is the month it is at instant now in timeZone, YYYY-MM, or '' if
+// the browser cannot read timeZone.
 export function monthAt(now: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', timeZone }).format(
-    now,
-  );
+  if (!isTimeZone(timeZone)) {
+    return '';
+  }
+  const parts = new Intl.DateTimeFormat('en', {
+    year: 'numeric',
+    month: 'numeric',
+    calendar: 'gregory',
+    numberingSystem: 'latn',
+    timeZone,
+  }).formatToParts(now);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? '';
+  return `${part('year')}-${part('month').padStart(2, '0')}`;
 }
 
 // addMonths is the month by months after month; by may be negative.

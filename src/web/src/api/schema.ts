@@ -606,7 +606,7 @@ export interface components {
       /** @description False until the person links LINE; the app then asks them to (AC-09) */
       lineLinked: boolean;
       grants: components['schemas']['Grant'][];
-      /** @description The units the person is a member of, home first, whose rosters they see (AC-14) */
+      /** @description The units the person is a member of, whose rosters they see (AC-14): the home unit first, when there is one, then the secondary units ordered by ID, each unit once */
       units: string[];
     };
     SignIn: {

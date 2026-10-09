@@ -8,6 +8,7 @@ import {
   formatMonth,
   formatTime,
   isMonth,
+  isTimeZone,
   monthAt,
 } from './format';
 
@@ -42,6 +43,21 @@ describe('AC-57 times in the organisation’s time zone', () => {
     const turn = new Date(Date.UTC(2026, 9, 31, 18));
     expect(monthAt(turn, 'Asia/Bangkok')).toBe('2026-11');
     expect(monthAt(turn, 'Europe/London')).toBe('2026-10');
+  });
+
+  it('takes the year from the organisation’s zone at a year’s turn', () => {
+    // 18:00 UTC on 31 December is 1 January in Bangkok, and still December
+    // in the browser's New York.
+    const turn = new Date(Date.UTC(2026, 11, 31, 18));
+    expect(monthAt(turn, 'Asia/Bangkok')).toBe('2027-01');
+    expect(monthAt(turn, 'America/New_York')).toBe('2026-12');
+  });
+
+  it('knows no month in a zone it cannot read, rather than failing', () => {
+    expect(isTimeZone('Asia/Bangkok')).toBe(true);
+    expect(isTimeZone('Mars/Olympus')).toBe(false);
+    expect(isTimeZone('')).toBe(false);
+    expect(monthAt(new Date(Date.UTC(2026, 9, 31, 18)), 'Mars/Olympus')).toBe('');
   });
 });
 

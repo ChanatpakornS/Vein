@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { setLanguage } from '../i18n';
 import { medicine, morning, root, units, ward } from '../test/admin';
-import { json, type Reply } from '../test/fetch';
+import { apiError, json, type Reply } from '../test/fetch';
 import { location, router } from '../test/navigation';
 import { renderAt } from '../test/render';
 import { me, month, night, roster, rosterPath, shift } from '../test/roster';
@@ -118,15 +118,119 @@ describe('AC-14 the roster of a unit', () => {
   });
 
   it('AC-14 opens the unit a link names, at the month it names', async () => {
-    const seen = open({
-      [`GET ${rosterPath('2027-02', medicine.id)}`]: () =>
-        json(roster({ unitId: medicine.id, month: '2027-02', people: [], shifts: [] })),
-    });
+    const seen = open(
+      {
+        [`GET ${rosterPath('2027-02', medicine.id)}`]: () =>
+          json(roster({ unitId: medicine.id, month: '2027-02', people: [], shifts: [] })),
+      },
+      session({
+        units: [ward.id],
+        grants: [{ unitId: medicine.id, permissions: ['roster.view'] }],
+      }),
+    );
     renderAt(<RosterScreen />, `/roster?unit=${medicine.id}&month=2027-02`);
     expect(await screen.findByRole('heading', { name: 'February 2027' })).toBeInTheDocument();
     await waitFor(() => {
       expect(seen.map((r) => r.path)).toContain(rosterPath('2027-02', medicine.id));
     });
+  });
+});
+
+// held is a reply that waits until its release is called, so a test can see
+// the screen while the request is still on its way.
+function held(reply: Reply): { reply: Reply; release: () => void } {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    reply: async (request) => {
+      await gate;
+      return reply(request);
+    },
+    release,
+  };
+}
+
+describe('AC-14 what the roster screen waits for, and what it refuses', () => {
+  beforeEach(() => {
+    setLanguage('en');
+  });
+
+  it('AC-14 asks for no roster until the units arrive, and opens the person’s own unit when a link names one they cannot see', async () => {
+    const unitList = held(() => json(units));
+    const seen = open({
+      'GET /api/v1/units': unitList.reply,
+      [`GET ${rosterPath()}`]: () => json(roster()),
+    });
+    renderAt(<RosterScreen />, `/roster?unit=${medicine.id}&month=${month}`);
+    await waitFor(() => {
+      expect(seen.map((r) => r.path)).toContain('/api/v1/units');
+    });
+    expect(screen.getByText('Loading…')).toBeInTheDocument();
+    expect(seen.some((r) => r.path.includes('/rosters/'))).toBe(false);
+    unitList.release();
+    expect(await screen.findByRole('region', { name: 'The unit’s month' })).toBeInTheDocument();
+    expect(seen.map((r) => r.path)).toContain(rosterPath());
+    expect(seen.map((r) => r.path)).not.toContain(rosterPath(month, medicine.id));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('AC-14 says why when the units cannot be loaded, and asks for no roster', async () => {
+    const seen = open({ 'GET /api/v1/units': () => apiError(403, 'forbidden') });
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    expect(await screen.findByRole('alert')).toHaveTextContent('You are not allowed to do this.');
+    expect(seen.some((r) => r.path.includes('/rosters/'))).toBe(false);
+  });
+
+  it('AC-14 says why when the session cannot be loaded', async () => {
+    const seen = open({ 'GET /api/v1/session': () => apiError(403, 'forbidden') });
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    expect(await screen.findByRole('alert')).toHaveTextContent('You are not allowed to do this.');
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    expect(seen.some((r) => r.path.includes('/rosters/'))).toBe(false);
+  });
+
+  it('AC-14 waits for the shift types before it shows any code', async () => {
+    const types = held(() => json([morning, night]));
+    const seen = open({
+      'GET /api/v1/shift-types': types.reply,
+      [`GET ${rosterPath()}`]: () => json(roster()),
+    });
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    await waitFor(() => {
+      expect(seen.map((r) => r.path)).toContain(rosterPath());
+    });
+    expect(screen.getByText('Loading…')).toBeInTheDocument();
+    expect(screen.queryByRole('region')).not.toBeInTheDocument();
+    expect(screen.queryByText(/\?/)).not.toBeInTheDocument();
+    types.release();
+    const grid = await screen.findByRole('region', { name: 'The unit’s month' });
+    expect(
+      within(within(grid).getAllByRole('row')[1] as HTMLElement).getAllByRole('cell')[0],
+    ).toHaveTextContent('ด');
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['2099-12', 'Next month', 'Previous month'],
+    ['2000-01', 'Previous month', 'Next month'],
+  ])(
+    'AC-14 at %s stops the %s button, as the API takes months from 2000 to 2099',
+    async (m, stopped, other) => {
+      open({ [`GET ${rosterPath(m)}`]: () => json(roster({ month: m, people: [], shifts: [] })) });
+      renderAt(<RosterScreen />, `/roster?month=${m}`);
+      expect(await screen.findByRole('button', { name: stopped })).toBeDisabled();
+      expect(screen.getByRole('button', { name: other })).toBeEnabled();
+    },
+  );
+
+  it('AC-14 names the grid’s table by its unit and month, for a screen reader', async () => {
+    open({ [`GET ${rosterPath()}`]: () => json(roster()) });
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    expect(
+      await screen.findByRole('table', { name: 'Roster of Ward 5, November 2026' }),
+    ).toBeInTheDocument();
   });
 });
 
@@ -195,5 +299,42 @@ describe('AC-57 roster times in the organisation’s time zone', () => {
     renderAt(<RosterScreen />, `/roster?month=${month}`);
     const mine = await screen.findByRole('list');
     expect(mine).toHaveTextContent('Mon, Nov 30, 2026 · ด Night · 20:00–08:00');
+  });
+
+  it('AC-57 shows loading while the hospital is on its way, and why when it cannot be loaded', async () => {
+    setLanguage('en');
+    const org = held(() => apiError(403, 'forbidden'));
+    const seen = open({ 'GET /api/v1/org': org.reply });
+    renderAt(<RosterScreen />, '/roster');
+    expect(await screen.findByText('Loading…')).toBeInTheDocument();
+    org.release();
+    expect(await screen.findByText('You are not allowed to do this.')).toBeInTheDocument();
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    expect(seen.some((r) => r.path.includes('/rosters/'))).toBe(false);
+  });
+
+  it('AC-57 says when the hospital’s time zone cannot be read, instead of a blank page', async () => {
+    setLanguage('en');
+    const seen = open({}, session({ units: [ward.id] }), 'Mars/Olympus');
+    renderAt(<RosterScreen />, '/roster');
+    expect(
+      await screen.findByText(
+        'The hospital’s time zone, Mars/Olympus, cannot be read, so its roster cannot be shown.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Roster' })).toBeInTheDocument();
+    expect(seen.some((r) => r.path.includes('/rosters/'))).toBe(false);
+  });
+
+  it('AC-57 says when a roster’s time zone cannot be read, instead of a blank page', async () => {
+    setLanguage('en');
+    open({ [`GET ${rosterPath()}`]: () => json(roster({ timeZone: 'Mars/Olympus' })) });
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    expect(
+      await screen.findByText(
+        'The hospital’s time zone, Mars/Olympus, cannot be read, so its roster cannot be shown.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('region')).not.toBeInTheDocument();
   });
 });

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
 	"github.com/ChanatpakornS/Vein/src/server/internal/line"
@@ -99,8 +100,9 @@ type sessionBody struct {
 	// them to (AC-09).
 	LineLinked bool        `json:"lineLinked"`
 	Grants     []grantBody `json:"grants"`
-	// Units are the units the person is a member of, home first, whose
-	// rosters they see (AC-14).
+	// Units are the units the person is a member of, whose rosters they see
+	// (AC-14): the home unit first, when there is one, then the secondary
+	// units ordered by ID, each unit once. Never null.
 	Units []string `json:"units"`
 }
 
@@ -134,12 +136,25 @@ func (c *call) session(p auth.Principal) (sessionBody, error) {
 		PasswordSet: p.PasswordSet,
 		LineLinked:  linked,
 		Grants:      make([]grantBody, 0, len(grants)),
-		Units:       me.UnitIDs(),
+		Units:       sessionUnits(me),
 	}
 	for _, g := range grants {
 		b.Grants = append(b.Grants, grantBody{UnitID: g.UnitID, Permissions: g.Permissions})
 	}
 	return b, nil
+}
+
+// sessionUnits returns p's units for the session: the home unit first, when
+// there is one, then the secondary units in their order, each unit once, in a
+// slice that is never nil.
+func sessionUnits(p people.Person) []string {
+	ids := make([]string, 0, 1+len(p.SecondaryUnitIDs))
+	for _, id := range p.UnitIDs() {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // signedInAs sets the cookie for s and returns its session body.

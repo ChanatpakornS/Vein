@@ -16,6 +16,7 @@ import {
   formatMonth,
   formatTime,
   isMonth,
+  isTimeZone,
   monthAt,
 } from '../i18n/format';
 import { useRosterParams } from './useRosterParams';
@@ -25,8 +26,10 @@ import { useRosterParams } from './useRosterParams';
 // person and a column per day. The unit and the month live in the URL
 // (/roster?unit=…&month=YYYY-MM): by default the person's home unit and the
 // month it is now in the organisation's time zone, in which every time is
-// shown (AC-57). The grid scrolls sideways within its own region, so the
-// page itself fits a phone (AC-12).
+// shown (AC-57). A unit the URL names counts only when it is one whose
+// roster the person sees, so nothing is asked for until the units and the
+// session have loaded. The grid scrolls sideways within its own region, so
+// the page itself fits a phone (AC-12).
 export function RosterScreen() {
   const { t, i18n } = useTranslation();
   const org = useOrg();
@@ -35,14 +38,23 @@ export function RosterScreen() {
   const types = useShiftTypes();
   const [params, setParams] = useRosterParams();
   const visible = units.data && session.data ? rosterUnits(units.data, session.data) : [];
-  const unitId = params.unit || session.data?.units[0] || visible[0]?.id || '';
-  const month = isMonth(params.month)
-    ? params.month
-    : org.data
-      ? monthAt(new Date(), org.data.timeZone)
-      : '';
+  const seen = (id: string) => visible.some((u) => u.id === id);
+  const unitId = seen(params.unit)
+    ? params.unit
+    : (session.data?.units.find(seen) ?? visible[0]?.id ?? '');
+  const unit = visible.find((u) => u.id === unitId);
+  const zone = org.data?.timeZone ?? '';
+  const badZone = org.data !== undefined && !isTimeZone(zone);
+  const month = isMonth(params.month) ? params.month : org.data ? monthAt(new Date(), zone) : '';
   const roster = useRoster(unitId, month);
+  const error = org.error ?? session.error ?? units.error ?? types.error ?? roster.error;
+  const loading =
+    !error &&
+    !badZone &&
+    (org.isPending || session.isPending || units.isPending || types.isPending || roster.isLoading);
   const noUnit = units.isSuccess && session.isSuccess && unitId === '';
+  const before = month ? addMonths(month, -1) : '';
+  const after = month ? addMonths(month, 1) : '';
   return (
     <section className="flex min-w-0 flex-col gap-4">
       <Link href="/" className="self-start underline">
@@ -63,9 +75,10 @@ export function RosterScreen() {
         <nav aria-label={t('roster.months')} className="flex items-center justify-between gap-2">
           <button
             type="button"
-            className="rounded border border-slate-400 px-3 py-1"
+            disabled={!isMonth(before)}
+            className="rounded border border-slate-400 px-3 py-1 disabled:opacity-50"
             onClick={() => {
-              setParams({ month: addMonths(month, -1) });
+              setParams({ month: before });
             }}
           >
             {t('roster.previous')}
@@ -73,43 +86,60 @@ export function RosterScreen() {
           <h2 className="text-center font-semibold">{formatMonth(month, i18n.language)}</h2>
           <button
             type="button"
-            className="rounded border border-slate-400 px-3 py-1"
+            disabled={!isMonth(after)}
+            className="rounded border border-slate-400 px-3 py-1 disabled:opacity-50"
             onClick={() => {
-              setParams({ month: addMonths(month, 1) });
+              setParams({ month: after });
             }}
           >
             {t('roster.next')}
           </button>
         </nav>
       )}
+      {badZone && (
+        <p role="alert" className="text-red-700">
+          {t('roster.badZone', { zone })}
+        </p>
+      )}
       {noUnit && <p>{t('roster.noUnit')}</p>}
-      {roster.isLoading && <p>{t('app.loading')}</p>}
-      <ErrorMessage error={roster.error ?? units.error ?? types.error} />
-      {roster.data && session.data && (
+      {loading && <p>{t('app.loading')}</p>}
+      <ErrorMessage error={error} />
+      {roster.data && session.data && types.data && unit && (
         <RosterView
           roster={roster.data}
-          types={types.data ?? []}
+          types={types.data}
           personId={session.data.person.id}
+          unitName={unit.name}
         />
       )}
     </section>
   );
 }
 
-// RosterView is one roster: its status, the person's own shifts and the
-// grid.
+// RosterView is one roster of unit unitName: its status, the person's own
+// shifts and the grid. A roster in a zone the browser cannot read says so
+// rather than failing.
 function RosterView({
   roster,
   types,
   personId,
+  unitName,
 }: {
   roster: Roster;
   types: ShiftType[];
   personId: string;
+  unitName: string;
 }) {
   const { t, i18n } = useTranslation();
   const lng = i18n.language;
   const zone = roster.timeZone;
+  if (!isTimeZone(zone)) {
+    return (
+      <p role="alert" className="text-red-700">
+        {t('roster.badZone', { zone })}
+      </p>
+    );
+  }
   const typeOf = new Map(types.map((st) => [st.id, st]));
   const mine = roster.shifts.filter((s) => s.holderId === personId);
   const days = Array.from({ length: daysIn(roster.month) }, (_, i) => i + 1);
@@ -148,6 +178,9 @@ function RosterView({
           className="max-w-full overflow-x-auto"
         >
           <table className="border-collapse text-sm">
+            <caption className="sr-only">
+              {t('roster.caption', { unit: unitName, month: formatMonth(roster.month, lng) })}
+            </caption>
             <thead>
               <tr>
                 <th scope="col" className="sticky left-0 bg-white px-2 text-left">

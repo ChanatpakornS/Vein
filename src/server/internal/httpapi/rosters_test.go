@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -512,5 +513,29 @@ func TestAC14TheSessionNamesThePersonsUnits(t *testing.T) {
 	got := decodeBody[sessionBody](t, r.signedIn(t, r.cat).mustDo(http.MethodGet, "/api/v1/session", nil, http.StatusOK))
 	if len(got.Units) != 2 || got.Units[0] != r.ward.ID || got.Units[1] != r.surgery.ID {
 		t.Errorf("units = %v, want Ward 5A, then Surgery", got.Units)
+	}
+}
+
+// AC-14: the session's units list the home unit first, when there is one,
+// then the secondary units in their order, each unit once.
+func TestAC14TheSessionListsEachUnitOnceHomeFirst(t *testing.T) {
+	tests := []struct {
+		name string
+		p    people.Person
+		want []string
+	}{
+		{"home then secondaries", people.Person{HomeUnitID: "h", SecondaryUnitIDs: []string{"a", "b"}}, []string{"h", "a", "b"}},
+		{"home also secondary", people.Person{HomeUnitID: "b", SecondaryUnitIDs: []string{"a", "b"}}, []string{"b", "a"}},
+		{"no home unit", people.Person{SecondaryUnitIDs: []string{"a", "b"}}, []string{"a", "b"}},
+		{"repeated secondary", people.Person{SecondaryUnitIDs: []string{"a", "a"}}, []string{"a"}},
+		{"no units", people.Person{}, []string{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := sessionUnits(tt.p)
+			if got == nil || !slices.Equal(got, tt.want) {
+				t.Errorf("sessionUnits = %#v, want %#v", got, tt.want)
+			}
+		})
 	}
 }
