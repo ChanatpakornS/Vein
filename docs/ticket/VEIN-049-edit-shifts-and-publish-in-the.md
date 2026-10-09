@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 8)
 acs: [AC-15, AC-14]
 deferred: [AC-14]
 depends_on: [VEIN-048]
-status: todo
+status: dev
 ---
 
 # VEIN-049 — Edit shifts and publish in the browser
