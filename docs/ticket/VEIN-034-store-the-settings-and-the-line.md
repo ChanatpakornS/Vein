@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 7)
 acs: [AC-08]
 deferred: [AC-08]
 depends_on: [VEIN-033]
-status: feedback
+status: done
 ---
 
 # VEIN-034 — Store the settings and the LINE channel
@@ -38,6 +38,14 @@ An Org Admin sets the trade cutoff and default language and connects the organis
 - **Plan deviations:** connecting the same LINE channel again writes and records nothing; replacing a channel records the old channel ID in `Before` (never the secret or token); extra tests `TestAC08ReconnectingLINEAuditsOnlyAChange`, `TestAC08UnchangedSettingsAreNotAudited`; tenant guard finds the new table from the catalog.
 - **Not done:** encryption at rest for the LINE secret and token (Plan 6, per the product defaults); screens are VEIN-036 and VEIN-040.
 
+### Round 2
+
+- **Commits:** `92b22f4` VEIN-034 fix: clear LINE links on a change of login channel, lock the organisation for settings writes, keep database detail and callback failures out of answers
+- **Files:** `httpapi/settings.go`, `line.go`, `api.go`, `settings_links_test.go` (new); `line/channel.go`, `store.go`, `channel_test.go`, `channel_internal_test.go` (new); `org/settings.go`, `settings_test.go`. Migration 0013 and its pin unchanged.
+- **Fixes:** `line.ClearLinks` deletes the organisation's links when the login channel ID in use changes, and the event records `linksCleared` when any were cleared (`TestAC08AChangeOfLoginChannelClearsTheLinks`, `TestAC08TheServersOwnChannelIDKeepsTheLinks`); `org.LockSettings` locks the organisation's row before settings and channel writes read, and disconnect deletes with `RETURNING` (`TestAC08ConcurrentSettingsChangesAuditInOrder`). Ride-alongs: `credentialsChanged` for the same channel ID; `SaveChannel` keeps database detail out (`TestAC08SaveChannelKeepsTheDatabasesDetailOut`); a provider error on the callback redirects to the failed page; a failed code exchange logs `channelChanged`.
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0; `pnpm check:api` pass; coverage `--ticket VEIN-034 --check` PASS (AC-08 218 tests). QA's tests unchanged.
+- **Plan deviations:** `linksCleared` is recorded only when above 0, and `credentialsChanged` only when the ID is unchanged, as QA's tests expect one `After` key on connect and replace.
+
 ## QA
 
 ### Round 1 — PASS
@@ -61,3 +69,10 @@ An Org Admin sets the trade cutoff and default language and connects the organis
   1. `settings.go:129,161,179`: existing LINE links survive a change of login channel, so an organisation can hold user IDs from another provider and later pushes reach no one. When the login channel ID changes (a stored channel replacing the environment one, a different ID, or a disconnect), delete the organisation's `line_links` in the same transaction and record the count (`linksCleared`) in the event's `After`. A new secret or token for the same ID keeps the links. (review; default 6 in `docs/raw/2026-10-08-plan-3-open-questions-defaults.md`)
   2. `settings.go:82,118-133,154,161`: settings and channel writes read their before-values without a lock, so concurrent writes record a wrong `Before`, skip an audit or audit a disconnect twice. Lock the organisation's row (`SELECT … FROM orgs WHERE id = current_org_id() FOR UPDATE`) before reading, and make disconnect `DELETE … RETURNING login_channel_id`, recording nothing when no row went. (review)
 - **Non-blocking** (ride along): record which credentials changed (`credentialsChanged`, names only) when the secret or token is replaced; `SaveChannel` maps a check violation to `ErrInvalidChannel` and wraps other database errors without their detail, so a failing row never reaches the log (`line/channel.go:62`); a database error resolving the provider on the callback logs and redirects to the failed page (`line.go:63`); when the code exchange fails, log whether the channel changed since the link started. Left: binding a link request to its channel (needs a column; it fails safe); an Org Admin below the root is refused settings (settings belong to the whole organisation).
+
+### Round 2 — 2026-10-09
+
+- **Checked by the orchestrator** (QA's tests unchanged): `gofmt -l .` empty, `go vet ./...` exit 0, `go test -race -count=1` on httpapi, line, org and db ok, coverage `--ticket VEIN-034 --check` PASS (AC-08 pass).
+- **Blocking:** none.
+- **Non-blocking** (left): binding a link request to its channel (needs a column; `channelChanged` logs `unknown` on the server's channel); an Org Admin below the root is refused settings.
+

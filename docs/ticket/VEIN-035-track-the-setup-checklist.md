@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 8)
 acs: [AC-07]
 deferred: [AC-07]
 depends_on: [VEIN-034]
-status: todo
+status: dev
 ---
 
 # VEIN-035 — Track the setup checklist
