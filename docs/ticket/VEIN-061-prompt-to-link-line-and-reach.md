@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 9)
 acs: [AC-10]
 deferred: []
 depends_on: [VEIN-060]
-status: todo
+status: dev
 ---
 
 # VEIN-061 — Prompt to link LINE and reach every unread notice
