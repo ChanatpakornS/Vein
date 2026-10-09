@@ -92,7 +92,7 @@ function fakePeople(initial: PersonDetail[], extra: Record<string, Reply> = {}) 
       if (!p?.active) return apiError(409, 'person_inactive');
       const code = `CODE${String(codes.length + 1)}`;
       codes.push(code);
-      return json({ code, expiresAt: '2026-10-12T02:00:00Z' }, 201);
+      return json({ code, expiresAt: new Date(Date.now() + 24 * 3600_000).toISOString() }, 201);
     };
   }
   const seen = serve({ ...replies, ...extra });
@@ -514,7 +514,10 @@ describe('AC-05 listing and managing people (QA)', () => {
       [`POST /api/v1/people/${somchai.id}/invite`]: () => {
         calls += 1;
         if (calls === 1) return pending.reply();
-        return json({ code: 'SECOND-22', expiresAt: '2026-10-12T02:00:00Z' }, 201);
+        return json(
+          { code: 'SECOND-22', expiresAt: new Date(Date.now() + 24 * 3600_000).toISOString() },
+          201,
+        );
       },
     });
     renderAt(<PeopleScreen />, '/admin/people');
@@ -524,7 +527,12 @@ describe('AC-05 listing and managing people (QA)', () => {
     const give = screen.getByRole('button', { name: 'Give a one-time code' });
     await userEvent.click(give);
     expect(give).toBeDisabled();
-    pending.answer(json({ code: 'FIRST-11', expiresAt: '2026-10-12T02:00:00Z' }, 201));
+    pending.answer(
+      json(
+        { code: 'FIRST-11', expiresAt: new Date(Date.now() + 24 * 3600_000).toISOString() },
+        201,
+      ),
+    );
     const status = await screen.findByRole('status');
     expect(status).toHaveTextContent('One-time code: FIRST-11, valid until');
     expect(status).toHaveTextContent('It is shown only now.');
