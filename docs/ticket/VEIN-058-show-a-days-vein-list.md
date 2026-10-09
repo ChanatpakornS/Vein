@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 6)
 acs: [AC-20, AC-11, AC-57]
 deferred: []
 depends_on: [VEIN-057]
-status: dev
+status: done
 ---
 
 # VEIN-058 — Show a day's vein list
@@ -51,6 +51,20 @@ status: dev
 
 **Deviations:** `SKILL.md` got only the one-line replacement, not the plan's four-line rewrite.
 
+### Round 2
+
+**Commit:** `ac69173` VEIN-058 fix: say an unreadable org zone on the vein list, guard history dates
+
+**Files:** `VeinListScreen.tsx`, `VeinDetailScreen.tsx` and their tests.
+
+**B1:** with no `?date=` and an unreadable zone, the list now shows the `roster.badZone` alert, with the zone named, instead of a blank page. `loading` includes `org.isPending`. The new AC-57 test failed before the fix.
+
+**Ride-along:** an unreadable history date now shows as it came. The new AC-21 test failed before the fix with a `RangeError`.
+
+**Checks (developer):**
+- typecheck, lint, format:check and build pass.
+- test:json reports 535 passed.
+- The coverage check for VEIN-058 passes.
 
 ## QA
 
@@ -85,6 +99,12 @@ status: dev
   - At 360px the day buttons wrap to two lines; this belongs to AC-12.
   - An invalid `date` or `tab` stays in the URL until the next change.
 
+### Round 2 — orchestrator verification
+
+Run at `ac69173`:
+- typecheck, lint, format:check → exit 0.
+- test:json → 535 passed, 0 failed, 0 pending. QA's `VeinList.qa.test.tsx` and `VeinDetail.qa.test.tsx` pass unchanged.
+- The coverage check for VEIN-058 → `Check: PASS` (pass 3 · fail 0 · skipped 0 · missing 0).
 
 ## Feedback
 
@@ -102,3 +122,6 @@ status: dev
 3. The default day is not pinned, so a tab left open past midnight changes day on the next render.
 4. `format.test.ts` has no DST-day test.
 
+### Round 2
+
+B1 is fixed and the ride-along is done, with no blocking items left. Round 1's non-blocking items 1 to 4 stay recorded for the story review.
