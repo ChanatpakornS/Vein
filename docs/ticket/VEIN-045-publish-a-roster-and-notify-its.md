@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 4)
 acs: [AC-14]
 deferred: [AC-14]
 depends_on: [VEIN-044]
-status: qa
+status: feedback
 ---
 
 # VEIN-045 — Publish a roster and notify its members
@@ -41,8 +41,24 @@ A Roster Manager publishes a Draft at the revision they last saw, and every memb
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (19 packages, 0 skipped); coverage `--ticket VEIN-045 --check` PASS (AC-14 168).
+- **Tests added:** commit `f6b33a0`: `internal/db/migration0016_qa_acceptance_test.go` with `testdata/migration0016_cases.sql` (sql-tester cases 1–42, 72 results); `internal/httpapi/vein045_acceptance_test.go` over real HTTP (`TestAC14WhoMayPublishARosterOverHTTP`, `TestAC14APublishAtAnotherRevisionIsRefusedOverHTTP`, `TestAC14APublishWaitingOnAnEditIsRefusedOnceTheEditCommits`, `TestAC14TwoPublishesAtOnceNotifyEachMemberOnce`, `TestAC14RepublishingOrEditingAPublishedRosterTellsNoOne`, `TestAC14OnlyTheUnitsActiveDirectMembersAreNotified`, `TestAC14EachPersonReadsAndMarksOnlyTheirOwnNotices`, `TestAC14NoticesAreBoundedAt50OverHTTP`, `TestAC14APublishIsAuditedOnceOverHTTP`).
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-14 (publishing) | who may publish, stale revision, a publish waiting on an edit, two publishes at once, republishing, the audit | pass |
+| AC-14 (in-app notices) | only the unit's active direct members, each reads and marks only their own, the 50 bound | pass |
+| AC-14 / AC-58 | `TestAC14AC58Migration0016Cases/*` | pass |
+
+- **Line coverage:** notice 74.3%, httpapi 87.4%, roster 87.6%.
+- **Notes:** with more than 50 notices, older unread ones cannot be listed or marked; a person with notices cannot be deleted (no cascade); republishing with any revision answers 200 notified 0; INFO cases: unknown organisation refused by `notifications_org_id_fkey`, duplicate (person, kind, roster) accepted, organisation delete refused first by `units_org_id_fkey`.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-09
+
+- **Blocking:**
+  1. `rosters.go:472` `publishBody`, `notices.go:63`: a body without `revision` decodes as 0 and answers 409 `roster_stale`, and one without `ids` answers 204, though `openapi.json` marks both required; answer 400 `bad_request` when the field is absent (`ids: []` stays 204). QA updates its `{}` row in `TestAC14APublishAtAnotherRevisionIsRefusedOverHTTP` to expect 400. (review)
+- **Non-blocking** (ride along): `publishRoster` honours `Publish`'s `published` flag (`rosters.go:514`); `publishedAt` and notice `createdAt` in the organisation's zone, as `getRoster` (AC-57). Left: `notifications_person` index `id` ASC vs the list's `id DESC`; no `ON DELETE CASCADE` on `notifications_person_fk` (as shifts and audit keep their rows); no unique (person, kind, roster) for published notices (the status flip under the lock prevents repeats); older unread notices beyond 50 (VEIN-051's notice list); 403 vs 404 across units.
