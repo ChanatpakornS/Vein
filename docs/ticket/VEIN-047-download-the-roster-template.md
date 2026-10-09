@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 6)
 acs: [AC-13]
 deferred: [AC-13]
 depends_on: [VEIN-046]
-status: qa
+status: done
 ---
 
 # VEIN-047 — Download the roster template
@@ -40,8 +40,20 @@ A Roster Manager downloads an .xlsx template for a unit and month: one row per a
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (19 packages, 0 skipped); coverage `--ticket VEIN-047 --check` PASS (AC-13 444).
+- **Tests added:** commit `10a2778`, `internal/httpapi/vein047_acceptance_test.go` over HTTP: `TestAC13QA047WhoMayDownloadTheTemplate`, `TestAC13QA047TheRowsAreTheActiveDirectMembers`, `TestAC13QA047TheCodesSheetListsTheCodesUsableAtTheUnit`, `TestAC13QA047AnUnchangedTemplateRoundTrips` (28 to 31 days; `00123`, `0012-3`, `1E5`, `AB12c`, `007`, `พย001`; Thai codes, two shifts a day; preview 0/0/0/0, apply changes nothing), `TestAC13QA047AnotherOrganisationsDataIsNotInTheTemplate`, `TestAC13QA047TheTemplatesFileName`.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-13 (template) | the six tests above and the developer's template tests | pass |
+
+- **Line coverage:** httpapi 87.6%, rosterimport 90.1%.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-09
+
+- **Blocking:** none. The developer's "Not done" gaps either leave the day held (a code with `/` or `,` on a two-shift day; a member who changed track) or show in the preview, which apply must match (a code that now matches another type).
+- **Non-blocking** (left; candidates for a later round on this code): text format on the day columns too, so a numeric-looking code typed by hand stays text; refuse a template over `rosterimport.MaxRows` at download; share the upload slot limiter for building large workbooks (measure first); `unitCodes` returns `tree.Contains` errors instead of skipping; file names also drop format characters (bidi), trailing dots and over-long names; an Ends time for a 0 or 24-hour length; split cells on spaces first, then `/` and `,` only for unmatched tokens.
