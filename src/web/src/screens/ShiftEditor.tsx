@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTracks, type ShiftType, type Track } from '../api/admin';
 import {
@@ -20,7 +20,11 @@ import { dateAt, dateOf, daysIn, formatDate, formatTime } from '../i18n/format';
 // typesHere are the shift types that apply at the roster's unit; a person
 // with none of their track is told so, as is one who is not a member of the
 // unit, rather than offered a form the API would refuse. It loads the
-// tracks, for their ranks, only once a day is picked.
+// tracks, for their ranks, only once a day is picked. The form follows its
+// shift by id, so it closes when the shift goes; while a save or a removal
+// is under way neither another save nor a removal starts. Focus moves to a
+// form when it opens, and back to Add, or the heading when there is none,
+// when it closes or a shift is removed.
 export function ShiftEditor({
   roster,
   person,
@@ -41,13 +45,34 @@ export function ShiftEditor({
   const headingId = useId();
   const heading = useFocusOnOpen<HTMLHeadingElement>();
   const tracks = useTracks();
+  const add = useRef<HTMLButtonElement>(null);
   const remove = useRemoveShift();
-  // form is the shift being changed, 'new' while one is added, or null.
-  const [form, setForm] = useState<Shift | 'new' | null>(null);
-  const open = (next: Shift | 'new') => {
-    // An earlier refusal to remove is about a shift this form is not.
+  const save = useSaveShift();
+  // busy is set from the press of Save or Remove until its outcome, so a
+  // second press before the render that disables the button sends nothing.
+  const busy = useRef(false);
+  const working = save.isPending || remove.isPending;
+  // opened is the id of the shift being changed, 'new' while one is added,
+  // or null; form is that shift, as long as the roster still holds it.
+  const [opened, setOpened] = useState<string | null>(null);
+  const form = opened === 'new' ? 'new' : (roster.shifts.find((s) => s.id === opened) ?? null);
+  // back counts the times focus is to go back to the day; the effect after
+  // each one's render moves it.
+  const [back, setBack] = useState(0);
+  useEffect(() => {
+    if (back > 0) {
+      (add.current ?? heading.current)?.focus();
+    }
+  }, [back, heading]);
+  const open = (next: string) => {
+    // An earlier refusal is about a shift this form is not.
     remove.reset();
-    setForm(next);
+    save.reset();
+    setOpened(next);
+  };
+  const close = () => {
+    setOpened(null);
+    setBack((n) => n + 1);
   };
   const typeOf = new Map(types.map((st) => [st.id, st]));
   const rankOf = new Map(tracks.data?.flatMap((tr) => tr.ranks.map((r) => [r.id, r.name])));
@@ -88,9 +113,10 @@ export function ShiftEditor({
                     </span>
                     <button
                       type="button"
-                      className="underline"
+                      className="underline disabled:opacity-50"
+                      disabled={working}
                       onClick={() => {
-                        open(s);
+                        open(s.id);
                       }}
                     >
                       {t('roster.change', { code })}
@@ -98,9 +124,22 @@ export function ShiftEditor({
                     <button
                       type="button"
                       className="underline disabled:opacity-50"
-                      disabled={remove.isPending}
+                      disabled={working}
                       onClick={() => {
-                        remove.mutate(s.id);
+                        if (busy.current) {
+                          return;
+                        }
+                        busy.current = true;
+                        save.reset();
+                        remove.mutate(s.id, {
+                          onSuccess: () => {
+                            setOpened((o) => (o === s.id ? null : o));
+                            setBack((n) => n + 1);
+                          },
+                          onSettled: () => {
+                            busy.current = false;
+                          },
+                        });
                       }}
                     >
                       {t('roster.remove', { code })}
@@ -118,6 +157,7 @@ export function ShiftEditor({
               <p>{t('roster.noTypes')}</p>
             ) : (
               <button
+                ref={add}
                 type="button"
                 className="self-start rounded border border-slate-400 px-3 py-1"
                 onClick={() => {
@@ -136,9 +176,21 @@ export function ShiftEditor({
               shift={form === 'new' ? null : form}
               typesHere={typesHere}
               tracks={tracks.data}
-              onDone={() => {
-                setForm(null);
+              save={save}
+              working={working}
+              onSave={(change) => {
+                if (busy.current) {
+                  return;
+                }
+                busy.current = true;
+                save.mutate(change, {
+                  onSuccess: close,
+                  onSettled: () => {
+                    busy.current = false;
+                  },
+                });
               }}
+              onDone={close}
             />
           )}
         </>
@@ -150,10 +202,15 @@ export function ShiftEditor({
   );
 }
 
+type SaveShift = ReturnType<typeof useSaveShift>;
+
 // ShiftForm adds a shift for person on date, or changes shift: its day,
 // its holder, its type and its minimum rank, the holder's own when left as
-// it is (AC-15). A holder who is not a member of the unit, or has no type
-// of their track here, is told why instead of offered Save.
+// it is (AC-15). A minimum rank that is not of the holder's track is not
+// kept, and the form says so. A holder who is not a member of the unit, or
+// has no type of their track here, is told why instead of offered Save.
+// save is the editor's, sent through onSave, and working holds Save while
+// it or a removal is under way.
 function ShiftForm({
   roster,
   person,
@@ -161,6 +218,9 @@ function ShiftForm({
   shift,
   typesHere,
   tracks,
+  save,
+  working,
+  onSave,
   onDone,
 }: {
   roster: Roster;
@@ -169,11 +229,14 @@ function ShiftForm({
   shift: Shift | null;
   typesHere: ShiftType[];
   tracks: Track[];
+  save: SaveShift;
+  working: boolean;
+  onSave: (change: Parameters<SaveShift['mutate']>[0]) => void;
   onDone: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const lng = i18n.language;
-  const save = useSaveShift();
+  const title = useFocusOnOpen<HTMLHeadingElement>();
   const ids = { day: useId(), type: useId(), holder: useId(), rank: useId() };
   const [day, setDay] = useState(shift?.date ?? date);
   const [holderId, setHolderId] = useState(shift?.holderId ?? person.id);
@@ -190,6 +253,12 @@ function ShiftForm({
   const ranks = tracks.find((tr) => tr.id === holder.trackId)?.ranks ?? [];
   const chosenRank = ranks.some((r) => r.id === minRankId) ? minRankId : '';
   const holderRank = ranks.find((r) => r.id === holder.rankId)?.name ?? '';
+  // lost is the name of a minimum rank that is set but not of the
+  // holder's track, so not what Save sends.
+  const lost =
+    minRankId !== '' && chosenRank === ''
+      ? (tracks.flatMap((tr) => tr.ranks).find((r) => r.id === minRankId)?.name ?? '?')
+      : '';
   const people = roster.people.filter((p) => p.member || p.id === holderId);
   const days = Array.from({ length: daysIn(roster.month) }, (_, i) => dateOf(roster.month, i + 1));
   // change forgets the outcome of the last save once a field changes.
@@ -204,23 +273,22 @@ function ShiftForm({
       className="flex flex-col gap-2"
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate(
-          {
-            ...(shift ? { id: shift.id } : {}),
-            unitId: roster.unitId,
-            month: roster.month,
-            body: {
-              date: day,
-              shiftTypeId: chosenType,
-              holderId,
-              ...(chosenRank ? { minRankId: chosenRank } : {}),
-            },
+        onSave({
+          ...(shift ? { id: shift.id } : {}),
+          unitId: roster.unitId,
+          month: roster.month,
+          body: {
+            date: day,
+            shiftTypeId: chosenType,
+            holderId,
+            ...(chosenRank ? { minRankId: chosenRank } : {}),
           },
-          { onSuccess: onDone },
-        );
+        });
       }}
     >
-      <h3 className="font-medium">{t(shift ? 'roster.changeTitle' : 'roster.addTitle')}</h3>
+      <h3 ref={title} tabIndex={-1} className="font-medium">
+        {t(shift ? 'roster.changeTitle' : 'roster.addTitle')}
+      </h3>
       <label htmlFor={ids.day}>{t('roster.day')}</label>
       <select
         id={ids.day}
@@ -272,6 +340,7 @@ function ShiftForm({
               </option>
             ))}
           </select>
+          {lost && <p>{t('roster.rankLost', { rank: lost })}</p>}
           <label htmlFor={ids.rank}>{t('roster.minRank')}</label>
           <select
             id={ids.rank}
@@ -291,7 +360,7 @@ function ShiftForm({
           <ErrorMessage error={save.error} />
           <button
             type="submit"
-            disabled={save.isPending}
+            disabled={working}
             className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
           >
             {t('roster.save')}

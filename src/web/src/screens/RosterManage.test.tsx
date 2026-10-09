@@ -193,6 +193,167 @@ describe('AC-14 a Roster Manager edits single shifts', () => {
   });
 });
 
+// held is a promise and the function that settles it, so a reply can wait
+// until the test lets it go, whatever the speed of the render.
+function held() {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { gate, release };
+}
+
+describe('AC-14 a Roster Manager edits single shifts, round 2', () => {
+  beforeEach(() => {
+    setLanguage('en');
+  });
+
+  it('AC-14 closes the Change form when its shift is removed, and puts focus back on the day', async () => {
+    let current = draft();
+    const mine = current.shifts[0];
+    const seen = manage(
+      {
+        [`DELETE /api/v1/shifts/${mine?.id ?? ''}`]: () => {
+          current = draft({ revision: 4, shifts: current.shifts.filter((s) => s.id !== mine?.id) });
+          return new Response(null, { status: 204 });
+        },
+      },
+      () => current,
+    );
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    const day = await pick(me.name, 'Sun, Nov 1, 2026');
+    await userEvent.click(await within(day).findByRole('button', { name: 'Change ด' }));
+    expect(within(day).getByRole('heading', { name: 'Change the shift' })).toHaveFocus();
+    await userEvent.click(within(day).getByRole('button', { name: 'Remove ด' }));
+    expect(await within(day).findByText('No shift on this day.')).toBeInTheDocument();
+    expect(within(day).queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(day).getByRole('button', { name: 'Add a shift' })).toHaveFocus();
+    });
+    expect(seen.filter((r) => r.method === 'PUT')).toHaveLength(0);
+  });
+
+  it('AC-14 puts focus on the form when it opens and back on Add when it is done', async () => {
+    manage({ [`POST ${rosterPath()}/shifts`]: () => json({}, 201) });
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    const day = await pick('Ann', 'Tue, Nov 3, 2026');
+    await userEvent.click(await within(day).findByRole('button', { name: 'Add a shift' }));
+    expect(within(day).getByRole('heading', { name: 'Add a shift' })).toHaveFocus();
+    await userEvent.click(within(day).getByRole('button', { name: 'Cancel' }));
+    expect(within(day).getByRole('button', { name: 'Add a shift' })).toHaveFocus();
+    await userEvent.click(within(day).getByRole('button', { name: 'Add a shift' }));
+    await userEvent.click(within(day).getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(within(day).getByRole('button', { name: 'Add a shift' })).toHaveFocus();
+    });
+  });
+
+  it('AC-14 sends a change once however often Save is pressed, and holds Remove until it is saved', async () => {
+    const mine = draft().shifts[0];
+    const { gate, release } = held();
+    const seen = manage({
+      [`PUT /api/v1/shifts/${mine?.id ?? ''}`]: async () => {
+        await gate;
+        return json(mine);
+      },
+    });
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    const day = await pick(me.name, 'Sun, Nov 1, 2026');
+    await userEvent.click(await within(day).findByRole('button', { name: 'Change ด' }));
+    const save = within(day).getByRole('button', { name: 'Save' });
+    await userEvent.click(save);
+    await userEvent.click(save);
+    await waitFor(() => {
+      expect(within(day).getByRole('button', { name: 'Remove ด' })).toBeDisabled();
+    });
+    expect(within(day).getByRole('button', { name: 'Change ด' })).toBeDisabled();
+    release();
+    await waitFor(() => {
+      expect(within(day).queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    });
+    expect(within(day).getByRole('button', { name: 'Remove ด' })).toBeEnabled();
+    expect(seen.filter((r) => r.method === 'PUT')).toHaveLength(1);
+  });
+
+  it('AC-14 removes a shift once however often Remove is pressed, and holds Save until it is gone', async () => {
+    const mine = draft().shifts[0];
+    const { gate, release } = held();
+    const seen = manage({
+      [`DELETE /api/v1/shifts/${mine?.id ?? ''}`]: async () => {
+        await gate;
+        return new Response(null, { status: 204 });
+      },
+    });
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    const day = await pick(me.name, 'Sun, Nov 1, 2026');
+    await userEvent.click(await within(day).findByRole('button', { name: 'Change ด' }));
+    const remove = within(day).getByRole('button', { name: 'Remove ด' });
+    await userEvent.click(remove);
+    await userEvent.click(remove);
+    await waitFor(() => {
+      expect(within(day).getByRole('button', { name: 'Save' })).toBeDisabled();
+    });
+    release();
+    await waitFor(() => {
+      expect(within(day).getByRole('button', { name: 'Remove ด' })).toBeEnabled();
+    });
+    expect(seen.filter((r) => r.method === 'DELETE')).toHaveLength(1);
+  });
+
+  it('AC-15 goes back from a set minimum rank to the holder’s own', async () => {
+    const mine = {
+      ...shift('00000000-0000-4000-8000-000000000056', me.id, night, 5),
+      minRankId: pn,
+    };
+    const seen = manage({ [`PUT /api/v1/shifts/${mine.id}`]: () => json(mine) }, () =>
+      draft({ shifts: [mine] }),
+    );
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    const day = await pick(me.name, 'Thu, Nov 5, 2026');
+    expect(await within(day).findByText(/· minimum rank PN$/)).toBeInTheDocument();
+    await userEvent.click(within(day).getByRole('button', { name: 'Change ด' }));
+    expect(within(day).getByLabelText('Minimum rank')).toHaveDisplayValue('PN');
+    await userEvent.selectOptions(
+      within(day).getByLabelText('Minimum rank'),
+      'The person’s own rank (RN)',
+    );
+    await userEvent.click(within(day).getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(seen).toContainEqual({
+        method: 'PUT',
+        path: `/api/v1/shifts/${mine.id}`,
+        body: { date: `${month}-05`, shiftTypeId: night.id, holderId: me.id },
+      });
+    });
+  });
+
+  it('AC-15 says when a shift’s minimum rank is not of its holder’s track, rather than drop it unsaid', async () => {
+    const doctors = {
+      id: '00000000-0000-4000-8000-000000000013',
+      name: 'Doctors',
+      ranks: [{ id: '00000000-0000-4000-8000-000000000014', name: 'Resident', level: 1 }],
+    };
+    const mine = {
+      ...shift('00000000-0000-4000-8000-000000000057', me.id, night, 5),
+      minRankId: doctors.ranks[0]?.id ?? '',
+    };
+    manage({ 'GET /api/v1/tracks': () => json([nursing, doctors]) }, () =>
+      draft({ shifts: [mine] }),
+    );
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    const day = await pick(me.name, 'Thu, Nov 5, 2026');
+    await userEvent.click(await within(day).findByRole('button', { name: 'Change ด' }));
+    expect(
+      within(day).getByText(
+        'This shift’s minimum rank, Resident, is not a rank of the person’s track. Saving sets the rank chosen below.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(day).getByLabelText('Minimum rank')).toHaveDisplayValue(
+      'The person’s own rank (RN)',
+    );
+  });
+});
+
 describe('AC-14 a Roster Manager publishes a Draft', () => {
   beforeEach(() => {
     setLanguage('en');
@@ -239,6 +400,44 @@ describe('AC-14 a Roster Manager publishes a Draft', () => {
     ).toEqual([{ revision: 3 }, { revision: 4 }]);
   });
 
+  it('AC-14 holds Publish while the roster reloads, and forgets a stale refusal once the roster moves on', async () => {
+    let current = draft();
+    let reads = 0;
+    const wait = held();
+    const mine = current.shifts[0];
+    manage({
+      [`GET ${rosterPath()}`]: async () => {
+        reads++;
+        if (reads > 2) {
+          await wait.gate;
+        }
+        return json(current);
+      },
+      [`POST /api/v1/rosters/${current.id ?? ''}/publish`]: () => {
+        current = draft({ revision: 4 });
+        return apiError(409, 'roster_stale');
+      },
+      [`PUT /api/v1/shifts/${mine?.id ?? ''}`]: () => {
+        current = draft({ revision: 5 });
+        return json(mine);
+      },
+    });
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Publish' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^Someone changed this roster/);
+    const day = await pick(me.name, 'Sun, Nov 1, 2026');
+    await userEvent.click(await within(day).findByRole('button', { name: 'Change ด' }));
+    await userEvent.click(within(day).getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
+    });
+    wait.release();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
+    });
+    expect(screen.queryByText(/^Someone changed this roster/)).not.toBeInTheDocument();
+  });
+
   it('AC-14 shows any other refusal to publish in the reader’s language', async () => {
     setLanguage('th');
     manage({
@@ -274,11 +473,21 @@ describe('AC-57 an overnight shift ends on the next day', () => {
       'Sun, Nov 1, 2026 · ด Night · 20:00–08:00',
       'Tue, Nov 3, 2026 · ช Morning · 08:00–16:00',
     ]);
-    expect(items[0]).toHaveAttribute('data-next-day', '(next day)');
-    expect(items[1]).not.toHaveAttribute('data-next-day');
+    expect(within(items[0] as HTMLElement).getByRole('img', { name: '(next day)' })).toBeVisible();
+    expect(within(items[1] as HTMLElement).queryByRole('img')).not.toBeInTheDocument();
     const day = await pick(me.name, 'Sun, Nov 1, 2026');
     expect(
       await within(day).findByText('ด Night · 20:00–08:00 (next day) · minimum rank RN'),
     ).toBeInTheDocument();
+  });
+
+  it('AC-57 marks the next day in Thai too', async () => {
+    setLanguage('th');
+    manage({});
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    const items = within(await screen.findByRole('list')).getAllByRole('listitem');
+    expect(within(items[0] as HTMLElement).getByRole('img', { name: '(วันถัดไป)' })).toBeVisible();
+    const day = await pick(me.name, 'อา. 1 พ.ย. 2569');
+    expect(await within(day).findByText(/^ด Night · 20:00–08:00 \(วันถัดไป\)/)).toBeInTheDocument();
   });
 });

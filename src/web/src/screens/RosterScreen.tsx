@@ -1,12 +1,13 @@
 'use client';
 
 import Link from 'next/link';
+import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShiftTypes, useUnits, type ShiftType } from '../api/admin';
 import { ApiError } from '../api/client';
 import { useOrg, useSession } from '../api/queries';
-import { rosterUnits, usePublish, useRoster, type Roster } from '../api/roster';
+import { rosterKeys, rosterUnits, usePublish, useRoster, type Roster } from '../api/roster';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { UnitSelect } from '../components/UnitSelect';
 import {
@@ -126,6 +127,7 @@ export function RosterScreen() {
           typesHere={typesHere}
           personId={session.data.person.id}
           unitName={unit.name}
+          reloading={roster.isFetching}
         />
       )}
     </section>
@@ -134,25 +136,32 @@ export function RosterScreen() {
 
 // RosterView is one roster of unit unitName: its status, the person's own
 // shifts and the grid, and for a Roster Manager the day picked on it and
-// the way to publish a Draft. typesHere are the shift types that apply at
-// the unit. A roster in a zone the browser cannot read says so rather than
-// failing.
+// the way to publish a Draft, held while the roster reloads. typesHere are
+// the shift types that apply at the unit. A roster in a zone the browser
+// cannot read says so rather than failing.
 function RosterView({
   roster,
   types,
   typesHere,
   personId,
   unitName,
+  reloading,
 }: {
   roster: Roster;
   types: ShiftType[];
   typesHere: ShiftType[];
   personId: string;
   unitName: string;
+  reloading: boolean;
 }) {
   const { t, i18n } = useTranslation();
+  const client = useQueryClient();
   const [picked, setPicked] = useState<{ personId: string; date: string } | null>(null);
   const publish = usePublish();
+  // staleAt is the revision the roster was reloaded at after a refusal to
+  // publish it because it had changed: the refusal is shown until the
+  // roster moves on from it.
+  const [staleAt, setStaleAt] = useState<number | null>(null);
   const lng = i18n.language;
   const zone = roster.timeZone;
   if (!isTimeZone(zone)) {
@@ -181,9 +190,24 @@ function RosterView({
       {roster.canManage && roster.status === 'draft' && roster.id && (
         <PublishBar
           error={publish.error}
-          pending={publish.isPending}
+          stale={staleAt === roster.revision}
+          pending={publish.isPending || reloading}
           onPublish={() => {
-            publish.mutate({ id: roster.id ?? '', revision: roster.revision });
+            setStaleAt(null);
+            publish.mutate(
+              { id: roster.id ?? '', revision: roster.revision },
+              {
+                onError: (err) => {
+                  if (err instanceof ApiError && err.code === 'roster_stale') {
+                    // The roster is reloaded by now.
+                    const now = client.getQueryData<Roster>(
+                      rosterKeys.roster(roster.unitId, roster.month),
+                    );
+                    setStaleAt(now?.revision ?? null);
+                  }
+                },
+              },
+            );
           }}
         />
       )}
@@ -192,14 +216,7 @@ function RosterView({
           <h2 className="font-semibold">{t('roster.mine')}</h2>
           <ul className="flex flex-col gap-1">
             {mine.map((s) => (
-              // The day a shift ends on, when it is not the day it starts
-              // on, is shown after its times by the stylesheet, from
-              // data-next-day, so the item's own text stays as it is.
-              <li
-                key={s.id}
-                data-next-day={dateAt(s.endsAt, zone) !== s.date ? t('roster.nextDay') : undefined}
-                className="after:ms-1 after:content-[attr(data-next-day)]"
-              >
+              <li key={s.id}>
                 {t('roster.myShift', {
                   date: formatDate(s.date, lng),
                   code: typeOf.get(s.shiftTypeId)?.code ?? '?',
@@ -207,6 +224,7 @@ function RosterView({
                   start: formatTime(s.startsAt, zone, lng),
                   end: formatTime(s.endsAt, zone, lng),
                 })}
+                {dateAt(s.endsAt, zone) !== s.date && <NextDay />}
               </li>
             ))}
           </ul>
@@ -294,28 +312,48 @@ function RosterView({
   );
 }
 
+// NextDay marks a shift that ends on the day after it starts (AC-57). It
+// is an element with the marker as its accessible name, which screen
+// readers announce, and which the stylesheet shows after the times; it
+// adds no text of its own, so the shift's line reads as it did.
+function NextDay() {
+  const { t } = useTranslation();
+  return (
+    <span
+      role="img"
+      aria-label={t('roster.nextDay')}
+      className="ms-1 after:content-[attr(aria-label)]"
+    />
+  );
+}
+
 // PublishBar offers a Draft's publishing to its Roster Manager (AC-14). A
-// refusal because the roster changed since says it is reloaded, as useChange
-// does, so the next press publishes what is then shown; once published, the
-// roster's status line says so and the bar is gone.
+// refusal because the roster changed since, stale, says it is reloaded, as
+// useChange does, so the next press publishes what is then shown; the
+// refusal of a stale roster is no longer shown once it moves on. Once
+// published, the roster's status line says so and the bar is gone.
 function PublishBar({
   error,
+  stale,
   pending,
   onPublish,
 }: {
   error: unknown;
+  stale: boolean;
   pending: boolean;
   onPublish: () => void;
 }) {
   const { t } = useTranslation();
-  const stale = error instanceof ApiError && error.code === 'roster_stale';
+  const staleError = error instanceof ApiError && error.code === 'roster_stale';
   return (
     <div className="flex flex-col gap-2">
       <p className="text-sm text-slate-600">{t('roster.publishHint')}</p>
-      {stale ? (
-        <p role="alert" className="text-red-700">
-          {t('roster.publishStale')}
-        </p>
+      {staleError ? (
+        stale && (
+          <p role="alert" className="text-red-700">
+            {t('roster.publishStale')}
+          </p>
+        )
       ) : (
         <ErrorMessage error={error} />
       )}

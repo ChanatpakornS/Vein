@@ -391,6 +391,7 @@
     "type": "Shift type",
     "minRank": "Minimum rank",
     "holderRank": "The person’s own rank ({{rank}})",
+    "rankLost": "This shift’s minimum rank, {{rank}}, is not a rank of the person’s track. Saving sets the rank chosen below.",
     "save": "Save",
     "cancel": "Cancel",
     "close": "Close",
