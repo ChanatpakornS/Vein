@@ -55,17 +55,20 @@ type qa046Conflict struct {
 
 // qa046Result is what POST .../import answers.
 type qa046Result struct {
-	Applied      bool            `json:"applied"`
-	Status       string          `json:"status"`
-	Revision     int             `json:"revision"`
-	AddedCount   int             `json:"addedCount"`
-	RemovedCount int             `json:"removedCount"`
-	Kept         int             `json:"kept"`
-	Added        []qa046Change   `json:"added"`
-	Removed      []qa046Change   `json:"removed"`
-	ProblemCount int             `json:"problemCount"`
-	Problems     []qa046Problem  `json:"problems"`
-	Conflicts    []qa046Conflict `json:"conflicts"`
+	Applied      bool           `json:"applied"`
+	Status       string         `json:"status"`
+	Revision     int            `json:"revision"`
+	AddedCount   int            `json:"addedCount"`
+	RemovedCount int            `json:"removedCount"`
+	Kept         int            `json:"kept"`
+	Added        []qa046Change  `json:"added"`
+	Removed      []qa046Change  `json:"removed"`
+	ProblemCount int            `json:"problemCount"`
+	Problems     []qa046Problem `json:"problems"`
+	// ConflictCount and PlanFingerprint are round 2's.
+	ConflictCount   int             `json:"conflictCount"`
+	Conflicts       []qa046Conflict `json:"conflicts"`
+	PlanFingerprint string          `json:"planFingerprint"`
 }
 
 // qa046Line is one person's row of a roster file: the staff ID cell and
@@ -106,7 +109,7 @@ func qa046File(t *testing.T, days int, lines ...qa046Line) []byte {
 	t.Helper()
 	rows := [][]any{qa046Header(days)}
 	for _, l := range lines {
-		row := make([]any, 2+31)
+		row := make([]any, 2+32) // day 32 is column AH, past the template
 		row[0], row[1] = l.staffID, "someone"
 		for d, codes := range l.days {
 			row[1+d] = codes
@@ -116,27 +119,59 @@ func qa046File(t *testing.T, days int, lines ...qa046Line) []byte {
 	return qa046Workbook(t, rows...)
 }
 
-// qa046Body is an import's JSON body.
-func qa046Body(file []byte, apply bool, revision int) string {
-	b, _ := json.Marshal(map[string]any{"file": base64.StdEncoding.EncodeToString(file), "apply": apply, "revision": revision})
+// qa046AnyPrint is a plan fingerprint no preview answered, for applies
+// refused before the fingerprint is compared.
+const qa046AnyPrint = "qa-not-a-preview"
+
+// qa046Body is an import's JSON body; an apply carries fingerprint.
+func qa046Body(file []byte, apply bool, revision int, fingerprint string) string {
+	m := map[string]any{"file": base64.StdEncoding.EncodeToString(file), "apply": apply, "revision": revision}
+	if apply {
+		m["planFingerprint"] = fingerprint
+	}
+	b, _ := json.Marshal(m)
 	return string(b)
 }
 
 // qa046Path is the import route of unit unitID's roster for month m.
 func qa046Path(unitID string, m roster.Month) string { return rosterURL(unitID, m) + "/import" }
 
-// importAs sends file to unit unitID's roster for month m as token.
+// importAs sends file to unit unitID's roster for month m as token; an
+// apply carries a fingerprint no preview answered, so use it only for
+// applies refused before the plan is compared.
 func (w rosterWorld) importAs(token, unitID string, m roster.Month, file []byte, apply bool, revision int) (*http.Response, string) {
 	w.t.Helper()
-	return w.do(http.MethodPost, qa046Path(unitID, m), qa046Body(file, apply, revision), token)
+	return w.do(http.MethodPost, qa046Path(unitID, m), qa046Body(file, apply, revision, qa046AnyPrint), token)
 }
 
-// importOK sends file to Ward 5A's roster for the month as the manager and
-// returns the result, failing the test unless it answers 200.
+// applyAs applies file to unit unitID's roster for month m as token with
+// preview's revision and plan fingerprint.
+func (w rosterWorld) applyAs(token, unitID string, m roster.Month, file []byte, preview qa046Result) (*http.Response, string) {
+	w.t.Helper()
+	return w.do(http.MethodPost, qa046Path(unitID, m), qa046Body(file, true, preview.Revision, preview.PlanFingerprint), token)
+}
+
+// applyOK applies file to Ward 5A's roster for the month as the manager
+// with preview's revision and fingerprint, failing the test unless it
+// answers 200.
+func (w rosterWorld) applyOK(file []byte, preview qa046Result) qa046Result {
+	w.t.Helper()
+	resp, body := w.applyAs(w.mgr, w.ward.ID, w.month, file, preview)
+	return qa033Decode[qa046Result](w.t, resp, body, http.StatusOK)
+}
+
+// importOK previews file in Ward 5A's roster for the month as the manager,
+// and with apply, then applies it with that preview's fingerprint at
+// revision; it fails the test unless each answers 200.
 func (w rosterWorld) importOK(file []byte, apply bool, revision int) qa046Result {
 	w.t.Helper()
-	resp, body := w.importAs(w.mgr, w.ward.ID, w.month, file, apply, revision)
-	return qa033Decode[qa046Result](w.t, resp, body, http.StatusOK)
+	resp, body := w.importAs(w.mgr, w.ward.ID, w.month, file, false, revision)
+	preview := qa033Decode[qa046Result](w.t, resp, body, http.StatusOK)
+	if !apply {
+		return preview
+	}
+	preview.Revision = revision
+	return w.applyOK(file, preview)
 }
 
 // qa046Error decodes an error answer's code and params.
@@ -217,7 +252,7 @@ func TestAC13AnAppliedImportSavesExactlyWhatItsPreviewShowedOverHTTP(t *testing.
 			t.Errorf("audit events %d → %d after a preview", before, n)
 		}
 	})
-	applied := w.importOK(file, true, preview.Revision)
+	applied := w.applyOK(file, preview)
 	if !applied.Applied || applied.Status != "draft" || applied.AddedCount != preview.AddedCount ||
 		!slices.Equal(applied.Problems, preview.Problems) || applied.ProblemCount != preview.ProblemCount {
 		t.Fatalf("applied = %+v,\npreview %+v", applied, preview)
@@ -374,7 +409,7 @@ func TestAC13OnlyARosterManagerOfTheUnitMayImportOverHTTP(t *testing.T) {
 					qaWant(t, resp, body, http.StatusForbidden, "forbidden")
 				}
 				resp, body := w.do(http.MethodPost, "/api/v1/units/"+w.ward.ID+"/rosters/"+w.month.String()[:4]+"-13/import",
-					qa046Body(f.file, false, 0), c.token)
+					qa046Body(f.file, false, 0, ""), c.token)
 				qaWant(t, resp, body, http.StatusForbidden, "forbidden")
 			})
 		}
@@ -412,7 +447,9 @@ func TestAC13OnlyARosterManagerOfTheUnitMayImportOverHTTP(t *testing.T) {
 				t.Errorf("preview = %+v", got)
 			}
 		}
-		resp, body := w.importAs(surgMgr, w.ward.ID, w.month, good, true, 0)
+		resp, body := w.importAs(surgMgr, w.ward.ID, w.month, good, false, 0)
+		preview := qa033Decode[qa046Result](t, resp, body, http.StatusOK)
+		resp, body = w.applyAs(surgMgr, w.ward.ID, w.month, good, preview)
 		if got := qa033Decode[qa046Result](t, resp, body, http.StatusOK); !got.Applied || got.Status != "draft" {
 			t.Errorf("applied = %+v", got)
 		}
@@ -484,7 +521,7 @@ func TestAC16AReImportAfterPublishLeavesTradedShiftsAndVacanciesAloneOverHTTP(t 
 			t.Errorf("audit events %d → %d after a preview", before, n)
 		}
 	})
-	applied := w.importOK(file, true, preview.Revision)
+	applied := w.applyOK(file, preview)
 	if !applied.Applied || applied.Status != "published" || applied.Revision != preview.Revision+1 || applied.RemovedCount != 2 ||
 		applied.AddedCount != 1 || !slices.Equal(conflictIDs(applied), wantConflicts) {
 		t.Fatalf("applied = %+v", applied)
@@ -562,10 +599,10 @@ func TestAC13AStaleImportIsRefusedAndWritesNothingOverHTTP(t *testing.T) {
 	days := w.month.Days()
 	w.importOK(qa046File(t, days, qa046Line{w.ann.StaffID, map[int]string{1: "M"}}), true, 0)
 	file := qa046File(t, days, qa046Line{w.ann.StaffID, map[int]string{1: "M", 2: "M"}}, qa046Line{w.cat.StaffID, map[int]string{2: "M"}})
-	stale := func(t *testing.T, revision int) {
+	stale := func(t *testing.T, revision int, fingerprint string) {
 		t.Helper()
 		before, r := w.auditCount(), w.roster(w.mgr, w.ward.ID, w.month)
-		resp, body := w.importAs(w.mgr, w.ward.ID, w.month, file, true, revision)
+		resp, body := w.do(http.MethodPost, qa046Path(w.ward.ID, w.month), qa046Body(file, true, revision, fingerprint), w.mgr)
 		qaWant(t, resp, body, http.StatusConflict, "roster_stale")
 		after := w.roster(w.mgr, w.ward.ID, w.month)
 		if after.Revision != r.Revision || len(after.Shifts) != len(r.Shifts) || w.auditCount() != before {
@@ -575,20 +612,51 @@ func TestAC13AStaleImportIsRefusedAndWritesNothingOverHTTP(t *testing.T) {
 	t.Run("AC-13/a shift edited since the preview", func(t *testing.T) {
 		preview := w.importOK(file, false, 0)
 		w.add(w.mgr, w.ward.ID, w.month, shiftJSON(w.month.Date(9), w.morning, w.cat.ID))
-		stale(t, preview.Revision)
+		stale(t, preview.Revision, preview.PlanFingerprint)
 	})
 	t.Run("AC-13/the roster published since the preview", func(t *testing.T) {
 		preview := w.importOK(file, false, 0)
 		w.publish(w.mgr, w.roster(w.mgr, w.ward.ID, w.month).ID, preview.Revision)
-		stale(t, preview.Revision)
+		stale(t, preview.Revision, preview.PlanFingerprint)
 	})
 	t.Run("AC-13/a revision the roster never had", func(t *testing.T) {
-		stale(t, w.roster(w.mgr, w.ward.ID, w.month).Revision+1)
-		stale(t, 0)
+		preview := w.importOK(file, false, 0)
+		stale(t, preview.Revision+1, preview.PlanFingerprint)
+		stale(t, 0, preview.PlanFingerprint)
+	})
+	t.Run("AC-13/a fingerprint of another plan, at the current revision", func(t *testing.T) {
+		other := w.importOK(qa046File(t, days, qa046Line{w.cat.StaffID, map[int]string{9: "M"}}), false, 0)
+		preview := w.importOK(file, false, 0)
+		if other.PlanFingerprint == preview.PlanFingerprint || preview.PlanFingerprint == "" {
+			t.Fatalf("fingerprints %q and %q, want two different ones", other.PlanFingerprint, preview.PlanFingerprint)
+		}
+		stale(t, preview.Revision, other.PlanFingerprint)
+		stale(t, preview.Revision, qa046AnyPrint)
+	})
+	t.Run("AC-13/an apply without a fingerprint is a bad request", func(t *testing.T) {
+		before := w.auditCount()
+		_, staff := w.with("Staff", w.ward.ID, rbac.RoleRef{Builtin: rbac.Staff})
+		raw := base64.StdEncoding.EncodeToString(file)
+		for _, b := range []string{
+			fmt.Sprintf(`{"file":%q,"apply":true,"revision":0}`, raw),
+			fmt.Sprintf(`{"file":%q,"apply":true,"revision":0,"planFingerprint":null}`, raw),
+			fmt.Sprintf(`{"file":%q,"apply":true,"revision":0,"planFingerprint":""}`, raw),
+		} {
+			for _, tok := range []string{w.mgr, staff} {
+				resp, body := w.do(http.MethodPost, qa046Path(w.ward.ID, w.month), b, tok)
+				qaWant(t, resp, body, http.StatusBadRequest, "bad_request")
+			}
+		}
+		if n := w.auditCount(); n != before {
+			t.Errorf("audit events %d → %d", before, n)
+		}
+		resp, body := w.do(http.MethodPost, qa046Path(w.ward.ID, w.month), fmt.Sprintf(`{"file":%q,"apply":false,"revision":0}`, raw), w.mgr)
+		qa033Decode[qa046Result](t, resp, body, http.StatusOK)
 	})
 	t.Run("AC-13/an apply that waits on another roster write is then stale", func(t *testing.T) {
 		ctx := context.Background()
 		r := w.roster(w.mgr, w.ward.ID, w.month)
+		preview := w.importOK(file, false, r.Revision)
 		holder := testdb.BeginInOrg(t, w.pool, w.org.ID, pgx.ReadCommitted)
 		t.Cleanup(func() { _ = holder.Rollback(ctx) })
 		if err := org.LockOrg(ctx, holder); err != nil {
@@ -605,7 +673,7 @@ func TestAC13AStaleImportIsRefusedAndWritesNothingOverHTTP(t *testing.T) {
 		got, done := make(chan answer, 1), make(chan error, 1)
 		before := w.auditCount()
 		go func() {
-			resp, body := qaDo(t, w.srv, http.MethodPost, w.host, qa046Path(w.ward.ID, w.month), qa046Body(file, true, r.Revision), w.mgr)
+			resp, body := qaDo(t, w.srv, http.MethodPost, w.host, qa046Path(w.ward.ID, w.month), qa046Body(file, true, r.Revision, preview.PlanFingerprint), w.mgr)
 			got <- answer{resp, body}
 			done <- nil
 		}()
@@ -655,7 +723,7 @@ func TestAC58AnImportNeverReachesAnotherOrganisationOverHTTP(t *testing.T) {
 	}
 	t.Run("AC-58/a session of one organisation is not one at the other's host", func(t *testing.T) {
 		resp, body := qaDo(t, url, http.MethodPost, other.host, qa046Path(other.ward.ID, other.month),
-			qa046Body(qa046File(t, days, qa046Line{other.ann.StaffID, map[int]string{1: "M"}}), true, 0), admin)
+			qa046Body(qa046File(t, days, qa046Line{other.ann.StaffID, map[int]string{1: "M"}}), true, 0, qa046AnyPrint), admin)
 		qaWant(t, resp, body, http.StatusUnauthorized, "no_session")
 	})
 	if got := other.roster(other.mgr, other.ward.ID, other.month); got.Status != "none" {
@@ -680,7 +748,7 @@ func TestAC13AnImportUploadIsBoundedOverHTTP(t *testing.T) {
 	good := qa046File(t, days, qa046Line{w.ann.StaffID, map[int]string{1: "M"}})
 	const limit = 4 << 20
 	padded := func(size int) string {
-		b := qa046Body(good, false, 0)
+		b := qa046Body(good, false, 0, "")
 		return b[:len(b)-1] + strings.Repeat(" ", size-len(b)) + "}"
 	}
 	t.Run("AC-13/a body of exactly 4 MiB is read", func(t *testing.T) {
@@ -694,7 +762,7 @@ func TestAC13AnImportUploadIsBoundedOverHTTP(t *testing.T) {
 		qaWant(t, resp, body, http.StatusRequestEntityTooLarge, "payload_too_large")
 	})
 	t.Run("AC-13/no session is refused 401, even with an oversize or unreadable body", func(t *testing.T) {
-		for _, b := range []string{padded(limit + 1), qa046Body(good, true, 0), qa046Body([]byte("junk"), false, 0), "{not json"} {
+		for _, b := range []string{padded(limit + 1), qa046Body(good, true, 0, qa046AnyPrint), qa046Body([]byte("junk"), false, 0, ""), "{not json"} {
 			resp, body := w.do(http.MethodPost, qa046Path(w.ward.ID, w.month), b, "")
 			qaWant(t, resp, body, http.StatusUnauthorized, "no_session")
 		}
@@ -734,10 +802,10 @@ func TestAC13AnImportUploadIsBoundedOverHTTP(t *testing.T) {
 }
 
 // AC-13: a holder's shift written in another unit's roster between the
-// preview and the apply does not make the ward's roster stale; the apply
-// then leaves the overlapping shift out and says so in its own answer, so
-// the difference from the preview is never silent.
-func TestAC13AnApplyReportsAnOverlapThatAroseElsewhereSinceThePreviewOverHTTP(t *testing.T) {
+// preview and the apply leaves the ward's revision as it was but changes
+// the plan, so the apply is refused stale and writes nothing (Round 1
+// decision); a fresh preview shows the overlap, and that plan applies.
+func TestAC13AnApplyWhosePlanChangedElsewhereSinceThePreviewIsStaleOverHTTP(t *testing.T) {
 	w := qa046Server(t)
 	w.member(w.ann.ID, w.medicine.ID)
 	_, medMgr := w.with("Medicine manager", w.medicine.ID, rbac.RoleRef{Builtin: rbac.RosterManager})
@@ -747,12 +815,105 @@ func TestAC13AnApplyReportsAnOverlapThatAroseElsewhereSinceThePreviewOverHTTP(t 
 		t.Fatalf("preview = %+v", preview)
 	}
 	w.add(medMgr, w.medicine.ID, w.month, shiftJSON(w.month.Date(5), w.early, w.ann.ID))
-	applied := w.importOK(file, true, preview.Revision)
+	before := w.auditCount()
+	resp, body := w.applyAs(w.mgr, w.ward.ID, w.month, file, preview)
+	qaWant(t, resp, body, http.StatusConflict, "roster_stale")
+	if got := w.roster(w.mgr, w.ward.ID, w.month); got.Status != "none" || len(got.Shifts) != 0 {
+		t.Errorf("roster after a stale apply = %+v, want none", got)
+	}
+	if n := w.auditCount(); n != before {
+		t.Errorf("audit events %d → %d after a stale apply", before, n)
+	}
+	fresh := w.importOK(file, false, 0)
 	want := []qa046Problem{{Line: 2, Column: "G", Day: 5, Code: "shift_overlap"}}
-	if !applied.Applied || applied.AddedCount != 1 || !slices.Equal(applied.Problems, want) {
-		t.Errorf("applied = %+v, want one added and %+v", applied, want)
+	if fresh.AddedCount != 1 || !slices.Equal(fresh.Problems, want) || fresh.PlanFingerprint == preview.PlanFingerprint {
+		t.Fatalf("fresh preview = %+v, want one added and %+v", fresh, want)
+	}
+	applied := w.applyOK(file, fresh)
+	if !applied.Applied || applied.AddedCount != 1 || !slices.Equal(applied.Problems, want) ||
+		applied.PlanFingerprint != fresh.PlanFingerprint {
+		t.Errorf("applied = %+v", applied)
 	}
 	if got := w.roster(w.mgr, w.ward.ID, w.month); len(got.Shifts) != 1 || got.Shifts[0].Date != w.month.Date(6) {
 		t.Errorf("roster = %+v, want Ann's 6th alone", got.Shifts)
 	}
+}
+
+// AC-13 and AC-16: on a re-import after publishing, a row or cell with a
+// problem is left out, not read as empty: a cell's problem leaves its
+// person's shifts that day as they are, and a row's their whole month.
+func TestAC16AProblemRowOrCellLeavesTheShiftsItCoversOverHTTP(t *testing.T) {
+	w := qa046Server(t)
+	days := w.month.Days()
+	eve := w.person("Eve", w.ward.ID)
+	first := w.importOK(qa046File(t, days,
+		qa046Line{w.ann.StaffID, map[int]string{1: "M", 2: "M", 5: "N"}},
+		qa046Line{w.cat.StaffID, map[int]string{3: "M", 4: "N"}},
+		qa046Line{eve.StaffID, map[int]string{7: "M", 8: "M"}},
+	), true, 0)
+	w.publish(w.mgr, w.roster(w.mgr, w.ward.ID, w.month).ID, first.Revision)
+	testdb.InOrg(t, w.pool, w.org.ID, func(tx pgx.Tx) error {
+		_, err := people.SetActive(context.Background(), tx, w.cat.ID, false)
+		return err
+	})
+	byDate := func() map[string][]string {
+		out := map[string][]string{}
+		for _, s := range w.roster(w.mgr, w.ward.ID, w.month).Shifts {
+			out[s.HolderID] = append(out[s.HolderID], s.Date+" "+s.ID)
+		}
+		for _, v := range out {
+			slices.Sort(v)
+		}
+		return out
+	}
+	was := byDate()
+	if len(was[w.cat.ID]) != 2 {
+		t.Fatalf("Cat's shifts after switching her off = %v, want both", was[w.cat.ID])
+	}
+	// Ann's 2nd has an unknown code and her 5th is no longer named; Cat is
+	// switched off; Eve's row writes past the template and names her 7th
+	// only.
+	file := qa046File(t, days,
+		qa046Line{w.ann.StaffID, map[int]string{1: "M", 2: "Q"}},
+		qa046Line{w.cat.StaffID, nil},
+		qa046Line{eve.StaffID, map[int]string{7: "M", 32: "X"}},
+	)
+	wantProblems := []qa046Problem{
+		{Line: 2, Column: "D", Day: 2, Code: "code_unknown"},
+		{Line: 3, Column: "A", Code: "holder_inactive"},
+		{Line: 4, Column: "", Code: "cell_outside_template"},
+	}
+	preview := w.importOK(file, false, 0)
+	if preview.Status != "published" || preview.Kept != 1 || preview.AddedCount != 0 || preview.RemovedCount != 1 ||
+		preview.Removed[0].Date != w.month.Date(5) || preview.Removed[0].HolderID != w.ann.ID || !slices.Equal(preview.Problems, wantProblems) {
+		t.Fatalf("preview = %+v", preview)
+	}
+	before := w.auditCount()
+	applied := w.applyOK(file, preview)
+	if !applied.Applied || applied.RemovedCount != 1 || applied.AddedCount != 0 {
+		t.Fatalf("applied = %+v", applied)
+	}
+	now := byDate()
+	t.Run("AC-13/a problem cell keeps its person's shift that day", func(t *testing.T) {
+		if want := was[w.ann.ID][:2]; !slices.Equal(now[w.ann.ID], want) {
+			t.Errorf("Ann's shifts = %v, want her 1st and 2nd %v", now[w.ann.ID], want)
+		}
+	})
+	t.Run("AC-13/a problem row keeps its person's whole month", func(t *testing.T) {
+		if !slices.Equal(now[w.cat.ID], was[w.cat.ID]) {
+			t.Errorf("Cat's shifts = %v, want %v", now[w.cat.ID], was[w.cat.ID])
+		}
+		if !slices.Equal(now[eve.ID], was[eve.ID]) {
+			t.Errorf("Eve's shifts = %v, want %v", now[eve.ID], was[eve.ID])
+		}
+	})
+	t.Run("AC-13/only the removed shift is audited", func(t *testing.T) {
+		deleted := w.events("shift.deleted")
+		if len(deleted) != 1 || !strings.HasSuffix(was[w.ann.ID][2], deleted[0].TargetID) {
+			t.Errorf("shift.deleted = %+v, want Ann's 5th %s", deleted, was[w.ann.ID][2])
+		}
+		if n := w.auditCount(); n != before+2 {
+			t.Errorf("audit events %d → %d, want 2 more", before, n)
+		}
+	})
 }
