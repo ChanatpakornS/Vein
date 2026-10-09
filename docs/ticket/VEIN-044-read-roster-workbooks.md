@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 3)
 acs: [AC-13]
 deferred: [AC-13]
 depends_on: [VEIN-043]
-status: qa
+status: feedback
 ---
 
 # VEIN-044 — Read roster workbooks
@@ -40,8 +40,29 @@ An uploaded .xlsx roster is read and matched to staff IDs and shift codes, with 
 
 ## QA
 
-Pending.
+### Round 1 — FAIL
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 1 (rosterimport and staffimport, on QA's tests); coverage `--ticket VEIN-044 --check` FAIL (AC-13 295 pass, 5 fail).
+- **Tests added:** commit `b7fcc0b`: `internal/rosterimport/rosterimport_qa_test.go` (`TestAC13QAReadRefusesMalformedAndHostileWorkbooks`, `TestAC13QAThaiCodes`, `TestAC13QASplittingCells`, `TestAC13QADatesOutsideTheMonth`, `TestAC13QAUnknownStaffIDs`, `TestAC13QAStaffIDCellsThatAreNumbersOrDates`); `internal/staffimport/sharedreader_qa_test.go` (`TestAC05QASharedReaderKeepsTheStaffListsErrors`, `TestAC05QASharedReaderKeepsStaffIDsAsExcelShowsThem`).
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-13 | hostile workbooks (VEIN-031 bounds), Thai codes, dates outside the month, unknown staff IDs | pass |
+| AC-13 | `TestAC13QASplittingCells/*` | 16 pass, 2 fail |
+| AC-13 | `TestAC13QAStaffIDCellsThatAreNumbersOrDates/*` | 19 pass, 1 fail |
+| AC-05 (regression) | `TestAC05QASharedReaderKeepsStaffIDsAsExcelShowsThem/*` | `"N"000` case fails |
+
+- **Blocking:** (1) a cell of separators alone (`/`, ` , / `) gives no shift and no problem; (2) `sheet.Read` swaps the shown text for bare digits for every non-digit format, so 7 formatted `"N"000` reads `7` instead of `N007` in both imports and can match the wrong person; `0000-00` likewise.
+- **Line coverage:** rosterimport 98.0%, sheet 80.0%, staffimport 100.0%.
+- **Notes:** a header value past column AG is ignored; data past AG is `cell_outside_template`.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-09
+
+- **Decision (orchestrator):** the "whole-number date cell is a staff ID" rule applies to the roster import only, and only to date formats; the staff import reads column A exactly as before this ticket.
+- **Blocking:**
+  1. `sheet.go` (the `kept.number` swap in `Read`): the digits swap applies to every non-digit format and to the staff import; limit it to date formats behind an `Options` flag only `rosterimport` sets, and correct the `NotAnID` and `staffimport` docs. (QA 2; review)
+  2. `rosterimport.go:264-270` `resolveDay`: a cell of separators alone is dropped silently; answer `code_unknown`. (QA 1; review)
+  3. `sheet.go:347-353`: `hasValue` reads the raw `<v>`, the shared-string index for `t="s"`, so a space-only shared-string cell past AG rejects the row as `cell_outside_template`; decide on the resolved text. (review)
+- **Non-blocking** (ride along): a code repeated in one cell (`ช ช`) gives two identical shifts, report it as a problem; full-width `，` and `／` split cells in the roster import. Left: the shared-strings bound reads the fixed path `xl/sharedStrings.xml` (64 MiB unzip cap still holds); NFC normalisation of Thai codes on both sides (a `shifttype` change).
