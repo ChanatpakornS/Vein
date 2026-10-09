@@ -118,6 +118,7 @@ describe('the home screen', () => {
       name: 'โรงพยาบาลวัฒนา',
       slug: 'wattana',
       defaultLanguage: 'th',
+      timeZone: 'Asia/Bangkok',
     });
   });
 });

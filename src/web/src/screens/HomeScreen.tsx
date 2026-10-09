@@ -5,9 +5,10 @@ import { useRouter } from 'next/navigation';
 import { useTranslation } from 'react-i18next';
 import { useOrg, useSession, useSignOut } from '../api/queries';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { Notices } from '../components/Notices';
 
 // HomeScreen welcomes the signed-in person to their hospital, leads them to
-// their roster (AC-14), and leads a person who may manage the organisation
+// their roster and shows their notices (AC-14), and leads a person who may manage the organisation
 // to its setup (AC-07). SessionGate
 // lets only a person who has set a password reach it. It shows loading only
 // while the hospital is on its way; if the hospital cannot be loaded, Frame
@@ -28,6 +29,7 @@ export function HomeScreen() {
       <Link href="/roster" className="self-start underline">
         {t('home.roster')}
       </Link>
+      {session.data && <Notices />}
       {session.data?.grants.some((g) => g.permissions.includes('org.manage')) && (
         <Link href="/admin" className="self-start underline">
           {t('home.admin')}

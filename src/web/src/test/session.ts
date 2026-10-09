@@ -14,12 +14,18 @@ export function session(overrides: Partial<Session> = {}): Session {
   };
 }
 
-// serve mocks the API: the organisation every page's frame asks for, and
-// the given replies.
+// serve mocks the API: the organisation every page's frame asks for, no
+// notices for the home screen, and the given replies.
 export function serve(replies: Record<string, Reply>) {
   return mockFetch({
     'GET /api/v1/org': () =>
-      json({ name: 'โรงพยาบาลวัฒนา', slug: 'wattana', defaultLanguage: 'th' }),
+      json({
+        name: 'โรงพยาบาลวัฒนา',
+        slug: 'wattana',
+        defaultLanguage: 'th',
+        timeZone: 'Asia/Bangkok',
+      }),
+    'GET /api/v1/notifications': () => json({ unread: 0, notices: [] }),
     ...replies,
   });
 }

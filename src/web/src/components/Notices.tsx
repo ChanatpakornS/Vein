@@ -1,0 +1,83 @@
+'use client';
+
+import Link from 'next/link';
+import { useId } from 'react';
+import { useTranslation } from 'react-i18next';
+import { noticeLink, useNotices, useReadNotices } from '../api/notices';
+import { useOrg } from '../api/queries';
+import { formatInstant, formatMonth, isMonth, isTimeZone } from '../i18n/format';
+import { ErrorMessage } from './ErrorMessage';
+
+// Notices lists the person's newest in-app notices, the unread ones marked
+// as such, each leading to what it is about: a published roster of one of
+// their units (AC-14). LINE delivery is Plan 9's.
+//
+// The API lists only the newest notices but counts every unread one, and
+// can mark only notices it has listed. "Mark all as read" marks the unread
+// ones shown; unread notices older than the list are counted, said to be
+// there, and left as they are, since no listing can reach them.
+export function Notices() {
+  const { t, i18n } = useTranslation();
+  const lng = i18n.language;
+  const org = useOrg();
+  const notices = useNotices();
+  const read = useReadNotices();
+  const titleId = useId();
+  const list = notices.data?.notices ?? [];
+  const unread = list.filter((n) => !n.read).map((n) => n.id);
+  const older = Math.max((notices.data?.unread ?? 0) - unread.length, 0);
+  const zone = org.data?.timeZone ?? '';
+  // A refusal to mark notices is out of date once none of them is unread
+  // any more, such as when they were read in another tab.
+  const readFailed = read.isError && read.variables.some((id) => unread.includes(id));
+  return (
+    <section aria-labelledby={titleId} className="flex flex-col gap-2">
+      <h2 id={titleId} className="font-semibold">
+        {notices.data ? t('notices.title', { count: notices.data.unread }) : t('notices.heading')}
+      </h2>
+      <ErrorMessage error={notices.error ?? (readFailed ? read.error : null)} />
+      {notices.data?.notices.length === 0 && <p>{t('notices.none')}</p>}
+      {list.length > 0 && (
+        <ul className="flex flex-col gap-2">
+          {list.map((n) => {
+            const href = noticeLink(n);
+            return (
+              <li key={n.id} className={n.read ? 'text-slate-600' : 'font-medium'}>
+                {!n.read && <span className="sr-only">{t('notices.unread')} </span>}
+                {n.roster && isMonth(n.roster.month)
+                  ? t('notices.rosterPublished', {
+                      unit: n.roster.unitName,
+                      month: formatMonth(n.roster.month, lng),
+                    })
+                  : t('notices.other')}
+                {isTimeZone(zone) && (
+                  <span className="block text-sm font-normal text-slate-600">
+                    {formatInstant(n.createdAt, zone, lng)}
+                  </span>
+                )}
+                {href && (
+                  <Link href={href} className="text-sm font-normal underline">
+                    {t('notices.open')}
+                  </Link>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {older > 0 && <p className="text-sm">{t('notices.older', { count: older })}</p>}
+      {unread.length > 0 && (
+        <button
+          type="button"
+          disabled={read.isPending}
+          className="self-start underline"
+          onClick={() => {
+            read.mutate(unread);
+          }}
+        >
+          {t('notices.markRead')}
+        </button>
+      )}
+    </section>
+  );
+}

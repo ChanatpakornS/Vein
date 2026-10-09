@@ -447,5 +447,17 @@
       "import_empty": "The roster file has no row of people below its first row.",
       "import_too_large": "A roster file has at most {{max}} rows of people."
     }
+  },
+  "notices": {
+    "heading": "Notices",
+    "title": "Notices ({{count}} unread)",
+    "none": "No notices yet.",
+    "unread": "Unread:",
+    "rosterPublished": "The roster of {{unit}} for {{month}} is published.",
+    "other": "A notice Vein cannot show yet.",
+    "open": "Open the roster",
+    "older": "{{count}} older unread notices are not shown here.",
+    "older_one": "1 older unread notice is not shown here.",
+    "markRead": "Mark all as read"
   }
 }
