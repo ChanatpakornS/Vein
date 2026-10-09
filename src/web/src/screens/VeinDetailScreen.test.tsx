@@ -3,7 +3,7 @@ import { setLanguage } from '../i18n';
 import { morning, nursing, units, ward } from '../test/admin';
 import { apiError, json, type Reply } from '../test/fetch';
 import { renderAt } from '../test/render';
-import { night } from '../test/roster';
+import { month, night } from '../test/roster';
 import { serve, session } from '../test/session';
 import { annMorning, annNight, detail, vein, veinPath } from '../test/veins';
 import { browserZone } from '../test/zone';
@@ -82,6 +82,31 @@ describe('AC-21 a shift’s detail', () => {
     );
     expect(events[2]).toHaveTextContent('Rosa published the roster');
     expect(within(events[2] as HTMLElement).queryByRole('list')).not.toBeInTheDocument();
+  });
+
+  it('AC-21 shows a history date it cannot read as it came, instead of a blank page', async () => {
+    open({
+      [`GET ${veinPath()}`]: () =>
+        json(
+          detail({
+            history: [
+              {
+                at: '2026-10-20T09:30:00+07:00',
+                action: 'shift.updated',
+                actor: 'Rosa',
+                changes: [{ field: 'date', from: 'someday', to: `${month}-02` }],
+              },
+            ],
+          }),
+        ),
+    });
+    renderAt(<VeinDetailScreen />, `/shifts/detail?id=${annMorning.id}`);
+    await screen.findByRole('heading', { name: 'History' });
+    expect(
+      screen
+        .getAllByRole('listitem')
+        .some((li) => li.textContent === 'Date: someday → Mon, Nov 2, 2026'),
+    ).toBe(true);
   });
 
   it('AC-21 says a vacancy has no holder, and a Draft is not published', async () => {

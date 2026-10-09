@@ -33,8 +33,12 @@ export function VeinListScreen() {
   const units = useUnits();
   const types = useShiftTypes();
   const ids = { tabs: useId(), panel: useId() };
+  // With no day in the URL and an organisation zone the browser cannot
+  // read, there is no today to show: say so rather than a blank page.
+  const badZone = org.data !== undefined && date === '';
   const error = org.error ?? shown.error ?? units.error ?? types.error;
-  const loading = !error && (shown.isLoading || units.isPending || types.isPending);
+  const loading =
+    !error && !badZone && (org.isPending || shown.isLoading || units.isPending || types.isPending);
   return (
     <section className="flex flex-col gap-4">
       <Link href="/" className="self-start underline">
@@ -86,6 +90,11 @@ export function VeinListScreen() {
       </div>
       <div role="tabpanel" id={ids.panel} aria-labelledby={`${ids.tabs}-${tab}`}>
         {loading && <p>{t('app.loading')}</p>}
+        {badZone && (
+          <p role="alert" className="text-red-700">
+            {t('roster.badZone', { zone })}
+          </p>
+        )}
         <ErrorMessage error={error} />
         {shown.data && units.data && types.data && (
           <VeinRows

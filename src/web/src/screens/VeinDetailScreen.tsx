@@ -9,7 +9,7 @@ import { dayLink, isID, unitPath, useVein, type VeinChange, type VeinEvent } fro
 import { ErrorMessage } from '../components/ErrorMessage';
 import { ShiftBadge } from '../components/ShiftBadge';
 import { ShiftTimes } from '../components/ShiftTimes';
-import { formatDate, formatInstant, isTimeZone } from '../i18n/format';
+import { formatDate, formatInstant, isDate, isTimeZone } from '../i18n/format';
 
 // VeinDetailScreen shows one shift, which /shifts/detail?id=… names (AC-21):
 // its unit with the units above it, date, type and times, track and minimum
@@ -142,7 +142,7 @@ function valueOf(
   }
   switch (c.field) {
     case 'date':
-      return formatDate(value, language);
+      return isDate(value) ? formatDate(value, language) : value;
     case 'shiftType': {
       const st = types.find((x) => x.id === value);
       return st ? `${st.code} ${st.label}` : '?';

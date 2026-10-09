@@ -135,6 +135,22 @@ describe('AC-11 and AC-57 the day in the hospital’s calendar and zone', () => 
     expect(requests).toEqual([`/api/v1/my-shifts?from=${day}&to=${day}`]);
   });
 
+  it('AC-57 says when the hospital’s time zone cannot be read and no day is given, instead of a blank page', async () => {
+    setLanguage('en');
+    const { seen } = open({
+      'GET /api/v1/org': () =>
+        json({ name: 'Wattana', slug: 'wattana', defaultLanguage: 'th', timeZone: 'Mars/Olympus' }),
+      'GET /api/v1/my-shifts': veins(annMorning),
+    });
+    renderAt(<VeinListScreen />, '/shifts');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The hospital’s time zone, Mars/Olympus, cannot be read, so its roster cannot be shown.',
+    );
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    expect(seen.map((r) => r.path)).not.toContain('/api/v1/my-shifts');
+    expect(seen.map((r) => r.path)).not.toContain('/api/v1/unit-shifts');
+  });
+
   it('AC-11 writes the day in Thai with its Buddhist-era year', async () => {
     open({ 'GET /api/v1/my-shifts': veins(annNight) });
     renderAt(<VeinListScreen />, `/shifts?date=${month}-03`);
