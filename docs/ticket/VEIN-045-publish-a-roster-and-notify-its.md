@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 4)
 acs: [AC-14]
 deferred: [AC-14]
 depends_on: [VEIN-044]
-status: feedback
+status: done
 ---
 
 # VEIN-045 — Publish a roster and notify its members
@@ -39,6 +39,15 @@ A Roster Manager publishes a Draft at the revision they last saw, and every memb
 - **Plan deviations:** an old revision answers 409 `roster_stale` (`roster.ErrStaleRoster`), not a second code `roster_changed`; Task 5's import should reuse it too. `publishRoster` calls `authorizeAnywhere` before `lockTree` (`TestAC14APublishWithoutRosterManageAnywhereTakesNoLock`). A malformed id in `POST /notifications/read` answers 400; others' notice ids are passed over (204). The notice fixture uses next month, not "2026-11". Extra tests: upper-case ids, a stale publish changes nothing, a sibling unit's manager cannot publish, a malformed roster id answers 404, another organisation's members get no notices, `List` caps at 50 and counts every unread.
 - **Not done:** notices of one transaction share `created_at = now()` and order by id; Plan 9 may want `clock_timestamp()`.
 
+### Round 2
+
+- **Commits:** `fd7f584` VEIN-045 fix: answer 400 when publish revision or read ids is absent; honour Publish's flag; times in the organisation's zone (the developer held the commit while QA's `{}` row still expected 409; committed by the orchestrator after QA's `63aaee6`)
+- **Files:** `internal/httpapi/rosters.go`, `notices.go`, `publish_test.go`
+- **Fixes:** `publishBody.Revision` is `*int`; absent or null answers 400 before authorization or the lock; `readNotices` answers 400 when `ids` is absent or null, `ids: []` stays 204 (`TestAC14APublishOrReadWithoutItsFieldIsABadRequest`).
+- **Ride-alongs:** `publishRoster` honours `Publish`'s flag; `publishedAt` and notice `createdAt` in the organisation's zone (`TestAC57PublishedAtAndNoticeTimesAreInTheOrganisationsTimeZone`).
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 1 only on QA's `{}` row before `63aaee6`; after it, `./internal/httpapi/ ./internal/notice/ ./internal/roster/` ok.
+- **Plan deviations:** a caller without `roster.manage` who sends `{}` gets 400, not 403.
+
 ## QA
 
 ### Round 1 — PASS
@@ -62,3 +71,9 @@ A Roster Manager publishes a Draft at the revision they last saw, and every memb
 - **Blocking:**
   1. `rosters.go:472` `publishBody`, `notices.go:63`: a body without `revision` decodes as 0 and answers 409 `roster_stale`, and one without `ids` answers 204, though `openapi.json` marks both required; answer 400 `bad_request` when the field is absent (`ids: []` stays 204). QA updates its `{}` row in `TestAC14APublishAtAnotherRevisionIsRefusedOverHTTP` to expect 400. (review)
 - **Non-blocking** (ride along): `publishRoster` honours `Publish`'s `published` flag (`rosters.go:514`); `publishedAt` and notice `createdAt` in the organisation's zone, as `getRoster` (AC-57). Left: `notifications_person` index `id` ASC vs the list's `id DESC`; no `ON DELETE CASCADE` on `notifications_person_fk` (as shifts and audit keep their rows); no unique (person, kind, roster) for published notices (the status flip under the lock prevents repeats); older unread notices beyond 50 (VEIN-051's notice list); 403 vs 404 across units.
+
+### Round 2 — 2026-10-09
+
+- **Checked by the orchestrator:** QA moved its `{}` row to 400 (`63aaee6`); `gofmt -l .` empty, `go vet ./...` exit 0, `go test -race -count=1 ./internal/httpapi/ ./internal/notice/ ./internal/roster/` ok, coverage `--ticket VEIN-045 --check` PASS.
+- **Blocking:** none. The round 1 item is fixed, with the ride-alongs.
+- **Non-blocking** (left): as round 1's left list.
