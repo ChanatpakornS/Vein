@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 14)
 acs: [AC-07]
 deferred: []
 depends_on: [VEIN-040]
-status: feedback
+status: done
 ---
 
 # VEIN-041 — Prove the setup journey end to end
@@ -36,6 +36,13 @@ A Go test drives `create-org`, sign-in with a lower-case staff ID, all seven ste
 - **Plan deviations:** none.
 - **Not done:** none.
 
+### Round 2
+
+- **Commits:** `cdcfe71` VEIN-041 test: journey subtests fail on their own t; check units, seven steps, the cutoff
+- **Files:** `src/server/cmd/vein-api/setup_journey_test.go`
+- **Fixes:** each subtest runs through a `step` helper that points the browser at its own `t` and stops the sequence after the first failure; the units list is checked before `[0]`; the checklist must have seven steps. Ride-alongs: the rules step in its own subtest; the cutoff read back as 12; a doc comment that the subtests are one ordered sequence. Two temporary wrong expectations failed in the right subtest.
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0; coverage `--ticket VEIN-041 --check` PASS.
+
 ## QA
 
 ### Round 1 — PASS
@@ -58,3 +65,10 @@ A Go test drives `create-org`, sign-in with a lower-case staff ID, all seven ste
   2. `setup_journey_test.go:122`: `[0]` on the units list without a length check panics on an empty list. Check and fail with the body. (review)
   3. `setup_journey_test.go:197-201`: the "every step is done" check passes on an empty or short list. Assert seven steps. (review; QA note)
 - **Non-blocking** (ride along): the rules step in its own subtest with a comment that marking is all it offers before Plan 7; read `GET /settings` back and check the cutoff is 12; a comment that the subtests are one ordered sequence. Left: test organisations accumulate in the test database (as in other journey tests); `/favicon.ico`.
+
+### Round 2 — 2026-10-09
+
+- **Checked by the orchestrator:** `gofmt -l .` empty, `go vet ./...` exit 0, the journey test passes with `-race`; coverage `--plan docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md --check` PASS (pass 8 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0).
+- **Blocking:** none.
+- **Non-blocking** (left): test organisations accumulate in the test database; `/favicon.ico` 404.
+
