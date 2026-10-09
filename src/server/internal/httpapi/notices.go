@@ -34,7 +34,8 @@ type noticesBody struct {
 	Notices []noticeBody `json:"notices"`
 }
 
-// listNotices answers the caller's own newest notices (AC-14).
+// listNotices answers the caller's own newest notices (AC-14), their
+// times in the organisation's time zone (AC-57).
 func listNotices(c *call) (int, any, error) {
 	list, unread, err := notice.List(c.ctx, c.tx, c.principal.PersonID)
 	if err != nil {
@@ -44,9 +45,13 @@ func listNotices(c *call) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
+	loc, err := c.location()
+	if err != nil {
+		return 0, nil, err
+	}
 	b := noticesBody{Unread: unread, Notices: make([]noticeBody, 0, len(list))}
 	for _, n := range list {
-		nb := noticeBody{ID: n.ID, Kind: n.Kind, CreatedAt: n.CreatedAt.UTC(), Read: !n.ReadAt.IsZero()}
+		nb := noticeBody{ID: n.ID, Kind: n.Kind, CreatedAt: n.CreatedAt.In(loc), Read: !n.ReadAt.IsZero()}
 		if n.RosterID != "" {
 			// A roster's unit is always in the tree: units are never
 			// deleted while a roster names them (rosters_unit_fk).
@@ -58,7 +63,8 @@ func listNotices(c *call) (int, any, error) {
 	return http.StatusOK, b, nil
 }
 
-// readNoticesBody names the notices the caller has read.
+// readNoticesBody names the notices the caller has read. ids is required:
+// a body without it, or with null, is a bad request; an empty list is not.
 type readNoticesBody struct {
 	IDs []string `json:"ids"`
 }
@@ -69,7 +75,8 @@ type readNoticesBody struct {
 // notice.MaxListed at once, or an ID that is not a UUID, is.
 func readNotices(c *call) (int, any, error) {
 	in := c.body.(*readNoticesBody)
-	if len(in.IDs) > notice.MaxListed {
+	// encoding/json leaves the slice nil only when ids is absent or null.
+	if in.IDs == nil || len(in.IDs) > notice.MaxListed {
 		return 0, nil, errBadRequest
 	}
 	for _, id := range in.IDs {

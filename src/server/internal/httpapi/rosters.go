@@ -204,6 +204,16 @@ func rosterPersonOf(p people.Person, member bool) rosterPersonBody {
 	return rosterPersonBody{ID: p.ID, StaffID: p.StaffID, Name: p.Name, TrackID: p.TrackID, RankID: p.RankID, Member: member}
 }
 
+// location returns the organisation's time zone, in which times are
+// answered (AC-57).
+func (c *call) location() (*time.Location, error) {
+	o, err := org.Get(c.ctx, c.tx)
+	if err != nil {
+		return nil, err
+	}
+	return roster.Location(o.TimeZone)
+}
+
 // place returns where unit unitID's shifts of month m go, with the
 // organisation's time zone.
 func (c *call) place(unitID string, m roster.Month) (roster.Place, error) {
@@ -468,9 +478,10 @@ func (c *call) recordRoster(action string, r roster.Roster, before, after map[st
 		TargetLabel: strings.TrimSpace(u.Name + " " + r.Month.String()), ScopeUnitID: r.UnitID, Before: before, After: after})
 }
 
-// publishBody is the revision of the roster the caller saw.
+// publishBody is the revision of the roster the caller saw. It is
+// required: a body without it is a bad request, not a stale revision.
 type publishBody struct {
-	Revision int `json:"revision"`
+	Revision *int `json:"revision"`
 }
 
 // publishedBody is a roster as publishing it left it, and how many of its
@@ -486,10 +497,14 @@ type publishedBody struct {
 // the unit's members, each active member gets an in-app notice, and the
 // roster stays published. It needs roster.manage at the roster's unit, and
 // the revision the caller saw, so that a change made since is not published
-// unseen (409 roster_stale). A published roster is answered as it is, with
-// notified 0, and not audited again.
+// unseen (409 roster_stale); a body without it is a bad request. A
+// published roster is answered as it is, with notified 0, and not audited
+// again. publishedAt is in the organisation's time zone (AC-57).
 func publishRoster(c *call) (int, any, error) {
 	in := c.body.(*publishBody)
+	if in.Revision == nil {
+		return 0, nil, errBadRequest
+	}
 	// As in changeShift, refused before the lock.
 	if err := c.authorizeAnywhere(); err != nil {
 		return 0, nil, err
@@ -505,14 +520,23 @@ func publishRoster(c *call) (int, any, error) {
 	if err := c.authorize(r.UnitID); err != nil {
 		return 0, nil, err
 	}
-	if r.Status == roster.StatusPublished {
-		return http.StatusOK, publishedBody{Status: r.Status, Revision: r.Revision, PublishedAt: r.PublishedAt.UTC()}, nil
-	}
-	if in.Revision != r.Revision {
-		return 0, nil, fmt.Errorf("publish roster %s at revision %d, now %d: %w", r.ID, in.Revision, r.Revision, roster.ErrStaleRoster)
-	}
-	if r, _, err = roster.Publish(c.ctx, c.tx, r.ID); err != nil {
+	loc, err := c.location()
+	if err != nil {
 		return 0, nil, err
+	}
+	if r.Status == roster.StatusPublished {
+		return http.StatusOK, publishedBody{Status: r.Status, Revision: r.Revision, PublishedAt: r.PublishedAt.In(loc)}, nil
+	}
+	if *in.Revision != r.Revision {
+		return 0, nil, fmt.Errorf("publish roster %s at revision %d, now %d: %w", r.ID, *in.Revision, r.Revision, roster.ErrStaleRoster)
+	}
+	r, published, err := roster.Publish(c.ctx, c.tx, r.ID)
+	if err != nil {
+		return 0, nil, err
+	}
+	if !published {
+		// Published since it was read: answered as it is, as above.
+		return http.StatusOK, publishedBody{Status: r.Status, Revision: r.Revision, PublishedAt: r.PublishedAt.In(loc)}, nil
 	}
 	told, err := notice.RosterPublished(c.ctx, c.tx, r.ID)
 	if err != nil {
@@ -522,5 +546,5 @@ func publishRoster(c *call) (int, any, error) {
 		map[string]string{"status": string(r.Status), "notified": strconv.Itoa(told)}); err != nil {
 		return 0, nil, err
 	}
-	return http.StatusOK, publishedBody{Status: r.Status, Revision: r.Revision, PublishedAt: r.PublishedAt.UTC(), Notified: told}, nil
+	return http.StatusOK, publishedBody{Status: r.Status, Revision: r.Revision, PublishedAt: r.PublishedAt.In(loc), Notified: told}, nil
 }

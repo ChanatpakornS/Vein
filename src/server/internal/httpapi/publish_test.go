@@ -170,3 +170,59 @@ func TestAC58AnotherOrganisationsRosterCannotBePublished(t *testing.T) {
 		t.Errorf("their member's notices = %+v, want none", n)
 	}
 }
+
+// AC-14: a publish must name the revision its caller saw, and a read must
+// name the notices; a body without them is a bad request, and changes
+// nothing. An empty list of notices is not missing.
+func TestAC14APublishOrReadWithoutItsFieldIsABadRequest(t *testing.T) {
+	r := setUpRostered(t, newOrgFixture(t, testdb.New(t), nil))
+	r.addShift(t, r.ann, r.morning, 3)
+	draft := r.getRoster(t, r.manager)
+	publish := "/api/v1/rosters/" + draft.ID + "/publish"
+	before := r.auditCount(t)
+	for _, body := range []map[string]any{{}, {"revision": nil}} {
+		expectError(t, r.manager.do(http.MethodPost, publish, body), http.StatusBadRequest, "bad_request")
+	}
+	if got := r.getRoster(t, r.manager); got.Status != "draft" || got.Revision != draft.Revision {
+		t.Errorf("roster after a publish without a revision = %+v, want the Draft as it was", got)
+	}
+	if after := r.auditCount(t); after != before {
+		t.Errorf("audit events %d → %d after a refused publish", before, after)
+	}
+	r.manager.mustDo(http.MethodPost, publish, map[string]int{"revision": draft.Revision}, http.StatusOK)
+	t.Run("AC-14/a read without ids is a bad request", func(t *testing.T) {
+		for _, body := range []map[string]any{{}, {"ids": nil}} {
+			expectError(t, r.staff.do(http.MethodPost, "/api/v1/notifications/read", body), http.StatusBadRequest, "bad_request")
+		}
+		if n := decodeBody[noticesBody](t, r.staff.mustDo(http.MethodGet, "/api/v1/notifications", nil, http.StatusOK)); n.Unread != 1 {
+			t.Errorf("notices after a bad request = %+v, want still unread", n)
+		}
+	})
+	t.Run("AC-14/a read of no notices is fine", func(t *testing.T) {
+		r.staff.mustDo(http.MethodPost, "/api/v1/notifications/read", map[string][]string{"ids": {}}, http.StatusNoContent)
+	})
+}
+
+// AC-57: the time a roster was published, and a notice's time, are in the
+// organisation's time zone, as getRoster's publishedAt is.
+func TestAC57PublishedAtAndNoticeTimesAreInTheOrganisationsTimeZone(t *testing.T) {
+	r := setUpRostered(t, newOrgFixture(t, testdb.New(t), nil))
+	r.addShift(t, r.ann, r.morning, 3)
+	draft := r.getRoster(t, r.manager)
+	publish := "/api/v1/rosters/" + draft.ID + "/publish"
+	for _, name := range []string{"first", "again"} {
+		got := decodeBody[map[string]any](t, r.manager.mustDo(http.MethodPost, publish, map[string]int{"revision": draft.Revision}, http.StatusOK))
+		if at, _ := got["publishedAt"].(string); !strings.HasSuffix(at, "+07:00") {
+			t.Errorf("%s publish: publishedAt %q, want it in Asia/Bangkok (+07:00)", name, at)
+		}
+	}
+	got := decodeBody[map[string]any](t, r.staff.mustDo(http.MethodGet, "/api/v1/notifications", nil, http.StatusOK))
+	notices, _ := got["notices"].([]any)
+	if len(notices) != 1 {
+		t.Fatalf("notices = %+v, want one", got)
+	}
+	n, _ := notices[0].(map[string]any)
+	if at, _ := n["createdAt"].(string); !strings.HasSuffix(at, "+07:00") {
+		t.Errorf("notice createdAt %q, want it in Asia/Bangkok (+07:00)", at)
+	}
+}
