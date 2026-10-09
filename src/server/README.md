@@ -135,9 +135,12 @@ out and shown in the organisation's time zone, `Asia/Bangkok` by default.
 Staff then see their published shifts: their own over a range of up to 42
 days (`GET /api/v1/my-shifts?from=&to=`), every shift of their units on one
 day (`GET /api/v1/unit-shifts?date=`), and one shift with its history
-(`GET /api/v1/shifts/{id}`, 404 for a shift they may not see). A Draft's
-shifts show only to those who manage its roster. The session says whether
-LINE can be linked at all (`lineAvailable`).
+(`GET /api/v1/shifts/{id}`, 404 for a shift they may not see). People
+who hold `roster.view` at a unit see its published shifts too. A range that
+ends before it starts, or covers more than 42 days, answers 422
+`range_invalid`. A Draft's shifts are left out of both lists, and its
+detail opens only for those who manage its roster. The session says
+whether LINE can be linked at all (`lineAvailable`).
 
 ### Without Docker
 
