@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 2)
 acs: [AC-13, AC-14, AC-15, AC-57]
 deferred: [AC-13, AC-14, AC-15, AC-57]
 depends_on: [VEIN-042]
-status: feedback
+status: done
 ---
 
 # VEIN-043 — Read rosters and edit single shifts over the API
@@ -42,6 +42,15 @@ Members read a unit's roster for a month; a Roster Manager adds, changes and rem
 - **Plan deviations:** add, change and remove call `roster.Touch(..., r.Revision)` (remove reads the roster after `lockTree`); 7 new codes with texts in both languages; the no-op check is `shiftUnchanged` (ids in any case, track compared) and records no event or revision; `isMember` compares unit ids in any case; `rbacOrg.shift` creates its type before its transaction; extra tests (a shift waits for another roster write before checking overlaps, upper-case ids, a refused change records no event, 404 on a removed shift, `month_invalid`, a `roster.view` holder elsewhere reads, offsets in times).
 - **Not done:** a shift body without `holderId` or `shiftTypeId` answers 404 `not_found`, not 400, as the plan's code does.
 
+### Round 2
+
+- **Commits:** `3589d36` VEIN-043 fix: authorize shift edits before the org lock and answer 400 for bad body ids
+- **Files:** `internal/httpapi/rosters.go`, `rosters_test.go`, `openapi.json`; `web/src/api/schema.ts` (regenerated)
+- **Fixes:** (1) `changeShift` and `removeShift` call `c.authorizeAnywhere()` before `lockTree`; the per-unit check still follows the read (`TestAC14AShiftEditWithoutRosterManageAnywhereTakesNoLock`). (2) a missing or malformed `holderId` or `shiftTypeId`, or a malformed `minRankId` (the nil UUID too), answers 400 `bad_request`, checked after authorization (`TestAC13AShiftBodyWithAMissingOrMalformedIDIsABadRequest`).
+- **Ride-alongs:** `publishedAt` in the organisation's zone (`TestAC57PublishedAtIsInTheOrganisationsTimeZone`); `recordRoster` returns `org.ErrUnknownUnit`; no shadowed `err` in `shiftLabel`; `openapi.json` summaries name their codes.
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0; `pnpm gen:api`, `check:api`, `typecheck`, `format:check` exit 0; coverage `--ticket VEIN-043 --check` PASS. QA's tests unchanged.
+- **Plan deviations:** a caller with `roster.manage` nowhere gets 403 rather than 404 on a shift id that does not exist.
+
 ## QA
 
 ### Round 1 — PASS
@@ -67,3 +76,9 @@ Members read a unit's roster for a month; a Roster Manager adds, changes and rem
   1. `rosters.go:311,365`: `changeShift` and `removeShift` take the organisation-wide lock before any authorization, so any signed-in person without `roster.manage` can hold the lock that every structure, people and shift-type write waits on. Call `c.authorizeAnywhere()` before `lockTree`; keep the per-unit check after the read. (review)
   2. `rosters.go:232` `buildShift`: a missing or malformed `holderId`, `shiftTypeId` or `minRankId` answers 404 `not_found` because `db.CheckID` wraps `ErrNotFound`; answer 400 `bad_request` as `openapi.json` documents. (review; QA note; implementation Not done)
 - **Non-blocking** (ride along): `publishedAt` in the organisation's zone like the shift times (`rosters.go:106`); `recordRoster` returns `org.ErrUnknownUnit` instead of ignoring the found flag (`:434`); no shadowed `err` in `shiftLabel` (`:401`); `changeShift`'s summary in `openapi.json` names its codes. Left: one `people.Get` per non-member holder on GET (measure first); another organisation's shift id answers 404 while one in another unit answers 403.
+
+### Round 2 — 2026-10-09
+
+- **Checked by the orchestrator** (no QA rerun; QA's tests unchanged): `gofmt -l .` empty, `go vet ./...` exit 0, `go test -race -count=1 ./internal/httpapi/ ./internal/roster/` ok, coverage `--ticket VEIN-043 --check` PASS (AC-13, AC-14, AC-15, AC-57 pass).
+- **Blocking:** none. Both round 1 items fixed, with the ride-alongs.
+- **Non-blocking** (left): one `people.Get` per non-member holder on GET; another organisation's shift id answers 404 while one in another unit answers 403.
