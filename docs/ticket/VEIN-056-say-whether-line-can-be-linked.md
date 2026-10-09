@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 4)
 acs: [AC-10]
 deferred: []
 depends_on: [VEIN-055]
-status: todo
+status: dev
 ---
 
 # VEIN-056 — Say whether LINE can be linked and list unread first
