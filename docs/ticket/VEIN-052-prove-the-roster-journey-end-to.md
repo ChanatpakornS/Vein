@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 11)
 acs: [AC-13, AC-14, AC-15, AC-16, AC-57]
 deferred: []
 depends_on: [VEIN-051]
-status: qa
+status: done
 ---
 
 # VEIN-052 — Prove the roster journey end to end
@@ -59,15 +59,36 @@ One Go journey test drives template, import with problems, fixed import, edit, p
   - a member who is not a manager gets 403 when adding a shift;
   - `timeZone` is Asia/Bangkok;
   - staff IDs in another case still match.
-- The web README describes `useRosterParams` on `next/navigation`, not nuqs.
+- The web README says the unit and month go in the query string (read through `next/navigation`), not nuqs.
 - The server README covers the preview and apply contract, held rows and cells, conflicts, and notices.
 - The commit subject is "feat", not the plan's "test".
 
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Go:** `gofmt` and `go vet` are clean. `go test ./...` passes in all 19 packages, with 0 skipped.
+- **Journey stability:** the journey test passed 3 runs out of 3 with `-race`.
+- **Web:** `pnpm test:json` → 487 passed.
+- **Coverage:** the check passes for both the ticket and the plan. AC-13, AC-14, AC-15, AC-16 and AC-57 pass.
+- **New QA test:** QA added `TestAC13AC15AC16QARosterJourneyBoundaries` (`cmd/vein-api/roster_journey_qa_acceptance_test.go`, commit `b986813`). It covers:
+  - **AC-13:** `shift_overlap` and `not_member` over HTTP, with the valid rows still saved as a Draft;
+  - **AC-15:** imported shifts and shifts made by hand take the holder's rank, and the stored track is the shift type's;
+  - **AC-16:** a re-import that gives a traded shift's slot another code lists it in `conflicts`, and the traded shift stays unchanged.
+- **Scope:** AC-14 "can be traded" and AC-15 "the minimum rank does not change when the shift is traded" belong to Plan 8. The journeys simulate the trade in SQL.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+There are no blocking findings, and QA passed. The non-blocking findings in `roster_journey_test.go` are recorded for the story review:
+
+1. `:132`: a run that crosses month end in Bangkok could fail, loudly.
+2. `:315`: the simulated trade's `UPDATE` doesn't check the rows affected.
+3. `:153`: `[0]` on the units list panics if the list is empty.
+4. `:304` and `:363`: the long `||` chains don't say which condition failed.
+5. `:96`: the test name `TestAC14…` doesn't fit its scope, and one comment sentence is garbled.
+6. `:301`: the `+07:00` offset is hard-coded rather than derived from `loc`.
+
