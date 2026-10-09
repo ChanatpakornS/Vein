@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 8)
 acs: [AC-15, AC-14]
 deferred: [AC-14]
 depends_on: [VEIN-048]
-status: dev
+status: qa
 ---
 
 # VEIN-049 — Edit shifts and publish in the browser
@@ -31,7 +31,13 @@ A Roster Manager adds, changes and removes shifts in the grid and publishes the 
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `3c8bed6` VEIN-049 feat: edit shifts and publish in the browser
+- **Files:** `src/web/src/screens/ShiftEditor.tsx`, `RosterManage.test.tsx` (new); `RosterScreen.tsx`, `api/admin.ts` (`useChange` exported), `api/roster.ts` (`useSaveShift`, `useRemoveShift`, `usePublish`), `i18n/format.ts` (`dateAt`), `format.test.ts`, `en.json`, `th.json`
+- **Checks:** red step 8 of 9 failed as expected; `gen:api`, `check:api`, `typecheck`, `lint`, `format:check`, `test:json` (339), `build` exit 0; coverage `--ticket VEIN-049 --check` PASS (AC-14 204, AC-15 175). No server change.
+- **Plan deviations:** a stale publish (409 `roster_stale`) shows `roster.publishStale` after the roster reloads; the editor loads tracks only when a day is picked; RosterScreen's VEIN-048 checks kept, no nuqs; after publishing a status line counts notified members; held shifts show the minimum rank; empty cells have their own label; stale errors cleared on open and on edit; the overnight next-day marker via `data-next-day` and a stylesheet `::after` in "My shifts" (QA's text unchanged) and as text in the editor (`AC-57 marks a shift that ends on the next day…`); extra tests (a former member's shift shows a note, a member without `roster.manage` gets no buttons, a refusal in Thai, errors gone on reopen).
+- **Not done:** focus does not return to the grid cell when the editor closes; the "My shifts" next-day marker reaches screen readers only as CSS generated text.
 
 ## QA
 
