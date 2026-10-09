@@ -117,6 +117,21 @@ shift types, people (an `.xlsx` staff list, `POST /api/v1/people/import`),
 roles, the rules and the settings. Staff IDs match ignoring the case of A
 to Z, at sign-in and in an import (migration 0011).
 
+A Roster Manager then fills a unit's month at `/roster`: they download the
+month's template (`GET /api/v1/units/{id}/rosters/{month}/template`), type
+the shift codes, check the file and import it
+(`POST /api/v1/units/{id}/rosters/{month}/import`). With `"apply": false`
+the import previews what it would add, remove and keep, the problems of the
+rows and cells it leaves out, whose shifts stay as they are, and the traded
+shifts and vacancies it never changes; applying it needs the preview's
+`revision` and `planFingerprint`, and answers 409 `roster_stale` when the
+roster or the plan has changed since. They edit single shifts and publish
+the Draft (`POST /api/v1/rosters/{id}/publish`). Each active member of the
+unit then gets an in-app notice (`GET /api/v1/notifications`, the newest
+50 and the unread count; `POST /api/v1/notifications/read` marks up to 50
+read). Times are worked out and shown in the organisation's time zone,
+`Asia/Bangkok` by default.
+
 ### Without Docker
 
 Any PostgreSQL 16 or newer works if it has what `compose.yaml` and
@@ -228,7 +243,11 @@ With Docker, `docker compose down -v` resets everything.
 | `internal/org` | Organisations, the unit tree, trading boundaries, settings and the setup checklist |
 | `internal/track` | Profession tracks and rank ladders |
 | `internal/people` | Staff and unit memberships, and applying an import |
+| `internal/sheet` | Reading the first sheet of an `.xlsx` file within set bounds, which both imports share |
 | `internal/staffimport` | Reading an `.xlsx` staff list and matching its tracks, ranks and units |
+| `internal/roster` | Rosters and shifts: months, shift times in the organisation's time zone, the checks a shift passes, and what an import does |
+| `internal/rosterimport` | Reading an `.xlsx` roster and matching its staff IDs and codes; writing the month's template |
+| `internal/notice` | The in-app notices a person gets |
 | `internal/shifttype` | Shift types and which one a roster code means at a unit |
 | `internal/auth` | Password and code hashing, credentials, sessions |
 | `internal/rbac` | The permission catalogue, built-in and custom roles, assignments |
