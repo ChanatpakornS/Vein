@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 12)
 acs: [AC-06]
 deferred: []
 depends_on: [VEIN-038]
-status: qa
+status: feedback
 ---
 
 # VEIN-039 — Assign roles in the browser
@@ -38,8 +38,26 @@ status: qa
 
 ## QA
 
-Pending.
+### Round 1 — FAIL
+
+- **Commands:** `pnpm typecheck`, `build` exit 0; `pnpm test:json` exit 0 (244 tests, 0 skipped) without load, exit 1 under load (one VEIN-038 test); `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0; coverage with Vitest results `--ticket VEIN-039 --check` PASS (AC-06 455 tests); a Chromium run with two admins of different scope against the real API, 40 of 40 checks.
+- **Tests added:** commit `451bea5`, `src/web/src/screens/Roles.qa.test.tsx` (22 tests against a fake API applying the grant and cover rules).
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-06 | list; give built-in and custom roles at a unit; remove; custom roles from permissions; cannot grant beyond cover (unit above, sibling, a permission not held, custom role needs the root); last Org Admin; switched-off person; duplicate; pending states; browser run as an Org Admin and as a unit manager, including direct API escalation refused | pass |
+| — | `PeopleScreen.test.tsx > hides a code once it expires, and never shows one already expired` (VEIN-038) fails under CPU load: the code expires 150 ms after it is made | **fail (flaky)** |
+
+- **Notes:** `AC09Journey.qa.test.tsx` hit the 5 s timeout once under load; the unit picker starts at the root even for a unit manager; in Thai "บุคลากร" names both the Person field and the Staff role; `/favicon.ico` answers 404.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-09
+
+- **Blocking:**
+  1. `admin.ts:279-292`: assigning or removing roles does not refresh the session, so an admin who changes their own roles keeps stale grants (home's links, gates) for up to a minute. Invalidate the session query too. (review)
+  2. `RolesScreen.tsx:92-95`: an admin can remove their own role with one click and lock themselves out while another Org Admin exists. Ask for confirmation when the row is the signed-in person's, inline and in both languages. (review)
+  3. `RolesScreen.tsx:45-50`: a role missing from the loaded list shows an empty cell and "Remove  from …". Fall back to an "unknown role" text. (review)
+  4. `admin.ts:244-250`: an unknown built-in role key silently becomes a custom role and the API answers `unknown_role`. Fall back to custom only for custom keys, and make the built-in list fail the build when the schema gains a role. (review)
+  5. `PeopleScreen.test.tsx` (VEIN-038, the developer's test): the expiry test gives the code 150 ms, so it fails under load. Use fake timers or a margin that does not depend on render speed. (QA FAIL)
+- **Non-blocking** (ride along): a chosen person no longer in the list leaves the button disabled and the picker empty; a polite status line after a role is given, created or removed; the create button disabled with no permission ticked. Left: the unit picker starts at the root for a unit manager; "บุคลากร" used twice in Thai; `/favicon.ico` 404; `AC09Journey.qa.test.tsx`'s timeout under load.
