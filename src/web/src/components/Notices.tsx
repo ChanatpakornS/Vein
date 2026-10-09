@@ -7,10 +7,12 @@ import { noticeLink, useNotices, useReadNotices } from '../api/notices';
 import { useOrg } from '../api/queries';
 import { formatInstant, formatMonth, isMonth, isTimeZone } from '../i18n/format';
 import { ErrorMessage } from './ErrorMessage';
+import { LineBanner } from './LineBanner';
 
 // Notices lists the person's newest in-app notices, the unread ones marked
 // as such, each leading to what it is about: a published roster of one of
-// their units (AC-14). LINE delivery is Plan 9's.
+// their units (AC-14). A person without LINE linked is prompted to link it
+// (AC-10); LINE delivery is Plan 9's.
 //
 // The API lists only the newest notices but counts every unread one, and
 // can mark only notices it has listed. "Mark all as read" marks the unread
@@ -35,6 +37,7 @@ export function Notices() {
       <h2 id={titleId} className="font-semibold">
         {notices.data ? t('notices.title', { count: notices.data.unread }) : t('notices.heading')}
       </h2>
+      <LineBanner />
       <ErrorMessage error={notices.error ?? (readFailed ? read.error : null)} />
       {notices.data?.notices.length === 0 && <p>{t('notices.none')}</p>}
       {list.length > 0 && (

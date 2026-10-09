@@ -26,7 +26,7 @@ export function NextWeek() {
   // With an organisation zone the browser cannot read, there is no today to
   // count from: say so rather than an empty section.
   const badZone = org.data !== undefined && today === '';
-  const error = shifts.error ?? units.error ?? types.error;
+  const error = org.error ?? shifts.error ?? units.error ?? types.error;
   const ready = shifts.data && units.data && types.data;
   const loading = !error && today !== '' && !ready;
   const list = shifts.data?.shifts ?? [];

@@ -462,7 +462,9 @@
     "open": "Open the roster",
     "older": "{{count}} older unread notices are not shown here.",
     "older_one": "1 older unread notice is not shown here.",
-    "markRead": "Mark all as read"
+    "markRead": "Mark all as read",
+    "lineOnlyHere": "For now Vein can tell you only here in the app. Link LINE to get your notices in LINE too.",
+    "linkLine": "Link LINE"
   },
   "vein": {
     "home": "Back to home",

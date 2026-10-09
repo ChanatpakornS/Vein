@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { setLanguage } from '../i18n';
 import { morning, units, ward } from '../test/admin';
-import { json, type Reply } from '../test/fetch';
+import { apiError, json, type Reply } from '../test/fetch';
 import { renderAt } from '../test/render';
 import { month, night } from '../test/roster';
 import { serve, session } from '../test/session';
@@ -93,6 +93,18 @@ describe('AC-18 the dashboard’s next seven days', () => {
       'href',
       '/calendar',
     );
+    expect(requests).toEqual([]);
+  });
+
+  it('AC-18 says when the hospital cannot be loaded, instead of a blank list', async () => {
+    setLanguage('en');
+    const requests = open([annMorning], {
+      'GET /api/v1/org': () => apiError(400, 'bad_request'),
+    });
+    renderAt(<HomeScreen />, '/');
+    const region = await nextWeek('Your next 7 days');
+    expect(await within(region).findByText('The request was not valid.')).toBeInTheDocument();
+    expect(within(region).queryByRole('list')).not.toBeInTheDocument();
     expect(requests).toEqual([]);
   });
 

@@ -63,9 +63,9 @@ describe('the home screen', () => {
       });
       renderAt(<HomeScreen />, '/');
       await vi.advanceTimersByTimeAsync(30_000);
-      expect(await screen.findByRole('alert')).toHaveTextContent(
-        'ไม่สามารถเชื่อมต่อ Vein ได้ในขณะนี้ โปรดลองใหม่อีกครั้ง',
-      );
+      // The frame says so first; the next seven days say their own load failed.
+      const [frame] = await screen.findAllByRole('alert');
+      expect(frame).toHaveTextContent('ไม่สามารถเชื่อมต่อ Vein ได้ในขณะนี้ โปรดลองใหม่อีกครั้ง');
       expect(screen.queryByText('กำลังโหลด…')).not.toBeInTheDocument();
       expect(screen.getByRole('heading', { name: 'สวัสดี สมชาย ใจดี' })).toBeInTheDocument();
     });
