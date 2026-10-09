@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
 )
 
@@ -85,6 +86,26 @@ func (c *call) veinsOf(shifts []roster.Listed) (veinsBody, error) {
 func listMyShifts(c *call) (int, any, error) {
 	q := c.r.URL.Query()
 	shifts, err := roster.HeldBy(c.ctx, c.tx, c.principal.PersonID, q.Get("from"), q.Get("to"))
+	if err != nil {
+		return 0, nil, err
+	}
+	b, err := c.veinsOf(shifts)
+	if err != nil {
+		return 0, nil, err
+	}
+	return http.StatusOK, b, nil
+}
+
+// listUnitShifts answers the shifts of the published rosters of the
+// caller's units, home and secondary, dated ?date=, YYYY-MM-DD: the vein
+// list's "My unit's roster" (AC-20). A missing or malformed date is 422
+// date_invalid.
+func listUnitShifts(c *call) (int, any, error) {
+	me, err := people.Get(c.ctx, c.tx, c.principal.PersonID)
+	if err != nil {
+		return 0, nil, err
+	}
+	shifts, err := roster.OnDay(c.ctx, c.tx, me.UnitIDs(), c.r.URL.Query().Get("date"))
 	if err != nil {
 		return 0, nil, err
 	}

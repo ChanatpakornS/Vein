@@ -503,6 +503,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/unit-shifts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The shifts dated date in the published rosters of the caller's units, home and secondary, by start, then holder's name: the vein list's My unit's roster (AC-20). A shift belongs to the date it starts on. A missing or malformed date, or one outside 2000 to 2099, answers 422 date_invalid. Times are in the organisation's time zone (AC-57). */
+    get: operations['listUnitShifts'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/notifications': {
     parameters: {
       query?: never;
@@ -2096,6 +2113,31 @@ export interface operations {
       query: {
         from: string;
         to: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The shifts */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Veins'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  listUnitShifts: {
+    parameters: {
+      query: {
+        date: string;
       };
       header?: never;
       path?: never;

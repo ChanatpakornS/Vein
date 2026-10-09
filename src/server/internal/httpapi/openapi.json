@@ -628,6 +628,20 @@
         }
       }
     },
+    "/unit-shifts": {
+      "get": {
+        "operationId": "listUnitShifts",
+        "x-vein-access": "member",
+        "summary": "The shifts dated date in the published rosters of the caller's units, home and secondary, by start, then holder's name: the vein list's My unit's roster (AC-20). A shift belongs to the date it starts on. A missing or malformed date, or one outside 2000 to 2099, answers 422 date_invalid. Times are in the organisation's time zone (AC-57).",
+        "parameters": [{ "name": "date", "in": "query", "required": true, "schema": { "type": "string", "format": "date" } }],
+        "responses": {
+          "200": { "description": "The shifts", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Veins" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/notifications": {
       "get": {
         "operationId": "listNotifications",

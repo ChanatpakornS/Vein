@@ -88,3 +88,39 @@ func TestAC18HeldByListsAPersonsPublishedShifts(t *testing.T) {
 		return nil
 	})
 }
+
+// AC-20: a day's shifts of the given units, from published rosters only.
+func TestAC20OnDayListsADaysPublishedShifts(t *testing.T) {
+	f := newFixture(t, testdb.New(t))
+	ctx := context.Background()
+	testdb.InOrg(t, f.pool, f.org.ID, func(tx pgx.Tx) error {
+		r, _, err := roster.Ensure(ctx, tx, f.ward.ID, f.month)
+		if err != nil {
+			return err
+		}
+		added, err := roster.Add(ctx, tx, r, []roster.NewShift{f.shift(t, tx, f.night, 2), f.shift(t, tx, f.morning, 3)})
+		if err != nil {
+			return err
+		}
+		if got, err := roster.OnDay(ctx, tx, []string{f.ward.ID}, "2026-11-02"); err != nil || len(got) != 0 {
+			t.Errorf("OnDay of a Draft = %+v, %v; want none", got, err)
+		}
+		if _, _, err := roster.Publish(ctx, tx, r.ID); err != nil {
+			return err
+		}
+		got, err := roster.OnDay(ctx, tx, []string{f.ward.ID}, "2026-11-02")
+		if err != nil || !slices.Equal(ids(got), []string{added[0].ID}) || got[0].HolderName != "Ann" {
+			t.Errorf("OnDay = %+v, %v; want the night of the 2nd", got, err)
+		}
+		if got, err := roster.OnDay(ctx, tx, nil, "2026-11-02"); err != nil || len(got) != 0 {
+			t.Errorf("OnDay of no units = %+v, %v", got, err)
+		}
+		if _, err := roster.OnDay(ctx, tx, []string{f.ward.ID}, "2026-02-30"); !errors.Is(err, roster.ErrInvalidDate) {
+			t.Errorf("OnDay of 30 February = %v, want ErrInvalidDate", err)
+		}
+		if _, err := roster.OnDay(ctx, tx, []string{"ward"}, "2026-11-02"); !errors.Is(err, db.ErrNotFound) {
+			t.Errorf("OnDay of a malformed unit = %v, want ErrNotFound", err)
+		}
+		return nil
+	})
+}

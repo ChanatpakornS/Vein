@@ -90,3 +90,26 @@ func HeldBy(ctx context.Context, tx pgx.Tx, personID, from, to string) ([]Listed
 	}
 	return shifts, nil
 }
+
+// OnDay returns the shifts dated date, YYYY-MM-DD, in the published rosters
+// of the units unitIDs names, by start, then holder's name, then ID: a
+// day's roster of a person's units (AC-20). A malformed date returns
+// ErrInvalidDate; a unit ID that is not a UUID, an error wrapping
+// db.ErrNotFound.
+func OnDay(ctx context.Context, tx pgx.Tx, unitIDs []string, date string) ([]Listed, error) {
+	for _, id := range unitIDs {
+		if err := db.CheckID(id); err != nil {
+			return nil, fmt.Errorf("shifts on a day: unit: %w", err)
+		}
+	}
+	if _, err := ParseDate(date); err != nil {
+		return nil, fmt.Errorf("shifts on a day: %w", err)
+	}
+	shifts, err := collectListed(tx.Query(ctx, listed+`
+		WHERE unit_id = ANY ($1::uuid[]) AND shift_date = $2::date
+		ORDER BY starts_at, holder_name, id`, unitIDs, date))
+	if err != nil {
+		return nil, fmt.Errorf("shifts on a day: %w", err)
+	}
+	return shifts, nil
+}
