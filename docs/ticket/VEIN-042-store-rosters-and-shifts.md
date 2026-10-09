@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 1)
 acs: [AC-13, AC-15, AC-57]
 deferred: [AC-13, AC-15, AC-57]
 depends_on: [VEIN-041]
-status: dev
+status: qa
 ---
 
 # VEIN-042 — Store rosters and shifts
@@ -33,7 +33,14 @@ The database stores monthly rosters and their shifts per unit, with times worked
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `52592f6` VEIN-042 feat: store rosters and shifts
+- **Migration:** `0015_rosters.sql`, pin `582837d6…b858` (matches the plan).
+- **Files:** `db/migrations/0015_rosters.sql`, `roster/roster.go`, `check.go`, `store.go`, `roster_test.go`, `store_test.go`, `httpapi/texts_test.go` (new); `db/migration_pins_test.go`, `httpapi/errors.go` (409 `shift_type_in_use`), `shifttypes_test.go`, `shifttype/shifttype.go` (`ErrTypeInUse`); `src/web/src/i18n/en.json`, `th.json`
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0 (16 packages); coverage `--ticket VEIN-042 --check` PASS (AC-13, AC-15, AC-57); `pnpm check:api`, `typecheck`, `test` (291) pass.
+- **Plan deviations:** an extra subtest proves the `FirstOverlap` fix (it fails with the old condition).
+- **Not done:** none.
 
 ## QA
 
