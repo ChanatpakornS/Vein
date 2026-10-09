@@ -560,6 +560,18 @@
       }
     },
     "/shifts/{id}": {
+      "get": {
+        "operationId": "getShift",
+        "x-vein-access": "member",
+        "summary": "One shift with its history (AC-21): where and when it is, its track and minimum rank, its holder, its status, its roster's status, and the events about it and its roster's publishing, oldest first, each with when, what, who, and the fields it changed. A published shift is its holder's, its unit's members' and whoever holds roster.view or roster.manage at its unit; a Draft's, only whoever holds roster.manage there. Any other shift, one that does not exist and a malformed ID answer 404 not_found. Times are in the organisation's time zone (AC-57).",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "The shift", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VeinDetail" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      },
       "put": {
         "operationId": "changeShift",
         "x-vein-access": "permitted",
@@ -1121,6 +1133,39 @@
           "timeZone": { "type": "string", "description": "The organisation's time zone, such as Asia/Bangkok (AC-57)" },
           "shifts": { "type": "array", "items": { "$ref": "#/components/schemas/Vein" } }
         }
+      },
+      "VeinChange": {
+        "type": "object",
+        "required": ["field"],
+        "properties": {
+          "field": { "type": "string", "enum": ["date", "shiftType", "holder", "minRank"] },
+          "from": { "type": "string", "description": "Absent when there was none. A date is YYYY-MM-DD, a holder a name, a shift type and a minimum rank their IDs." },
+          "to": { "type": "string", "description": "Absent when there is none" }
+        }
+      },
+      "VeinEvent": {
+        "type": "object",
+        "required": ["at", "action", "actor", "changes"],
+        "properties": {
+          "at": { "type": "string", "format": "date-time", "description": "With the organisation's offset" },
+          "action": { "type": "string", "description": "shift.created, shift.updated or roster.published; Plan 8 adds a trade's" },
+          "actor": { "type": "string", "description": "The actor's name as it was" },
+          "changes": { "type": "array", "items": { "$ref": "#/components/schemas/VeinChange" } }
+        }
+      },
+      "VeinDetail": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Vein" },
+          {
+            "type": "object",
+            "required": ["rosterStatus", "timeZone", "history"],
+            "properties": {
+              "rosterStatus": { "$ref": "#/components/schemas/RosterStatus" },
+              "timeZone": { "type": "string", "description": "The organisation's time zone, such as Asia/Bangkok (AC-57)" },
+              "history": { "type": "array", "items": { "$ref": "#/components/schemas/VeinEvent" } }
+            }
+          }
+        ]
       },
       "Notification": {
         "type": "object",

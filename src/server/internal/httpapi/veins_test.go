@@ -166,3 +166,86 @@ func TestAC20ADaysShiftsOfThePersonsUnits(t *testing.T) {
 		}
 	})
 }
+
+// AC-21: one shift, with where and when it is, its track and minimum rank,
+// its holder and status, and its history, to whoever may see it.
+func TestAC21AShiftWithItsHistory(t *testing.T) {
+	pool := testdb.New(t)
+	r := setUpRostered(t, newOrgFixture(t, pool, nil))
+	morning := r.addShift(t, r.ann, r.morning, 2)
+	r.manager.mustDo(http.MethodPut, "/api/v1/shifts/"+morning.ID,
+		map[string]string{"date": r.month.Date(4), "shiftTypeId": r.morning.ID, "holderId": r.ann.ID}, http.StatusOK)
+	ann, cat, dee := r.signedIn(t, r.ann), r.signedIn(t, r.cat), r.signedIn(t, r.dee)
+	path := "/api/v1/shifts/" + morning.ID
+
+	t.Run("AC-21/a Draft's shift is its Roster Managers' alone", func(t *testing.T) {
+		expectError(t, ann.do(http.MethodGet, path, nil), http.StatusNotFound, "not_found")
+		got := decodeBody[veinDetailBody](t, r.manager.mustDo(http.MethodGet, path, nil, http.StatusOK))
+		if got.RosterStatus != "draft" || len(got.History) != 2 {
+			t.Errorf("the manager's view = %+v", got)
+		}
+	})
+	r.publish(t)
+
+	t.Run("AC-21/the shift's unit, date, type, times, track, minimum rank, holder and status", func(t *testing.T) {
+		got := decodeBody[veinDetailBody](t, ann.mustDo(http.MethodGet, path, nil, http.StatusOK))
+		if got.ID != morning.ID || got.UnitID != r.ward.ID || got.Date != r.month.Date(4) || got.ShiftTypeID != r.morning.ID ||
+			got.TrackID != r.track.ID || got.MinRankID != r.ann.RankID || got.Holder == nil || got.Holder.Name != "Ann" ||
+			got.Status != veinRostered || got.RosterStatus != "published" || got.TimeZone != "Asia/Bangkok" {
+			t.Errorf("detail = %+v", got)
+		}
+		if s := got.StartsAt.Format(time.RFC3339); s != r.month.Date(4)+"T08:00:00+07:00" {
+			t.Errorf("startsAt = %s", s)
+		}
+	})
+
+	t.Run("AC-21/its history, oldest first, with who did what", func(t *testing.T) {
+		got := decodeBody[veinDetailBody](t, ann.mustDo(http.MethodGet, path, nil, http.StatusOK)).History
+		if len(got) != 3 || got[0].Action != "shift.created" || got[1].Action != "shift.updated" || got[2].Action != "roster.published" {
+			t.Fatalf("history = %+v", got)
+		}
+		for _, h := range got {
+			if h.Actor != "Rosa" || h.At.Format("-07:00") != "+07:00" {
+				t.Errorf("event %+v: want Rosa, in Bangkok's offset", h)
+			}
+		}
+		created := got[0].Changes
+		if len(created) != 4 || created[0] != (changeBody{Field: "date", To: r.month.Date(2)}) ||
+			created[1] != (changeBody{Field: "shiftType", To: r.morning.ID}) || created[2] != (changeBody{Field: "holder", To: "Ann"}) ||
+			created[3] != (changeBody{Field: "minRank", To: r.ann.RankID}) {
+			t.Errorf("created = %+v", created)
+		}
+		if moved := got[1].Changes; len(moved) != 1 || moved[0] != (changeBody{Field: "date", From: r.month.Date(2), To: r.month.Date(4)}) {
+			t.Errorf("updated = %+v, want the date alone", moved)
+		}
+		if len(got[2].Changes) != 0 {
+			t.Errorf("published = %+v, want no changes", got[2].Changes)
+		}
+	})
+
+	t.Run("AC-21/a member of the unit sees it; one of another unit does not", func(t *testing.T) {
+		cat.mustDo(http.MethodGet, path, nil, http.StatusOK)
+		r.admin.mustDo(http.MethodGet, path, nil, http.StatusOK)
+		expectError(t, dee.do(http.MethodGet, path, nil), http.StatusNotFound, "not_found")
+	})
+
+	t.Run("AC-21/a shift traded to someone of another unit is theirs to see", func(t *testing.T) {
+		testdb.InOrg(t, pool, r.org.ID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(context.Background(), "UPDATE shifts SET holder_id = $2, traded_at = now() WHERE id = $1",
+				morning.ID, r.dee.ID)
+			return err
+		})
+		got := decodeBody[veinDetailBody](t, dee.mustDo(http.MethodGet, path, nil, http.StatusOK))
+		if got.Status != veinTraded || got.Holder == nil || got.Holder.Name != "Dee" {
+			t.Errorf("traded = %+v", got)
+		}
+	})
+
+	t.Run("AC-58/another organisation's shift, or no shift, is not found", func(t *testing.T) {
+		other := newOrgFixture(t, pool, nil)
+		stranger := other.signedIn(t, other.addPerson(t, "Z0001", "Zed", other.ward.ID))
+		expectError(t, stranger.do(http.MethodGet, path, nil), http.StatusNotFound, "not_found")
+		expectError(t, ann.do(http.MethodGet, "/api/v1/shifts/nothing", nil), http.StatusNotFound, "not_found")
+		expectError(t, ann.do(http.MethodGet, "/api/v1/shifts/"+r.ward.ID, nil), http.StatusNotFound, "not_found")
+	})
+}

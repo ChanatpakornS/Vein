@@ -55,6 +55,7 @@ var routes = []route{
 		body: bodyOf[rosterImportBody], maxBody: maxImportBytes, handle: importRoster},
 	{method: http.MethodGet, path: "/api/v1/units/{id}/rosters/{month}/template", access: permitted, perm: rbac.ManageRoster,
 		handle: rosterTemplate},
+	{method: http.MethodGet, path: "/api/v1/shifts/{id}", access: member, handle: getShift},
 	{method: http.MethodPut, path: "/api/v1/shifts/{id}", access: permitted, perm: rbac.ManageRoster, body: bodyOf[shiftChangeBody],
 		handle: changeShift},
 	{method: http.MethodDelete, path: "/api/v1/shifts/{id}", access: permitted, perm: rbac.ManageRoster, handle: removeShift},

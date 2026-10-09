@@ -458,7 +458,8 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    get?: never;
+    /** One shift with its history (AC-21): where and when it is, its track and minimum rank, its holder, its status, its roster's status, and the events about it and its roster's publishing, oldest first, each with when, what, who, and the fields it changed. A published shift is its holder's, its unit's members' and whoever holds roster.view or roster.manage at its unit; a Draft's, only whoever holds roster.manage there. Any other shift, one that does not exist and a malformed ID answer 404 not_found. Times are in the organisation's time zone (AC-57). */
+    get: operations['getShift'];
     /** Change every field of a shift (AC-14): its date in its roster's month, its type, its holder and its minimum rank, the holder's rank when left out (AC-15). Needs roster.manage at the shift's unit (403 forbidden). Checked as addShift checks a new one: a missing or malformed holderId or shiftTypeId, or a malformed minRankId, answers 400 bad_request; a shift, holder or type that does not exist, 404 not_found; an inactive holder, 409 holder_inactive; one who is not a member of the unit, 422 not_member; a type of another track, 422 shift_type_wrong_track, or one that does not apply at the unit, 422 shift_type_not_here; a date outside the roster's month, 422 date_invalid; a minimum rank not of the type's track, 422 rank_not_in_track; and a shift that shares a moment with another of the holder's, in any roster, 409 shift_overlap (AC-13). A change that changes nothing neither counts a revision nor records an audit event. */
     put: operations['changeShift'];
     post?: never;
@@ -976,6 +977,32 @@ export interface components {
       /** @description The organisation's time zone, such as Asia/Bangkok (AC-57) */
       timeZone: string;
       shifts: components['schemas']['Vein'][];
+    };
+    VeinChange: {
+      /** @enum {string} */
+      field: 'date' | 'shiftType' | 'holder' | 'minRank';
+      /** @description Absent when there was none. A date is YYYY-MM-DD, a holder a name, a shift type and a minimum rank their IDs. */
+      from?: string;
+      /** @description Absent when there is none */
+      to?: string;
+    };
+    VeinEvent: {
+      /**
+       * Format: date-time
+       * @description With the organisation's offset
+       */
+      at: string;
+      /** @description shift.created, shift.updated or roster.published; Plan 8 adds a trade's */
+      action: string;
+      /** @description The actor's name as it was */
+      actor: string;
+      changes: components['schemas']['VeinChange'][];
+    };
+    VeinDetail: components['schemas']['Vein'] & {
+      rosterStatus: components['schemas']['RosterStatus'];
+      /** @description The organisation's time zone, such as Asia/Bangkok (AC-57) */
+      timeZone: string;
+      history: components['schemas']['VeinEvent'][];
     };
     Notification: {
       /** Format: uuid */
@@ -2018,6 +2045,31 @@ export interface operations {
       403: components['responses']['Error'];
       404: components['responses']['Error'];
       422: components['responses']['Error'];
+    };
+  };
+  getShift: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The shift */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['VeinDetail'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
     };
   };
   changeShift: {
