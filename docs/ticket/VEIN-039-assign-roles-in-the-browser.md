@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 12)
 acs: [AC-06]
 deferred: []
 depends_on: [VEIN-038]
-status: dev
+status: qa
 ---
 
 # VEIN-039 — Assign roles in the browser
@@ -28,7 +28,13 @@ status: dev
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `321107b` VEIN-039 feat(web): assign roles and create custom roles
+- **Files (src/web):** `src/screens/RolesScreen.tsx`, `RolesScreen.test.tsx`, `app/(member)/admin/roles/page.tsx` (new); `src/api/admin.ts`, `src/i18n/en.json`, `th.json`
+- **Checks:** `pnpm format:check`, `lint`, `typecheck`, `check:api`, `test:json`, `build` pass; `go test` on `cmd/vein-api` pass; coverage `--ticket VEIN-039 --check` PASS (AC-06).
+- **Plan deviations:** built-in role codes narrowed without a cast; one refusal at a time, cleared when the input changes; notes instead of forms (no assignments, no permission to list people, no active person); active people only in the picker; `person_inactive` shown as `assignee_inactive` in the assign form; a test checks every code these endpoints return has text in both languages.
+- **Not done:** none.
 
 ## QA
 
