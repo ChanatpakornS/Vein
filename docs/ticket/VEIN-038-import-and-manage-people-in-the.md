@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 11)
 acs: [AC-05]
 deferred: []
 depends_on: [VEIN-037]
-status: qa
+status: feedback
 ---
 
 # VEIN-038 — Import and manage people in the browser
@@ -38,8 +38,27 @@ status: qa
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `pnpm typecheck`, `lint`, `format:check`, `build` exit 0; `pnpm test:json` exit 0 (198 tests, 0 skipped); `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0; coverage with Vitest results `--ticket VEIN-038 --check` PASS (AC-05 412 tests); a Chromium run with real .xlsx files against the real API, 52 of 52 checks.
+- **Tests added:** commit `499b44a`, `src/web/src/screens/People.qa.test.tsx` (29 tests against a stateful fake API).
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-05 | import counts, problems by line and column, past 200 problems, refused and oversized files, the list, switching off and on, the one-time code, secondary units, refusals in both languages, pending states; browser run with real workbooks, re-import, phone width, first sign-in with the code | pass |
+
+- **Notes:** a new organisation already has a track, so the no-tracks note only shows in tests; a switch-off refusal stays until the next switch; a repeated staff ID is reported on the repeat line only; the code's expiry date uses the browser's locale (Buddhist-era dates are AC-11).
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-09
+
+- **Blocking:**
+  1. `admin.ts:146`: a file changed or moved after it was picked fails `arrayBuffer()` and shows "Something went wrong" on every retry. Catch the read and answer `file_unreadable` ("choose the file again") in both languages. (review)
+  2. `PeopleScreen.tsx:183`: choosing another file leaves the last file's problems or result on screen. Reset the import when the file changes. (review)
+  3. `admin.ts:63`: a refused change does not refetch, so a stale list keeps offering actions that fail again. Invalidate on settle, not only on success. (review)
+  4. `PeopleScreen.tsx:285`: the panel keeps an earlier action's error after a later one succeeds. Reset the panel's other actions before each one. (review)
+  5. `PeopleScreen.tsx:300`: a one-time code stays shown after the person is switched off or after it expires. Show it only while the person is active and the code unexpired. (review)
+  6. `admin.ts:164`: the code stays in the mutation cache for five minutes after the panel closes. Give the invite mutation `gcTime: 0`. (review)
+  7. `en.json`, `th.json`: no text for `rank_not_in_track`, which the import can answer. Add it in both languages. (review)
+- **Non-blocking** (ride along): unknown problem codes and columns fall back to a generic text, not the raw code; the size message rounds down; an unparsable expiry is left out. Left: "Add a unit" offers units the person is already in; focus does not return to the manage button; a repeated staff ID is reported on the repeat line only.
