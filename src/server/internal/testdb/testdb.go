@@ -162,6 +162,27 @@ func WaitUntilBlockedBy(t *testing.T, pool Querier, pid, holder int32, done <-ch
 		"SELECT $2::int4 = ANY (pg_blocking_pids($1))", pid, holder)
 }
 
+// WaitUntilWaitingOn returns once backend pid cannot go on until backend
+// holder ends: holder blocks pid, or blocks a backend that blocks pid, and so
+// on, as pg_blocking_pids reports. It fails the test as WaitUntilBlockedBy
+// does.
+//
+// Use it where tests in other packages may queue for a lock on the same
+// table between pid and holder: tests share one database, and a schema
+// change queued behind holder makes pid wait behind the schema change, so
+// holder blocks pid only through it. pid still cannot finish before holder
+// ends, which is what a test that then ends holder relies on.
+func WaitUntilWaitingOn(t *testing.T, pool Querier, pid, holder int32, done <-chan error) {
+	t.Helper()
+	waitUntil(t, pool, done, fmt.Sprintf("backend %d, directly or through other backends", holder), `
+		WITH RECURSIVE blockers (pid) AS (
+		    SELECT unnest(pg_blocking_pids($1::int4))
+		    UNION
+		    SELECT unnest(pg_blocking_pids(b.pid)) FROM blockers b
+		)
+		SELECT EXISTS (SELECT 1 FROM blockers WHERE pid = $2::int4)`, pid, holder)
+}
+
 // waitUntil polls query, which reports whether a backend waits for what, on
 // pool until it reports true. It fails the test if done delivers first, or if
 // waitLimit passes; the limit bounds each poll too, so a pool with no free

@@ -3,6 +3,7 @@ package roster_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -140,7 +141,7 @@ func TestAC15RostersAndShiftsAreStored(t *testing.T) {
 		if err := roster.Remove(ctx, tx, []string{added[1].ID}); !errors.Is(err, db.ErrNotFound) {
 			t.Errorf("removing it again = %v, want ErrNotFound", err)
 		}
-		touched, err := roster.Touch(ctx, tx, r.ID)
+		touched, err := roster.Touch(ctx, tx, r.ID, r.Revision)
 		if err != nil || touched.Revision != 2 {
 			t.Errorf("Touch = %+v, %v; want revision 2", touched, err)
 		}
@@ -264,7 +265,7 @@ func TestAC58AnotherOrganisationsRostersAreNotFound(t *testing.T) {
 		if err := roster.Remove(ctx, tx, []string{theirShift.ID}); !errors.Is(err, db.ErrNotFound) {
 			t.Errorf("Remove another organisation's shift = %v, want ErrNotFound", err)
 		}
-		if _, err := roster.Touch(ctx, tx, theirs.ID); !errors.Is(err, db.ErrNotFound) {
+		if _, err := roster.Touch(ctx, tx, theirs.ID, theirs.Revision); !errors.Is(err, db.ErrNotFound) {
 			t.Errorf("Touch another organisation's roster = %v, want ErrNotFound", err)
 		}
 		held, err := roster.HeldBetween(ctx, tx, []string{other.ann.ID}, theirShift.StartsAt, theirShift.EndsAt)
@@ -277,5 +278,183 @@ func TestAC58AnotherOrganisationsRostersAreNotFound(t *testing.T) {
 		// The refusal left the transaction usable.
 		_, _, err = roster.Ensure(ctx, tx, f.ward.ID, f.month)
 		return err
+	})
+}
+
+// thisMonth returns the fixture moved to the current month in time zone
+// loc, so that a test names no calendar date.
+func (f fixture) thisMonth(loc *time.Location) fixture {
+	f.month = roster.MonthAt(time.Now(), loc)
+	return f
+}
+
+// AC-13: Add checks the shifts it writes against each other, as callers
+// check each against the holder's stored shifts, and writes none of them
+// when two of one holder overlap.
+func TestAC13AddRefusesABatchWithTwoOverlappingShiftsOfOneHolder(t *testing.T) {
+	f := newFixture(t, testdb.New(t))
+	f = f.thisMonth(mustLoc(t, f.org.TimeZone))
+	ctx := context.Background()
+	testdb.InOrg(t, f.pool, f.org.ID, func(tx pgx.Tx) error {
+		r, _, err := roster.Ensure(ctx, tx, f.ward.ID, f.month)
+		if err != nil {
+			return err
+		}
+		cat, err := people.Create(ctx, tx, people.NewPerson{StaffID: "N002", Name: "Cat", TrackID: f.nursing.ID,
+			RankID: f.nursing.Ranks[0].ID, HomeUnitID: f.ward.ID})
+		if err != nil {
+			return err
+		}
+		night, morning := f.shift(t, tx, f.night, 1), f.shift(t, tx, f.morning, 2)
+		// The night ends at 08:00 on day 2, as the morning starts: no overlap.
+		catsNight := night
+		catsNight.HolderID = cat.ID
+		upper := night
+		upper.HolderID = strings.ToUpper(night.HolderID)
+		for _, c := range []struct {
+			name  string
+			batch []roster.NewShift
+		}{
+			{"AC-13/the same shift twice", []roster.NewShift{morning, night, morning}},
+			{"AC-13/a holder written in upper case the second time", []roster.NewShift{night, upper}},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				if _, err := roster.Add(ctx, tx, r, c.batch); !errors.Is(err, roster.ErrOverlap) {
+					t.Errorf("Add = %v, want ErrOverlap", err)
+				}
+				if stored, err := roster.Shifts(ctx, tx, r.ID); err != nil || len(stored) != 0 {
+					t.Errorf("shifts after the refusal = %+v, %v; want none", stored, err)
+				}
+			})
+		}
+		t.Run("AC-13/back to back, and two holders at once, are no overlap", func(t *testing.T) {
+			added, err := roster.Add(ctx, tx, r, []roster.NewShift{morning, night, catsNight})
+			if err != nil || len(added) != 3 {
+				t.Errorf("Add = %+v, %v; want three shifts", added, err)
+			}
+		})
+		return nil
+	})
+}
+
+// A change made from an old view of a roster, such as an import previewed
+// before another one applied, is refused.
+func TestTouchRefusesAStaleRevision(t *testing.T) {
+	f := newFixture(t, testdb.New(t))
+	f = f.thisMonth(mustLoc(t, f.org.TimeZone))
+	ctx := context.Background()
+	testdb.InOrg(t, f.pool, f.org.ID, func(tx pgx.Tx) error {
+		r, _, err := roster.Ensure(ctx, tx, f.ward.ID, f.month)
+		if err != nil {
+			return err
+		}
+		touched, err := roster.Touch(ctx, tx, r.ID, r.Revision)
+		if err != nil || touched.Revision != r.Revision+1 {
+			t.Fatalf("Touch at the current revision = %+v, %v; want the next revision", touched, err)
+		}
+		for _, stale := range []int{r.Revision, touched.Revision + 1} {
+			if _, err := roster.Touch(ctx, tx, r.ID, stale); !errors.Is(err, roster.ErrStaleRoster) {
+				t.Errorf("Touch at revision %d of a roster at %d = %v, want ErrStaleRoster", stale, touched.Revision, err)
+			}
+		}
+		if now, err := roster.Get(ctx, tx, r.ID); err != nil || now.Revision != touched.Revision {
+			t.Errorf("roster after the refusals = %+v, %v; want revision %d", now, err, touched.Revision)
+		}
+		if _, err := roster.Touch(ctx, tx, testdb.NewID(t, tx), 1); !errors.Is(err, db.ErrNotFound) {
+			t.Errorf("Touch of no roster = %v, want ErrNotFound", err)
+		}
+		return nil
+	})
+}
+
+// springForward returns the first local date from today on which the clock
+// in loc goes forward, so that the day lasts less than 24 hours.
+func springForward(t *testing.T, loc *time.Location) time.Time {
+	t.Helper()
+	now := time.Now().In(loc)
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	for range 400 {
+		next := time.Date(day.Year(), day.Month(), day.Day()+1, 0, 0, 0, 0, loc)
+		if next.Sub(day) < 24*time.Hour {
+			return day
+		}
+		day = next
+	}
+	t.Fatalf("%s's clock does not go forward within 400 days", loc)
+	return time.Time{}
+}
+
+// AC-57: a shift lasts at most 24 hours of elapsed time, which a day a
+// clock goes forward does not shorten, whatever the session's time zone.
+func TestAC57AShiftOfADayIsKeptOnTheDayTheClockGoesForward(t *testing.T) {
+	f := newFixture(t, testdb.New(t))
+	ctx := context.Background()
+	newYork := mustLoc(t, "America/New_York")
+	day := springForward(t, newYork)
+	f.month = roster.MonthAt(day, newYork)
+	testdb.InOrg(t, f.pool, f.org.ID, func(tx pgx.Tx) error {
+		// The database works out calendar arithmetic in the session's zone.
+		if _, err := tx.Exec(ctx, "SET LOCAL TimeZone = 'America/New_York'"); err != nil {
+			return err
+		}
+		allDay, err := shifttype.Create(ctx, tx, shifttype.Fields{Code: "วัน", Label: "All day", Start: 0, Length: shifttype.MinutesPerDay,
+			Colour: "#808080", TrackID: f.nursing.ID})
+		if err != nil {
+			return err
+		}
+		r, _, err := roster.Ensure(ctx, tx, f.ward.ID, f.month)
+		if err != nil {
+			return err
+		}
+		pl := f.place(t, tx)
+		pl.Loc = newYork
+		s, err := roster.Build(pl, day.Format(time.DateOnly), allDay, f.ann, "")
+		if err != nil {
+			return err
+		}
+		t.Run("AC-57/the day's shift lasts 24 hours, past the next midnight", func(t *testing.T) {
+			added, err := roster.Add(ctx, tx, r, []roster.NewShift{s})
+			if err != nil {
+				t.Fatalf("Add a 24-hour shift on %s in New York = %v", day.Format(time.DateOnly), err)
+			}
+			if got := added[0].EndsAt.Sub(added[0].StartsAt); got != 24*time.Hour {
+				t.Errorf("stored length = %v, want 24h", got)
+			}
+		})
+		t.Run("AC-57/a second longer is refused", func(t *testing.T) {
+			longer := s
+			longer.EndsAt = s.StartsAt.Add(24*time.Hour + time.Second)
+			if _, err := roster.Add(ctx, tx, r, []roster.NewShift{longer}); !errors.Is(err, shifttype.ErrInvalidLength) {
+				t.Errorf("Add a shift of 24 hours and a second = %v, want ErrInvalidLength", err)
+			}
+		})
+		return nil
+	})
+}
+
+// Dates are read the same whatever the session's DateStyle.
+func TestDatesAreReadWhateverTheDateStyle(t *testing.T) {
+	f := newFixture(t, testdb.New(t))
+	f = f.thisMonth(mustLoc(t, f.org.TimeZone))
+	ctx := context.Background()
+	testdb.InOrg(t, f.pool, f.org.ID, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SET LOCAL DateStyle = 'German, DMY'"); err != nil {
+			return err
+		}
+		r, _, err := roster.Ensure(ctx, tx, f.ward.ID, f.month)
+		if err != nil {
+			return err
+		}
+		if r.Month != f.month {
+			t.Errorf("roster month = %v, want %v", r.Month, f.month)
+		}
+		if _, err := roster.Add(ctx, tx, r, []roster.NewShift{f.shift(t, tx, f.morning, 2)}); err != nil {
+			return err
+		}
+		shifts, err := roster.Shifts(ctx, tx, r.ID)
+		if err != nil || len(shifts) != 1 || shifts[0].Date != f.month.Date(2) {
+			t.Errorf("Shifts = %+v, %v; want one on %s", shifts, err, f.month.Date(2))
+		}
+		return nil
 	})
 }

@@ -392,7 +392,7 @@ func TestAnOrganisationKeepsAnOrgAdminAtItsRoot(t *testing.T) {
 		secondPID, firstPID := testdb.BackendPID(t, second), testdb.BackendPID(t, first)
 		done := make(chan error, 1)
 		go func() { _, err := rbac.Unassign(ctx, second, beeAdmin.ID); done <- err }()
-		testdb.WaitUntilBlockedBy(t, pool, secondPID, firstPID, done)
+		testdb.WaitUntilWaitingOn(t, pool, secondPID, firstPID, done) // see TestAC06CheckNotLastOrgAdmin
 		if err := first.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -449,6 +449,11 @@ func TestAC06AssignRefusesAnInactivePerson(t *testing.T) {
 	testdb.NoDatabaseError(t, err)
 }
 
+// The cases below where a second transaction waits for a first one wait
+// with testdb.WaitUntilWaitingOn. Tests of other packages change the shared
+// database's persons table in transactions they roll back; such a change
+// queued behind the first transaction's lock on the table makes the second
+// wait behind the change, so the first blocks it only through the change.
 func TestAC06CheckNotLastOrgAdmin(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
@@ -515,7 +520,7 @@ func TestAC06CheckNotLastOrgAdmin(t *testing.T) {
 		done := make(chan error, 1)
 		// The plain update waits on its own, before any check.
 		go func() { done <- deactivate(ctx, second, s.bee.ID) }()
-		testdb.WaitUntilBlockedBy(t, pool, secondPID, firstPID, done)
+		testdb.WaitUntilWaitingOn(t, pool, secondPID, firstPID, done)
 		if err := first.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -547,7 +552,7 @@ func TestAC06CheckNotLastOrgAdmin(t *testing.T) {
 		secondPID, firstPID := testdb.BackendPID(t, second), testdb.BackendPID(t, first)
 		done := make(chan error, 1)
 		go func() { _, err := rbac.Unassign(ctx, second, ann.ID); done <- err }()
-		testdb.WaitUntilBlockedBy(t, pool, secondPID, firstPID, done)
+		testdb.WaitUntilWaitingOn(t, pool, secondPID, firstPID, done)
 		if err := first.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -573,7 +578,7 @@ func TestAC06CheckNotLastOrgAdmin(t *testing.T) {
 		secondPID, firstPID := testdb.BackendPID(t, second), testdb.BackendPID(t, first)
 		done := make(chan error, 1)
 		go func() { _, err := rbac.Unassign(ctx, second, ann.ID); done <- err }()
-		testdb.WaitUntilBlockedBy(t, pool, secondPID, firstPID, done)
+		testdb.WaitUntilWaitingOn(t, pool, secondPID, firstPID, done)
 		if err := rbac.CheckNotLastOrgAdmin(ctx, first, s.bee.ID); err != nil {
 			t.Fatalf("CheckNotLastOrgAdmin = %v, want nil", err)
 		}
@@ -608,7 +613,7 @@ func TestAC06CheckNotLastOrgAdmin(t *testing.T) {
 		secondPID, firstPID := testdb.BackendPID(t, second), testdb.BackendPID(t, first)
 		done := make(chan error, 1)
 		go func() { done <- rbac.CheckNotLastOrgAdmin(ctx, second, s.bee.ID) }()
-		testdb.WaitUntilBlockedBy(t, pool, secondPID, firstPID, done)
+		testdb.WaitUntilWaitingOn(t, pool, secondPID, firstPID, done)
 		if err := first.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}

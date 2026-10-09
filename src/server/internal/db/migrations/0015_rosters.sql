@@ -40,8 +40,10 @@ ALTER TABLE shift_types ADD CONSTRAINT shift_types_id_track_unique UNIQUE (org_i
 -- starts_at and ends_at are the instants the shift starts and ends, worked
 -- out from its date and its type's local start time and length in the
 -- organisation's time zone when the shift is written (AC-57): a shift keeps
--- its times when its type is changed later. A shift lasts at most a day, as
--- a type does.
+-- its times when its type is changed later. A shift lasts at most 24 hours
+-- of elapsed time, as a type does: interval '24 hours', not '1 day', which
+-- is a calendar day in the session's time zone and lasts 23 hours on the day
+-- a clock goes forward.
 --
 -- holder_id is who is responsible for the shift now; NULL is a vacancy
 -- (AC-32, Plan 8). rostered_holder_id is who the roster gave it to, which a
@@ -74,7 +76,7 @@ CREATE TABLE shifts (
     CONSTRAINT shifts_holder_fk FOREIGN KEY (org_id, holder_id) REFERENCES persons (org_id, id),
     CONSTRAINT shifts_rostered_holder_fk FOREIGN KEY (org_id, rostered_holder_id) REFERENCES persons (org_id, id),
     CONSTRAINT shifts_date_in_month CHECK (shift_date >= month AND shift_date < month + interval '1 month'),
-    CONSTRAINT shifts_times_check CHECK (ends_at > starts_at AND ends_at <= starts_at + interval '1 day')
+    CONSTRAINT shifts_times_check CHECK (ends_at > starts_at AND ends_at <= starts_at + interval '24 hours')
 );
 
 -- A roster's shifts; a person's shifts in time order, which the overlap

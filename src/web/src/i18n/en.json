@@ -200,6 +200,7 @@
     "colour_invalid": "Pick a colour.",
     "shift_code_taken": "This track already has a shift type with this code here.",
     "shift_type_in_use": "Rosters use this shift type, so it keeps its track.",
+    "roster_stale": "Someone changed this roster since you opened it. Reload it and try again.",
     "name_required": "Please enter a name.",
     "name_invalid": "The name has a character that cannot be used.",
     "import_invalid": "The list has {{count}} problems, so nothing was imported.",

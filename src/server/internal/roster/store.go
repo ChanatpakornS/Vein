@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -61,9 +63,15 @@ var (
 	// ErrRankNotInTrack reports a minimum rank of another track than the
 	// shift's.
 	ErrRankNotInTrack = errors.New("the minimum rank is not of the shift's track")
+	// ErrStaleRoster reports a change made from an old view of a roster:
+	// another change came first, so the roster's revision is not the one
+	// the change was worked out from.
+	ErrStaleRoster = errors.New("the roster has changed since it was read")
 )
 
-const rosterColumns = "id::text, unit_id::text, month::text, status, revision, published_at"
+// Dates are written with to_char, which, unlike ::text, does not follow
+// the session's DateStyle.
+const rosterColumns = "id::text, unit_id::text, to_char(month, 'YYYY-MM-DD'), status, revision, published_at"
 
 func scanRoster(row pgx.Row) (Roster, error) {
 	var r Roster
@@ -140,15 +148,26 @@ func Ensure(ctx context.Context, tx pgx.Tx, unitID string, m Month) (r Roster, c
 	return r, created, nil
 }
 
-// Touch counts a change to roster id, which the caller has made in tx, and
-// returns the roster as it now is.
-func Touch(ctx context.Context, tx pgx.Tx, id string) (Roster, error) {
+// Touch counts a change to roster id, which the caller has made in tx from
+// the roster at revision revision, and returns the roster as it now is. A
+// roster at another revision returns ErrStaleRoster: another change came
+// after the caller read it, and tx should be rolled back.
+func Touch(ctx context.Context, tx pgx.Tx, id string, revision int) (Roster, error) {
 	if err := db.CheckID(id); err != nil {
 		return Roster{}, fmt.Errorf("touch roster: %w", err)
 	}
-	r, err := scanRoster(tx.QueryRow(ctx, "UPDATE rosters SET revision = revision + 1 WHERE id = $1 RETURNING "+rosterColumns, id))
+	var stale bool
+	r, err := scanRoster(tx.QueryRow(ctx, `
+		UPDATE rosters SET revision = revision + 1 WHERE id = $1 AND revision = $2 RETURNING `+rosterColumns, id, revision))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Roster{}, fmt.Errorf("roster %q: %w", id, db.ErrNotFound)
+		err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM rosters WHERE id = $1)", id).Scan(&stale)
+		switch {
+		case err != nil:
+		case stale:
+			return Roster{}, fmt.Errorf("touch roster %q at revision %d: %w", id, revision, ErrStaleRoster)
+		default:
+			return Roster{}, fmt.Errorf("roster %q: %w", id, db.ErrNotFound)
+		}
 	}
 	if err != nil {
 		return Roster{}, fmt.Errorf("touch roster: %w", err)
@@ -156,7 +175,7 @@ func Touch(ctx context.Context, tx pgx.Tx, id string) (Roster, error) {
 	return r, nil
 }
 
-const shiftColumns = `id::text, roster_id::text, unit_id::text, shift_date::text, shift_type_id::text, track_id::text,
+const shiftColumns = `id::text, roster_id::text, unit_id::text, to_char(shift_date, 'YYYY-MM-DD'), shift_type_id::text, track_id::text,
 	min_rank_id::text, coalesce(holder_id::text, ''), coalesce(rostered_holder_id::text, ''), starts_at, ends_at,
 	traded_at IS NOT NULL`
 
@@ -222,9 +241,18 @@ func HeldBetween(ctx context.Context, tx pgx.Tx, holderIDs []string, from, to ti
 // Add writes shifts into roster r, each given to its holder, and returns
 // them as stored, in their order. It writes in one savepoint, so a refusal
 // writes none of them and leaves tx usable.
+//
+// It refuses, with ErrOverlap, two of shifts of one holder that share a
+// moment. Each must not overlap the holder's stored shifts either, which the
+// caller checks first with HeldBetween and FirstOverlap; so that no other
+// write comes between that check and this one, the caller holds the
+// organisation's lock (httpapi's lockTree) for all of tx (decision D1).
 func Add(ctx context.Context, tx pgx.Tx, r Roster, shifts []NewShift) ([]Shift, error) {
 	if len(shifts) == 0 {
 		return nil, nil
+	}
+	if err := overlapWithin(shifts); err != nil {
+		return nil, fmt.Errorf("add shifts: %w", err)
 	}
 	n := len(shifts)
 	dates, types, tracks, ranks, holders := make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n)
@@ -264,6 +292,10 @@ func Add(ctx context.Context, tx pgx.Tx, r Roster, shifts []NewShift) ([]Shift, 
 // Change sets every field of shift id to s. A new holder is the one the
 // roster gives the shift to, so the shift no longer counts as traded. It
 // writes in a savepoint, so a refusal leaves tx usable.
+//
+// s must not overlap the holder's other shifts, which the caller checks
+// first with HeldBetween and FirstOverlap, skipping id, while it holds the
+// organisation's lock (httpapi's lockTree) for all of tx, as for Add.
 func Change(ctx context.Context, tx pgx.Tx, id string, s NewShift) (Shift, error) {
 	for _, ref := range []string{id, s.TypeID, s.TrackID, s.MinRankID, s.HolderID} {
 		if err := db.CheckID(ref); err != nil {
@@ -289,6 +321,38 @@ func Change(ctx context.Context, tx pgx.Tx, id string, s NewShift) (Shift, error
 		return Shift{}, fmt.Errorf("change shift: %w", err)
 	}
 	return out, nil
+}
+
+// overlapWithin returns an error wrapping ErrOverlap if two of shifts of
+// one holder share a moment. Sorted by holder, then start, a shift overlaps
+// an earlier one of its holder exactly when it starts before the latest end
+// among them.
+func overlapWithin(shifts []NewShift) error {
+	order := make([]int, len(shifts))
+	for i := range order {
+		order[i] = i
+	}
+	holder := func(i int) string { return strings.ToLower(shifts[i].HolderID) }
+	slices.SortFunc(order, func(a, b int) int {
+		if c := strings.Compare(holder(a), holder(b)); c != 0 {
+			return c
+		}
+		return shifts[a].StartsAt.Compare(shifts[b].StartsAt)
+	})
+	latest := -1 // of the holder's shifts so far, the one that ends last
+	for k, i := range order {
+		if k == 0 || holder(i) != holder(order[k-1]) {
+			latest = i
+			continue
+		}
+		if Overlap(shifts[latest].StartsAt, shifts[latest].EndsAt, shifts[i].StartsAt, shifts[i].EndsAt) {
+			return fmt.Errorf("shifts %d and %d: %w", min(latest, i)+1, max(latest, i)+1, ErrOverlap)
+		}
+		if shifts[i].EndsAt.After(shifts[latest].EndsAt) {
+			latest = i
+		}
+	}
+	return nil
 }
 
 // Remove deletes the shifts ids name. One that is not the organisation's

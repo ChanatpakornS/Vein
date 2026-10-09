@@ -203,3 +203,57 @@ func TestAC15BuildChecksTheHolderAndTheType(t *testing.T) {
 		}
 	})
 }
+
+// AC-13: IDs are UUIDs, which compare by value, so an ID written in upper
+// case names the same shift, person and unit as in lower case.
+func TestAC13IDsInUpperCaseNameTheSameShiftPersonAndUnit(t *testing.T) {
+	tree, err := org.NewTree([]org.Unit{
+		{ID: "hospital", Name: "Hospital"},
+		{ID: "ward", ParentID: "hospital", Name: "Ward 5A"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := roster.MonthAt(time.Now(), time.UTC)
+	pl := roster.Place{Tree: tree, UnitID: "WARD", Month: m, Loc: mustLoc(t, "Asia/Bangkok")}
+	ann := people.Person{ID: "ann", TrackID: "nursing", RankID: "rn", Active: true, HomeUnitID: "ward"}
+	morning := shifttype.Type{ID: "morning", Start: 8 * 60, Length: 8 * 60, TrackID: "nursing", UnitID: "hospital"}
+
+	t.Run("AC-13/a roster unit in upper case is the member's unit and under the type's", func(t *testing.T) {
+		if _, err := roster.Build(pl, m.Date(3), morning, ann, ""); err != nil {
+			t.Errorf("Build at WARD = %v, want a shift", err)
+		}
+		secondary := ann
+		secondary.HomeUnitID, secondary.SecondaryUnitIDs = "hospital", []string{"WARD"}
+		if _, err := roster.Build(roster.Place{Tree: tree, UnitID: "ward", Month: m, Loc: pl.Loc}, m.Date(3), morning, secondary, ""); err != nil {
+			t.Errorf("Build for a secondary member written WARD = %v, want a shift", err)
+		}
+	})
+	t.Run("AC-13/a roster unit the tree does not have is an unknown unit", func(t *testing.T) {
+		gone := pl
+		gone.UnitID = "gone"
+		if _, err := roster.Build(gone, m.Date(3), morning, ann, ""); !errors.Is(err, org.ErrUnknownUnit) {
+			t.Errorf("Build at a unit the tree does not have = %v, want org.ErrUnknownUnit", err)
+		}
+		local := morning
+		local.UnitID = ""
+		if _, err := roster.Build(gone, m.Date(3), local, ann, ""); !errors.Is(err, org.ErrUnknownUnit) {
+			t.Errorf("Build of an organisation-wide type at a unit the tree does not have = %v, want org.ErrUnknownUnit", err)
+		}
+	})
+	s, err := roster.Build(pl, m.Date(3), morning, ann, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy := []roster.Shift{{ID: "a0b1c2d3-0000-4000-8000-00000000000a", HolderID: "ANN", StartsAt: s.StartsAt, EndsAt: s.EndsAt}}
+	t.Run("AC-13/a holder written in upper case overlaps", func(t *testing.T) {
+		if _, ok := roster.FirstOverlap(busy, s, ""); !ok {
+			t.Error("FirstOverlap passed over the holder's shift written ANN")
+		}
+	})
+	t.Run("AC-13/a shift skipped by its ID in upper case does not overlap itself", func(t *testing.T) {
+		if got, ok := roster.FirstOverlap(busy, s, "A0B1C2D3-0000-4000-8000-00000000000A"); ok {
+			t.Errorf("FirstOverlap skipping the shift in upper case = %+v, want none", got)
+		}
+	})
+}

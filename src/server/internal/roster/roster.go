@@ -108,9 +108,12 @@ func Location(zone string) (*time.Location, error) {
 
 // Times returns when a shift of type t on date, written YYYY-MM-DD, starts
 // and ends (AC-57): it starts at t's local start time on that date in time
-// zone loc, and ends t's length later, which may be on the next day. On a
-// day a clock change skips the start time, the shift starts when the clock
-// shows it after the change.
+// zone loc, and ends t's length later, which may be on the next day. The
+// length is elapsed time: a shift across a clock change lasts its length, so
+// it ends an hour earlier or later on the clock. On a day a clock change
+// skips the start time, the start time is read at the offset in force after
+// the change: in New York, 02:30 on the day the clock goes forward is 06:30
+// UTC, which the clock shows as 01:30 EST.
 func Times(loc *time.Location, date string, t shifttype.Type) (start, end time.Time, err error) {
 	d, err := time.Parse(time.DateOnly, date)
 	if err != nil {

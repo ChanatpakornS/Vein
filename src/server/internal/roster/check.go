@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
@@ -46,22 +47,30 @@ type Place struct {
 // not a member of pl's unit (ErrNotMember), a type of another track
 // (ErrWrongTrack), and a type of a unit that is not pl's unit or one of its
 // ancestors (ErrTypeNotAtUnit). A minimum rank of another track is the
-// database's to refuse, with ErrRankNotInTrack.
+// database's to refuse, with ErrRankNotInTrack. IDs compare in any case, as
+// UUIDs do; a roster unit pl's tree does not have returns an error wrapping
+// org.ErrUnknownUnit.
 func Build(pl Place, date string, t shifttype.Type, p people.Person, minRankID string) (NewShift, error) {
+	unitID := strings.ToLower(pl.UnitID)
+	if _, ok := pl.Tree.Unit(unitID); !ok {
+		return NewShift{}, fmt.Errorf("build shift: roster %w: %q", org.ErrUnknownUnit, pl.UnitID)
+	}
 	if _, err := pl.Month.Day(date); err != nil {
 		return NewShift{}, err
 	}
 	if !p.Active {
 		return NewShift{}, ErrInactiveHolder
 	}
-	if p.HomeUnitID != pl.UnitID && !slices.Contains(p.SecondaryUnitIDs, pl.UnitID) {
+	member := func(id string) bool { return strings.EqualFold(id, unitID) }
+	if !member(p.HomeUnitID) && !slices.ContainsFunc(p.SecondaryUnitIDs, member) {
 		return NewShift{}, ErrNotMember
 	}
-	if t.TrackID != p.TrackID {
+	if !strings.EqualFold(t.TrackID, p.TrackID) {
 		return NewShift{}, ErrWrongTrack
 	}
 	if t.UnitID != "" {
-		inside, err := pl.Tree.Contains(t.UnitID, pl.UnitID)
+		// The roster's unit is in the tree, so an unknown unit is the type's.
+		inside, err := pl.Tree.Contains(strings.ToLower(t.UnitID), unitID)
 		if err != nil && !errors.Is(err, org.ErrUnknownUnit) {
 			return NewShift{}, fmt.Errorf("build shift: %w", err)
 		}
@@ -82,10 +91,11 @@ func Build(pl Place, date string, t shifttype.Type, p people.Person, minRankID s
 
 // FirstOverlap returns the first of busy, other than the shift skipID
 // names when it is not empty, that holder s.HolderID holds and that shares
-// a moment with s.
+// a moment with s. IDs compare in any case, as UUIDs do.
 func FirstOverlap(busy []Shift, s NewShift, skipID string) (Shift, bool) {
 	for _, b := range busy {
-		if (skipID == "" || b.ID != skipID) && b.HolderID == s.HolderID && Overlap(b.StartsAt, b.EndsAt, s.StartsAt, s.EndsAt) {
+		if (skipID == "" || !strings.EqualFold(b.ID, skipID)) && strings.EqualFold(b.HolderID, s.HolderID) &&
+			Overlap(b.StartsAt, b.EndsAt, s.StartsAt, s.EndsAt) {
 			return b, true
 		}
 	}

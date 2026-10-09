@@ -288,6 +288,64 @@ func TestWaitUntilBlockedReturnsOnceTheBackendWaitsForALock(t *testing.T) {
 	}
 }
 
+// WaitUntilWaitingOn returns once the backend waits for the holder through
+// another backend, which WaitUntilBlockedBy would not accept: the holder
+// locks the organisation's row; a middle transaction locks the root unit's
+// row and waits for the organisation's; the waiter waits for the root unit's.
+func TestWaitUntilWaitingOnReturnsOnceTheHolderBlocksTheBackendThroughAnother(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	o, err := org.CreateOrg(ctx, pool, "Hospital")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const lockRootRow = "SELECT 1 FROM units WHERE id = $1 FOR UPDATE"
+	holder := testdb.BeginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+	if _, err := holder.Exec(ctx, lockOrgRow, o.ID); err != nil {
+		t.Fatal(err)
+	}
+	middle := testdb.BeginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+	if _, err := middle.Exec(ctx, lockRootRow, o.RootUnitID); err != nil {
+		t.Fatal(err)
+	}
+	holderPID, middlePID := testdb.BackendPID(t, holder), testdb.BackendPID(t, middle)
+	middleDone := make(chan error, 1)
+	go func() {
+		_, err := middle.Exec(ctx, lockOrgRow, o.ID)
+		middleDone <- err
+	}()
+	testdb.WaitUntilBlockedBy(t, pool, middlePID, holderPID, middleDone)
+
+	waiter := testdb.BeginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+	pid := testdb.BackendPID(t, waiter)
+	done := make(chan error, 1)
+	go func() {
+		_, err := waiter.Exec(ctx, lockRootRow, o.RootUnitID)
+		done <- err
+	}()
+	testdb.WaitUntilWaitingOn(t, pool, pid, holderPID, done)
+
+	var blockers []int32
+	if err := pool.QueryRow(ctx, "SELECT pg_blocking_pids($1)", pid).Scan(&blockers); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(blockers, holderPID) || !slices.Contains(blockers, middlePID) {
+		t.Errorf("backend %d waits for %v, want the middle transaction, %d, and not the holder, %d", pid, blockers, middlePID, holderPID)
+	}
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-middleDone; err != nil {
+		t.Fatalf("the middle transaction, once the holder ended: %v", err)
+	}
+	if err := middle.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Errorf("the waiter, once the middle transaction ended: %v", err)
+	}
+}
+
 // waitByEnv makes the test binary, run again by the test below, run the
 // WaitUntilBlockedBy case it names instead of the test as usual.
 const waitByEnv = "VEIN_TESTDB_WAIT_BY_CASE"

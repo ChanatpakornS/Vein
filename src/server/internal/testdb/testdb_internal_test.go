@@ -29,6 +29,9 @@ func TestTheWaitHelpersGiveUpAtTheirLimitWhenThePoolIsExhausted(t *testing.T) {
 		"WaitUntilBlockedBy": func(t *testing.T, pool *db.AppPool, pid int32, done <-chan error) {
 			WaitUntilBlockedBy(t, pool, pid, pid+1, done)
 		},
+		"WaitUntilWaitingOn": func(t *testing.T, pool *db.AppPool, pid int32, done <-chan error) {
+			WaitUntilWaitingOn(t, pool, pid, pid+1, done)
+		},
 	}
 	if name := os.Getenv(limitEnv); name != "" {
 		waitLimit = 300 * time.Millisecond

@@ -13,6 +13,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
+	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
 	"github.com/ChanatpakornS/Vein/src/server/internal/shifttype"
 	"github.com/ChanatpakornS/Vein/src/server/internal/staffimport"
 	"github.com/ChanatpakornS/Vein/src/server/internal/track"
@@ -97,6 +98,8 @@ var refusals = []refusal{
 	{people.ErrAlreadyMember, &apiError{status: http.StatusConflict, code: "already_member"}},
 	{people.ErrHomeMembership, &apiError{status: http.StatusConflict, code: "home_membership"}},
 	{people.ErrRankNotInTrack, &apiError{status: http.StatusUnprocessableEntity, code: "rank_not_in_track"}},
+	{roster.ErrRankNotInTrack, &apiError{status: http.StatusUnprocessableEntity, code: "rank_not_in_track"}},
+	{roster.ErrStaleRoster, &apiError{status: http.StatusConflict, code: "roster_stale"}},
 	{org.ErrInvalidCutoff, &apiError{status: http.StatusUnprocessableEntity, code: "cutoff_invalid",
 		params: map[string]any{"max": org.MaxTradeCutoffHours}}},
 	{org.ErrInvalidLanguage, &apiError{status: http.StatusUnprocessableEntity, code: "language_invalid"}},
