@@ -463,6 +463,7 @@
   },
   "vein": {
     "home": "Back to home",
+    "day": "All shifts of this day",
     "title": "Shift",
     "notFound": "This shift does not exist, or it is not yours to see.",
     "unit": "Unit",
@@ -494,5 +495,22 @@
       "minRank": "Minimum rank"
     },
     "change": "{{field}}: {{from}} → {{to}}"
+  },
+  "veins": {
+    "home": "Back to home",
+    "title": "Shifts of the day",
+    "days": "Days",
+    "previous": "Previous day",
+    "next": "Next day",
+    "tabs": "Lists",
+    "tab": {
+      "mine": "Mine",
+      "unit": "My unit’s roster"
+    },
+    "none": {
+      "mine": "You have no shift on this day.",
+      "unit": "Your units have no published shift on this day."
+    },
+    "where": "{{unit}} · {{holder}}"
   }
 }

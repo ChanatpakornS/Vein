@@ -48,6 +48,10 @@ describe('AC-21 a shift’s detail', () => {
       Holder: 'Ann',
       Status: 'As rostered',
     });
+    expect(screen.getByRole('link', { name: 'All shifts of this day' })).toHaveAttribute(
+      'href',
+      `/shifts?date=${annMorning.date}`,
+    );
   });
 
   it('AC-21 shows its history, oldest first, with who changed what', async () => {

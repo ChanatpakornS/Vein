@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
+import { isDate } from '../i18n/format';
 import type { Unit } from './admin';
 import { api, unwrap } from './client';
 import type { components } from './schema';
 
 export type Vein = components['schemas']['Vein'];
+export type Veins = components['schemas']['Veins'];
 export type VeinDetail = components['schemas']['VeinDetail'];
 export type VeinEvent = components['schemas']['VeinEvent'];
 export type VeinChange = components['schemas']['VeinChange'];
@@ -11,6 +13,8 @@ export type VeinChange = components['schemas']['VeinChange'];
 // veinKeys are the query keys of the listing views' data (Plan 5).
 export const veinKeys = {
   all: ['veins'] as const,
+  mine: (from: string, to: string) => ['veins', 'mine', from, to] as const,
+  unit: (date: string) => ['veins', 'unit', date] as const,
   detail: (id: string) => ['veins', 'detail', id] as const,
 };
 
@@ -51,4 +55,41 @@ export function unitPath(units: Unit[], id: string): Unit[] {
 // veinLink is the page of one shift.
 export function veinLink(id: string): string {
   return `/shifts/detail?${new URLSearchParams({ id }).toString()}`;
+}
+
+// useMyShifts is the person's own shifts in published rosters dated from
+// from to to, YYYY-MM-DD, inclusive, at most six weeks (AC-18, AC-19); it
+// waits for both.
+export function useMyShifts(from: string, to: string) {
+  return useQuery({
+    queryKey: veinKeys.mine(from, to),
+    queryFn: async () => unwrap(await api.GET('/my-shifts', { params: { query: { from, to } } })),
+    enabled: isDate(from) && isDate(to),
+  });
+}
+
+// useUnitShifts is the shifts of the person's units on date, YYYY-MM-DD, in
+// published rosters (AC-20). They name staff, so the cache drops them as
+// soon as no screen shows them (gcTime 0).
+export function useUnitShifts(date: string, enabled = true) {
+  return useQuery({
+    queryKey: veinKeys.unit(date),
+    queryFn: async () => unwrap(await api.GET('/unit-shifts', { params: { query: { date } } })),
+    enabled: enabled && isDate(date),
+    gcTime: 0,
+  });
+}
+
+// VeinTab is a tab of the vein list: the person's own shifts, or their
+// units' roster for the day. Open for me is Plan 8's (AC-20, Stage 2).
+export type VeinTab = 'mine' | 'unit';
+
+// dayLink is the vein list of date, YYYY-MM-DD, at tab, by default the
+// person's own shifts.
+export function dayLink(date: string, tab: VeinTab = 'mine'): string {
+  const query = new URLSearchParams({ date });
+  if (tab !== 'mine') {
+    query.set('tab', tab);
+  }
+  return `/shifts?${query.toString()}`;
 }

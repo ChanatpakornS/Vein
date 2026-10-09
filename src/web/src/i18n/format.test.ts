@@ -1,16 +1,20 @@
 import { browserZone } from '../test/zone';
 import {
+  addDays,
   addMonths,
   dateAt,
   dateOf,
   daysIn,
   formatDate,
   formatInstant,
+  formatLongDate,
   formatMonth,
   formatTime,
+  isDate,
   isMonth,
   isTimeZone,
   monthAt,
+  todayAt,
 } from './format';
 
 // The dates below are plain data: nothing here reads the clock.
@@ -92,5 +96,29 @@ describe('AC-11 months and dates in Thai and English', () => {
       false,
       false,
     ]);
+  });
+});
+
+describe('AC-11 and AC-57 days', () => {
+  it('AC-11 writes a day out in Thai with its Buddhist-era year', () => {
+    expect(formatLongDate('2026-11-02', 'th')).toBe('วันจันทร์ที่ 2 พฤศจิกายน พ.ศ. 2569');
+    expect(formatLongDate('2026-11-02', 'en')).toBe('Monday, November 2, 2026');
+  });
+
+  it('counts days across a month’s and a year’s turn', () => {
+    expect(addDays('2026-11-30', 1)).toBe('2026-12-01');
+    expect(addDays('2027-01-01', -1)).toBe('2026-12-31');
+    expect(addDays('2028-02-28', 1)).toBe('2028-02-29');
+    expect(
+      ['2028-02-29', '2026-02-29', '2026-11-31', '1999-12-31', '2026-11-1'].map(isDate),
+    ).toEqual([true, false, false, false, false]);
+  });
+
+  it('AC-57 takes today from the organisation’s zone', () => {
+    // 18:00 UTC on 1 November is 2 November in Bangkok.
+    const at = new Date(Date.UTC(2026, 10, 1, 18));
+    expect(todayAt(at, 'Asia/Bangkok')).toBe('2026-11-02');
+    expect(todayAt(at, 'America/New_York')).toBe('2026-11-01');
+    expect(todayAt(at, 'Mars/Olympus')).toBe('');
   });
 });

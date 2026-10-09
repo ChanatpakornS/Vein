@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { useTranslation } from 'react-i18next';
 import { useShiftTypes, useTracks, useUnits, type ShiftType, type Track } from '../api/admin';
 import { ApiError } from '../api/client';
-import { isID, unitPath, useVein, type VeinChange, type VeinEvent } from '../api/veins';
+import { dayLink, isID, unitPath, useVein, type VeinChange, type VeinEvent } from '../api/veins';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { ShiftBadge } from '../components/ShiftBadge';
 import { ShiftTimes } from '../components/ShiftTimes';
@@ -78,6 +78,9 @@ export function VeinDetailScreen() {
               {v.rosterStatus === 'draft' && ` · ${t('vein.draft')}`}
             </dd>
           </dl>
+          <Link href={dayLink(v.date)} className="self-start underline">
+            {t('vein.day')}
+          </Link>
           <h2 className="font-semibold">{t('vein.history')}</h2>
           <ol className="flex flex-col gap-2">
             {v.history.map((e, i) => (

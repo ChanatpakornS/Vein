@@ -128,3 +128,34 @@ export function dateAt(iso: string, timeZone: string): string {
     parts.find((p) => p.type === type)?.value ?? '';
   return `${part('year')}-${part('month').padStart(2, '0')}-${part('day').padStart(2, '0')}`;
 }
+
+const datePattern = /^(20\d\d)-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+// isDate reports whether s is a date the API takes: YYYY-MM-DD, a day that
+// exists, 2000 to 2099.
+export function isDate(s: string): boolean {
+  const m = datePattern.exec(s);
+  return m !== null && Number(m[3]) <= daysIn(`${m[1] ?? ''}-${m[2] ?? ''}`);
+}
+
+// todayAt is the date it is at instant now in timeZone, YYYY-MM-DD, or ''
+// if the browser cannot read timeZone.
+export function todayAt(now: Date, timeZone: string): string {
+  return isTimeZone(timeZone) ? dateAt(now.toISOString(), timeZone) : '';
+}
+
+// addDays is the date by days after date, YYYY-MM-DD; by may be negative.
+export function addDays(date: string, by: number): string {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y ?? 0, (m ?? 1) - 1, (d ?? 1) + by)).toISOString().slice(0, 10);
+}
+
+// formatLongDate is a date, YYYY-MM-DD, written out with its weekday in
+// language, such as วันจันทร์ที่ 2 พฤศจิกายน พ.ศ. 2569.
+export function formatLongDate(date: string, language: string): string {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Intl.DateTimeFormat(language, {
+    dateStyle: 'full',
+    timeZone: 'UTC',
+  }).format(new Date(Date.UTC(y ?? 0, (m ?? 1) - 1, d ?? 1)));
+}
