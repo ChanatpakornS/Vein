@@ -23,6 +23,7 @@ import {
   isTimeZone,
   monthAt,
 } from '../i18n/format';
+import { RosterImport } from './RosterImport';
 import { ShiftEditor } from './ShiftEditor';
 import { useRosterParams } from './useRosterParams';
 
@@ -35,8 +36,8 @@ import { useRosterParams } from './useRosterParams';
 // roster the person sees, so nothing is asked for until the units and the
 // session have loaded. The grid scrolls sideways within its own region, so
 // the page itself fits a phone (AC-12). A Roster Manager picks a person's
-// day on the grid to add, change or remove their shifts, and publishes a
-// Draft.
+// day on the grid to add, change or remove their shifts, imports the month
+// from Excel, and publishes a Draft.
 export function RosterScreen() {
   const { t, i18n } = useTranslation();
   const org = useOrg();
@@ -211,6 +212,7 @@ function RosterView({
           }}
         />
       )}
+      {roster.canManage && <RosterImport roster={roster} types={types} reloading={reloading} />}
       {mine.length > 0 && (
         <div className="flex flex-col gap-1">
           <h2 className="font-semibold">{t('roster.mine')}</h2>

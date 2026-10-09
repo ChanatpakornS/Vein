@@ -26,13 +26,24 @@ export function ErrorMessage({
   if (error instanceof ApiError && error.code === 'locked') {
     text = lockText(t, i18n.language, error.params.until);
   } else if (error instanceof ApiError && i18n.exists(`error.${error.code}`)) {
-    text = t(`error.${error.code}`, error.params);
+    text = t(`error.${error.code}`, { ...error.params, ...contextOf(error) });
   }
   return (
     <p id={id} ref={ref} tabIndex={-1} role="alert" className="text-red-700">
       {text}
     </p>
   );
+}
+
+// contextOf picks the variant of error's text its parameters call for: a
+// roster file's header cell that should be empty, rather than hold a day's
+// number, reads error.roster_header_invalid_empty.
+function contextOf(error: ApiError): { context?: string } {
+  const { want } = error.params;
+  if (error.code === 'roster_header_invalid' && !(typeof want === 'number' && want > 0)) {
+    return { context: 'empty' };
+  }
+  return {};
 }
 
 // lockText says when a lock ends: the local time when it ends today, the

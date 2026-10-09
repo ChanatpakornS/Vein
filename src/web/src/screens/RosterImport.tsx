@@ -1,0 +1,269 @@
+'use client';
+
+import { useId, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import type { ShiftType } from '../api/admin';
+import { ApiError } from '../api/client';
+import {
+  maxRosterFileBytes,
+  useApplyImport,
+  usePreviewImport,
+  useRosterTemplate,
+  type ImportedShift,
+  type Roster,
+  type RosterProblem,
+} from '../api/roster';
+import { browser } from '../browser';
+import { ErrorMessage } from '../components/ErrorMessage';
+import { formatDate } from '../i18n/format';
+
+const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+// RosterImport is a Roster Manager's way to fill a month from Excel
+// (AC-13): download the month's template, a row per member of the unit
+// filled in with the shifts the roster has; then check a file, which shows
+// what it would remove, the removals of people who are no longer members
+// first, the traded and open shifts it would change, which stay as they are
+// (AC-16), the rows and days it leaves out and why, and what it would add;
+// and only then import it, exactly as it was checked. A file that would
+// change nothing says so rather than offer an import, and so does a check
+// the roster has moved past since, or one the API refused as stale: the
+// file is checked again instead. The roster reloads after every import,
+// while which the import waits.
+export function RosterImport({
+  roster,
+  types,
+  reloading,
+}: {
+  roster: Roster;
+  types: ShiftType[];
+  reloading: boolean;
+}) {
+  const { t, i18n } = useTranslation();
+  const lng = i18n.language;
+  const template = useRosterTemplate();
+  const preview = usePreviewImport();
+  const apply = useApplyImport();
+  const [file, setFile] = useState<File | null>(null);
+  const fileId = useId();
+  const tooLarge = file !== null && file.size > maxRosterFileBytes;
+  const input = { unitId: roster.unitId, month: roster.month };
+  const personOf = new Map(roster.people.map((p) => [p.id, p]));
+  const codeOf = new Map(types.map((st) => [st.id, st.code]));
+  const former = (s: ImportedShift) =>
+    s.holderId !== undefined && personOf.get(s.holderId)?.member !== true;
+  const holderName = (holderId: string | undefined) => {
+    if (!holderId) {
+      return t('roster.openShift');
+    }
+    const p = personOf.get(holderId);
+    const name = p?.name ?? '?';
+    return p?.member === true ? name : t('roster.formerMember', { name });
+  };
+  const shiftText = (s: ImportedShift) =>
+    t('roster.importShift', {
+      name: holderName(s.holderId),
+      date: formatDate(s.date, lng),
+      code: codeOf.get(s.shiftTypeId) ?? '?',
+    });
+  // problemText names a problem in words; one this app does not know yet
+  // is named in general words, never by its raw code.
+  const problemText = (p: RosterProblem) =>
+    t('roster.problem', {
+      line: p.line,
+      column: p.column || t('roster.wholeRow'),
+      text: t(
+        i18n.exists(`roster.problems.${p.code}`)
+          ? `roster.problems.${p.code}`
+          : 'roster.problems.other',
+      ),
+    });
+  const staleError = apply.error instanceof ApiError && apply.error.code === 'roster_stale';
+  const checked = preview.data;
+  const changes = checked ? checked.addedCount + checked.removedCount : 0;
+  // The removals of people who are no longer members come first: a file
+  // has no row for them, so it removes their shifts (open question 8).
+  const removed = checked
+    ? [...checked.removed.filter(former), ...checked.removed.filter((s) => !former(s))]
+    : [];
+  return (
+    <div className="flex flex-col gap-3 rounded border border-slate-300 p-3">
+      <h2 className="font-semibold">{t('roster.importTitle')}</h2>
+      <p className="text-sm text-slate-600">{t('roster.importHint')}</p>
+      <ErrorMessage error={template.error} />
+      <button
+        type="button"
+        disabled={template.isPending}
+        className="self-start underline disabled:opacity-50"
+        onClick={() => {
+          template.mutate(input, {
+            onSuccess: (got) => {
+              browser.save(got.fileName, got.file, xlsxType);
+              // The template names staff: keep no copy of it.
+              template.reset();
+            },
+          });
+        }}
+      >
+        {t('roster.template')}
+      </button>
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (file && !tooLarge) {
+            apply.reset();
+            preview.mutate({ ...input, file });
+          }
+        }}
+      >
+        <label htmlFor={fileId} className="font-medium">
+          {t('roster.file')}
+        </label>
+        <input
+          id={fileId}
+          type="file"
+          accept={`.xlsx,${xlsxType}`}
+          onChange={(e) => {
+            setFile(e.target.files?.[0] ?? null);
+            // The last check or import was about the last file.
+            preview.reset();
+            apply.reset();
+          }}
+        />
+        {tooLarge && (
+          <p className="text-red-700">
+            {t('roster.fileTooLarge', { mb: Math.floor(maxRosterFileBytes / 1_000_000) })}
+          </p>
+        )}
+        <ErrorMessage error={preview.error} />
+        {staleError && (
+          <p role="alert" className="text-red-700">
+            {t('roster.importStale')}
+          </p>
+        )}
+        <button
+          type="submit"
+          disabled={!file || tooLarge || preview.isPending || apply.isPending}
+          className="self-start rounded border border-slate-400 px-4 py-2 disabled:opacity-50"
+        >
+          {t('roster.check')}
+        </button>
+      </form>
+      {checked && (
+        <section aria-label={t('roster.preview')} className="flex flex-col gap-2">
+          <p>
+            {t('roster.previewCounts', {
+              added: checked.addedCount,
+              removed: checked.removedCount,
+              kept: checked.kept,
+            })}
+          </p>
+          <Listed
+            title={t('roster.toRemove')}
+            count={checked.removedCount}
+            items={removed.map(shiftText)}
+          />
+          <Listed
+            title={t('roster.conflictsTitle')}
+            count={checked.conflictCount}
+            items={checked.conflicts.map(shiftText)}
+            className="text-amber-800"
+          />
+          <Listed
+            title={t('roster.problemsTitle', { count: checked.problemCount })}
+            count={checked.problemCount}
+            items={checked.problems.map(problemText)}
+            className="text-red-700"
+          />
+          <Listed
+            title={t('roster.toAdd')}
+            count={checked.addedCount}
+            items={checked.added.map(shiftText)}
+          />
+          {changes === 0 ? (
+            <p>{t('roster.nothingToImport')}</p>
+          ) : roster.revision > checked.revision ? (
+            <p>{t('roster.checkAgain')}</p>
+          ) : (
+            <>
+              {!staleError && <ErrorMessage error={apply.error} />}
+              <button
+                type="button"
+                disabled={!file || apply.isPending || reloading}
+                className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
+                onClick={() => {
+                  if (!file) {
+                    return;
+                  }
+                  apply.mutate(
+                    {
+                      ...input,
+                      file,
+                      revision: checked.revision,
+                      planFingerprint: checked.planFingerprint,
+                    },
+                    {
+                      onSuccess: () => {
+                        preview.reset();
+                      },
+                      onError: (err) => {
+                        if (err instanceof ApiError && err.code === 'roster_stale') {
+                          // This check can no longer be imported.
+                          preview.reset();
+                        }
+                      },
+                    },
+                  );
+                }}
+              >
+                {t('roster.apply')}
+              </button>
+            </>
+          )}
+        </section>
+      )}
+      {apply.data && (
+        <p role="status" className="text-green-800">
+          {t('roster.imported', {
+            added: apply.data.addedCount,
+            removed: apply.data.removedCount,
+            kept: apply.data.kept,
+          })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+// Listed lists what an import does under title: items, the first of count
+// in all, and how many more there are. It shows nothing when count is 0.
+function Listed({
+  title,
+  count,
+  items,
+  className = '',
+}: {
+  title: string;
+  count: number;
+  items: string[];
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  if (count === 0) {
+    return null;
+  }
+  return (
+    <>
+      <h3 className="font-medium">{title}</h3>
+      <ul className={`list-disc pl-6 ${className}`}>
+        {items.map((text, i) => (
+          <li key={`${String(i)}-${text}`}>{text}</li>
+        ))}
+      </ul>
+      {count > items.length && (
+        <p className={className}>{t('roster.more', { count: count - items.length })}</p>
+      )}
+    </>
+  );
+}
