@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 3)
 acs: [AC-21]
 deferred: []
 depends_on: [VEIN-054]
-status: todo
+status: dev
 ---
 
 # VEIN-055 — Open a shift with its history over the API
