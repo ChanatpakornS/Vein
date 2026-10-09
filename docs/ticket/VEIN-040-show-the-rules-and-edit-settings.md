@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 13)
 acs: [AC-07, AC-08]
 deferred: [AC-07]
 depends_on: [VEIN-039]
-status: todo
+status: dev
 ---
 
 # VEIN-040 — Show the rules and edit settings in the browser

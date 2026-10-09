@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 12)
 acs: [AC-06]
 deferred: []
 depends_on: [VEIN-038]
-status: feedback
+status: done
 ---
 
 # VEIN-039 — Assign roles in the browser
@@ -36,6 +36,14 @@ status: feedback
 - **Plan deviations:** built-in role codes narrowed without a cast; one refusal at a time, cleared when the input changes; notes instead of forms (no assignments, no permission to list people, no active person); active people only in the picker; `person_inactive` shown as `assignee_inactive` in the assign form; a test checks every code these endpoints return has text in both languages.
 - **Not done:** none.
 
+### Round 2
+
+- **Commits:** `0b7779f` VEIN-039 fix: session reload, self-removal confirm, unknown role, strict roleOf, expiry test timers
+- **Files (src/web):** `src/api/admin.ts`, `queries.ts` (`useLoadedSession`), `src/screens/RolesScreen.tsx`, `RolesScreen.test.tsx`, `PeopleScreen.test.tsx`, `src/i18n/en.json`, `th.json`
+- **Fixes:** giving or removing a role reloads the session (and giving reloads people); removing one's own role asks first, inline, in both languages; an unknown role reads "unknown role", and creating a role reloads assignments; `roleOf` throws on a key naming no role, and the built-in list fails typecheck when the schema changes; the expiry test uses fake timers (5 of 5 passes under load). Ride-alongs: a chosen person who left the list counts as no choice; one status line says what the last action did.
+- **Checks:** `pnpm format:check`, `lint`, `typecheck`, `check:api`, `test:json` (250), `build` pass; coverage `--ticket VEIN-039 --check` PASS. QA's tests unchanged.
+- **Not done:** the create button stays enabled with no permission ticked, because QA's test expects the API's `no_permissions` refusal; focus does not return to Remove after "No".
+
 ## QA
 
 ### Round 1 — FAIL
@@ -61,3 +69,10 @@ status: feedback
   4. `admin.ts:244-250`: an unknown built-in role key silently becomes a custom role and the API answers `unknown_role`. Fall back to custom only for custom keys, and make the built-in list fail the build when the schema gains a role. (review)
   5. `PeopleScreen.test.tsx` (VEIN-038, the developer's test): the expiry test gives the code 150 ms, so it fails under load. Use fake timers or a margin that does not depend on render speed. (QA FAIL)
 - **Non-blocking** (ride along): a chosen person no longer in the list leaves the button disabled and the picker empty; a polite status line after a role is given, created or removed; the create button disabled with no permission ticked. Left: the unit picker starts at the root for a unit manager; "บุคลากร" used twice in Thai; `/favicon.ico` 404; `AC09Journey.qa.test.tsx`'s timeout under load.
+
+### Round 2 — 2026-10-09
+
+- **Checked by the orchestrator** (QA's tests unchanged): `pnpm typecheck` and `pnpm test:json` pass; coverage with Vitest results `--ticket VEIN-039 --check` PASS (AC-06 pass). The flaky VEIN-038 test now uses fake timers.
+- **Blocking:** none.
+- **Non-blocking** (left): the unit picker starts at the root for a unit manager; "บุคลากร" used twice in Thai; `/favicon.ico` 404; `AC09Journey.qa.test.tsx`'s timeout under load; focus after "No"; the create button with no permission.
+
