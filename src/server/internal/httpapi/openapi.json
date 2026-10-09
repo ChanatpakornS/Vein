@@ -296,7 +296,7 @@
         "operationId": "updateUnit",
         "x-vein-access": "permitted",
         "x-vein-permission": "org.manage",
-        "summary": "Rename a unit, move it with its subtree, or mark or unmark it as a trading boundary (AC-01, AC-02); needs org.manage at the unit and, to move it, at its old parent and the new one. The changes apply together, so a new name need only be free under the parent the unit ends up under. The root cannot move and is always a boundary (409). A change that changes nothing records no audit event.",
+        "summary": "Rename a unit, move it with its subtree, or mark or unmark it as a trading boundary (AC-01, AC-02); needs org.manage at the unit and, to move it, at its old parent and the new one. The changes apply together, so a new name need only be free under the parent the unit ends up under. The root cannot move and is always a boundary (409). A change that changes nothing neither counts a revision nor records an audit event.",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnitChange" } } } },
         "responses": {
@@ -476,6 +476,80 @@
         }
       }
     },
+    "/units/{id}/rosters/{month}": {
+      "get": {
+        "operationId": "getRoster",
+        "x-vein-access": "member",
+        "summary": "A unit's roster for a month (AC-14), to a member of the unit or whoever holds roster.view or roster.manage there (403 otherwise). status is none until the month has a roster; a Draft is shown only to whoever holds roster.manage at the unit, and reads as none to anyone else. people lists the unit's active members, then any other holder of its shifts; times are in the organisation's time zone (AC-57).",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "month", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" } }
+        ],
+        "responses": {
+          "200": { "description": "The roster", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Roster" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/units/{id}/rosters/{month}/shifts": {
+      "post": {
+        "operationId": "addShift",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "roster.manage",
+        "summary": "Add a shift to a unit's roster for a month, creating the roster as a Draft if the month has none (AC-14); needs roster.manage at the unit. The holder must be an active member of the unit (409 holder_inactive, 422 not_member) and the type one of their track (422 shift_type_wrong_track) that applies at the unit (422 shift_type_not_here); the date is in the month (422 date_invalid). The shift's track is its type's and its minimum rank the holder's unless minRankId names one of the track's (AC-15; 422 rank_not_in_track otherwise). A shift that shares a moment with another of the holder's, in any roster, answers 409 shift_overlap (AC-13).",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "month", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ShiftChange" } } } },
+        "responses": {
+          "201": { "description": "The shift", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Shift" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/shifts/{id}": {
+      "put": {
+        "operationId": "changeShift",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "roster.manage",
+        "summary": "Change every field of a shift (AC-14): its date in its roster's month, its type, its holder and its minimum rank, the holder's rank when left out (AC-15). Needs roster.manage at the shift's unit; checked as addShift checks a new one. A change that changes nothing neither counts a revision nor records an audit event.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ShiftChange" } } } },
+        "responses": {
+          "200": { "description": "The shift", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Shift" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "delete": {
+        "operationId": "removeShift",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "roster.manage",
+        "summary": "Remove a shift (AC-14); needs roster.manage at its unit",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "204": { "description": "Removed" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/line/link": {
       "post": {
         "operationId": "startLineLink",
@@ -541,11 +615,12 @@
       },
       "Org": {
         "type": "object",
-        "required": ["name", "slug", "defaultLanguage"],
+        "required": ["name", "slug", "defaultLanguage", "timeZone"],
         "properties": {
           "name": { "type": "string" },
           "slug": { "type": "string" },
-          "defaultLanguage": { "$ref": "#/components/schemas/Language" }
+          "defaultLanguage": { "$ref": "#/components/schemas/Language" },
+          "timeZone": { "type": "string", "description": "Where times are shown and compared, such as Asia/Bangkok (AC-57)" }
         }
       },
       "Language": { "type": "string", "enum": ["th", "en"] },
@@ -824,6 +899,60 @@
         "required": ["done"],
         "additionalProperties": false,
         "properties": { "done": { "type": "boolean" } }
+      },
+      "RosterStatus": { "type": "string", "enum": ["none", "draft", "published"] },
+      "Roster": {
+        "type": "object",
+        "required": ["unitId", "month", "status", "revision", "timeZone", "canManage", "people", "shifts"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid", "description": "Absent while the month has no roster" },
+          "unitId": { "type": "string", "format": "uuid" },
+          "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
+          "status": { "$ref": "#/components/schemas/RosterStatus" },
+          "revision": { "type": "integer", "minimum": 0, "description": "Counts the roster's changes; 0 while it has none" },
+          "publishedAt": { "type": "string", "format": "date-time" },
+          "timeZone": { "type": "string", "description": "The organisation's time zone, such as Asia/Bangkok (AC-57)" },
+          "canManage": { "type": "boolean", "description": "Whether the caller holds roster.manage at the unit" },
+          "people": { "type": "array", "items": { "$ref": "#/components/schemas/RosterPerson" } },
+          "shifts": { "type": "array", "items": { "$ref": "#/components/schemas/Shift" } }
+        }
+      },
+      "RosterPerson": {
+        "type": "object",
+        "required": ["id", "staffId", "name", "trackId", "rankId", "member"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "staffId": { "type": "string" },
+          "name": { "type": "string" },
+          "trackId": { "type": "string", "format": "uuid" },
+          "rankId": { "type": "string", "format": "uuid" },
+          "member": { "type": "boolean", "description": "False for a holder who is not a member of the unit" }
+        }
+      },
+      "Shift": {
+        "type": "object",
+        "required": ["id", "date", "shiftTypeId", "minRankId", "startsAt", "endsAt", "traded"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "date": { "type": "string", "format": "date", "description": "The local date the shift starts on" },
+          "shiftTypeId": { "type": "string", "format": "uuid" },
+          "holderId": { "type": "string", "format": "uuid", "description": "Absent for a vacancy" },
+          "minRankId": { "type": "string", "format": "uuid" },
+          "startsAt": { "type": "string", "format": "date-time", "description": "With the organisation's offset" },
+          "endsAt": { "type": "string", "format": "date-time" },
+          "traded": { "type": "boolean", "description": "A trade or reassignment changed the holder" }
+        }
+      },
+      "ShiftChange": {
+        "type": "object",
+        "required": ["date", "shiftTypeId", "holderId"],
+        "additionalProperties": false,
+        "properties": {
+          "date": { "type": "string", "format": "date" },
+          "shiftTypeId": { "type": "string", "format": "uuid" },
+          "holderId": { "type": "string", "format": "uuid" },
+          "minRankId": { "type": "string", "format": "uuid", "description": "Left out: the holder's rank (AC-15)" }
+        }
       },
       "StartLineLink": {
         "type": "object",

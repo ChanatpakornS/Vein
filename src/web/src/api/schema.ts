@@ -256,7 +256,7 @@ export interface paths {
     delete?: never;
     options?: never;
     head?: never;
-    /** Rename a unit, move it with its subtree, or mark or unmark it as a trading boundary (AC-01, AC-02); needs org.manage at the unit and, to move it, at its old parent and the new one. The changes apply together, so a new name need only be free under the parent the unit ends up under. The root cannot move and is always a boundary (409). A change that changes nothing records no audit event. */
+    /** Rename a unit, move it with its subtree, or mark or unmark it as a trading boundary (AC-01, AC-02); needs org.manage at the unit and, to move it, at its old parent and the new one. The changes apply together, so a new name need only be free under the parent the unit ends up under. The root cannot move and is always a boundary (409). A change that changes nothing neither counts a revision nor records an audit event. */
     patch: operations['updateUnit'];
     trace?: never;
   };
@@ -383,6 +383,58 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/units/{id}/rosters/{month}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A unit's roster for a month (AC-14), to a member of the unit or whoever holds roster.view or roster.manage there (403 otherwise). status is none until the month has a roster; a Draft is shown only to whoever holds roster.manage at the unit, and reads as none to anyone else. people lists the unit's active members, then any other holder of its shifts; times are in the organisation's time zone (AC-57). */
+    get: operations['getRoster'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/units/{id}/rosters/{month}/shifts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Add a shift to a unit's roster for a month, creating the roster as a Draft if the month has none (AC-14); needs roster.manage at the unit. The holder must be an active member of the unit (409 holder_inactive, 422 not_member) and the type one of their track (422 shift_type_wrong_track) that applies at the unit (422 shift_type_not_here); the date is in the month (422 date_invalid). The shift's track is its type's and its minimum rank the holder's unless minRankId names one of the track's (AC-15; 422 rank_not_in_track otherwise). A shift that shares a moment with another of the holder's, in any roster, answers 409 shift_overlap (AC-13). */
+    post: operations['addShift'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/shifts/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Change every field of a shift (AC-14): its date in its roster's month, its type, its holder and its minimum rank, the holder's rank when left out (AC-15). Needs roster.manage at the shift's unit; checked as addShift checks a new one. A change that changes nothing neither counts a revision nor records an audit event. */
+    put: operations['changeShift'];
+    post?: never;
+    /** Remove a shift (AC-14); needs roster.manage at its unit */
+    delete: operations['removeShift'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/line/link': {
     parameters: {
       query?: never;
@@ -434,6 +486,8 @@ export interface components {
       name: string;
       slug: string;
       defaultLanguage: components['schemas']['Language'];
+      /** @description Where times are shown and compared, such as Asia/Bangkok (AC-57) */
+      timeZone: string;
     };
     /** @enum {string} */
     Language: 'th' | 'en';
@@ -669,6 +723,81 @@ export interface components {
     };
     StepChange: {
       done: boolean;
+    };
+    /** @enum {string} */
+    RosterStatus: 'none' | 'draft' | 'published';
+    Roster: {
+      /**
+       * Format: uuid
+       * @description Absent while the month has no roster
+       */
+      id?: string;
+      /** Format: uuid */
+      unitId: string;
+      month: string;
+      status: components['schemas']['RosterStatus'];
+      /** @description Counts the roster's changes; 0 while it has none */
+      revision: number;
+      /** Format: date-time */
+      publishedAt?: string;
+      /** @description The organisation's time zone, such as Asia/Bangkok (AC-57) */
+      timeZone: string;
+      /** @description Whether the caller holds roster.manage at the unit */
+      canManage: boolean;
+      people: components['schemas']['RosterPerson'][];
+      shifts: components['schemas']['Shift'][];
+    };
+    RosterPerson: {
+      /** Format: uuid */
+      id: string;
+      staffId: string;
+      name: string;
+      /** Format: uuid */
+      trackId: string;
+      /** Format: uuid */
+      rankId: string;
+      /** @description False for a holder who is not a member of the unit */
+      member: boolean;
+    };
+    Shift: {
+      /** Format: uuid */
+      id: string;
+      /**
+       * Format: date
+       * @description The local date the shift starts on
+       */
+      date: string;
+      /** Format: uuid */
+      shiftTypeId: string;
+      /**
+       * Format: uuid
+       * @description Absent for a vacancy
+       */
+      holderId?: string;
+      /** Format: uuid */
+      minRankId: string;
+      /**
+       * Format: date-time
+       * @description With the organisation's offset
+       */
+      startsAt: string;
+      /** Format: date-time */
+      endsAt: string;
+      /** @description A trade or reassignment changed the holder */
+      traded: boolean;
+    };
+    ShiftChange: {
+      /** Format: date */
+      date: string;
+      /** Format: uuid */
+      shiftTypeId: string;
+      /** Format: uuid */
+      holderId: string;
+      /**
+       * Format: uuid
+       * @description Left out: the holder's rank (AC-15)
+       */
+      minRankId?: string;
     };
     StartLineLink: {
       /** @description Must be true: the person agreed to link LINE. */
@@ -1495,6 +1624,123 @@ export interface operations {
       403: components['responses']['Error'];
       404: components['responses']['Error'];
       413: components['responses']['Error'];
+    };
+  };
+  getRoster: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        month: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The roster */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Roster'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  addShift: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        month: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ShiftChange'];
+      };
+    };
+    responses: {
+      /** @description The shift */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Shift'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  changeShift: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ShiftChange'];
+      };
+    };
+    responses: {
+      /** @description The shift */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Shift'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  removeShift: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Removed */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
     };
   };
   startLineLink: {

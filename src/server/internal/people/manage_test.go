@@ -100,3 +100,46 @@ func TestAC58AnotherOrganisationsPersonCannotBeManaged(t *testing.T) {
 		t.Errorf("the other organisation's person = %+v, want them unchanged", got)
 	}
 }
+
+// AC-13: a unit's members are the people with a membership of it, home or
+// secondary, active or not; another organisation's unit has none.
+func TestAC13MembersAreTheUnitsHomeAndSecondaryMembers(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	f, other := newFixture(t, pool), newFixture(t, pool)
+	var ann, ben people.Person
+	testdb.InOrg(t, pool, f.org.ID, func(tx pgx.Tx) error {
+		var err error
+		if ann, err = people.Create(ctx, tx, f.rn("N002", f.ward5A.ID)); err != nil {
+			return err
+		}
+		if ben, err = people.Create(ctx, tx, f.rn("N001", f.ward5B.ID)); err != nil {
+			return err
+		}
+		if _, err = people.Create(ctx, tx, f.rn("N003", f.ward5B.ID)); err != nil {
+			return err
+		}
+		if err := people.AddSecondary(ctx, tx, ben.ID, f.ward5A.ID); err != nil {
+			return err
+		}
+		_, err = people.SetActive(ctx, tx, ben.ID, false)
+		return err
+	})
+	testdb.InOrg(t, pool, f.org.ID, func(tx pgx.Tx) error {
+		members, err := people.Members(ctx, tx, f.ward5A.ID)
+		if err != nil {
+			return err
+		}
+		if len(members) != 2 || members[0].ID != ben.ID || members[0].Active || members[1].ID != ann.ID ||
+			members[0].HomeUnitID != f.ward5B.ID || len(members[0].SecondaryUnitIDs) != 1 {
+			t.Errorf("Members of Ward 5A = %+v, want Ben (secondary, switched off), then Ann", members)
+		}
+		if theirs, err := people.Members(ctx, tx, other.ward5A.ID); err != nil || len(theirs) != 0 {
+			t.Errorf("Members of another organisation's ward = %+v, %v; want none", theirs, err)
+		}
+		if _, err := people.Members(ctx, tx, "not-a-uuid"); !errors.Is(err, db.ErrNotFound) {
+			t.Errorf("Members of a malformed ID = %v, want ErrNotFound", err)
+		}
+		return nil
+	})
+}

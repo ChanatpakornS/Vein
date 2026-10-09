@@ -46,6 +46,12 @@ var routes = []route{
 	{method: http.MethodGet, path: "/api/v1/shift-types", access: member, handle: listShiftTypes},
 	{method: http.MethodPost, path: "/api/v1/shift-types", access: permitted, perm: rbac.ManageOrg, body: bodyOf[shiftTypeBody], handle: createShiftType},
 	{method: http.MethodPut, path: "/api/v1/shift-types/{id}", access: permitted, perm: rbac.ManageOrg, body: bodyOf[shiftTypeBody], handle: updateShiftType},
+	{method: http.MethodGet, path: "/api/v1/units/{id}/rosters/{month}", access: member, handle: getRoster},
+	{method: http.MethodPost, path: "/api/v1/units/{id}/rosters/{month}/shifts", access: permitted, perm: rbac.ManageRoster,
+		body: bodyOf[shiftChangeBody], handle: addShift},
+	{method: http.MethodPut, path: "/api/v1/shifts/{id}", access: permitted, perm: rbac.ManageRoster, body: bodyOf[shiftChangeBody],
+		handle: changeShift},
+	{method: http.MethodDelete, path: "/api/v1/shifts/{id}", access: permitted, perm: rbac.ManageRoster, handle: removeShift},
 	{method: http.MethodPost, path: "/api/v1/line/link", access: member, body: bodyOf[startLinkBody], handle: startLineLink},
 	{method: http.MethodGet, path: "/api/v1/line/callback", access: member, handle: finishLineLink, failTo: lineFailed},
 	{method: http.MethodDelete, path: "/api/v1/line/link", access: member, handle: unlinkLine},
@@ -55,11 +61,13 @@ var routes = []route{
 func bodyOf[T any]() any { return new(T) }
 
 // orgBody is the public face of the organisation the host names, with the
-// language the app starts in (AC-08).
+// language the app starts in (AC-08) and the time zone its times are shown
+// in (AC-57).
 type orgBody struct {
 	Name            string `json:"name"`
 	Slug            string `json:"slug"`
 	DefaultLanguage string `json:"defaultLanguage"`
+	TimeZone        string `json:"timeZone"`
 }
 
 func getOrg(c *call) (int, any, error) {
@@ -71,7 +79,7 @@ func getOrg(c *call) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	return http.StatusOK, orgBody{Name: o.Name, Slug: o.Slug, DefaultLanguage: s.DefaultLanguage}, nil
+	return http.StatusOK, orgBody{Name: o.Name, Slug: o.Slug, DefaultLanguage: s.DefaultLanguage, TimeZone: o.TimeZone}, nil
 }
 
 // sessionBody is the signed-in person, as the app needs them.

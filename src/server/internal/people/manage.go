@@ -18,6 +18,32 @@ var ErrHomeMembership = errors.New("a person's home unit cannot be removed")
 // ID, each as Get returns them. A transaction that no organisation scopes
 // sees no one.
 func List(ctx context.Context, tx pgx.Tx) ([]Person, error) {
+	list, err := listWhere(ctx, tx, "true")
+	if err != nil {
+		return nil, fmt.Errorf("list people: %w", err)
+	}
+	return list, nil
+}
+
+// Members returns the people with a membership of unit unitID, home or
+// secondary, active or not, by staff ID, each as Get returns them. A unit
+// that is not the organisation's has none; an ID that is not a UUID returns
+// an error wrapping db.ErrNotFound.
+func Members(ctx context.Context, tx pgx.Tx, unitID string) ([]Person, error) {
+	if err := db.CheckID(unitID); err != nil {
+		return nil, fmt.Errorf("list members: unit: %w", err)
+	}
+	list, err := listWhere(ctx, tx, `EXISTS (SELECT 1 FROM memberships x
+		WHERE x.org_id = p.org_id AND x.person_id = p.id AND x.unit_id = $1::uuid)`, unitID)
+	if err != nil {
+		return nil, fmt.Errorf("list members: %w", err)
+	}
+	return list, nil
+}
+
+// listWhere returns the people for whom cond, a fixed SQL condition on p
+// with args as its parameters, holds, by staff ID.
+func listWhere(ctx context.Context, tx pgx.Tx, cond string, args ...any) ([]Person, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT p.id::text, p.staff_id, p.name, p.track_id::text, p.rank_id::text, r.level, p.active,
 		       coalesce(h.unit_id::text, ''),
@@ -26,12 +52,13 @@ func List(ctx context.Context, tx pgx.Tx) ([]Person, error) {
 		JOIN ranks r ON r.org_id = p.org_id AND r.track_id = p.track_id AND r.id = p.rank_id
 		LEFT JOIN memberships h ON h.org_id = p.org_id AND h.person_id = p.id AND h.is_home
 		LEFT JOIN memberships s ON s.org_id = p.org_id AND s.person_id = p.id AND NOT s.is_home
+		WHERE `+cond+`
 		GROUP BY p.id, p.staff_id, p.name, p.track_id, p.rank_id, r.level, p.active, h.unit_id
-		ORDER BY p.staff_id, p.id`)
+		ORDER BY p.staff_id, p.id`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list people: %w", err)
+		return nil, err
 	}
-	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Person, error) {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Person, error) {
 		var p Person
 		err := row.Scan(&p.ID, &p.StaffID, &p.Name, &p.TrackID, &p.RankID, &p.RankLevel, &p.Active, &p.HomeUnitID, &p.SecondaryUnitIDs)
 		if len(p.SecondaryUnitIDs) == 0 {
@@ -39,10 +66,6 @@ func List(ctx context.Context, tx pgx.Tx) ([]Person, error) {
 		}
 		return p, err
 	})
-	if err != nil {
-		return nil, fmt.Errorf("list people: %w", err)
-	}
-	return list, nil
 }
 
 // RemoveSecondary ends person personID's secondary membership of unit

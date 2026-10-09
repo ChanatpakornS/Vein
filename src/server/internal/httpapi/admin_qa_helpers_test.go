@@ -3,10 +3,14 @@ package httpapi_test
 import (
 	"context"
 	"fmt"
+	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
+	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
 	"github.com/ChanatpakornS/Vein/src/server/internal/shifttype"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
 )
@@ -32,4 +36,52 @@ func (o rbacOrg) member(personID, unitID string) {
 	testdb.InOrg(o.t, o.pool, o.org.ID, func(tx pgx.Tx) error {
 		return people.AddSecondary(context.Background(), tx, personID, unitID)
 	})
+}
+
+// shift commits a shift of person p on the first day of next month in Ward
+// 5A's roster and returns its ID.
+func (o rbacOrg) shift(p people.Person) string {
+	o.t.Helper()
+	typeID := o.shiftType()
+	ctx := context.Background()
+	var id string
+	testdb.InOrg(o.t, o.pool, o.org.ID, func(tx pgx.Tx) error {
+		st, err := shifttype.Get(ctx, tx, typeID)
+		if err != nil {
+			return err
+		}
+		tree, err := org.LoadTree(ctx, tx)
+		if err != nil {
+			return err
+		}
+		loc, err := roster.Location(o.org.TimeZone)
+		if err != nil {
+			return err
+		}
+		m := roster.MonthAt(time.Now(), loc).Next()
+		s, err := roster.Build(roster.Place{Tree: tree, UnitID: o.ward.ID, Month: m, Loc: loc}, m.First(), st, p, "")
+		if err != nil {
+			return err
+		}
+		r, _, err := roster.Ensure(ctx, tx, o.ward.ID, m)
+		if err != nil {
+			return err
+		}
+		added, err := roster.Add(ctx, tx, r, []roster.NewShift{s})
+		if err == nil {
+			id = added[0].ID
+		}
+		return err
+	})
+	return id
+}
+
+// nextMonth is the month after this one in Bangkok, YYYY-MM.
+func nextMonth(t *testing.T) string {
+	t.Helper()
+	loc, err := roster.Location("Asia/Bangkok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return roster.MonthAt(time.Now(), loc).Next().String()
 }
