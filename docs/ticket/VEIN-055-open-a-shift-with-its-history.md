@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 3)
 acs: [AC-21]
 deferred: []
 depends_on: [VEIN-054]
-status: dev
+status: qa
 ---
 
 # VEIN-055 — Open a shift with its history over the API
@@ -28,7 +28,28 @@ status: dev
 
 ## Implementation
 
-Pending.
+### Round 1
+
+**Commit:** `4d53038` VEIN-055 feat: open a shift with its history
+
+**Files:**
+- `internal/audit/read.go` (new): `audit.About`
+- `internal/audit/read_test.go` (new)
+- migration `0017_audit_targets.sql`: index `audit_events_target` on `(org_id, target_type, target_id, occurred_at)`, pinned at `604bebd3…5be7`
+- `internal/httpapi/veins.go`: `getShift`, `shiftAccess` and the detail bodies
+- `internal/httpapi/veins_test.go`
+- `internal/httpapi/routes.go`
+- `internal/httpapi/openapi.json`
+- `src/web/src/api/schema.ts`
+
+**Checks (developer):**
+- `gofmt` and `go vet` are clean.
+- `go test -race ./...` passes.
+- `gen:api`, `check:api` and `typecheck` pass.
+- The coverage check for VEIN-055 passes, with 8 AC-21 tests.
+
+**Deviations:** none.
+
 
 ## QA
 
