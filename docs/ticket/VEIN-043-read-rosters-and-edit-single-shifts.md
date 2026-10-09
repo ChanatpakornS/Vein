@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 2)
 acs: [AC-13, AC-14, AC-15, AC-57]
 deferred: [AC-13, AC-14, AC-15, AC-57]
 depends_on: [VEIN-042]
-status: todo
+status: dev
 ---
 
 # VEIN-043 — Read rosters and edit single shifts over the API
