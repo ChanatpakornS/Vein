@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 5)
 acs: [AC-21, AC-11, AC-57]
 deferred: []
 depends_on: [VEIN-056]
-status: dev
+status: qa
 ---
 
 # VEIN-057 — Open a shift's detail in the browser
@@ -30,7 +30,26 @@ status: dev
 
 ## Implementation
 
-Pending.
+### Round 1
+
+**Commit:** `540a457` VEIN-057 feat: open a shift's detail in the browser
+
+**Files:**
+- New: `app/(member)/shifts/detail/page.tsx`, `src/api/veins.ts`, `src/components/NextDay.tsx`, `ShiftBadge.tsx`, `ShiftTimes.tsx`, `src/screens/VeinDetailScreen.tsx` and its test, `src/test/veins.ts`.
+- Changed: the i18n files gain a `vein` block, and `RosterScreen.tsx` now imports `NextDay`.
+
+**Checks (developer):**
+- gen:api, check:api, typecheck, lint, format:check and build pass.
+- test:json reports 493 passed.
+- The coverage check for VEIN-057 passes: AC-11 has 3 passing tests, AC-21 has 36 and AC-57 has 191.
+
+**How the web rules are met:**
+- The badge colour is an SVG fill, with no inline styles.
+- The detail query uses `gcTime: 0` and runs only for an id that looks valid.
+- The id is read with `useSearchParams` inside Suspense.
+
+**Deviations:** none.
+
 
 ## QA
 
