@@ -7,6 +7,7 @@ import { AdminPage } from '../components/AdminPage';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { Field } from '../components/Field';
 import { UnitSelect } from '../components/UnitSelect';
+import { useFocusOnOpen } from '../components/useFocusOnOpen';
 
 // UnitsScreen edits the unit tree (AC-01): it lists the units under the
 // organisation, the root, adds a unit under any unit, and renames, moves or
@@ -102,6 +103,7 @@ function EditUnit({ unit, units, onDone }: { unit: Unit; units: Unit[]; onDone: 
   const [name, setName] = useState(unit.name);
   const [parentId, setParentId] = useState(unit.parentId ?? '');
   const [boundary, setBoundary] = useState(unit.boundary);
+  const heading = useFocusOnOpen<HTMLHeadingElement>();
   const root = unit.parentId === undefined;
   return (
     <form
@@ -120,7 +122,9 @@ function EditUnit({ unit, units, onDone }: { unit: Unit; units: Unit[]; onDone: 
         change.mutate({ id: unit.id, ...changed }, { onSuccess: onDone });
       }}
     >
-      <h2 className="font-semibold">{t('units.editTitle', { name: unit.name })}</h2>
+      <h2 ref={heading} tabIndex={-1} className="font-semibold">
+        {t('units.editTitle', { name: unit.name })}
+      </h2>
       <Field label={t('units.name')} value={name} onChange={setName} autoComplete="off" />
       {!root && (
         <UnitSelect

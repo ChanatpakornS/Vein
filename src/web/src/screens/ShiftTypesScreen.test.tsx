@@ -106,4 +106,31 @@ describe('AC-04 shift types', () => {
     });
     expect(screen.getByLabelText('Label')).toHaveValue('');
   });
+
+  it('asks for a track first when there is none, instead of a form that cannot be saved', async () => {
+    serve({
+      'GET /api/v1/shift-types': () => json([]),
+      'GET /api/v1/tracks': () => json([]),
+      'GET /api/v1/units': () => json(units),
+    });
+    renderAt(<ShiftTypesScreen />, '/admin/shift-types');
+    expect(
+      await screen.findByText('A shift type belongs to a track. Add a track first.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Add a track' })).toHaveAttribute(
+      'href',
+      '/admin/tracks',
+    );
+    expect(screen.queryByLabelText('Code')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+  });
+
+  it('moves focus to the edit form when it opens; the button column has a name', async () => {
+    structure();
+    renderAt(<ShiftTypesScreen />, '/admin/shift-types');
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit ด' }));
+    expect(screen.getByRole('heading', { name: 'Edit ด' })).toHaveFocus();
+    expect(screen.getByLabelText('Label')).toHaveValue('Night');
+    expect(screen.getAllByRole('columnheader').at(-1)).toHaveAccessibleName('Actions');
+  });
 });

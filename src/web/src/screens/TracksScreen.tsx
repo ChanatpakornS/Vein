@@ -21,6 +21,7 @@ export function TracksScreen() {
     <AdminPage title={t('tracks.title')}>
       {tracks.isPending && <p>{t('app.loading')}</p>}
       <ErrorMessage error={tracks.error} />
+      {tracks.data?.length === 0 && <p>{t('tracks.empty')}</p>}
       {tracks.data?.map((track) => (
         <section key={track.id} className="rounded border border-slate-300 p-3">
           <h2 className="font-semibold">{track.name}</h2>

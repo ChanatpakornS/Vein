@@ -62,4 +62,10 @@ describe('AC-03 tracks and ranks', () => {
       'Each rank of a track needs its own name.',
     );
   });
+
+  it('says when there is no track yet', async () => {
+    serve({ 'GET /api/v1/tracks': () => json([]) });
+    renderAt(<TracksScreen />, '/admin/tracks');
+    expect(await screen.findByText('No tracks yet.')).toBeInTheDocument();
+  });
 });

@@ -135,7 +135,8 @@
     "add": "Add a track",
     "addSubmit": "Add track",
     "name": "Track name",
-    "ranks": "Ranks, one per line, from the lowest to the highest"
+    "ranks": "Ranks, one per line, from the lowest to the highest",
+    "empty": "No tracks yet."
   },
   "shiftTypes": {
     "title": "Shift types",
@@ -153,6 +154,9 @@
     "editTitle": "Edit {{code}}",
     "add": "Add a shift type",
     "save": "Save",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "noTracks": "A shift type belongs to a track. Add a track first.",
+    "addTrackFirst": "Add a track",
+    "actions": "Actions"
   }
 }

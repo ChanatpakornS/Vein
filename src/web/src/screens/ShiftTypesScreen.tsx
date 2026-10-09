@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSaveShiftType, useShiftTypes, useTracks, useUnits, type ShiftType } from '../api/admin';
@@ -8,6 +9,7 @@ import { AdminPage } from '../components/AdminPage';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { Field } from '../components/Field';
 import { UnitSelect } from '../components/UnitSelect';
+import { useFocusOnOpen } from '../components/useFocusOnOpen';
 
 // ShiftTypesScreen lists the shift types and defines or changes one: its
 // code, label, start time, length, colour, track and an optional unit
@@ -19,7 +21,10 @@ export function ShiftTypesScreen() {
   const types = useShiftTypes();
   const tracks = useTracks();
   const units = useUnits();
-  const [editing, setEditing] = useState<ShiftType | null>(null);
+  // The form edits the type editingId names, with its values from the list
+  // as it is now; a type gone from the list leaves the form adding one.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editing = types.data?.find((st) => st.id === editingId) ?? null;
   // added counts the types added here, so the form starts empty after each.
   const [added, setAdded] = useState(0);
   const trackName = new Map(tracks.data?.map((tr) => [tr.id, tr.name]));
@@ -36,7 +41,9 @@ export function ShiftTypesScreen() {
             <th>{t('shiftTypes.hours')}</th>
             <th>{t('shiftTypes.track')}</th>
             <th>{t('shiftTypes.unit')}</th>
-            <th />
+            <th>
+              <span className="sr-only">{t('shiftTypes.actions')}</span>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -60,7 +67,7 @@ export function ShiftTypesScreen() {
                   type="button"
                   className="rounded border border-slate-400 px-3 py-1"
                   onClick={() => {
-                    setEditing(st);
+                    setEditingId(st.id ?? null);
                   }}
                 >
                   {t('shiftTypes.edit', { code: st.code })}
@@ -70,7 +77,15 @@ export function ShiftTypesScreen() {
           ))}
         </tbody>
       </table>
-      {tracks.data && units.data && (
+      {tracks.data?.length === 0 && (
+        <p>
+          {t('shiftTypes.noTracks')}{' '}
+          <Link href="/admin/tracks" className="underline">
+            {t('shiftTypes.addTrackFirst')}
+          </Link>
+        </p>
+      )}
+      {tracks.data && tracks.data.length > 0 && units.data && (
         <ShiftTypeForm
           key={editing?.id ?? `new-${String(added)}`}
           type={editing}
@@ -80,7 +95,7 @@ export function ShiftTypesScreen() {
             if (!editing) {
               setAdded((n) => n + 1);
             }
-            setEditing(null);
+            setEditingId(null);
           }}
         />
       )}
@@ -121,6 +136,7 @@ function ShiftTypeForm(props: {
       trackId: props.tracks[0]?.id ?? '',
     },
   );
+  const heading = useFocusOnOpen<HTMLHeadingElement>(props.type !== null);
   const ids = { start: useId(), length: useId(), colour: useId(), track: useId() };
   const set = (change: Partial<ShiftType>) => {
     setForm((f) => ({ ...f, ...change }));
@@ -133,7 +149,7 @@ function ShiftTypeForm(props: {
         save.mutate(form, { onSuccess: props.onDone });
       }}
     >
-      <h2 className="font-semibold">
+      <h2 ref={heading} tabIndex={-1} className="font-semibold">
         {props.type ? t('shiftTypes.editTitle', { code: props.type.code }) : t('shiftTypes.add')}
       </h2>
       <Field

@@ -108,3 +108,13 @@ describe('AC-02 trading boundary', () => {
     });
   });
 });
+
+describe('AC-01 unit edit form', () => {
+  it('moves focus to the edit form when it opens', async () => {
+    setLanguage('en');
+    serve({ 'GET /api/v1/units': () => json(units) });
+    renderAt(<UnitsScreen />, '/admin/units');
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Ward 5' }));
+    expect(screen.getByRole('heading', { name: 'Edit Ward 5' })).toHaveFocus();
+  });
+});
