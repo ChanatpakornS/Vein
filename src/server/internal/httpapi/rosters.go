@@ -2,12 +2,14 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/audit"
+	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
@@ -103,7 +105,7 @@ func getRoster(c *call) (int, any, error) {
 	default:
 		b.ID, b.Status, b.Revision = r.ID, r.Status, r.Revision
 		if r.Status == roster.StatusPublished {
-			at := r.PublishedAt.UTC()
+			at := r.PublishedAt.In(loc)
 			b.PublishedAt = &at
 		}
 	}
@@ -218,9 +220,26 @@ func (c *call) place(unitID string, m roster.Month) (roster.Place, error) {
 	return roster.Place{Tree: tree, UnitID: unitID, Month: m, Loc: loc}, nil
 }
 
+// checkIDs returns errBadRequest unless in's holderId and shiftTypeId, and
+// its minRankId if given, are IDs that can name a row.
+func (in *shiftChangeBody) checkIDs() error {
+	for _, id := range []string{in.HolderID, in.ShiftTypeID} {
+		if db.CheckID(id) != nil {
+			return errBadRequest
+		}
+	}
+	if in.MinRankID != "" && db.CheckID(in.MinRankID) != nil {
+		return errBadRequest
+	}
+	return nil
+}
+
 // buildShift checks in, a shift for place pl, and returns it with its
-// holder and type.
+// holder and type. A missing or malformed ID in it is errBadRequest.
 func (c *call) buildShift(pl roster.Place, in *shiftChangeBody) (roster.NewShift, people.Person, shifttype.Type, error) {
+	if err := in.checkIDs(); err != nil {
+		return roster.NewShift{}, people.Person{}, shifttype.Type{}, err
+	}
 	p, err := people.Get(c.ctx, c.tx, in.HolderID)
 	if err != nil {
 		return roster.NewShift{}, people.Person{}, shifttype.Type{}, err
@@ -306,8 +325,12 @@ func addShift(c *call) (int, any, error) {
 // counted nor audited.
 func changeShift(c *call) (int, any, error) {
 	in := c.body.(*shiftChangeBody)
-	// The lock first, so the shift read below is the one the change
-	// replaces.
+	// Whoever holds roster.manage nowhere is refused before the lock, so
+	// they cannot hold up the writes that wait on it.
+	if err := c.authorizeAnywhere(); err != nil {
+		return 0, nil, err
+	}
+	// The lock, so the shift read below is the one the change replaces.
 	if err := c.lockTree(); err != nil {
 		return 0, nil, err
 	}
@@ -362,6 +385,10 @@ func shiftUnchanged(before roster.Shift, s roster.NewShift) bool {
 // removeShift deletes a shift (AC-14). It needs roster.manage at the
 // shift's unit.
 func removeShift(c *call) (int, any, error) {
+	// As in changeShift, refused before the lock.
+	if err := c.authorizeAnywhere(); err != nil {
+		return 0, nil, err
+	}
 	if err := c.lockTree(); err != nil {
 		return 0, nil, err
 	}
@@ -398,14 +425,14 @@ func removeShift(c *call) (int, any, error) {
 // its type's code, which label its audit events.
 func (c *call) shiftLabel(s roster.Shift) (holder, code string, err error) {
 	if s.HolderID != "" {
-		p, err := people.Get(c.ctx, c.tx, s.HolderID)
-		if err != nil {
+		var p people.Person
+		if p, err = people.Get(c.ctx, c.tx, s.HolderID); err != nil {
 			return "", "", err
 		}
 		holder = p.Name
 	}
-	st, err := shifttype.Get(c.ctx, c.tx, s.TypeID)
-	if err != nil {
+	var st shifttype.Type
+	if st, err = shifttype.Get(c.ctx, c.tx, s.TypeID); err != nil {
 		return "", "", err
 	}
 	return holder, st.Code, nil
@@ -431,7 +458,10 @@ func (c *call) recordRoster(action string, r roster.Roster, before, after map[st
 	if err != nil {
 		return err
 	}
-	u, _ := tree.Unit(r.UnitID)
+	u, ok := tree.Unit(r.UnitID)
+	if !ok {
+		return fmt.Errorf("roster %s: %w", r.ID, org.ErrUnknownUnit)
+	}
 	return c.record(audit.Event{Action: action, TargetType: "roster", TargetID: r.ID,
 		TargetLabel: strings.TrimSpace(u.Name + " " + r.Month.String()), ScopeUnitID: r.UnitID, Before: before, After: after})
 }

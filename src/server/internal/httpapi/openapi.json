@@ -499,7 +499,7 @@
         "operationId": "addShift",
         "x-vein-access": "permitted",
         "x-vein-permission": "roster.manage",
-        "summary": "Add a shift to a unit's roster for a month, creating the roster as a Draft if the month has none (AC-14); needs roster.manage at the unit. The holder must be an active member of the unit (409 holder_inactive, 422 not_member) and the type one of their track (422 shift_type_wrong_track) that applies at the unit (422 shift_type_not_here); the date is in the month (422 date_invalid). The shift's track is its type's and its minimum rank the holder's unless minRankId names one of the track's (AC-15; 422 rank_not_in_track otherwise). A shift that shares a moment with another of the holder's, in any roster, answers 409 shift_overlap (AC-13).",
+        "summary": "Add a shift to a unit's roster for a month, creating the roster as a Draft if the month has none (AC-14); needs roster.manage at the unit. The holder must be an active member of the unit (409 holder_inactive, 422 not_member) and the type one of their track (422 shift_type_wrong_track) that applies at the unit (422 shift_type_not_here); the date is in the month (422 date_invalid). The shift's track is its type's and its minimum rank the holder's unless minRankId names one of the track's (AC-15; 422 rank_not_in_track otherwise). A shift that shares a moment with another of the holder's, in any roster, answers 409 shift_overlap (AC-13). A missing or malformed holderId or shiftTypeId, or a malformed minRankId, answers 400 bad_request; a holder or type that does not exist, 404 not_found.",
         "parameters": [
           { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
           { "name": "month", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" } }
@@ -522,7 +522,7 @@
         "operationId": "changeShift",
         "x-vein-access": "permitted",
         "x-vein-permission": "roster.manage",
-        "summary": "Change every field of a shift (AC-14): its date in its roster's month, its type, its holder and its minimum rank, the holder's rank when left out (AC-15). Needs roster.manage at the shift's unit; checked as addShift checks a new one. A change that changes nothing neither counts a revision nor records an audit event.",
+        "summary": "Change every field of a shift (AC-14): its date in its roster's month, its type, its holder and its minimum rank, the holder's rank when left out (AC-15). Needs roster.manage at the shift's unit (403 forbidden). Checked as addShift checks a new one: a missing or malformed holderId or shiftTypeId, or a malformed minRankId, answers 400 bad_request; a shift, holder or type that does not exist, 404 not_found; an inactive holder, 409 holder_inactive; one who is not a member of the unit, 422 not_member; a type of another track, 422 shift_type_wrong_track, or one that does not apply at the unit, 422 shift_type_not_here; a date outside the roster's month, 422 date_invalid; a minimum rank not of the type's track, 422 rank_not_in_track; and a shift that shares a moment with another of the holder's, in any roster, 409 shift_overlap (AC-13). A change that changes nothing neither counts a revision nor records an audit event.",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ShiftChange" } } } },
         "responses": {
@@ -910,7 +910,7 @@
           "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
           "status": { "$ref": "#/components/schemas/RosterStatus" },
           "revision": { "type": "integer", "minimum": 0, "description": "Counts the roster's changes; 0 while it has none" },
-          "publishedAt": { "type": "string", "format": "date-time" },
+          "publishedAt": { "type": "string", "format": "date-time", "description": "When the roster was published, in the organisation's time zone (AC-57); absent unless it is published" },
           "timeZone": { "type": "string", "description": "The organisation's time zone, such as Asia/Bangkok (AC-57)" },
           "canManage": { "type": "boolean", "description": "Whether the caller holds roster.manage at the unit" },
           "people": { "type": "array", "items": { "$ref": "#/components/schemas/RosterPerson" } },

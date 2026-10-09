@@ -390,3 +390,114 @@ func TestAC58AnotherOrganisationsRostersReadAsMissing(t *testing.T) {
 		t.Errorf("their roster = %+v, want it untouched", got)
 	}
 }
+
+// AC-14: a change or removal of a shift by someone who holds roster.manage
+// nowhere is refused before it takes the organisation's lock, so they
+// cannot hold up the writes that wait on it.
+func TestAC14AShiftEditWithoutRosterManageAnywhereTakesNoLock(t *testing.T) {
+	r := setUpRostered(t, newOrgFixture(t, testdb.New(t), nil))
+	night := r.addShift(t, r.ann, r.night, 1)
+	for _, c := range []struct {
+		name   string
+		method string
+		body   any
+	}{
+		{"AC-14/a change", http.MethodPut, map[string]string{"date": r.month.Date(2), "shiftTypeId": r.night.ID, "holderId": r.ann.ID}},
+		{"AC-14/a removal", http.MethodDelete, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			holder := testdb.BeginInOrg(t, r.pool, r.org.ID, pgx.ReadCommitted)
+			t.Cleanup(func() { _ = holder.Rollback(ctx) })
+			if err := org.LockOrg(ctx, holder); err != nil {
+				t.Fatal(err)
+			}
+			holderPID := testdb.BackendPID(t, holder)
+			done := make(chan *http.Response, 1)
+			go func() { done <- r.staff.do(c.method, "/api/v1/shifts/"+night.ID, c.body) }()
+			expectError(t, finishedWithoutWaitingOn(t, r.pool, holderPID, done), http.StatusForbidden, "forbidden")
+		})
+	}
+	if got := r.getRoster(t, r.manager); len(got.Shifts) != 1 || got.Shifts[0].Date != r.month.Date(1) {
+		t.Errorf("roster = %+v, want Ann's night untouched", got)
+	}
+}
+
+// finishedWithoutWaitingOn returns the response done delivers. It fails the
+// test if, before then, some backend waits for a lock that backend holder
+// holds, or after 30 seconds.
+func finishedWithoutWaitingOn(t *testing.T, pool *db.AppPool, holder int32, done <-chan *http.Response) *http.Response {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case resp := <-done:
+			return resp
+		default:
+		}
+		var waiting bool
+		err := pool.QueryRow(context.Background(),
+			"SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1::int4 = ANY (pg_blocking_pids(pid)))", holder).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			t.Fatal("the request waits for the organisation's lock")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("the request did not finish within 30 seconds")
+	return nil
+}
+
+// AC-13: a shift body whose holderId or shiftTypeId is missing or not an
+// ID, or whose minRankId is not one, is a bad request, and changes nothing.
+func TestAC13AShiftBodyWithAMissingOrMalformedIDIsABadRequest(t *testing.T) {
+	r := setUpRostered(t, newOrgFixture(t, testdb.New(t), nil))
+	night := r.addShift(t, r.ann, r.night, 1)
+	before := r.auditCount(t)
+	for _, c := range []struct {
+		name string
+		body map[string]string
+	}{
+		{"AC-13/no holder", map[string]string{"holderId": ""}},
+		{"AC-13/no shift type", map[string]string{"shiftTypeId": ""}},
+		{"AC-13/a holder that is not an ID", map[string]string{"holderId": "ann"}},
+		{"AC-13/the nil ID as the holder", map[string]string{"holderId": "00000000-0000-0000-0000-000000000000"}},
+		{"AC-13/a shift type that is not an ID", map[string]string{"shiftTypeId": "night"}},
+		{"AC-13/a minimum rank that is not an ID", map[string]string{"minRankId": "senior"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			body := map[string]string{"date": r.month.Date(10), "shiftTypeId": r.morning.ID, "holderId": r.cat.ID}
+			for k, v := range c.body {
+				body[k] = v
+			}
+			expectError(t, r.manager.do(http.MethodPost, r.rosterPath(r.ward.ID)+"/shifts", body), http.StatusBadRequest, "bad_request")
+			expectError(t, r.manager.do(http.MethodPut, "/api/v1/shifts/"+night.ID, body), http.StatusBadRequest, "bad_request")
+		})
+	}
+	if n := r.auditCount(t); n != before {
+		t.Errorf("refused edits recorded %d audit events", n-before)
+	}
+	if got := r.getRoster(t, r.manager); len(got.Shifts) != 1 || got.Shifts[0].HolderID != r.ann.ID || got.Shifts[0].Date != r.month.Date(1) {
+		t.Errorf("roster = %+v, want only Ann's night, untouched", got)
+	}
+}
+
+// AC-57: a published roster's publishedAt is in the organisation's time
+// zone, as its shifts' times are.
+func TestAC57PublishedAtIsInTheOrganisationsTimeZone(t *testing.T) {
+	r := setUpRostered(t, newOrgFixture(t, testdb.New(t), nil))
+	r.addShift(t, r.ann, r.night, 1)
+	testdb.InOrg(t, r.pool, r.org.ID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(context.Background(),
+			"UPDATE rosters SET status = 'published', published_at = now() WHERE unit_id = $1 AND month = $2::date",
+			r.ward.ID, r.month.First())
+		return err
+	})
+	got := decodeBody[map[string]any](t, r.staff.mustDo(http.MethodGet, r.rosterPath(r.ward.ID), nil, http.StatusOK))
+	at, _ := got["publishedAt"].(string)
+	if got["status"] != "published" || !strings.HasSuffix(at, "+07:00") {
+		t.Errorf("status %v, publishedAt %q; want published, in Asia/Bangkok (+07:00)", got["status"], at)
+	}
+}
