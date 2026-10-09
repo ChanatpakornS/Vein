@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 5)
 acs: [AC-21, AC-11, AC-57]
 deferred: []
 depends_on: [VEIN-056]
-status: todo
+status: dev
 ---
 
 # VEIN-057 — Open a shift's detail in the browser
