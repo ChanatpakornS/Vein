@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 9)
 acs: [AC-13, AC-16]
 deferred: []
 depends_on: [VEIN-049]
-status: qa
+status: feedback
 ---
 
 # VEIN-050 — Import a roster and download its template in the browser
@@ -40,8 +40,24 @@ A Roster Manager downloads the template, uploads a filled workbook, reviews the 
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** server `gofmt`, `vet`, `go test -race -count=1 -cover ./...` exit 0; web `typecheck`, `lint`, `format:check`, `test:json` (439, 0 skipped) exit 0; coverage `--ticket VEIN-050 --check` PASS; Chromium run 33 checks ALL PASS.
+- **Tests added:** commit `4079021`, `src/web/src/screens/RosterImportAC.test.tsx` (every problem by line and column in en and th; the size limit; the template button; viewers; protected shifts as conflicts and apply with the preview's fingerprint and revision; a stale preview in Thai).
+- **Browser:** template downloaded through the UI; a bad header (AG1 = 31) refused with its cell and expected value; the edited workbook previews its problems by line and column in Thai, applies exactly the 5 valid shifts; after publishing, a traded shift and a vacancy (set in SQL) are listed as the 2 conflicts on re-import at 360 px and stay byte-for-byte unchanged; a stale preview is refused and the import button removed; a viewer sees no import and gets 403; no overflow, no CSP errors.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-13 | `RosterImport.test.tsx`, `browser.test.ts`, `RosterImportAC.test.tsx` AC-13, `TestAC13EveryRosterProblemCodeHasATextInBothLanguages`, browser run | pass |
+| AC-16 | `RosterImport.test.tsx` AC-16, `RosterImportAC.test.tsx` AC-16, server AC-16 tests, browser run | pass |
+
+- **Notes:** headless Chromium in this container saves a non-ASCII download name as `download` unless `LANG` is set (environment only).
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-09
+
+- **Blocking:**
+  1. `RosterImport.tsx:98-105`: the template is saved in a per-call `onSuccess`, so a unit or month change during the request drops the download silently, and a throw from `browser.save` skips `template.reset()` (the staff-named file stays in memory) and shows nothing; save in `try/finally` that always resets, and show a failure. (review)
+  2. `browser.ts:13-23`: the object URL is revoked after 0 ms, which some browsers read before the download starts, and it leaks if `click()` throws; revoke in `finally` after a delay, tested with fake timers. (review)
+- **Non-blocking** (ride along): apply sends the file the preview was made from, and any revision mismatch asks for a new check; the oversize message is an alert tied to the input, and the preview counts a status; sort removals with former members first on the server before the 500 cap; roster wording for `import_empty` and `import_too_large`, and a test of the import route's error codes in both files; "column E" and "whole row" wording (keep QA's assertions passing); an unknown holder reads as unknown, not as a former member.
