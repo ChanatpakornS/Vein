@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 10)
 acs: [AC-01, AC-02, AC-03, AC-04]
 deferred: []
 depends_on: [VEIN-036]
-status: qa
+status: feedback
 ---
 
 # VEIN-037 — Edit the tree, tracks and shift types in the browser
@@ -42,8 +42,24 @@ The screens `/admin/units`, `/admin/tracks` and `/admin/shift-types` add and edi
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `pnpm typecheck`, `lint`, `format:check`, `build` exit 0; `pnpm test:json` exit 0 (149 tests, 0 skipped); `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0; coverage with Vitest results `--ticket VEIN-037 --check` PASS (AC-01 to AC-04); a Chromium run of the three screens against the real API, in Thai and English, with no CSP or page errors.
+- **Tests added:** commit `1f4a5ea`, `src/web/src/screens/AdminStructure.qa.test.tsx` (26 tests against stateful fake APIs that apply the server's refusals).
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-01 | units at any depth under the parent picked; rename sends only the name; a move takes the subtree; a move under its own unit is refused; refusals, pending and read errors; Thai | pass |
+| AC-02 | boundaries marked and unmarked; the root always a boundary; a new unit not a boundary | pass |
+| AC-03 | tracks with ordered ranks; a single rank; refusals; pending; Thai | pass |
+| AC-04 | types per track and unit or whole organisation, across midnight; edit and cancel; refusals incl. code length and uniqueness per track; pending; Thai | pass |
+
+- **Notes:** the move picker still offers a unit's descendants (the API refuses with a clear message); a type ending at 00:00 shows no next-day mark; with no tracks the shift-type form sends an empty `trackId`.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-09
+
+- **Blocking:**
+  1. `ShiftTypesScreen.tsx:121,133`: with no tracks (the checklist allows shift types before tracks), the form sends an empty `trackId` and the person reads only "Not found." Show a note with a link to the tracks screen instead of the form when there are no tracks, in both languages. (review; QA note)
+- **Non-blocking** (ride along): an empty state on the tracks screen (`TracksScreen.tsx:22-34`); the shift-type edit form takes its values from the current list row, not a snapshot (`ShiftTypesScreen.tsx:22`); an edit form takes focus when it opens, and the empty table header gets an accessible name. Left: hiding a unit's descendants in the move picker (the API refuses with a clear message, and QA's test drives that refusal); a lost update when two admins edit one shift type; the 00:00 + 1440 display.
