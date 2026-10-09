@@ -1,0 +1,152 @@
+'use client';
+
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { useTranslation } from 'react-i18next';
+import { useShiftTypes, useTracks, useUnits, type ShiftType, type Track } from '../api/admin';
+import { ApiError } from '../api/client';
+import { isID, unitPath, useVein, type VeinChange, type VeinEvent } from '../api/veins';
+import { ErrorMessage } from '../components/ErrorMessage';
+import { ShiftBadge } from '../components/ShiftBadge';
+import { ShiftTimes } from '../components/ShiftTimes';
+import { formatDate, formatInstant, isTimeZone } from '../i18n/format';
+
+// VeinDetailScreen shows one shift, which /shifts/detail?id=… names (AC-21):
+// its unit with the units above it, date, type and times, track and minimum
+// rank, holder and status, and its history, oldest first. Dates are in the
+// reader's language, in Thai with Buddhist-era years (AC-11); times are in
+// the organisation's time zone (AC-57). A shift the person may not see
+// reads as one that does not exist, as the API answers it. It reads the
+// query string, so its page renders it inside a Suspense boundary.
+export function VeinDetailScreen() {
+  const { t, i18n } = useTranslation();
+  const lng = i18n.language;
+  const id = useSearchParams().get('id') ?? '';
+  const vein = useVein(id);
+  const units = useUnits();
+  const tracks = useTracks();
+  const types = useShiftTypes();
+  const error = vein.error ?? units.error ?? tracks.error ?? types.error;
+  const missing = !isID(id) || (vein.error instanceof ApiError && vein.error.code === 'not_found');
+  const v = vein.data;
+  const loading =
+    !missing && !error && (!v || units.isPending || tracks.isPending || types.isPending);
+  const type = types.data?.find((st) => st.id === v?.shiftTypeId);
+  const track = tracks.data?.find((tr) => tr.id === v?.trackId);
+  const zone = v?.timeZone ?? '';
+  return (
+    <section className="flex flex-col gap-4">
+      <Link href="/" className="self-start underline">
+        {t('vein.home')}
+      </Link>
+      <h1 className="text-xl font-semibold">{t('vein.title')}</h1>
+      {missing ? <p role="alert">{t('vein.notFound')}</p> : <ErrorMessage error={error} />}
+      {loading && <p>{t('app.loading')}</p>}
+      {v && !loading && !isTimeZone(zone) && (
+        <p role="alert" className="text-red-700">
+          {t('roster.badZone', { zone })}
+        </p>
+      )}
+      {v && !loading && isTimeZone(zone) && (
+        <>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+            <dt className="font-medium">{t('vein.unit')}</dt>
+            <dd>
+              {unitPath(units.data ?? [], v.unitId)
+                .map((u) => u.name)
+                .join(' › ')}
+            </dd>
+            <dt className="font-medium">{t('vein.date')}</dt>
+            <dd>{formatDate(v.date, lng)}</dd>
+            <dt className="font-medium">{t('vein.type')}</dt>
+            <dd>
+              <ShiftBadge type={type} /> {type?.label}
+            </dd>
+            <dt className="font-medium">{t('vein.times')}</dt>
+            <dd>
+              <ShiftTimes shift={v} zone={zone} />
+            </dd>
+            <dt className="font-medium">{t('vein.track')}</dt>
+            <dd>{track?.name}</dd>
+            <dt className="font-medium">{t('vein.minRank')}</dt>
+            <dd>{track?.ranks.find((r) => r.id === v.minRankId)?.name}</dd>
+            <dt className="font-medium">{t('vein.holder')}</dt>
+            <dd>{v.holder?.name ?? t('vein.vacancy')}</dd>
+            <dt className="font-medium">{t('vein.status')}</dt>
+            <dd>
+              {t(`vein.statuses.${v.status}`)}
+              {v.rosterStatus === 'draft' && ` · ${t('vein.draft')}`}
+            </dd>
+          </dl>
+          <h2 className="font-semibold">{t('vein.history')}</h2>
+          <ol className="flex flex-col gap-2">
+            {v.history.map((e, i) => (
+              <li key={i}>
+                <span className="block text-sm text-slate-600">
+                  {formatInstant(e.at, zone, lng)}
+                </span>
+                {t(`vein.actions.${actionKey(e)}`, { actor: e.actor })}
+                {e.changes.length > 0 && (
+                  <ul className="ms-4 list-disc text-sm">
+                    {e.changes.map((c) => (
+                      <li key={c.field}>
+                        {t('vein.change', {
+                          field: t(`vein.fields.${c.field}`),
+                          from: valueOf(c, 'from', lng, types.data ?? [], tracks.data ?? []),
+                          to: valueOf(c, 'to', lng, types.data ?? [], tracks.data ?? []),
+                        })}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+    </section>
+  );
+}
+
+// actionKey is the text key of an event's action; one this app does not
+// know yet reads as a change.
+function actionKey(e: VeinEvent): 'created' | 'updated' | 'published' | 'other' {
+  switch (e.action) {
+    case 'shift.created':
+      return 'created';
+    case 'shift.updated':
+      return 'updated';
+    case 'roster.published':
+      return 'published';
+    default:
+      return 'other';
+  }
+}
+
+// valueOf is one side of a change as the reader reads it: a date in their
+// language, a shift type by its code and label, a rank by its name, a
+// holder by the name the API gives, and — for none.
+function valueOf(
+  c: VeinChange,
+  side: 'from' | 'to',
+  language: string,
+  types: ShiftType[],
+  tracks: Track[],
+): string {
+  const value = c[side];
+  if (value === undefined || value === '') {
+    return '—';
+  }
+  switch (c.field) {
+    case 'date':
+      return formatDate(value, language);
+    case 'shiftType': {
+      const st = types.find((x) => x.id === value);
+      return st ? `${st.code} ${st.label}` : '?';
+    }
+    case 'minRank':
+      return tracks.flatMap((tr) => tr.ranks).find((r) => r.id === value)?.name ?? '?';
+    case 'holder':
+      return value;
+  }
+}

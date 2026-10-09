@@ -460,5 +460,39 @@
     "older": "{{count}} older unread notices are not shown here.",
     "older_one": "1 older unread notice is not shown here.",
     "markRead": "Mark all as read"
+  },
+  "vein": {
+    "home": "Back to home",
+    "title": "Shift",
+    "notFound": "This shift does not exist, or it is not yours to see.",
+    "unit": "Unit",
+    "date": "Date",
+    "type": "Type",
+    "times": "Times",
+    "track": "Track",
+    "minRank": "Minimum rank",
+    "holder": "Holder",
+    "vacancy": "Vacancy",
+    "status": "Status",
+    "statuses": {
+      "rostered": "As rostered",
+      "traded": "Traded",
+      "vacancy": "Vacancy"
+    },
+    "draft": "Draft, not published yet",
+    "history": "History",
+    "actions": {
+      "created": "{{actor}} added this shift",
+      "updated": "{{actor}} changed this shift",
+      "published": "{{actor}} published the roster",
+      "other": "{{actor}} changed this shift"
+    },
+    "fields": {
+      "date": "Date",
+      "shiftType": "Type",
+      "holder": "Holder",
+      "minRank": "Minimum rank"
+    },
+    "change": "{{field}}: {{from}} → {{to}}"
   }
 }

@@ -9,6 +9,7 @@ import { ApiError } from '../api/client';
 import { useOrg, useSession } from '../api/queries';
 import { rosterKeys, rosterUnits, usePublish, useRoster, type Roster } from '../api/roster';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { NextDay } from '../components/NextDay';
 import { UnitSelect } from '../components/UnitSelect';
 import {
   addMonths,
@@ -311,21 +312,6 @@ function RosterView({
         />
       )}
     </>
-  );
-}
-
-// NextDay marks a shift that ends on the day after it starts (AC-57). It
-// is an element with the marker as its accessible name, which screen
-// readers announce, and which the stylesheet shows after the times; it
-// adds no text of its own, so the shift's line reads as it did.
-function NextDay() {
-  const { t } = useTranslation();
-  return (
-    <span
-      role="img"
-      aria-label={t('roster.nextDay')}
-      className="ms-1 after:content-[attr(aria-label)]"
-    />
   );
 }
 
