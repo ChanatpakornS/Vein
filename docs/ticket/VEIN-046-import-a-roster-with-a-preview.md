@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 5)
 acs: [AC-13, AC-16]
 deferred: [AC-13, AC-16]
 depends_on: [VEIN-045]
-status: todo
+status: dev
 ---
 
 # VEIN-046 — Import a roster with a preview
