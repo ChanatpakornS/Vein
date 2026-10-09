@@ -74,12 +74,21 @@ export function useSession() {
 }
 
 // useSessionMutation runs a call that answers the session, and keeps the
-// answer as the session, so the next screen has it at once.
+// answer as the session, so the next screen has it at once. When the answer
+// is another person's, or the cache cannot say whose its data is, it first
+// forgets everything the cache holds but the organisation and the session,
+// so no one sees what was loaded for someone else.
 function useSessionMutation<T>(call: (input: T) => Promise<Session>) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: call,
     onSuccess: (session) => {
+      const before = client.getQueryData<Session | null>(keys.session);
+      if (before?.person.id !== session.person.id) {
+        client.removeQueries({
+          predicate: (q) => q.queryKey[0] !== keys.org[0] && q.queryKey[0] !== keys.session[0],
+        });
+      }
       client.setQueryData(keys.session, session);
     },
   });

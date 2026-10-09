@@ -17,7 +17,8 @@ export function session(overrides: Partial<Session> = {}): Session {
 // the given replies.
 export function serve(replies: Record<string, Reply>) {
   return mockFetch({
-    'GET /api/v1/org': () => json({ name: 'โรงพยาบาลวัฒนา', slug: 'wattana' }),
+    'GET /api/v1/org': () =>
+      json({ name: 'โรงพยาบาลวัฒนา', slug: 'wattana', defaultLanguage: 'th' }),
     ...replies,
   });
 }

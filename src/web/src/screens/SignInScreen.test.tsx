@@ -1,11 +1,13 @@
-import { screen, waitFor } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { keys, newQueryClient } from '../api/queries';
 import { setLanguage } from '../i18n';
 import { apiError, json } from '../test/fetch';
 import { location } from '../test/navigation';
 import { renderAt } from '../test/render';
 import { serve, session } from '../test/session';
-import { SignInScreen } from './SignInScreen';
+import { SignInScreen, safeNext } from './SignInScreen';
 
 describe('signing in with a password', () => {
   it('signs in with staff ID and password and goes home', async () => {
@@ -22,6 +24,46 @@ describe('signing in with a password', () => {
       path: '/api/v1/session',
       body: { staffId: 'A0001', password: 'correct horse 1' },
     });
+  });
+
+  it('opens the page the person was sent from, and only a page of this app', async () => {
+    serve({ 'POST /api/v1/session': () => json(session()) });
+    renderAt(<SignInScreen />, '/sign-in?next=%2Flink-line%3Fresult%3Dfailed');
+    await userEvent.type(await screen.findByLabelText('รหัสพนักงาน'), 'A0001');
+    await userEvent.type(screen.getByLabelText('รหัสผ่าน'), 'correct horse 1');
+    await userEvent.click(screen.getByRole('button', { name: 'เข้าสู่ระบบ' }));
+    await waitFor(() => {
+      expect(location()).toBe('/link-line?result=failed');
+    });
+    for (const next of ['//evil.example/', '/\\evil.example', 'https://evil.example/', null]) {
+      expect(safeNext(next)).toBe('/');
+    }
+  });
+
+  it('forgets what was loaded for another person', async () => {
+    serve({
+      'POST /api/v1/session': () =>
+        json(
+          session({
+            person: { id: '0b5f7f2b-0000-4c47-9d1a-6f1c2a526a0e', staffId: 'B0002', name: 'B' },
+          }),
+        ),
+    });
+    const client = newQueryClient();
+    client.setQueryData(keys.session, null);
+    client.setQueryData(['setup'], { steps: [] });
+    render(
+      <QueryClientProvider client={client}>
+        <SignInScreen />
+      </QueryClientProvider>,
+    );
+    await userEvent.type(await screen.findByLabelText('รหัสพนักงาน'), 'B0002');
+    await userEvent.type(screen.getByLabelText('รหัสผ่าน'), 'correct horse 1');
+    await userEvent.click(screen.getByRole('button', { name: 'เข้าสู่ระบบ' }));
+    await waitFor(() => {
+      expect(location()).toBe('/');
+    });
+    expect(client.getQueryData(['setup'])).toBeUndefined();
   });
 
   it('says when sign-in is locked, and until when', async () => {

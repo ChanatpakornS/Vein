@@ -1,11 +1,13 @@
 'use client';
 
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslation } from 'react-i18next';
 import { useOrg, useSession, useSignOut } from '../api/queries';
 import { ErrorMessage } from '../components/ErrorMessage';
 
-// HomeScreen welcomes the signed-in person to their hospital. SessionGate
+// HomeScreen welcomes the signed-in person to their hospital, and leads a
+// person who may manage the organisation to its setup (AC-07). SessionGate
 // lets only a person who has set a password reach it. It shows loading only
 // while the hospital is on its way; if the hospital cannot be loaded, Frame
 // says why.
@@ -22,6 +24,11 @@ export function HomeScreen() {
       </h1>
       {org.isPending && <p>{t('app.loading')}</p>}
       {org.data && <p>{t('home.welcome', { org: org.data.name })}</p>}
+      {session.data?.grants.some((g) => g.permissions.includes('org.manage')) && (
+        <Link href="/admin" className="self-start underline">
+          {t('home.admin')}
+        </Link>
+      )}
       <ErrorMessage error={signOut.error} />
       <button
         type="button"

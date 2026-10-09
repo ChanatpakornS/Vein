@@ -113,7 +113,7 @@ describe('AC-09 first sign-in asks to link LINE, with explicit consent', () => {
     });
   }
 
-  it('sends a person whose session has ended to sign in', async () => {
+  it('sends a person whose session has ended to sign in, and back here after', async () => {
     serve({
       'GET /api/v1/session': () => json(session()),
       'POST /api/v1/line/link': () => apiError(401, 'no_session'),
@@ -127,7 +127,7 @@ describe('AC-09 first sign-in asks to link LINE, with explicit consent', () => {
     await userEvent.click(await screen.findByLabelText(consent));
     await userEvent.click(screen.getByRole('button', { name: 'เชื่อมต่อ LINE' }));
     await waitFor(() => {
-      expect(location()).toBe('/sign-in');
+      expect(location()).toBe('/sign-in?next=%2Flink-line');
     });
   });
 

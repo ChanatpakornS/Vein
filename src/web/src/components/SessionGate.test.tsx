@@ -17,6 +17,14 @@ describe('AC-09 first sign-in: the session gate', () => {
     expect(screen.queryByText('member page')).not.toBeInTheDocument();
   });
 
+  it('sends a visitor without a session to sign in, and back to this page after', async () => {
+    serve({ 'GET /api/v1/session': () => apiError(401, 'no_session') });
+    renderAt(<SessionGate>member page</SessionGate>, '/link-line?result=failed');
+    await waitFor(() => {
+      expect(location()).toBe('/sign-in?next=%2Flink-line%3Fresult%3Dfailed');
+    });
+  });
+
   it('sends a person who has no password yet to set one', async () => {
     serve({ 'GET /api/v1/session': () => json(session({ passwordSet: false })) });
     renderAt(<SessionGate>member page</SessionGate>, '/link-line');

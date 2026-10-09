@@ -105,6 +105,10 @@ describe('the home screen', () => {
     });
     expect(client.getQueryData(keys.session)).toBeNull();
     expect(client.getQueryData(['shifts'])).toBeUndefined();
-    expect(client.getQueryData(keys.org)).toEqual({ name: 'โรงพยาบาลวัฒนา', slug: 'wattana' });
+    expect(client.getQueryData(keys.org)).toEqual({
+      name: 'โรงพยาบาลวัฒนา',
+      slug: 'wattana',
+      defaultLanguage: 'th',
+    });
   });
 });

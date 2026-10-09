@@ -1,4 +1,4 @@
-import { applyStoredLanguage, i18n, setLanguage } from '.';
+import { applyDefaultLanguage, applyStoredLanguage, i18n, setLanguage } from '.';
 
 // Storage that refuses every read and write, as LINE's in-app browser and
 // Safari do when the person blocks site data.
@@ -35,6 +35,22 @@ describe('the language choice', () => {
     expect(() => {
       applyStoredLanguage();
     }).not.toThrow();
+    expect(i18n.language).toBe('th');
+  });
+});
+
+describe("AC-08 the organisation's default language", () => {
+  it('applies where this browser has kept no choice, and is not kept', () => {
+    localStorage.clear();
+    applyDefaultLanguage('en');
+    expect(i18n.language).toBe('en');
+    expect(document.documentElement.lang).toBe('en');
+    expect(localStorage.getItem('vein.language')).toBeNull();
+  });
+
+  it("gives way to this browser's own choice", () => {
+    setLanguage('th');
+    applyDefaultLanguage('en');
     expect(i18n.language).toBe('th');
   });
 });

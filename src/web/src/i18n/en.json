@@ -1,6 +1,12 @@
 {
-  "app": { "loading": "Loading…" },
-  "language": { "th": "ไทย", "en": "English", "label": "Language" },
+  "app": {
+    "loading": "Loading…"
+  },
+  "language": {
+    "th": "ไทย",
+    "en": "English",
+    "label": "Language"
+  },
   "org": {
     "notFound": "No hospital uses this address. Check the web address.",
     "unavailable": "Vein cannot be reached right now. Please try again."
@@ -8,9 +14,13 @@
   "home": {
     "welcome": "Welcome to {{org}}",
     "hello": "Hello, {{name}}",
-    "signOut": "Sign out"
+    "signOut": "Sign out",
+    "admin": "Set up the hospital"
   },
-  "notFound": { "title": "Page not found", "home": "Back to the home page" },
+  "notFound": {
+    "title": "Page not found",
+    "home": "Back to the home page"
+  },
   "signIn": {
     "title": "Sign in",
     "staffId": "Staff ID",
@@ -74,5 +84,23 @@
     "bad_origin": "This request did not come from the hospital's own address. Reload the page, or open the app from the hospital's own web address.",
     "payload_too_large": "What was sent is too large.",
     "unsupported_media_type": "Vein cannot read what was sent. Reload the page and try again."
+  },
+  "admin": {
+    "title": "Set up your hospital",
+    "back": "Back to the setup checklist",
+    "progress": "{{done}} of {{total}} steps done",
+    "done": "Done",
+    "open": "Not done",
+    "markDone": "Mark {{step}} done",
+    "reopen": "Reopen {{step}}",
+    "steps": {
+      "tree": "Unit tree",
+      "tracks": "Tracks and ranks",
+      "shift_types": "Shift types",
+      "people": "People",
+      "roles": "Roles",
+      "rules": "Rules",
+      "settings": "Settings"
+    }
   }
 }

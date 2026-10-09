@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../api/client';
@@ -10,11 +10,14 @@ import { ErrorMessage } from '../components/ErrorMessage';
 import { Field } from '../components/Field';
 import { useFocusOnError } from '../components/useFocusOnError';
 
-// SignInScreen signs a person in with their staff ID and password. Once
-// signed in the form stays disabled until the next screen opens.
+// SignInScreen signs a person in with their staff ID and password, then
+// opens the page SessionGate sent them from (?next=), or home. Once signed
+// in the form stays disabled until the next screen opens. It reads the
+// query string, so its page wraps it in <Suspense>.
 export function SignInScreen() {
   const { t } = useTranslation();
   const router = useRouter();
+  const next = safeNext(useSearchParams().get('next'));
   const signIn = useSignIn();
   const [staffId, setStaffId] = useState('');
   const [password, setPassword] = useState('');
@@ -37,7 +40,7 @@ export function SignInScreen() {
           { staffId, password },
           {
             onSuccess: (session) => {
-              router.replace(session.passwordSet ? '/' : '/set-password');
+              router.replace(session.passwordSet ? next : '/set-password');
             },
             onError: () => {
               sending.current = false;
@@ -79,4 +82,10 @@ export function SignInScreen() {
       </Link>
     </form>
   );
+}
+
+// safeNext is next if it is a path of this app, else home, so a link that
+// names another site cannot send a person there after signing in.
+export function safeNext(next: string | null): string {
+  return next?.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\') ? next : '/';
 }
