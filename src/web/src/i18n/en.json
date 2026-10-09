@@ -217,7 +217,10 @@
     "unknown_role": "This role does not exist.",
     "role_name_taken": "Another role has this name.",
     "already_assigned": "The person already has this role at this unit.",
-    "assignee_inactive": "This person is switched off. Switch them back on before giving a role."
+    "assignee_inactive": "This person is switched off. Switch them back on before giving a role.",
+    "cutoff_invalid": "The trade cutoff is 1 to {{max}} hours.",
+    "language_invalid": "Pick Thai or English.",
+    "line_channel_invalid": "Check the channel ID (6 to 20 digits), the secret (32 characters, 0 to 9 and a to f) and the access token, as LINE shows them."
   },
   "admin": {
     "title": "Set up your hospital",
@@ -278,5 +281,67 @@
     "noTracks": "A shift type belongs to a track. Add a track first.",
     "addTrackFirst": "Add a track",
     "actions": "Actions"
+  },
+  "rules": {
+    "title": "Rules",
+    "intro": "A new organisation starts with these rules. Changing them comes in a later release; the trade cutoff is set in Settings.",
+    "rule": "Rule",
+    "nursing": "Nursing",
+    "medicine": "Medicine",
+    "severity": "When broken",
+    "cutoffLink": "Set the trade cutoff in Settings",
+    "name": {
+      "eligibility": "Eligibility",
+      "overlap": "No overlapping shifts",
+      "cutoff": "Trade cutoff before the shift starts",
+      "rest": "Minimum rest between shifts",
+      "duty": "Maximum continuous duty",
+      "week": "Maximum hours in any 7 days",
+      "days": "Maximum consecutive working days",
+      "typeQuota": "Monthly quota per shift type",
+      "tradeQuota": "Monthly trade quota",
+      "reason": "Reason required on release",
+      "onTop": "On-top field visible"
+    },
+    "value": {
+      "hours": "{{hours}} h",
+      "alwaysOn": "Always on",
+      "on": "On",
+      "off": "Off",
+      "typeQuota": "ชบ at most 2",
+      "inSettings": "Set in Settings"
+    },
+    "severities": {
+      "block": "Blocks",
+      "override": "Needs an override",
+      "toggle": "On or off"
+    }
+  },
+  "settings": {
+    "title": "Settings",
+    "forbidden": "Only an Org Admin of the whole organisation can change settings.",
+    "cutoff": "Trade cutoff: hours before a shift starts",
+    "language": "Default language",
+    "save": "Save",
+    "saved": "Saved.",
+    "line": "LINE Official Account",
+    "lineHint": "From the LINE Developers console: the LINE Login channel's ID and secret, and the Messaging API channel's access token. The secret and token are not shown again.",
+    "lineChannelId": "LINE Login channel ID",
+    "lineChannelIdHint": "6 to 20 digits.",
+    "lineSecret": "LINE Login channel secret",
+    "lineSecretHint": "32 characters, 0 to 9 and a to f.",
+    "lineToken": "Messaging API channel access token",
+    "lineLinksCleared": "Connecting a channel other than the one in use clears every staff member’s LINE link: each of them links LINE again.",
+    "lineConnect": "Connect LINE",
+    "lineChange": "Change the channel or its secret and token",
+    "lineChangeSubmit": "Change the LINE channel",
+    "lineSaved": "LINE is connected.",
+    "lineConnected": "Connected: channel {{id}}, since {{at}}.",
+    "lineConnectedNoDate": "Connected: channel {{id}}.",
+    "lineDisconnect": "Disconnect LINE",
+    "lineDisconnectConfirm": "Disconnect LINE? Every staff member’s LINE link is cleared, and each of them links LINE again.",
+    "lineDisconnectYes": "Yes, disconnect LINE",
+    "lineDisconnectNo": "Keep LINE connected",
+    "lineDisconnected": "LINE is disconnected."
   }
 }

@@ -216,7 +216,10 @@
     "unknown_role": "ไม่พบบทบาทนี้",
     "role_name_taken": "มีบทบาทชื่อนี้อยู่แล้ว",
     "already_assigned": "บุคลากรมีบทบาทนี้ที่หน่วยงานนี้อยู่แล้ว",
-    "assignee_inactive": "บุคลากรนี้ถูกปิดการใช้งาน โปรดเปิดใช้งานก่อนมอบบทบาท"
+    "assignee_inactive": "บุคลากรนี้ถูกปิดการใช้งาน โปรดเปิดใช้งานก่อนมอบบทบาท",
+    "cutoff_invalid": "เวลาปิดการแลกเวรต้องอยู่ระหว่าง 1 ถึง {{max}} ชั่วโมง",
+    "language_invalid": "โปรดเลือกภาษาไทยหรืออังกฤษ",
+    "line_channel_invalid": "โปรดตรวจสอบรหัสช่อง (ตัวเลข 6 ถึง 20 หลัก) secret (32 ตัวอักษร 0 ถึง 9 และ a ถึง f) และ access token ตามที่ LINE แสดง"
   },
   "admin": {
     "title": "ตั้งค่าโรงพยาบาล",
@@ -277,5 +280,67 @@
     "noTracks": "ประเภทเวรต้องอยู่ในสายงาน โปรดเพิ่มสายงานก่อน",
     "addTrackFirst": "เพิ่มสายงาน",
     "actions": "จัดการ"
+  },
+  "rules": {
+    "title": "กฎ",
+    "intro": "องค์กรใหม่เริ่มต้นด้วยกฎเหล่านี้ การแก้ไขกฎจะมาในรุ่นถัดไป ส่วนเวลาปิดการแลกเวรตั้งได้ที่การตั้งค่า",
+    "rule": "กฎ",
+    "nursing": "พยาบาล",
+    "medicine": "แพทย์",
+    "severity": "เมื่อผิดกฎ",
+    "cutoffLink": "ตั้งเวลาปิดการแลกเวรที่การตั้งค่า",
+    "name": {
+      "eligibility": "สิทธิ์ในการรับเวร",
+      "overlap": "ห้ามเวรซ้อนกัน",
+      "cutoff": "ปิดการแลกเวรก่อนเริ่มเวร",
+      "rest": "เวลาพักขั้นต่ำระหว่างเวร",
+      "duty": "ทำงานต่อเนื่องได้ไม่เกิน",
+      "week": "ชั่วโมงสูงสุดใน 7 วันใดๆ",
+      "days": "ทำงานติดต่อกันได้ไม่เกิน (วัน)",
+      "typeQuota": "โควตาต่อเดือนตามประเภทเวร",
+      "tradeQuota": "โควตาการแลกเวรต่อเดือน",
+      "reason": "ต้องระบุเหตุผลเมื่อปล่อยเวร",
+      "onTop": "แสดงช่องเวรเสริม"
+    },
+    "value": {
+      "hours": "{{hours}} ชม.",
+      "alwaysOn": "เปิดเสมอ",
+      "on": "เปิด",
+      "off": "ปิด",
+      "typeQuota": "ชบ ไม่เกิน 2",
+      "inSettings": "ตั้งที่การตั้งค่า"
+    },
+    "severities": {
+      "block": "ห้าม",
+      "override": "ต้องได้รับการยกเว้น",
+      "toggle": "เปิดหรือปิด"
+    }
+  },
+  "settings": {
+    "title": "การตั้งค่า",
+    "forbidden": "เฉพาะผู้ดูแลองค์กรของทั้งองค์กรเท่านั้นที่เปลี่ยนการตั้งค่าได้",
+    "cutoff": "ปิดการแลกเวร: กี่ชั่วโมงก่อนเริ่มเวร",
+    "language": "ภาษาเริ่มต้น",
+    "save": "บันทึก",
+    "saved": "บันทึกแล้ว",
+    "line": "LINE Official Account",
+    "lineHint": "จาก LINE Developers console: รหัสและ secret ของช่อง LINE Login และ access token ของช่อง Messaging API ระบบจะไม่แสดง secret และ token อีก",
+    "lineChannelId": "รหัสช่อง LINE Login",
+    "lineChannelIdHint": "ตัวเลข 6 ถึง 20 หลัก",
+    "lineSecret": "Secret ของช่อง LINE Login",
+    "lineSecretHint": "32 ตัวอักษร ได้แก่ 0 ถึง 9 และ a ถึง f",
+    "lineToken": "Access token ของช่อง Messaging API",
+    "lineLinksCleared": "การเชื่อมต่อช่องอื่นที่ไม่ใช่ช่องที่ใช้อยู่จะยกเลิกการเชื่อม LINE ของบุคลากรทุกคน และทุกคนต้องเชื่อม LINE ใหม่",
+    "lineConnect": "เชื่อมต่อ LINE",
+    "lineChange": "เปลี่ยนช่อง หรือ secret และ token",
+    "lineChangeSubmit": "เปลี่ยนช่อง LINE",
+    "lineSaved": "เชื่อมต่อ LINE แล้ว",
+    "lineConnected": "เชื่อมต่อแล้ว: ช่อง {{id}} ตั้งแต่ {{at}}",
+    "lineConnectedNoDate": "เชื่อมต่อแล้ว: ช่อง {{id}}",
+    "lineDisconnect": "ยกเลิกการเชื่อมต่อ LINE",
+    "lineDisconnectConfirm": "ยกเลิกการเชื่อมต่อ LINE หรือไม่ การเชื่อม LINE ของบุคลากรทุกคนจะถูกยกเลิก และทุกคนต้องเชื่อม LINE ใหม่",
+    "lineDisconnectYes": "ใช่ ยกเลิกการเชื่อมต่อ LINE",
+    "lineDisconnectNo": "เชื่อมต่อ LINE ต่อไป",
+    "lineDisconnected": "ยกเลิกการเชื่อมต่อ LINE แล้ว"
   }
 }

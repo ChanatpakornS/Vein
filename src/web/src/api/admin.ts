@@ -14,6 +14,9 @@ export type ImportProblem = components['schemas']['ImportProblem'];
 export type Role = components['schemas']['Role'];
 export type RoleRef = components['schemas']['RoleRef'];
 export type Permission = components['schemas']['Permission'];
+export type Settings = components['schemas']['Settings'];
+export type SettingsChange = components['schemas']['SettingsChange'];
+export type LineConnect = components['schemas']['LineConnect'];
 
 // adminKeys are the query keys of the setup screens' data (Plan 3).
 export const adminKeys = {
@@ -24,6 +27,7 @@ export const adminKeys = {
   people: ['people'] as const,
   roles: ['roles'] as const,
   assignments: ['role-assignments'] as const,
+  settings: ['settings'] as const,
 };
 
 // stepPages are the screens of the setup checklist's steps (AC-07).
@@ -314,6 +318,61 @@ export function useUnassign() {
     adminKeys.assignments,
     async (id: string) => {
       unwrapEmpty(await api.DELETE('/role-assignments/{id}', { params: { path: { id } } }));
+    },
+    [keys.session],
+  );
+}
+
+// useSettings is the organisation's settings (AC-08); the API answers them
+// only to an Org Admin of the root.
+export function useSettings() {
+  return useQuery({
+    queryKey: adminKeys.settings,
+    queryFn: async () => unwrap(await api.GET('/settings')),
+  });
+}
+
+// useSaveSettings sets the trade cutoff and the default language, and
+// reloads the organisation, which carries the language the app starts in. A
+// refusal reloads the settings, which may be out of date.
+export function useSaveSettings() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: SettingsChange) => unwrap(await api.PUT('/settings', { body })),
+    onSuccess: async (settings) => {
+      client.setQueryData(adminKeys.settings, settings);
+      await client.invalidateQueries({ queryKey: keys.org });
+    },
+    onError: () => client.invalidateQueries({ queryKey: adminKeys.settings }),
+  });
+}
+
+// useConnectLine connects the organisation's LINE Official Account, or
+// replaces its channel. The secret and token it sends leave the cache as
+// soon as no screen shows the outcome (gcTime 0). A new login channel
+// clears the staff's LINE links, the admin's own among them, so the session
+// is reloaded too.
+export function useConnectLine() {
+  const client = useQueryClient();
+  return useMutation({
+    gcTime: 0,
+    mutationFn: async (body: LineConnect) => unwrap(await api.PUT('/settings/line', { body })),
+    onSuccess: async (settings) => {
+      client.setQueryData(adminKeys.settings, settings);
+      await client.invalidateQueries({ queryKey: keys.session });
+    },
+    onError: () => client.invalidateQueries({ queryKey: adminKeys.settings }),
+  });
+}
+
+// useDisconnectLine disconnects the organisation's LINE Official Account,
+// which clears the staff's LINE links; like useConnectLine, it reloads the
+// session.
+export function useDisconnectLine() {
+  return useChange(
+    adminKeys.settings,
+    async () => {
+      unwrapEmpty(await api.DELETE('/settings/line'));
     },
     [keys.session],
   );
