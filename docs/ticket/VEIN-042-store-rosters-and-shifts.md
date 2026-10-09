@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 1)
 acs: [AC-13, AC-15, AC-57]
 deferred: [AC-13, AC-15, AC-57]
 depends_on: [VEIN-041]
-status: feedback
+status: qa
 ---
 
 # VEIN-042 — Store rosters and shifts
@@ -41,6 +41,16 @@ The database stores monthly rosters and their shifts per unit, with times worked
 - **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0 (16 packages); coverage `--ticket VEIN-042 --check` PASS (AC-13, AC-15, AC-57); `pnpm check:api`, `typecheck`, `test` (291) pass.
 - **Plan deviations:** an extra subtest proves the `FirstOverlap` fix (it fails with the old condition).
 - **Not done:** none.
+
+### Round 2
+
+- **Commits:** `46a7541` VEIN-042 fix: elapsed-day shift limit, batch overlaps, stale rosters, case-insensitive IDs
+- **Files:** `internal/db/migrations/0015_rosters.sql`, `migration_pins_test.go`; `internal/roster/roster.go`, `check.go`, `store.go`, `roster_test.go`, `store_test.go`; `internal/httpapi/errors.go`, `errors_test.go`; `internal/testdb/testdb.go`, `testdb_test.go`, `testdb_internal_test.go`; `internal/rbac/store_test.go`; `web/src/i18n/en.json`, `th.json`
+- **Fixes:** (1) `shifts_times_check` uses `interval '24 hours'` (`TestAC57AShiftOfADayIsKeptOnTheDayTheClockGoesForward`, America/New_York, next spring-forward day from today). (2) `Add` refuses two overlapping shifts of one holder in one batch with `ErrOverlap` and writes none; `Add`/`Change` document D1's lock (`TestAC13AddRefusesABatchWithTwoOverlappingShiftsOfOneHolder`). (3) `skipID` and holder ids compared in any case. (4) `Touch(ctx, tx, id, revision)` refuses a stale revision with `ErrStaleRoster`, 409 `roster_stale`, texts in both languages. (5) `Build` lower-cases the roster's unit id; an unknown roster unit gives `org.ErrUnknownUnit` (`TestAC13IDsInUpperCaseNameTheSameShiftPersonAndUnit`). (6) the rbac deadlock flake came from the people tests' `ALTER TABLE persons` queueing between the two backends; new `testdb.WaitUntilWaitingOn` follows `pg_blocking_pids` through other backends, used by the developer's rbac waits.
+- **Ride-alongs:** `roster.ErrRankNotInTrack` answers 422 `rank_not_in_track`; dates read with `to_char` (`TestDatesAreReadWhateverTheDateStyle`); the DST-gap comment corrected (a skipped local time reads before the change; length is elapsed time).
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0 twice; coverage `--ticket VEIN-042 --check` PASS (AC-13 165, AC-15 167, AC-57 156); `pnpm test` 291 passed; `pnpm typecheck` exit 0.
+- **Plan deviations:** later handlers must call `roster.Touch(..., r.ID, r.Revision)`; the VEIN-043 `ErrRankNotInTrack` mapping is already done; the test database was recreated so the edited 0015 applies.
+- **Not done:** QA's `rbac/store_qa_acceptance_test.go` waits still use `WaitUntilBlockedBy`; people tests run DDL on the shared persons table (follow-up).
 
 ## QA
 
