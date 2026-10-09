@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 2)
 acs: [AC-13, AC-14, AC-15, AC-57]
 deferred: [AC-13, AC-14, AC-15, AC-57]
 depends_on: [VEIN-042]
-status: qa
+status: feedback
 ---
 
 # VEIN-043 — Read rosters and edit single shifts over the API
@@ -44,8 +44,26 @@ Members read a unit's roster for a month; a Roster Manager adds, changes and rem
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0 (16 packages, 0 skipped); new tests `-count=3` exit 0; coverage `--ticket VEIN-043 --check` PASS (AC-13 201, AC-14 30, AC-15 172, AC-57 164).
+- **Tests added:** commit `2a80dec`, `internal/httpapi/vein043_acceptance_test.go` (over real HTTP): `TestAC14RosterRoutesCheckTheCallersRoleOverHTTP`, `TestAC58RosterRoutesKeepOrganisationsApartOverHTTP`, `TestAC13SingleShiftEditsAreRefusedLikeTheImport`, `TestAC14SingleShiftEditsCountRevisionsAndAreAudited`, `TestAC57RosterTimesAreInTheOrganisationsTimeZone`, `TestAC13AChangeWaitsForAnotherRosterWriteBeforeItChecksOverlaps`.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-13 | `TestAC13SingleShiftEditsAreRefusedLikeTheImport/*`, `TestAC13AChangeWaitsForAnotherRosterWriteBeforeItChecksOverlaps`, developer's `TestAC13AShiftIsCheckedBeforeItIsSaved/*` | pass |
+| AC-14 | `TestAC14RosterRoutesCheckTheCallersRoleOverHTTP/*`, `TestAC14SingleShiftEditsCountRevisionsAndAreAudited/*`, developer's `TestAC14*` | pass |
+| AC-15 | `.../AC-15/the minimum rank defaults to the holder's and the track is the type's` | pass |
+| AC-57 | `TestAC57RosterTimesAreInTheOrganisationsTimeZone/*` (Bangkok, then Tokyo) | pass |
+
+- **Line coverage:** httpapi 87.7%, roster 87.0%, people 91.3%.
+- **Notes:** another organisation's rank as `minRankId` answers 422 `rank_not_in_track`, byte-identical to a rank that does not exist (no leak); a body without `holderId` or `shiftTypeId` answers 404 (the test requires a 4xx).
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-09
+
+- **Blocking:**
+  1. `rosters.go:311,365`: `changeShift` and `removeShift` take the organisation-wide lock before any authorization, so any signed-in person without `roster.manage` can hold the lock that every structure, people and shift-type write waits on. Call `c.authorizeAnywhere()` before `lockTree`; keep the per-unit check after the read. (review)
+  2. `rosters.go:232` `buildShift`: a missing or malformed `holderId`, `shiftTypeId` or `minRankId` answers 404 `not_found` because `db.CheckID` wraps `ErrNotFound`; answer 400 `bad_request` as `openapi.json` documents. (review; QA note; implementation Not done)
+- **Non-blocking** (ride along): `publishedAt` in the organisation's zone like the shift times (`rosters.go:106`); `recordRoster` returns `org.ErrUnknownUnit` instead of ignoring the found flag (`:434`); no shadowed `err` in `shiftLabel` (`:401`); `changeShift`'s summary in `openapi.json` names its codes. Left: one `people.Get` per non-member holder on GET (measure first); another organisation's shift id answers 404 while one in another unit answers 403.
