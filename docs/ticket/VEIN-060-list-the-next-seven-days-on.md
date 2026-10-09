@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 8)
 acs: [AC-18]
 deferred: []
 depends_on: [VEIN-059]
-status: todo
+status: dev
 ---
 
 # VEIN-060 — List the next seven days on the dashboard
