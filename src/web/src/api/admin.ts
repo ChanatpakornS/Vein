@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
-import { api, ApiError, unwrap } from './client';
+import { api, ApiError, unwrap, unwrapEmpty } from './client';
 import type { components } from './schema';
 
 export type SetupStepName = components['schemas']['SetupStepName'];
@@ -10,6 +10,9 @@ export type Track = components['schemas']['Track'];
 export type ShiftType = components['schemas']['ShiftType'];
 export type PersonDetail = components['schemas']['PersonDetail'];
 export type ImportProblem = components['schemas']['ImportProblem'];
+export type Role = components['schemas']['Role'];
+export type RoleRef = components['schemas']['RoleRef'];
+export type Permission = components['schemas']['Permission'];
 
 // adminKeys are the query keys of the setup screens' data (Plan 3).
 export const adminKeys = {
@@ -18,6 +21,8 @@ export const adminKeys = {
   tracks: ['tracks'] as const,
   shiftTypes: ['shift-types'] as const,
   people: ['people'] as const,
+  roles: ['roles'] as const,
+  assignments: ['role-assignments'] as const,
 };
 
 // stepPages are the screens of the setup checklist's steps (AC-07).
@@ -203,4 +208,85 @@ export function useRemoveMembership() {
       await api.DELETE('/people/{id}/memberships/{unitId}', { params: { path: { id, unitId } } }),
     ),
   );
+}
+
+// permissions is the catalogue a custom role picks from (AC-06), in the
+// order the API lists it.
+export const permissions: Permission[] = [
+  'roster.view',
+  'trade.participate',
+  'trade.approve',
+  'vacancy.post',
+  'shift.reassign',
+  'rule.override',
+  'roster.manage',
+  'audit.view',
+  'org.manage',
+  'people.manage',
+  'roles.manage',
+];
+
+// builtinRoles are the built-in roles' codes.
+const builtinRoles: NonNullable<RoleRef['builtin']>[] = [
+  'staff',
+  'approver',
+  'rule_override',
+  'roster_manager',
+  'org_admin',
+];
+
+// roleKey names a role in one string, for a <select>: builtin:<code> or
+// custom:<id>; roleOf reads it back.
+export function roleKey(role: RoleRef): string {
+  return role.builtin ? `builtin:${role.builtin}` : `custom:${role.customId ?? ''}`;
+}
+
+export function roleOf(key: string): RoleRef {
+  const at = key.indexOf(':');
+  const kind = key.slice(0, at);
+  const value = key.slice(at + 1);
+  const builtin = builtinRoles.find((b) => b === value);
+  return kind === 'builtin' && builtin ? { builtin } : { customId: value };
+}
+
+// useRoles is the built-in and custom roles.
+export function useRoles() {
+  return useQuery({
+    queryKey: adminKeys.roles,
+    queryFn: async () => unwrap(await api.GET('/roles')),
+  });
+}
+
+// useAddRole creates a custom role (AC-06); the API refuses one that
+// bundles a permission the caller does not hold at the root.
+export function useAddRole() {
+  return useChange(adminKeys.roles, async (body: { name: string; permissions: Permission[] }) =>
+    unwrap(await api.POST('/roles', { body })),
+  );
+}
+
+// useAssignments is every role assignment at the units where the caller
+// manages roles (AC-06).
+export function useAssignments() {
+  return useQuery({
+    queryKey: adminKeys.assignments,
+    queryFn: async () => unwrap(await api.GET('/role-assignments')),
+  });
+}
+
+// useAssign gives a person a role at a unit and its subtree; the API
+// refuses a role with a permission the caller does not hold there.
+export function useAssign() {
+  return useChange(
+    adminKeys.assignments,
+    async (body: { personId: string; unitId: string; role: RoleRef }) =>
+      unwrap(await api.POST('/role-assignments', { body })),
+  );
+}
+
+// useUnassign removes an assignment; the API refuses the last Org Admin's.
+export function useUnassign() {
+  return useChange(adminKeys.assignments, async (id: string) => {
+    unwrapEmpty(await api.DELETE('/role-assignments/{id}', { params: { path: { id } } }));
+  });
 }

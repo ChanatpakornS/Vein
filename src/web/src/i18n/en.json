@@ -118,6 +118,46 @@
     "close": "Close",
     "codeNoExpiry": "One-time code: {{code}}. It is shown only now."
   },
+  "roles": {
+    "title": "Roles",
+    "person": "Person",
+    "role": "Role",
+    "unit": "Unit",
+    "actions": "Actions",
+    "empty": "No one has a role at the units you manage yet.",
+    "remove": "Remove {{role}} from {{name}}",
+    "assign": "Give a role",
+    "assignSubmit": "Give role",
+    "pickPerson": "Choose a person",
+    "noPeople": "There is no one active to give a role yet.",
+    "importFirst": "Import people first",
+    "cannotListPeople": "Giving a role needs the right to manage people, to choose the person.",
+    "subtree": "The role applies at this unit and every unit under it.",
+    "custom": "Create a custom role",
+    "customSubmit": "Create role",
+    "name": "Role name",
+    "permissions": "Permissions",
+    "builtin": {
+      "staff": "Staff",
+      "approver": "Approver",
+      "rule_override": "Rule Override",
+      "roster_manager": "Roster Manager",
+      "org_admin": "Org Admin"
+    },
+    "permission": {
+      "roster.view": "See the roster",
+      "trade.participate": "Trade shifts",
+      "trade.approve": "Approve trades",
+      "vacancy.post": "Post vacancies",
+      "shift.reassign": "Reassign shifts",
+      "rule.override": "Override rules",
+      "roster.manage": "Manage the roster",
+      "audit.view": "See the audit log",
+      "org.manage": "Manage the organisation",
+      "people.manage": "Manage people",
+      "roles.manage": "Manage roles"
+    }
+  },
   "error": {
     "unknown": "Something went wrong. Please try again.",
     "internal": "Something went wrong. Please try again.",
@@ -164,7 +204,13 @@
     "home_membership": "The home unit cannot be removed; change it with an import.",
     "last_org_admin": "The last Org Admin cannot be switched off or lose the role.",
     "file_unreadable": "This file can no longer be read. Choose the file again.",
-    "rank_not_in_track": "This rank is not one of the track’s ranks."
+    "rank_not_in_track": "This rank is not one of the track’s ranks.",
+    "unknown_permission": "One of the permissions is not known.",
+    "no_permissions": "Pick at least one permission.",
+    "unknown_role": "This role does not exist.",
+    "role_name_taken": "Another role has this name.",
+    "already_assigned": "The person already has this role at this unit.",
+    "assignee_inactive": "This person is switched off. Switch them back on before giving a role."
   },
   "admin": {
     "title": "Set up your hospital",
