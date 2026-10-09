@@ -387,7 +387,15 @@ describe('AC-05 people', () => {
   });
 
   it('hides a code once it expires, and never shows one already expired', async () => {
-    let expiresAt = new Date(Date.now() + 150).toISOString();
+    // The clock is faked, so the code expires when the test says and not
+    // when a slow render happens to finish: an hour leaves room for any
+    // load before it is shown.
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const hour = 3_600_000;
+    let expiresAt = new Date(Date.now() + hour).toISOString();
     staffed({
       [`POST /api/v1/people/${somchai.id}/invite`]: () => json({ code: 'K7Q2M9', expiresAt }, 201),
     });
@@ -397,9 +405,10 @@ describe('AC-05 people', () => {
     );
     await userEvent.click(screen.getByRole('button', { name: 'Give a one-time code' }));
     expect(await screen.findByRole('status')).toHaveTextContent('K7Q2M9');
-    await waitFor(() => {
-      expect(screen.queryByText(/K7Q2M9/)).not.toBeInTheDocument();
-    });
+    await act(() => vi.advanceTimersByTimeAsync(hour - 60_000));
+    expect(screen.getByRole('status')).toHaveTextContent('K7Q2M9');
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.queryByText(/K7Q2M9/)).not.toBeInTheDocument();
     expiresAt = new Date(Date.now() - 1000).toISOString();
     await userEvent.click(screen.getByRole('button', { name: 'Give a one-time code' }));
     await act(() => new Promise((r) => setTimeout(r, 50)));

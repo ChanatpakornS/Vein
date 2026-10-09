@@ -156,7 +156,14 @@
       "org.manage": "Manage the organisation",
       "people.manage": "Manage people",
       "roles.manage": "Manage roles"
-    }
+    },
+    "unknownRole": "Unknown role",
+    "confirmSelf": "Remove my own role? I may lose access to this page.",
+    "yes": "Yes",
+    "no": "No",
+    "given": "The role was given.",
+    "created": "The role {{name}} was created.",
+    "removed": "The role was removed."
   },
   "error": {
     "unknown": "Something went wrong. Please try again.",

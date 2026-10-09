@@ -61,16 +61,21 @@ export function useOrg() {
 
 // useSession is the signed-in person, or null when no one is signed in.
 export function useSession() {
-  return useQuery({
-    queryKey: keys.session,
-    queryFn: async (): Promise<Session | null> => {
-      const result = await api.GET('/session');
-      if (result.response.status === 401) {
-        return null;
-      }
-      return unwrap(result);
-    },
-  });
+  return useQuery({ queryKey: keys.session, queryFn: sessionOf });
+}
+
+// useLoadedSession is the session as SessionGate loaded it, read from the
+// cache without asking the API; undefined until it is loaded.
+export function useLoadedSession() {
+  return useQuery({ queryKey: keys.session, queryFn: sessionOf, enabled: false });
+}
+
+async function sessionOf(): Promise<Session | null> {
+  const result = await api.GET('/session');
+  if (result.response.status === 401) {
+    return null;
+  }
+  return unwrap(result);
 }
 
 // useSessionMutation runs a call that answers the session, and keeps the

@@ -2,11 +2,15 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { PersonDetail } from '../api/admin';
 import { roleKey, roleOf } from '../api/admin';
+import { useSession } from '../api/queries';
 import { i18n, setLanguage } from '../i18n';
 import { medicine, nursing, units, ward } from '../test/admin';
 import { apiError, json, type Reply } from '../test/fetch';
 import { renderAt } from '../test/render';
-import { serve } from '../test/session';
+import { serve, session } from '../test/session';
+import { keys } from '../api/queries';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render } from '@testing-library/react';
 import { RolesScreen } from './RolesScreen';
 
 const somchai: PersonDetail = {
@@ -65,6 +69,12 @@ describe('roleKey and roleOf', () => {
     expect(roleKey({ customId: editor })).toBe(`custom:${editor}`);
     expect(roleOf('builtin:org_admin')).toEqual({ builtin: 'org_admin' });
     expect(roleOf(`custom:${editor}`)).toEqual({ customId: editor });
+  });
+
+  it('refuse a key that names no role, rather than guess a custom one', () => {
+    for (const key of ['builtin:head_nurse', 'builtin:', 'custom:', 'other:x', 'staff', '']) {
+      expect(() => roleOf(key), key).toThrow();
+    }
   });
 });
 
@@ -263,5 +273,132 @@ describe('AC-06 roles', () => {
         expect(i18n.exists(`error.${code}`, { lng }), `${lng} error.${code}`).toBe(true);
       }
     }
+  });
+
+  it('AC-06 reloads the signed-in person’s grants after giving or removing a role', async () => {
+    let sessions = 0;
+    rolesApi({
+      'GET /api/v1/session': () => {
+        sessions++;
+        return json(session());
+      },
+      'POST /api/v1/role-assignments': () => json({ id: 'x' }, 201),
+      [`DELETE /api/v1/role-assignments/${assignment.id}`]: () =>
+        new Response(null, { status: 204 }),
+    });
+    const client = new QueryClient();
+    const SessionReader = () => {
+      useSession();
+      return null;
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <SessionReader />
+        <RolesScreen />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => {
+      expect(sessions).toBe(1);
+    });
+    await pickAssignment('builtin:staff');
+    await userEvent.click(screen.getByRole('button', { name: 'Give role' }));
+    await waitFor(() => {
+      expect(sessions).toBe(2);
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Approver from Somchai' }));
+    await waitFor(() => {
+      expect(sessions).toBe(3);
+    });
+    expect(client.getQueryState(keys.session)?.status).toBe('success');
+  });
+
+  it('AC-06 asks before the signed-in person removes their own role, in both languages', async () => {
+    const seen = rolesApi({
+      [`DELETE /api/v1/role-assignments/${assignment.id}`]: () =>
+        new Response(null, { status: 204 }),
+    });
+    const client = new QueryClient();
+    client.setQueryData(
+      keys.session,
+      session({ person: { id: somchai.id, staffId: 'N001', name: 'Somchai' } }),
+    );
+    const view = render(
+      <QueryClientProvider client={client}>
+        <RolesScreen />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Remove Approver from Somchai' }),
+    );
+    expect(screen.getByText('Remove my own role? I may lose access to this page.')).toHaveFocus();
+    await userEvent.click(screen.getByRole('button', { name: 'No' }));
+    expect(screen.queryByText(/Remove my own role/)).not.toBeInTheDocument();
+    expect(seen.some((r) => r.method === 'DELETE')).toBe(false);
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Approver from Somchai' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    await waitFor(() => {
+      expect(seen).toContainEqual({
+        method: 'DELETE',
+        path: `/api/v1/role-assignments/${assignment.id}`,
+        body: undefined,
+      });
+    });
+    view.unmount();
+    for (const lng of ['en', 'th']) {
+      for (const key of ['roles.confirmSelf', 'roles.yes', 'roles.no', 'roles.unknownRole']) {
+        expect(i18n.exists(key, { lng }), `${lng} ${key}`).toBe(true);
+      }
+    }
+  });
+
+  it('AC-06 names a role missing from the loaded list as unknown, not blank', async () => {
+    rolesApi({
+      'GET /api/v1/role-assignments': () =>
+        json([{ ...assignment, role: { customId: '00000000-0000-4000-8000-000000000099' } }]),
+    });
+    renderAt(<RolesScreen />, '/admin/roles');
+    expect(
+      await screen.findByRole('button', { name: 'Remove Unknown role from Somchai' }),
+    ).toBeInTheDocument();
+  });
+
+  it('AC-06 says politely what was done after giving, creating or removing', async () => {
+    rolesApi({
+      'POST /api/v1/role-assignments': () => json({ id: 'x' }, 201),
+      'POST /api/v1/roles': () =>
+        json({ role: { customId: 'y' }, name: 'Night lead', permissions: [] }, 201),
+      [`DELETE /api/v1/role-assignments/${assignment.id}`]: () =>
+        new Response(null, { status: 204 }),
+    });
+    renderAt(<RolesScreen />, '/admin/roles');
+    await pickAssignment('builtin:staff');
+    await userEvent.click(screen.getByRole('button', { name: 'Give role' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('The role was given.');
+    await userEvent.type(screen.getByLabelText('Role name'), 'Night lead');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Approve trades' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Create role' }));
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('The role Night lead was created.');
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Approver from Somchai' }));
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('The role was removed.');
+    });
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+  });
+
+  it('AC-06 treats a chosen person who left the list as no choice', async () => {
+    let people = [somchai];
+    rolesApi({
+      'GET /api/v1/people': () => json(people),
+      'POST /api/v1/role-assignments': () => apiError(409, 'person_inactive'),
+    });
+    renderAt(<RolesScreen />, '/admin/roles');
+    await pickAssignment('builtin:staff');
+    people = [{ ...somchai, id: '00000000-0000-4000-8000-000000000032', staffId: 'N003' }];
+    await userEvent.click(screen.getByRole('button', { name: 'Give role' }));
+    await screen.findByRole('option', { name: 'N003 Somchai' });
+    expect(screen.getByLabelText('Person')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Give role' })).toBeDisabled();
   });
 });

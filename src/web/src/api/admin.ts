@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { api, ApiError, unwrap, unwrapEmpty } from './client';
+import { keys } from './queries';
 import type { components } from './schema';
 
 export type SetupStepName = components['schemas']['SetupStepName'];
@@ -59,15 +60,16 @@ export function useMarkStep() {
   });
 }
 
-// useChange runs a change and then reloads the data under key, whether the
-// API made the change or refused it, so every screen shows what the API
-// holds: a refusal often means the list is out of date. The change stays
-// pending until the reload is done.
-function useChange<T, R>(key: QueryKey, call: (input: T) => Promise<R>) {
+// useChange runs a change and then reloads the data under key, and under
+// also, whether the API made the change or refused it, so every screen shows
+// what the API holds: a refusal often means the list is out of date. The
+// change stays pending until the reloads are done.
+function useChange<T, R>(key: QueryKey, call: (input: T) => Promise<R>, also: QueryKey[] = []) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: call,
-    onSettled: () => client.invalidateQueries({ queryKey: key }),
+    onSettled: () =>
+      Promise.all([key, ...also].map((k) => client.invalidateQueries({ queryKey: k }))),
   });
 }
 
@@ -226,27 +228,40 @@ export const permissions: Permission[] = [
   'roles.manage',
 ];
 
-// builtinRoles are the built-in roles' codes.
-const builtinRoles: NonNullable<RoleRef['builtin']>[] = [
-  'staff',
-  'approver',
-  'rule_override',
-  'roster_manager',
-  'org_admin',
-];
+type Builtin = NonNullable<RoleRef['builtin']>;
+
+// builtinRoles holds every built-in role's code: satisfies makes the build
+// fail when the API's schema gains or drops one.
+const builtinRoles = {
+  staff: true,
+  approver: true,
+  rule_override: true,
+  roster_manager: true,
+  org_admin: true,
+} as const satisfies Record<Builtin, true>;
+
+function isBuiltin(code: string): code is Builtin {
+  return Object.hasOwn(builtinRoles, code);
+}
 
 // roleKey names a role in one string, for a <select>: builtin:<code> or
-// custom:<id>; roleOf reads it back.
+// custom:<id>; roleOf reads it back, and throws on a key that names no
+// role, rather than send the API a guess.
 export function roleKey(role: RoleRef): string {
   return role.builtin ? `builtin:${role.builtin}` : `custom:${role.customId ?? ''}`;
 }
 
 export function roleOf(key: string): RoleRef {
   const at = key.indexOf(':');
-  const kind = key.slice(0, at);
+  const kind = at < 0 ? '' : key.slice(0, at);
   const value = key.slice(at + 1);
-  const builtin = builtinRoles.find((b) => b === value);
-  return kind === 'builtin' && builtin ? { builtin } : { customId: value };
+  if (kind === 'builtin' && isBuiltin(value)) {
+    return { builtin: value };
+  }
+  if (kind === 'custom' && value !== '') {
+    return { customId: value };
+  }
+  throw new Error(`no role is named ${JSON.stringify(key)}`);
 }
 
 // useRoles is the built-in and custom roles.
@@ -258,10 +273,14 @@ export function useRoles() {
 }
 
 // useAddRole creates a custom role (AC-06); the API refuses one that
-// bundles a permission the caller does not hold at the root.
+// bundles a permission the caller does not hold at the root. The
+// assignments are reloaded too, so one naming the new role finds its name.
 export function useAddRole() {
-  return useChange(adminKeys.roles, async (body: { name: string; permissions: Permission[] }) =>
-    unwrap(await api.POST('/roles', { body })),
+  return useChange(
+    adminKeys.roles,
+    async (body: { name: string; permissions: Permission[] }) =>
+      unwrap(await api.POST('/roles', { body })),
+    [adminKeys.assignments],
   );
 }
 
@@ -275,18 +294,27 @@ export function useAssignments() {
 }
 
 // useAssign gives a person a role at a unit and its subtree; the API
-// refuses a role with a permission the caller does not hold there.
+// refuses a role with a permission the caller does not hold there. The
+// session is reloaded too: the person may be the caller, whose grants
+// decide what the app offers; and so are the people, since a refusal may
+// mean the person was switched off.
 export function useAssign() {
   return useChange(
     adminKeys.assignments,
     async (body: { personId: string; unitId: string; role: RoleRef }) =>
       unwrap(await api.POST('/role-assignments', { body })),
+    [keys.session, adminKeys.people],
   );
 }
 
 // useUnassign removes an assignment; the API refuses the last Org Admin's.
+// Like useAssign, it reloads the session.
 export function useUnassign() {
-  return useChange(adminKeys.assignments, async (id: string) => {
-    unwrapEmpty(await api.DELETE('/role-assignments/{id}', { params: { path: { id } } }));
-  });
+  return useChange(
+    adminKeys.assignments,
+    async (id: string) => {
+      unwrapEmpty(await api.DELETE('/role-assignments/{id}', { params: { path: { id } } }));
+    },
+    [keys.session],
+  );
 }

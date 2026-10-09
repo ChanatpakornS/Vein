@@ -20,19 +20,22 @@ import {
   type Unit,
 } from '../api/admin';
 import { ApiError } from '../api/client';
+import { useLoadedSession } from '../api/queries';
 import { AdminPage } from '../components/AdminPage';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { Field } from '../components/Field';
 import { UnitSelect } from '../components/UnitSelect';
+import { useFocusOnOpen } from '../components/useFocusOnOpen';
 
 // An Action is a change the screen makes, as far as showing only the latest
 // one's refusal needs it.
-type Action = { isError: boolean; reset: () => void };
+type Action = { isError: boolean; isSuccess: boolean; reset: () => void };
 
 // RolesScreen gives people roles at units, where a role's permissions apply
 // to the unit and its whole subtree, and creates custom roles from any set
 // of permissions (AC-06). The API decides what the admin may grant and
-// refuses the rest; the screen shows its reason, for the latest action only.
+// refuses the rest; the screen shows its reason, or what it did, for the
+// latest action only. Removing one's own role is asked about first.
 export function RolesScreen() {
   const { t } = useTranslation();
   const roles = useRoles();
@@ -41,27 +44,44 @@ export function RolesScreen() {
   const unassign = useUnassign();
   const assign = useAssign();
   const add = useAddRole();
+  const me = useLoadedSession().data?.person.id;
+  const [confirming, setConfirming] = useState<string | null>(null);
   const unitName = new Map(units.data?.map((u) => [u.id, u.name]));
   const roleName = (r: RoleRef) => {
     if (r.builtin) {
       return t(`roles.builtin.${r.builtin}`);
     }
-    return roles.data?.find((x) => x.role.customId === r.customId)?.name ?? '';
+    return roles.data?.find((x) => x.role.customId === r.customId)?.name ?? t('roles.unknownRole');
   };
-  // latest forgets the refusals of the screen's other actions, so only the
-  // latest action's shows.
+  // latest forgets the outcome of the screen's other actions, so only the
+  // latest action's refusal or result shows.
   const latest = (keep: Action) => {
     const actions: Action[] = [unassign, assign, add];
     for (const action of actions) {
-      if (action !== keep && action.isError) {
+      if (action !== keep && (action.isError || action.isSuccess)) {
         action.reset();
       }
     }
   };
+  const remove = (id: string) => {
+    latest(unassign);
+    unassign.mutate(id);
+  };
+  let done = '';
+  if (unassign.isSuccess) {
+    done = t('roles.removed');
+  } else if (assign.isSuccess) {
+    done = t('roles.given');
+  } else if (add.data) {
+    done = t('roles.created', { name: add.data.name ?? '' });
+  }
   return (
     <AdminPage title={t('roles.title')}>
       {assignments.isPending && <p>{t('app.loading')}</p>}
       <ErrorMessage error={assignments.error ?? roles.error ?? units.error ?? unassign.error} />
+      <p role="status" className="text-green-800">
+        {done}
+      </p>
       {assignments.data?.length === 0 && <p>{t('roles.empty')}</p>}
       {assignments.data && assignments.data.length > 0 && (
         <div className="overflow-x-auto">
@@ -85,17 +105,31 @@ export function RolesScreen() {
                   <td>{roleName(a.role)}</td>
                   <td>{unitName.get(a.unitId)}</td>
                   <td>
-                    <button
-                      type="button"
-                      disabled={unassign.isPending}
-                      className="rounded border border-slate-400 px-3 py-1"
-                      onClick={() => {
-                        latest(unassign);
-                        unassign.mutate(a.id);
-                      }}
-                    >
-                      {t('roles.remove', { role: roleName(a.role), name: a.personName })}
-                    </button>
+                    {confirming === a.id ? (
+                      <SelfConfirm
+                        onAnswer={(yes) => {
+                          setConfirming(null);
+                          if (yes) {
+                            remove(a.id);
+                          }
+                        }}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={unassign.isPending}
+                        className="rounded border border-slate-400 px-3 py-1"
+                        onClick={() => {
+                          if (a.personId === me) {
+                            setConfirming(a.id);
+                          } else {
+                            remove(a.id);
+                          }
+                        }}
+                      >
+                        {t('roles.remove', { role: roleName(a.role), name: a.personName })}
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -121,6 +155,41 @@ export function RolesScreen() {
         }}
       />
     </AdminPage>
+  );
+}
+
+// SelfConfirm asks whether the signed-in person means to remove their own
+// role, which may take away their access to this page. It takes focus when
+// it appears.
+function SelfConfirm(props: { onAnswer: (yes: boolean) => void }) {
+  const { t } = useTranslation();
+  const question = useFocusOnOpen<HTMLParagraphElement>();
+  return (
+    <div className="flex flex-col gap-2">
+      <p ref={question} tabIndex={-1}>
+        {t('roles.confirmSelf')}
+      </p>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          className="rounded border border-slate-400 px-3 py-1"
+          onClick={() => {
+            props.onAnswer(true);
+          }}
+        >
+          {t('roles.yes')}
+        </button>
+        <button
+          type="button"
+          className="rounded border border-slate-400 px-3 py-1"
+          onClick={() => {
+            props.onAnswer(false);
+          }}
+        >
+          {t('roles.no')}
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -151,10 +220,12 @@ function AssignForm(props: {
   const [role, setRole] = useState(props.roles[0] ? roleKey(props.roles[0].role) : '');
   const ids = { person: useId(), role: useId() };
   const active = people.data?.filter((p) => p.active);
-  // choose keeps a new choice and forgets the refusal of the last one.
+  // A chosen person who has left the list is no choice.
+  const person = active?.some((p) => p.id === personId) ? personId : '';
+  // choose keeps a new choice and forgets the outcome of the last one.
   const choose = (set: (value: string) => void) => (value: string) => {
     set(value);
-    if (assign.isError) {
+    if (assign.isError || assign.isSuccess) {
       assign.reset();
     }
   };
@@ -179,7 +250,7 @@ function AssignForm(props: {
             e.preventDefault();
             props.onAct();
             assign.mutate(
-              { personId, unitId, role: roleOf(role) },
+              { personId: person, unitId, role: roleOf(role) },
               {
                 onSuccess: () => {
                   setPersonId('');
@@ -194,7 +265,7 @@ function AssignForm(props: {
           <select
             id={ids.person}
             required
-            value={personId}
+            value={person}
             className="rounded border border-slate-400 px-3 py-2"
             onChange={(e) => {
               choose(setPersonId)(e.target.value);
@@ -234,7 +305,7 @@ function AssignForm(props: {
           <ErrorMessage error={assignErrorOf(assign.error)} />
           <button
             type="submit"
-            disabled={!personId || !role || !unitId || assign.isPending}
+            disabled={!person || !role || !unitId || assign.isPending}
             className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
           >
             {t('roles.assignSubmit')}
@@ -253,9 +324,9 @@ function RoleForm(props: { add: ReturnType<typeof useAddRole>; onAct: () => void
   const { t } = useTranslation();
   const [name, setName] = useState('');
   const [chosen, setChosen] = useState<Permission[]>([]);
-  // forget forgets the refusal of the last role sent, once it changes.
+  // forget forgets the outcome of the last role sent, once it changes.
   const forget = () => {
-    if (add.isError) {
+    if (add.isError || add.isSuccess) {
       add.reset();
     }
   };
