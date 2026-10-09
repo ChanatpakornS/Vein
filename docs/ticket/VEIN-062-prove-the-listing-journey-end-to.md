@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 10)
 acs: [AC-10, AC-18, AC-19, AC-20, AC-21]
 deferred: []
 depends_on: [VEIN-061]
-status: todo
+status: dev
 ---
 
 # VEIN-062 — Prove the listing journey end to end
