@@ -486,6 +486,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/my-shifts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The caller's own shifts in published rosters, of any unit, dated from from to to, both inclusive, by start: the dashboard's next seven days (AC-18) and the calendar's month (AC-19). A Draft's shifts are left out, the caller's own included. A missing or malformed date, or one outside 2000 to 2099, answers 422 date_invalid; a range that ends before it starts or covers more than 42 days, 422 range_invalid with maxDays. Times are in the organisation's time zone (AC-57). */
+    get: operations['listMyShifts'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/notifications': {
     parameters: {
       query?: never;
@@ -900,6 +917,48 @@ export interface components {
       publishedAt: string;
       /** @description How many members got a notice */
       notified: number;
+    };
+    /**
+     * @description rostered: held by the person the roster gave it to; traded: by someone a trade or reassignment gave it to; vacancy: by no one. Plan 8 adds a listing's states.
+     * @enum {string}
+     */
+    VeinStatus: 'rostered' | 'traded' | 'vacancy';
+    Holder: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+    };
+    Vein: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      unitId: string;
+      /**
+       * Format: date
+       * @description The local date the shift starts on
+       */
+      date: string;
+      /** Format: uuid */
+      shiftTypeId: string;
+      /** Format: uuid */
+      trackId: string;
+      /** Format: uuid */
+      minRankId: string;
+      /**
+       * Format: date-time
+       * @description With the organisation's offset
+       */
+      startsAt: string;
+      /** Format: date-time */
+      endsAt: string;
+      /** @description Absent for a vacancy */
+      holder?: components['schemas']['Holder'];
+      status: components['schemas']['VeinStatus'];
+    };
+    Veins: {
+      /** @description The organisation's time zone, such as Asia/Bangkok (AC-57) */
+      timeZone: string;
+      shifts: components['schemas']['Vein'][];
     };
     Notification: {
       /** Format: uuid */
@@ -2030,6 +2089,32 @@ export interface operations {
       404: components['responses']['Error'];
       409: components['responses']['Error'];
       413: components['responses']['Error'];
+    };
+  };
+  listMyShifts: {
+    parameters: {
+      query: {
+        from: string;
+        to: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The shifts */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Veins'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      422: components['responses']['Error'];
     };
   };
   listNotifications: {

@@ -103,6 +103,8 @@ var refusals = []refusal{
 	{roster.ErrStaleRoster, &apiError{status: http.StatusConflict, code: "roster_stale"}},
 	{roster.ErrInvalidMonth, &apiError{status: http.StatusUnprocessableEntity, code: "month_invalid"}},
 	{roster.ErrInvalidDate, &apiError{status: http.StatusUnprocessableEntity, code: "date_invalid"}},
+	{roster.ErrInvalidRange, &apiError{status: http.StatusUnprocessableEntity, code: "range_invalid",
+		params: map[string]any{"maxDays": roster.MaxRangeDays}}},
 	{roster.ErrInactiveHolder, &apiError{status: http.StatusConflict, code: "holder_inactive"}},
 	{roster.ErrNotMember, &apiError{status: http.StatusUnprocessableEntity, code: "not_member"}},
 	{roster.ErrWrongTrack, &apiError{status: http.StatusUnprocessableEntity, code: "shift_type_wrong_track"}},

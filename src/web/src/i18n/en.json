@@ -206,6 +206,7 @@
     "roster_header_invalid_empty": "The first row must number the month’s days from 1 in C1 to its last day, with nothing after: {{column}}1 should be empty. Download the month’s template to start from.",
     "month_invalid": "A month is written YYYY-MM, from 2000 to 2099.",
     "date_invalid": "This date is not in the roster’s month.",
+    "range_invalid": "A range of dates must end on or after its start, and cover at most {{maxDays}} days.",
     "holder_inactive": "This person is switched off, so they cannot hold a shift.",
     "not_member": "This person is not a member of the unit. Give them the unit as a secondary unit first.",
     "shift_type_wrong_track": "This shift type is not of the person’s track.",
