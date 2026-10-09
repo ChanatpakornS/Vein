@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 11)
 acs: [AC-13, AC-14, AC-15, AC-16, AC-57]
 deferred: []
 depends_on: [VEIN-051]
-status: todo
+status: dev
 ---
 
 # VEIN-052 — Prove the roster journey end to end
