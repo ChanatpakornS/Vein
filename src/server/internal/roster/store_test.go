@@ -458,3 +458,30 @@ func TestDatesAreReadWhateverTheDateStyle(t *testing.T) {
 		return nil
 	})
 }
+
+// AC-14: a Draft is published once; publishing it again changes nothing.
+func TestAC14PublishPublishesADraftOnce(t *testing.T) {
+	f := newFixture(t, testdb.New(t))
+	ctx := context.Background()
+	testdb.InOrg(t, f.pool, f.org.ID, func(tx pgx.Tx) error {
+		r, _, err := roster.Ensure(ctx, tx, f.ward.ID, f.month)
+		if err != nil {
+			return err
+		}
+		published, done, err := roster.Publish(ctx, tx, r.ID)
+		if err != nil || !done || published.Status != roster.StatusPublished || published.Revision != r.Revision+1 || published.PublishedAt.IsZero() {
+			t.Errorf("Publish = %+v, %v, %v", published, done, err)
+		}
+		again, done, err := roster.Publish(ctx, tx, strings.ToUpper(r.ID))
+		if err != nil || done || again.ID != published.ID || again.Revision != published.Revision || !again.PublishedAt.Equal(published.PublishedAt) {
+			t.Errorf("Publish again = %+v, %v, %v; want it as it was", again, done, err)
+		}
+		if _, _, err := roster.Publish(ctx, tx, f.ward.ID); !errors.Is(err, db.ErrNotFound) {
+			t.Errorf("Publish of no roster = %v, want ErrNotFound", err)
+		}
+		if _, _, err := roster.Publish(ctx, tx, "not-a-uuid"); !errors.Is(err, db.ErrNotFound) {
+			t.Errorf("Publish of a malformed ID = %v, want ErrNotFound", err)
+		}
+		return nil
+	})
+}

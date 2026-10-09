@@ -1,0 +1,84 @@
+package httpapi
+
+import (
+	"net/http"
+	"time"
+
+	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/notice"
+)
+
+// noticeBody is an in-app notice as the app shows it. roster is set for a
+// notice about a roster.
+type noticeBody struct {
+	ID        string            `json:"id"`
+	Kind      notice.Kind       `json:"kind"`
+	CreatedAt time.Time         `json:"createdAt"`
+	Read      bool              `json:"read"`
+	Roster    *noticeRosterBody `json:"roster,omitempty"`
+}
+
+// noticeRosterBody is the roster a notice is about: its unit, by name, and
+// its month.
+type noticeRosterBody struct {
+	ID       string `json:"id"`
+	UnitID   string `json:"unitId"`
+	UnitName string `json:"unitName"`
+	Month    string `json:"month"`
+}
+
+// noticesBody is the caller's newest notices, newest first, and how many
+// of theirs are unread.
+type noticesBody struct {
+	Unread  int          `json:"unread"`
+	Notices []noticeBody `json:"notices"`
+}
+
+// listNotices answers the caller's own newest notices (AC-14).
+func listNotices(c *call) (int, any, error) {
+	list, unread, err := notice.List(c.ctx, c.tx, c.principal.PersonID)
+	if err != nil {
+		return 0, nil, err
+	}
+	tree, err := c.loadTree()
+	if err != nil {
+		return 0, nil, err
+	}
+	b := noticesBody{Unread: unread, Notices: make([]noticeBody, 0, len(list))}
+	for _, n := range list {
+		nb := noticeBody{ID: n.ID, Kind: n.Kind, CreatedAt: n.CreatedAt.UTC(), Read: !n.ReadAt.IsZero()}
+		if n.RosterID != "" {
+			// A roster's unit is always in the tree: units are never
+			// deleted while a roster names them (rosters_unit_fk).
+			u, _ := tree.Unit(n.UnitID)
+			nb.Roster = &noticeRosterBody{ID: n.RosterID, UnitID: n.UnitID, UnitName: u.Name, Month: n.Month}
+		}
+		b.Notices = append(b.Notices, nb)
+	}
+	return http.StatusOK, b, nil
+}
+
+// readNoticesBody names the notices the caller has read.
+type readNoticesBody struct {
+	IDs []string `json:"ids"`
+}
+
+// readNotices marks those of the named notices that are the caller's own
+// as read (AC-14). IDs of notices that are not theirs are passed over, so
+// that one notice read twice, or in two tabs, is not an error; more than
+// notice.MaxListed at once, or an ID that is not a UUID, is.
+func readNotices(c *call) (int, any, error) {
+	in := c.body.(*readNoticesBody)
+	if len(in.IDs) > notice.MaxListed {
+		return 0, nil, errBadRequest
+	}
+	for _, id := range in.IDs {
+		if db.CheckID(id) != nil {
+			return 0, nil, errBadRequest
+		}
+	}
+	if _, err := notice.MarkRead(c.ctx, c.tx, c.principal.PersonID, in.IDs); err != nil {
+		return 0, nil, err
+	}
+	return http.StatusNoContent, nil, nil
+}

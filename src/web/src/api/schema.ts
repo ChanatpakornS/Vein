@@ -435,6 +435,57 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/rosters/{id}/publish': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Publish a Draft (AC-14): its shifts become visible to the unit's members, and each active member, home or secondary, gets an in-app notice. Needs roster.manage at the roster's unit (403 forbidden) and the revision the caller saw (409 roster_stale when it changed since). A roster that does not exist, or a malformed ID, answers 404 not_found. A published roster is answered as it is, with notified 0, and not audited again. */
+    post: operations['publishRoster'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/notifications': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The caller's own newest 50 in-app notices, newest first, and how many of theirs are unread (AC-14) */
+    get: operations['listNotifications'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/notifications/read': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Mark those of at most 50 notices that are the caller's own as read (AC-14); IDs of notices that are not theirs are passed over. More than 50 IDs, or one that is not a UUID, answers 400 bad_request. */
+    post: operations['readNotifications'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/line/link': {
     parameters: {
       query?: never;
@@ -801,6 +852,42 @@ export interface components {
        * @description Left out: the holder's rank (AC-15)
        */
       minRankId?: string;
+    };
+    PublishRoster: {
+      /** @description The roster's revision as the caller saw it */
+      revision: number;
+    };
+    PublishedRoster: {
+      status: components['schemas']['RosterStatus'];
+      revision: number;
+      /** Format: date-time */
+      publishedAt: string;
+      /** @description How many members got a notice */
+      notified: number;
+    };
+    Notification: {
+      /** Format: uuid */
+      id: string;
+      /** @enum {string} */
+      kind: 'roster.published';
+      /** Format: date-time */
+      createdAt: string;
+      read: boolean;
+      roster?: {
+        /** Format: uuid */
+        id: string;
+        /** Format: uuid */
+        unitId: string;
+        unitName: string;
+        month: string;
+      };
+    };
+    Notifications: {
+      unread: number;
+      notices: components['schemas']['Notification'][];
+    };
+    ReadNotifications: {
+      ids: string[];
     };
     StartLineLink: {
       /** @description Must be true: the person agreed to link LINE. */
@@ -1744,6 +1831,84 @@ export interface operations {
       401: components['responses']['Error'];
       403: components['responses']['Error'];
       404: components['responses']['Error'];
+    };
+  };
+  publishRoster: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PublishRoster'];
+      };
+    };
+    responses: {
+      /** @description The published roster */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PublishedRoster'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+    };
+  };
+  listNotifications: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The notices */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Notifications'];
+        };
+      };
+      401: components['responses']['Error'];
+    };
+  };
+  readNotifications: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ReadNotifications'];
+      };
+    };
+    responses: {
+      /** @description Marked */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      413: components['responses']['Error'];
     };
   };
   startLineLink: {

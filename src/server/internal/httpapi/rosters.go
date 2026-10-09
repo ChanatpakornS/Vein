@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/audit"
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/notice"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
@@ -464,4 +466,61 @@ func (c *call) recordRoster(action string, r roster.Roster, before, after map[st
 	}
 	return c.record(audit.Event{Action: action, TargetType: "roster", TargetID: r.ID,
 		TargetLabel: strings.TrimSpace(u.Name + " " + r.Month.String()), ScopeUnitID: r.UnitID, Before: before, After: after})
+}
+
+// publishBody is the revision of the roster the caller saw.
+type publishBody struct {
+	Revision int `json:"revision"`
+}
+
+// publishedBody is a roster as publishing it left it, and how many of its
+// unit's members it told.
+type publishedBody struct {
+	Status      roster.Status `json:"status"`
+	Revision    int           `json:"revision"`
+	PublishedAt time.Time     `json:"publishedAt"`
+	Notified    int           `json:"notified"`
+}
+
+// publishRoster publishes a Draft (AC-14): its shifts become visible to
+// the unit's members, each active member gets an in-app notice, and the
+// roster stays published. It needs roster.manage at the roster's unit, and
+// the revision the caller saw, so that a change made since is not published
+// unseen (409 roster_stale). A published roster is answered as it is, with
+// notified 0, and not audited again.
+func publishRoster(c *call) (int, any, error) {
+	in := c.body.(*publishBody)
+	// As in changeShift, refused before the lock.
+	if err := c.authorizeAnywhere(); err != nil {
+		return 0, nil, err
+	}
+	// The lock, so the revision compared below is the one published.
+	if err := c.lockTree(); err != nil {
+		return 0, nil, err
+	}
+	r, err := roster.Get(c.ctx, c.tx, c.r.PathValue("id"))
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := c.authorize(r.UnitID); err != nil {
+		return 0, nil, err
+	}
+	if r.Status == roster.StatusPublished {
+		return http.StatusOK, publishedBody{Status: r.Status, Revision: r.Revision, PublishedAt: r.PublishedAt.UTC()}, nil
+	}
+	if in.Revision != r.Revision {
+		return 0, nil, fmt.Errorf("publish roster %s at revision %d, now %d: %w", r.ID, in.Revision, r.Revision, roster.ErrStaleRoster)
+	}
+	if r, _, err = roster.Publish(c.ctx, c.tx, r.ID); err != nil {
+		return 0, nil, err
+	}
+	told, err := notice.RosterPublished(c.ctx, c.tx, r.ID)
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := c.recordRoster("roster.published", r, map[string]string{"status": string(roster.StatusDraft)},
+		map[string]string{"status": string(r.Status), "notified": strconv.Itoa(told)}); err != nil {
+		return 0, nil, err
+	}
+	return http.StatusOK, publishedBody{Status: r.Status, Revision: r.Revision, PublishedAt: r.PublishedAt.UTC(), Notified: told}, nil
 }

@@ -76,6 +76,23 @@ func (o rbacOrg) shift(p people.Person) string {
 	return id
 }
 
+// draft commits Ward 5A's roster for next month, a Draft unless it was
+// published, and returns its ID.
+func (o rbacOrg) draft() string {
+	o.t.Helper()
+	var id string
+	testdb.InOrg(o.t, o.pool, o.org.ID, func(tx pgx.Tx) error {
+		loc, err := roster.Location(o.org.TimeZone)
+		if err != nil {
+			return err
+		}
+		r, _, err := roster.Ensure(context.Background(), tx, o.ward.ID, roster.MonthAt(time.Now(), loc).Next())
+		id = r.ID
+		return err
+	})
+	return id
+}
+
 // nextMonth is the month after this one in Bangkok, YYYY-MM.
 func nextMonth(t *testing.T) string {
 	t.Helper()

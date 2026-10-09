@@ -550,6 +550,50 @@
         }
       }
     },
+    "/rosters/{id}/publish": {
+      "post": {
+        "operationId": "publishRoster",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "roster.manage",
+        "summary": "Publish a Draft (AC-14): its shifts become visible to the unit's members, and each active member, home or secondary, gets an in-app notice. Needs roster.manage at the roster's unit (403 forbidden) and the revision the caller saw (409 roster_stale when it changed since). A roster that does not exist, or a malformed ID, answers 404 not_found. A published roster is answered as it is, with notified 0, and not audited again.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PublishRoster" } } } },
+        "responses": {
+          "200": { "description": "The published roster", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PublishedRoster" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/notifications": {
+      "get": {
+        "operationId": "listNotifications",
+        "x-vein-access": "member",
+        "summary": "The caller's own newest 50 in-app notices, newest first, and how many of theirs are unread (AC-14)",
+        "responses": {
+          "200": { "description": "The notices", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Notifications" } } } },
+          "401": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/notifications/read": {
+      "post": {
+        "operationId": "readNotifications",
+        "x-vein-access": "member",
+        "summary": "Mark those of at most 50 notices that are the caller's own as read (AC-14); IDs of notices that are not theirs are passed over. More than 50 IDs, or one that is not a UUID, answers 400 bad_request.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReadNotifications" } } } },
+        "responses": {
+          "204": { "description": "Marked" },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/line/link": {
       "post": {
         "operationId": "startLineLink",
@@ -953,6 +997,56 @@
           "holderId": { "type": "string", "format": "uuid" },
           "minRankId": { "type": "string", "format": "uuid", "description": "Left out: the holder's rank (AC-15)" }
         }
+      },
+      "PublishRoster": {
+        "type": "object",
+        "required": ["revision"],
+        "additionalProperties": false,
+        "properties": { "revision": { "type": "integer", "description": "The roster's revision as the caller saw it" } }
+      },
+      "PublishedRoster": {
+        "type": "object",
+        "required": ["status", "revision", "publishedAt", "notified"],
+        "properties": {
+          "status": { "$ref": "#/components/schemas/RosterStatus" },
+          "revision": { "type": "integer" },
+          "publishedAt": { "type": "string", "format": "date-time" },
+          "notified": { "type": "integer", "description": "How many members got a notice" }
+        }
+      },
+      "Notification": {
+        "type": "object",
+        "required": ["id", "kind", "createdAt", "read"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "kind": { "type": "string", "enum": ["roster.published"] },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "read": { "type": "boolean" },
+          "roster": {
+            "type": "object",
+            "required": ["id", "unitId", "unitName", "month"],
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "unitId": { "type": "string", "format": "uuid" },
+              "unitName": { "type": "string" },
+              "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" }
+            }
+          }
+        }
+      },
+      "Notifications": {
+        "type": "object",
+        "required": ["unread", "notices"],
+        "properties": {
+          "unread": { "type": "integer" },
+          "notices": { "type": "array", "items": { "$ref": "#/components/schemas/Notification" } }
+        }
+      },
+      "ReadNotifications": {
+        "type": "object",
+        "required": ["ids"],
+        "additionalProperties": false,
+        "properties": { "ids": { "type": "array", "maxItems": 50, "items": { "type": "string", "format": "uuid" } } }
       },
       "StartLineLink": {
         "type": "object",

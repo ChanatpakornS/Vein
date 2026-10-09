@@ -175,6 +175,31 @@ func Touch(ctx context.Context, tx pgx.Tx, id string, revision int) (Roster, err
 	return r, nil
 }
 
+// Publish publishes roster id, a Draft, counting one revision, and returns
+// it as it now is, with published true; a roster already published is
+// returned as it is, with published false. An ID that is not the
+// organisation's roster returns an error wrapping db.ErrNotFound.
+//
+// Publish does not compare revisions: the caller checks the revision it
+// was given against the roster's while it holds the organisation's lock
+// (httpapi's lockTree), which every roster write takes.
+func Publish(ctx context.Context, tx pgx.Tx, id string) (r Roster, published bool, err error) {
+	if err := db.CheckID(id); err != nil {
+		return Roster{}, false, fmt.Errorf("publish roster: %w", err)
+	}
+	r, err = scanRoster(tx.QueryRow(ctx, `
+		UPDATE rosters SET status = 'published', published_at = now(), revision = revision + 1
+		WHERE id = $1 AND status = 'draft' RETURNING `+rosterColumns, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		r, err = Get(ctx, tx, id)
+		return r, false, err
+	}
+	if err != nil {
+		return Roster{}, false, fmt.Errorf("publish roster: %w", err)
+	}
+	return r, true, nil
+}
+
 const shiftColumns = `id::text, roster_id::text, unit_id::text, to_char(shift_date, 'YYYY-MM-DD'), shift_type_id::text, track_id::text,
 	min_rank_id::text, coalesce(holder_id::text, ''), coalesce(rostered_holder_id::text, ''), starts_at, ends_at,
 	traded_at IS NOT NULL`

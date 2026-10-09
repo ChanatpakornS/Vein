@@ -446,6 +446,8 @@ func TestAC58EveryPermittedRouteRefusesAMissingPermissionWith403(t *testing.T) {
 				body = `{"date":"` + nextMonth(t) + `-02","shiftTypeId":"` + a.shiftType() + `","holderId":"` + target.ID + `"}`
 			case "DELETE /shifts/{id}":
 				full = strings.ReplaceAll(full, "{id}", a.shift(target))
+			case "POST /rosters/{id}/publish":
+				full, body = strings.ReplaceAll(full, "{id}", a.draft()), `{"revision":1}`
 			default:
 				t.Fatalf("no existing target known for %s: add one to this test", k)
 			}
