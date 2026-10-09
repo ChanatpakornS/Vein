@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 1)
 acs: [AC-18, AC-19]
 deferred: []
 depends_on: [VEIN-052]
-status: qa
+status: done
 ---
 
 # VEIN-053 — List a person's own shifts over the API
@@ -54,8 +54,30 @@ status: qa
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Go:** `gofmt` and `go vet` are clean. `go test -race ./...` passes, with 0 skipped.
+- **Web:** `check:api` and `typecheck` pass, and `test:json` reports 487 passed.
+- **Coverage:** the check for VEIN-053 reports PASS. AC-18 has 19 passing tests and AC-19 has 11.
+- **New QA tests:** QA added them in `internal/httpapi/vein053_acceptance_test.go` (commit `271dd19`):
+  - **AC-58:** the same staff ID and name in another organisation never leaks, and a session used on another host gets 401.
+  - **AC-18:** an organisation in the Asia/Tokyo zone gets +09:00 times, and a night shift is listed on the day it starts.
+  - **AC-19:** the range edges hold:
+    - exactly 42 days, a single day, and the 2000 and 2099 limits are accepted;
+    - 43 days and an end before the start answer `range_invalid`;
+    - malformed dates answer `date_invalid`.
+  - **AC-18:** a Draft in a second unit is hidden until it is published, and a traded shift reports `traded`.
+- **Note:** `vacancy` can't appear in my-shifts. It is proved in VEIN-054 and VEIN-055.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+There are no blocking findings, and QA passed. The non-blocking findings are recorded for the story review:
+
+1. `veins_test.go:72`: the developer's tests had no case at exactly 42 days. QA's `TestAC19MyShiftsRangeEdges` now covers it.
+2. `veins.go:48-56`: `veinOf` checks `HolderID == ""` twice. Set the holder and the status in one branch.
+3. `views.go:87`: the query binds the raw `from` and `to` strings rather than the parsed dates.
+4. `views.go:25`: the `ErrInvalidRange` message states the valid condition rather than the error.
+
