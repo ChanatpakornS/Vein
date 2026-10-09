@@ -199,6 +199,7 @@
     "shift_length_invalid": "A shift lasts 1 to 1440 minutes.",
     "colour_invalid": "Pick a colour.",
     "shift_code_taken": "This track already has a shift type with this code here.",
+    "shift_type_in_use": "Rosters use this shift type, so it keeps its track.",
     "name_required": "Please enter a name.",
     "name_invalid": "The name has a character that cannot be used.",
     "import_invalid": "The list has {{count}} problems, so nothing was imported.",

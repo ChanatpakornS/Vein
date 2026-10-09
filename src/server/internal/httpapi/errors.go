@@ -88,6 +88,7 @@ var refusals = []refusal{
 	{shifttype.ErrInvalidLength, &apiError{status: http.StatusUnprocessableEntity, code: "shift_length_invalid"}},
 	{shifttype.ErrInvalidColour, &apiError{status: http.StatusUnprocessableEntity, code: "colour_invalid"}},
 	{shifttype.ErrDuplicateCode, &apiError{status: http.StatusConflict, code: "shift_code_taken"}},
+	{shifttype.ErrTypeInUse, &apiError{status: http.StatusConflict, code: "shift_type_in_use"}},
 	{staffimport.ErrUnreadable, &apiError{status: http.StatusUnprocessableEntity, code: "import_unreadable"}},
 	{staffimport.ErrNoRows, &apiError{status: http.StatusUnprocessableEntity, code: "import_empty"}},
 	{staffimport.ErrTooManyRows, &apiError{status: http.StatusUnprocessableEntity, code: "import_too_large",

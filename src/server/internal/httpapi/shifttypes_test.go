@@ -9,7 +9,10 @@ import (
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
+	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
+	"github.com/ChanatpakornS/Vein/src/server/internal/shifttype"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
+	"github.com/ChanatpakornS/Vein/src/server/internal/track"
 )
 
 // AC-04: an Org Admin defines and changes shift types over the API; any
@@ -176,4 +179,53 @@ func TestAC04AShiftTypeChangeThatChangesNothingRecordsNoEvent(t *testing.T) {
 	if n := s.auditCount(t); n != before {
 		t.Errorf("a change of nothing recorded %d audit events", n-before)
 	}
+}
+
+// AC-04 and AC-15: a shift's track is its type's, so a type that a roster
+// uses cannot move to another track; its other fields still change.
+func TestAC15AShiftTypeRostersUseKeepsItsTrack(t *testing.T) {
+	s := setUpStaffed(t, newOrgFixture(t, testdb.New(t), nil))
+	body := map[string]any{"code": "ช", "label": "Morning", "start": "08:00", "lengthMinutes": 480, "colour": "#ffd700",
+		"trackId": s.track.ID}
+	morning := decodeBody[shiftTypeBody](t, s.admin.mustDo(http.MethodPost, "/api/v1/shift-types", body, http.StatusCreated))
+	ann := s.addPerson(t, "N0001", "Ann", s.ward.ID)
+	ctx := context.Background()
+	testdb.InOrg(t, s.pool, s.org.ID, func(tx pgx.Tx) error {
+		m, err := roster.ParseMonth("2026-11")
+		if err != nil {
+			return err
+		}
+		r, _, err := roster.Ensure(ctx, tx, s.ward.ID, m)
+		if err != nil {
+			return err
+		}
+		st, err := shifttype.Get(ctx, tx, morning.ID)
+		if err != nil {
+			return err
+		}
+		tree, err := org.LoadTree(ctx, tx)
+		if err != nil {
+			return err
+		}
+		loc, err := roster.Location(s.org.TimeZone)
+		if err != nil {
+			return err
+		}
+		sh, err := roster.Build(roster.Place{Tree: tree, UnitID: s.ward.ID, Month: m, Loc: loc}, m.Date(2), st, ann, "")
+		if err != nil {
+			return err
+		}
+		_, err = roster.Add(ctx, tx, r, []roster.NewShift{sh})
+		return err
+	})
+	var medicine track.Track
+	testdb.InOrg(t, s.pool, s.org.ID, func(tx pgx.Tx) error {
+		var err error
+		medicine, err = track.Create(ctx, tx, "Medicine", []string{"Intern"})
+		return err
+	})
+	body["trackId"] = medicine.ID
+	expectError(t, s.admin.do(http.MethodPut, "/api/v1/shift-types/"+morning.ID, body), http.StatusConflict, "shift_type_in_use")
+	body["trackId"], body["label"] = s.track.ID, "Morning (ward)"
+	s.admin.mustDo(http.MethodPut, "/api/v1/shift-types/"+morning.ID, body, http.StatusOK)
 }

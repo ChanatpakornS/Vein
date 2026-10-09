@@ -65,6 +65,9 @@ var (
 	ErrInvalidLength = errors.New("a shift lasts from 1 minute to 24 hours")
 	ErrInvalidColour = errors.New("a colour is #rrggbb")
 	ErrDuplicateCode = errors.New("another shift type of the track and unit has this code")
+	// ErrTypeInUse reports moving a shift type that shifts use to another
+	// track: a shift's track is its type's (AC-15).
+	ErrTypeInUse = errors.New("a shift type that shifts use keeps its track")
 )
 
 var (
@@ -168,7 +171,8 @@ func Create(ctx context.Context, tx pgx.Tx, f Fields) (Type, error) {
 
 // Update sets every field of shift type id to f, with Create's checks and
 // refusals; a type that is not the organisation's returns an error wrapping
-// db.ErrNotFound.
+// db.ErrNotFound, and a new track for a type that shifts use one wrapping
+// ErrTypeInUse. Shifts keep the times they were written with.
 func Update(ctx context.Context, tx pgx.Tx, id string, f Fields) (Type, error) {
 	if err := db.CheckID(id); err != nil {
 		return Type{}, fmt.Errorf("update shift type: %w", err)
@@ -274,6 +278,8 @@ func writeError(err error) error {
 		return nil
 	case db.ConstraintViolated(err, "shift_types_code_unique"):
 		return ErrDuplicateCode
+	case db.ConstraintViolated(err, "shifts_type_fk"):
+		return ErrTypeInUse
 	case db.ConstraintViolated(err, "shift_types_code_check"), db.ConstraintViolated(err, "shift_types_code_length"):
 		return ErrInvalidCode
 	case db.ConstraintViolated(err, "shift_types_start_check"):
