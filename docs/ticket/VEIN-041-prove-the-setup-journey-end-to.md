@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 14)
 acs: [AC-07]
 deferred: []
 depends_on: [VEIN-040]
-status: todo
+status: dev
 ---
 
 # VEIN-041 — Prove the setup journey end to end
