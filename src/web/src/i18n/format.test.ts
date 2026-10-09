@@ -1,0 +1,73 @@
+import { browserZone } from '../test/zone';
+import {
+  addMonths,
+  dateOf,
+  daysIn,
+  formatDate,
+  formatInstant,
+  formatMonth,
+  formatTime,
+  isMonth,
+  monthAt,
+} from './format';
+
+// The dates below are plain data: nothing here reads the clock.
+
+describe('AC-57 times in the organisation’s time zone', () => {
+  // The browser is in New York, where no organisation of these tests is.
+  browserZone('America/New_York');
+
+  // One instant: 20:00 in Bangkok is 22:00 in Tokyo and 13:00 in London.
+  const instant = '2026-11-30T20:00:00+07:00';
+
+  it.each([
+    ['Asia/Bangkok', '20:00'],
+    ['Asia/Tokyo', '22:00'],
+    ['Europe/London', '13:00'],
+  ])('shows an instant in %s as %s, whatever the browser’s zone', (zone, want) => {
+    expect(new Date(instant).getHours()).toBe(8); // the browser's own clock
+    expect(formatTime(instant, zone, 'en')).toBe(want);
+    expect(formatTime(instant, zone, 'th')).toBe(want);
+  });
+
+  it('a night shift that crosses midnight ends on the next day', () => {
+    expect(formatInstant('2026-12-01T08:00:00+07:00', 'Asia/Bangkok', 'en')).toBe(
+      'Dec 1, 2026, 08:00',
+    );
+  });
+
+  it('takes the month from the organisation’s zone at a month’s turn', () => {
+    // 18:00 UTC on 31 October is 1 November in Bangkok, and still October
+    // in London and in the browser's New York.
+    const turn = new Date(Date.UTC(2026, 9, 31, 18));
+    expect(monthAt(turn, 'Asia/Bangkok')).toBe('2026-11');
+    expect(monthAt(turn, 'Europe/London')).toBe('2026-10');
+  });
+});
+
+describe('AC-11 months and dates in Thai and English', () => {
+  it('shows Buddhist-era years in Thai', () => {
+    expect(formatMonth('2026-11', 'th')).toBe('พฤศจิกายน 2569');
+    expect(formatMonth('2026-11', 'en')).toBe('November 2026');
+    expect(formatDate('2026-11-01', 'th')).toBe('อา. 1 พ.ย. 2569');
+    expect(formatDate('2026-11-01', 'en')).toBe('Sun, Nov 1, 2026');
+    expect(formatInstant('2026-12-01T08:00:00+07:00', 'Asia/Bangkok', 'th')).toBe(
+      '1 ธ.ค. 2569 08:00',
+    );
+  });
+
+  it('counts months and their days', () => {
+    expect(addMonths('2026-12', 1)).toBe('2027-01');
+    expect(addMonths('2026-01', -1)).toBe('2025-12');
+    expect(daysIn('2028-02')).toBe(29);
+    expect(daysIn('2026-11')).toBe(30);
+    expect(dateOf('2026-11', 3)).toBe('2026-11-03');
+    expect(['2026-11', '2026-13', '1999-12', '2026-1', ''].map(isMonth)).toEqual([
+      true,
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+});

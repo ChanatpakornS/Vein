@@ -729,12 +729,13 @@
       },
       "Session": {
         "type": "object",
-        "required": ["person", "passwordSet", "lineLinked", "grants"],
+        "required": ["person", "passwordSet", "lineLinked", "grants", "units"],
         "properties": {
           "person": { "$ref": "#/components/schemas/Person" },
           "passwordSet": { "type": "boolean" },
           "lineLinked": { "type": "boolean", "description": "False until the person links LINE; the app then asks them to (AC-09)" },
-          "grants": { "type": "array", "items": { "$ref": "#/components/schemas/Grant" } }
+          "grants": { "type": "array", "items": { "$ref": "#/components/schemas/Grant" } },
+          "units": { "type": "array", "description": "The units the person is a member of, home first, whose rosters they see (AC-14)", "items": { "type": "string", "format": "uuid" } }
         }
       },
       "SignIn": {

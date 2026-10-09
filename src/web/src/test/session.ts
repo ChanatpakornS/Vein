@@ -9,6 +9,7 @@ export function session(overrides: Partial<Session> = {}): Session {
     passwordSet: true,
     lineLinked: false,
     grants: [],
+    units: [],
     ...overrides,
   };
 }

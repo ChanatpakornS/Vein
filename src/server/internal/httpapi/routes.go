@@ -7,6 +7,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
 	"github.com/ChanatpakornS/Vein/src/server/internal/line"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
+	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 )
 
@@ -98,6 +99,9 @@ type sessionBody struct {
 	// them to (AC-09).
 	LineLinked bool        `json:"lineLinked"`
 	Grants     []grantBody `json:"grants"`
+	// Units are the units the person is a member of, home first, whose
+	// rosters they see (AC-14).
+	Units []string `json:"units"`
 }
 
 type personBody struct {
@@ -121,11 +125,16 @@ func (c *call) session(p auth.Principal) (sessionBody, error) {
 	if err != nil {
 		return sessionBody{}, err
 	}
+	me, err := people.Get(c.ctx, c.tx, p.PersonID)
+	if err != nil {
+		return sessionBody{}, err
+	}
 	b := sessionBody{
 		Person:      personBody{ID: p.PersonID, StaffID: p.StaffID, Name: p.Name},
 		PasswordSet: p.PasswordSet,
 		LineLinked:  linked,
 		Grants:      make([]grantBody, 0, len(grants)),
+		Units:       me.UnitIDs(),
 	}
 	for _, g := range grants {
 		b.Grants = append(b.Grants, grantBody{UnitID: g.UnitID, Permissions: g.Permissions})

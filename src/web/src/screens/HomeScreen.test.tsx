@@ -16,6 +16,15 @@ describe('the home screen', () => {
     expect(await screen.findByText('ยินดีต้อนรับสู่ โรงพยาบาลวัฒนา')).toBeInTheDocument();
   });
 
+  it('AC-14 leads the person to their roster', async () => {
+    serve({ 'GET /api/v1/session': () => json(session()) });
+    renderAt(<HomeScreen />, '/');
+    expect(await screen.findByRole('link', { name: 'ตารางเวร' })).toHaveAttribute(
+      'href',
+      '/roster',
+    );
+  });
+
   it('signs out', async () => {
     const seen = serve({
       'GET /api/v1/session': () => json(session()),

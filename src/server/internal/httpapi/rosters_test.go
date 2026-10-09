@@ -501,3 +501,16 @@ func TestAC57PublishedAtIsInTheOrganisationsTimeZone(t *testing.T) {
 		t.Errorf("status %v, publishedAt %q; want published, in Asia/Bangkok (+07:00)", got["status"], at)
 	}
 }
+
+// AC-14: the session names the units whose rosters the person sees as a
+// member, home first, so the app opens their roster.
+func TestAC14TheSessionNamesThePersonsUnits(t *testing.T) {
+	r := setUpRostered(t, newOrgFixture(t, testdb.New(t), nil))
+	testdb.InOrg(t, r.pool, r.org.ID, func(tx pgx.Tx) error {
+		return people.AddSecondary(context.Background(), tx, r.cat.ID, r.surgery.ID)
+	})
+	got := decodeBody[sessionBody](t, r.signedIn(t, r.cat).mustDo(http.MethodGet, "/api/v1/session", nil, http.StatusOK))
+	if len(got.Units) != 2 || got.Units[0] != r.ward.ID || got.Units[1] != r.surgery.ID {
+		t.Errorf("units = %v, want Ward 5A, then Surgery", got.Units)
+	}
+}

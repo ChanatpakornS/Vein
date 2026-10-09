@@ -15,7 +15,8 @@
     "welcome": "Welcome to {{org}}",
     "hello": "Hello, {{name}}",
     "signOut": "Sign out",
-    "admin": "Set up the hospital"
+    "admin": "Set up the hospital",
+    "roster": "Roster"
   },
   "notFound": {
     "title": "Page not found",
@@ -354,5 +355,22 @@
     "lineDisconnectYes": "Yes, disconnect LINE",
     "lineDisconnectNo": "Keep LINE connected",
     "lineDisconnected": "LINE is disconnected."
+  },
+  "roster": {
+    "title": "Roster",
+    "home": "Back to home",
+    "unit": "Unit",
+    "months": "Months",
+    "previous": "Previous month",
+    "next": "Next month",
+    "none": "This month’s roster is not published yet.",
+    "noneManage": "This month has no roster yet. Import one, or add shifts one by one.",
+    "draft": "Draft: only Roster Managers see it until it is published.",
+    "published": "Published {{at}}.",
+    "mine": "My shifts",
+    "myShift": "{{date}} · {{code}} {{label}} · {{start}}–{{end}}",
+    "grid": "The unit’s month",
+    "person": "Person",
+    "noUnit": "You are not a member of any unit yet, so there is no roster to show."
   }
 }
