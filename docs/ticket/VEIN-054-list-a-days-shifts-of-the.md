@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 2)
 acs: [AC-20]
 deferred: []
 depends_on: [VEIN-053]
-status: qa
+status: done
 ---
 
 # VEIN-054 — List a day's shifts of the person's units over the API
@@ -52,8 +52,25 @@ status: qa
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Go:** `gofmt` and `go vet` are clean. `go test -race ./...` passes, with 0 skipped.
+- **Web:** `check:api` and `typecheck` pass, and `test:json` reports 487 passed.
+- **Coverage:** the check for VEIN-054 reports PASS, with 23 passing AC-20 tests.
+- **New QA tests:** QA added them in `internal/httpapi/vein054_acceptance_test.go` (commit `fcd2675`):
+  - **AC-58:** another organisation with the same names never leaks, and a session on another host or no session gets 401.
+  - **AC-20 units:** home and secondary units are both listed, ordered by start time and then the holder's name.
+  - **AC-20 parent and child units:** neither is included without membership.
+  - **AC-20 Drafts:** a Draft in a secondary unit stays hidden while the home unit's roster is published.
+  - **AC-20 nights:** a night that started the day before is not listed on the day it ends, including across a month end.
+  - **AC-20 time zone:** with Asia/Tokyo the times carry +09:00, and the default organisation gets +07:00.
+  - **AC-20 dates:** 15 malformed dates answer `date_invalid`, while the 2000 and 2099 limits and leap days are accepted.
+  - **AC-20 no unit:** a person with no unit gets an empty list.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+There are no findings, and QA passed.
+
