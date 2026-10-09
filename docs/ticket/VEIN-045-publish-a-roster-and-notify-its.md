@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 4)
 acs: [AC-14]
 deferred: [AC-14]
 depends_on: [VEIN-044]
-status: todo
+status: dev
 ---
 
 # VEIN-045 — Publish a roster and notify its members
