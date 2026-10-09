@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 10)
 acs: [AC-14]
 deferred: []
 depends_on: [VEIN-050]
-status: todo
+status: dev
 ---
 
 # VEIN-051 — Show in-app notices
