@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 8)
 acs: [AC-15, AC-14]
 deferred: [AC-14]
 depends_on: [VEIN-048]
-status: feedback
+status: done
 ---
 
 # VEIN-049 — Edit shifts and publish in the browser
@@ -39,6 +39,15 @@ A Roster Manager adds, changes and removes shifts in the grid and publishes the 
 - **Plan deviations:** a stale publish (409 `roster_stale`) shows `roster.publishStale` after the roster reloads; the editor loads tracks only when a day is picked; RosterScreen's VEIN-048 checks kept, no nuqs; after publishing a status line counts notified members; held shifts show the minimum rank; empty cells have their own label; stale errors cleared on open and on edit; the overnight next-day marker via `data-next-day` and a stylesheet `::after` in "My shifts" (QA's text unchanged) and as text in the editor (`AC-57 marks a shift that ends on the next day…`); extra tests (a former member's shift shows a note, a member without `roster.manage` gets no buttons, a refusal in Thai, errors gone on reopen).
 - **Not done:** focus does not return to the grid cell when the editor closes; the "My shifts" next-day marker reaches screen readers only as CSS generated text.
 
+### Round 2
+
+- **Commits:** `1dd0d4c` VEIN-049 fix: close the Change form when its shift is removed
+- **Files:** `src/web/src/screens/ShiftEditor.tsx`, `RosterScreen.tsx`, `RosterManage.test.tsx`, `i18n/en.json`, `th.json`
+- **Fixes:** the editor keeps the open shift's id and looks it up in `roster.shifts`, so removing it closes the form; the save mutation moved to `ShiftEditor`; Save, Change and Remove disabled while either runs, with a ref against double presses.
+- **Ride-alongs:** Publish held while the roster refetches; a stale publish alert shows only while the revision is the reloaded one; focus to the form heading on open and to Add (or the editor heading) when done; `roster.rankLost` note when a stored minimum rank is not of the holder's track; tests for going back to the own rank and the Thai marker.
+- **Checks:** `typecheck`, `lint`, `format:check`, `test:json` (417), `build` exit 0; the roster test files rerun 3 times, 96/96; coverage `--ticket VEIN-049 --check` PASS.
+- **Plan deviations:** the "My shifts" marker is a `<span role="img" aria-label>` with its visible text from the stylesheet, so QA's exact text assertions hold.
+
 ## QA
 
 ### Round 1 — PASS
@@ -61,3 +70,9 @@ A Roster Manager adds, changes and removes shifts in the grid and publishes the 
 - **Blocking:**
   1. `ShiftEditor.tsx:98-107`: removing the shift whose Change form is open leaves the form on a deleted shift, and Save then answers 404; close the form when its shift goes (derive it from the id in `roster.shifts`), and disable Remove while a save is pending. (review)
 - **Non-blocking** (ride along): Publish disabled while the roster refetches, and the stale publish alert cleared when the revision moves; focus to the form heading on open and back to Add or the editor heading on done or Remove (QA note 1); the next-day marker in "My shifts" as a real element, not CSS content; a note when a stored minimum rank is not in the holder's track instead of dropping it silently; tests for removing the open form, double submits, going back to the own rank, and the Thai marker. Left: confirming Remove (a design call); focus back to the grid cell.
+
+### Round 2 — 2026-10-09
+
+- **Checked by the orchestrator** (no QA rerun; QA's tests unchanged): `typecheck` exit 0, `test:json` 417 passed, coverage `--ticket VEIN-049 --check` PASS.
+- **Blocking:** none. The round 1 item is fixed, with the ride-alongs.
+- **Non-blocking** (left): the "My shifts" marker's visible text is CSS content (it has an accessible name); confirming Remove; focus back to the grid cell.
