@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 14)
 acs: [AC-07]
 deferred: []
 depends_on: [VEIN-040]
-status: qa
+status: feedback
 ---
 
 # VEIN-041 — Prove the setup journey end to end
@@ -38,8 +38,23 @@ A Go test drives `create-org`, sign-in with a lower-case staff ID, all seven ste
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0; `pnpm typecheck`, `lint`, `build` exit 0; `pnpm test:json` exit 0 (291 tests); coverage `--ticket VEIN-041 --check` PASS and `--plan docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md --check` PASS (pass 8 · partial 0 · fail 0 · missing 0); a Chromium journey against the real API, 48 of 49 checks (the miss is `/favicon.ico` 404).
+- **Tests added:** none; the journey test and the VEIN-035, -036 and -040 tests cover AC-07.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-07 | `TestAC07AnOrgAdminCompletesTheSetupChecklist` and 188 more; browser: a fresh organisation's first sign-in, all seven steps done through their screens in order (tree, tracks, shift types, a real .xlsx import, roles, read-only rules, settings with LINE), each marked, reopening, reload, Thai and English | pass |
+
+- **Notes:** `/favicon.ico` answers 404; the journey test's "every step is done" loop would pass on an empty list; it reopens only `tree`.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-09
+
+- **Blocking:**
+  1. `setup_journey_test.go:86,90-96`: `browser.t` and `mark` use the parent `t`, so a failing check inside a subtest calls `FailNow` on the parent and aborts the package's test binary with the real message out of place. Point them at each subtest's `t`. (review)
+  2. `setup_journey_test.go:122`: `[0]` on the units list without a length check panics on an empty list. Check and fail with the body. (review)
+  3. `setup_journey_test.go:197-201`: the "every step is done" check passes on an empty or short list. Assert seven steps. (review; QA note)
+- **Non-blocking** (ride along): the rules step in its own subtest with a comment that marking is all it offers before Plan 7; read `GET /settings` back and check the cutoff is 12; a comment that the subtests are one ordered sequence. Left: test organisations accumulate in the test database (as in other journey tests); `/favicon.ico`.
