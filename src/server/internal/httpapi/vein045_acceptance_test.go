@@ -178,8 +178,10 @@ func TestAC14WhoMayPublishARosterOverHTTP(t *testing.T) {
 func second[A, B any](_ A, b B) B { return b }
 
 // AC-14: a publish names the revision the caller saw. Any other revision,
-// older, newer or none, is refused 409 roster_stale and changes nothing;
-// the current one publishes, counting one revision.
+// older, newer or 0, is refused 409 roster_stale; a body with no revision,
+// or one that is not a number, is a bad request. None of these changes the
+// Draft, the audit log or the notices; the current revision publishes,
+// counting one revision.
 func TestAC14APublishAtAnotherRevisionIsRefusedOverHTTP(t *testing.T) {
 	pool, url := newRBACServer(t)
 	w := newRosterWorld(t, newRBACOrg(t, pool, url))
@@ -195,13 +197,26 @@ func TestAC14APublishAtAnotherRevisionIsRefusedOverHTTP(t *testing.T) {
 		{"the revision before the edit", qa045Revision(seen.Revision)},
 		{"a revision not reached yet", qa045Revision(now.Revision + 1)},
 		{"revision 0", qa045Revision(0)},
-		{"no revision at all", `{}`},
 	} {
 		t.Run("AC-14/"+c.name+" is stale", func(t *testing.T) {
 			resp, body := w.do(http.MethodPost, qa045PublishPath(now.ID), c.body, w.mgr)
 			qaWant(t, resp, body, http.StatusConflict, "roster_stale")
 		})
 	}
+	t.Run("AC-14/no revision at all is a bad request", func(t *testing.T) {
+		audited := w.auditCount()
+		resp, body := w.do(http.MethodPost, qa045PublishPath(now.ID), `{}`, w.mgr)
+		qaWant(t, resp, body, http.StatusBadRequest, "bad_request")
+		if got := w.roster(w.mgr, w.ward.ID, w.month); got.Status != "draft" || got.Revision != now.Revision || got.PublishedAt != nil {
+			t.Errorf("roster = %+v, want the Draft at revision %d", got, now.Revision)
+		}
+		if n := w.auditCount(); n != audited {
+			t.Errorf("audit events %d → %d", audited, n)
+		}
+		if got := w.noticeHolders(); len(got) != 0 {
+			t.Errorf("notices: %v", got)
+		}
+	})
 	t.Run("AC-14/a revision that is not a number is a bad request", func(t *testing.T) {
 		resp, body := w.do(http.MethodPost, qa045PublishPath(now.ID), fmt.Sprintf(`{"revision":"%d"}`, now.Revision), w.mgr)
 		qaWant(t, resp, body, http.StatusBadRequest, "bad_request")
