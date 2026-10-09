@@ -40,6 +40,26 @@ describe('signing in with a password', () => {
     }
   });
 
+  it('never follows a next that a browser would read as another site', () => {
+    // Browsers drop tabs and newlines from a URL before reading it.
+    for (const next of [
+      '/\t/evil.example',
+      '/\n/evil.example',
+      '/\r/evil.example',
+      '/\t\\evil.example',
+      '/\n\\evil.example',
+      '\t//evil.example',
+      'javascript:alert(1)',
+      '',
+    ]) {
+      expect(safeNext(next)).toBe('/');
+    }
+  });
+
+  it('keeps the path, query and hash of a next of this app', () => {
+    expect(safeNext('/admin/people?q=a%2Fb#top')).toBe('/admin/people?q=a%2Fb#top');
+  });
+
   it('forgets what was loaded for another person', async () => {
     serve({
       'POST /api/v1/session': () =>

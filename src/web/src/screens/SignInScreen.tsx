@@ -17,7 +17,7 @@ import { useFocusOnError } from '../components/useFocusOnError';
 export function SignInScreen() {
   const { t } = useTranslation();
   const router = useRouter();
-  const next = safeNext(useSearchParams().get('next'));
+  const next = useSearchParams().get('next');
   const signIn = useSignIn();
   const [staffId, setStaffId] = useState('');
   const [password, setPassword] = useState('');
@@ -40,7 +40,7 @@ export function SignInScreen() {
           { staffId, password },
           {
             onSuccess: (session) => {
-              router.replace(session.passwordSet ? next : '/set-password');
+              router.replace(session.passwordSet ? safeNext(next) : '/set-password');
             },
             onError: () => {
               sending.current = false;
@@ -84,8 +84,20 @@ export function SignInScreen() {
   );
 }
 
-// safeNext is next if it is a path of this app, else home, so a link that
-// names another site cannot send a person there after signing in.
+// safeNext is next if it is a page of this app, else home, so a link that
+// names another site cannot send a person there after signing in. It reads
+// next as the browser will, which drops tabs and newlines and reads a
+// backslash as a slash, and follows only a result on this origin. It reads
+// window, so it runs in an event handler, never during render.
 export function safeNext(next: string | null): string {
-  return next?.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\') ? next : '/';
+  if (!next?.startsWith('/')) {
+    return '/';
+  }
+  const origin = window.location.origin;
+  try {
+    const url = new URL(next, origin);
+    return url.origin === origin ? url.pathname + url.search + url.hash : '/';
+  } catch {
+    return '/';
+  }
 }

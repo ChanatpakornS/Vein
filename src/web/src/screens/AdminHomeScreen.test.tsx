@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { setLanguage } from '../i18n';
-import { json } from '../test/fetch';
+import { apiError, json } from '../test/fetch';
 import { renderAt } from '../test/render';
 import { serve, session } from '../test/session';
 import { AdminHomeScreen } from './AdminHomeScreen';
@@ -80,5 +80,14 @@ describe('AC-07 setup checklist', () => {
     renderAt(<HomeScreen />, '/');
     expect(await screen.findByRole('heading', { name: 'สวัสดี สมชาย ใจดี' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'ตั้งค่าโรงพยาบาล' })).not.toBeInTheDocument();
+  });
+
+  it('shows only the refusal to a person who may not set up the organisation', async () => {
+    setLanguage('en');
+    serve({ 'GET /api/v1/setup': () => apiError(403, 'forbidden') });
+    renderAt(<AdminHomeScreen />, '/admin');
+    expect(await screen.findByRole('alert')).toHaveTextContent('You are not allowed to do this.');
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
   });
 });

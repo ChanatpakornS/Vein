@@ -30,13 +30,15 @@ export function useSetup() {
 }
 
 // useMarkStep marks a step done or reopens it, and keeps the checklist the
-// API answers.
+// API answers. It cancels a read of the checklist still on its way first, so
+// an older answer cannot overwrite this one.
 export function useMarkStep() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async ({ step, done }: { step: SetupStepName; done: boolean }) =>
       unwrap(await api.PUT('/setup/steps/{step}', { params: { path: { step } }, body: { done } })),
-    onSuccess: (setup) => {
+    onSuccess: async (setup) => {
+      await client.cancelQueries({ queryKey: adminKeys.setup });
       client.setQueryData(adminKeys.setup, setup);
     },
   });

@@ -3,18 +3,23 @@
 import Link from 'next/link';
 import { useTranslation } from 'react-i18next';
 import { stepPages, useMarkStep, useSetup } from '../api/admin';
+import { ApiError } from '../api/client';
 import { ErrorMessage } from '../components/ErrorMessage';
 
 // AdminHomeScreen is admin home: the setup checklist, tree → tracks and
 // ranks → shift types → people → roles → rules → settings, each with its
 // completion state and a link to its screen. The Org Admin marks a step
-// done, and can reopen any step (AC-07).
+// done, and can reopen any step (AC-07). A person the API refuses sees only
+// the refusal.
 export function AdminHomeScreen() {
   const { t } = useTranslation();
   const setup = useSetup();
   const mark = useMarkStep();
   const steps = setup.data?.steps ?? [];
   const done = steps.filter((s) => s.done).length;
+  if (setup.error instanceof ApiError && setup.error.status === 403) {
+    return <ErrorMessage error={setup.error} />;
+  }
   return (
     <section className="flex flex-col gap-4">
       <h1 className="text-xl font-semibold">{t('admin.title')}</h1>
