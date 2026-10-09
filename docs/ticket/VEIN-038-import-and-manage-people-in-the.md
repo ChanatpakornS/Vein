@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 11)
 acs: [AC-05]
 deferred: []
 depends_on: [VEIN-037]
-status: dev
+status: qa
 ---
 
 # VEIN-038 — Import and manage people in the browser
@@ -28,7 +28,13 @@ status: dev
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `1fc246f` VEIN-038 feat: import and manage people in the browser
+- **Files (src/web):** `src/screens/PeopleScreen.tsx`, `PeopleScreen.test.tsx`, `app/(member)/admin/people/page.tsx` (new); `src/api/admin.ts`, `src/i18n/en.json`, `th.json`
+- **Checks:** `pnpm format:check`, `lint`, `typecheck`, `check:api`, `test:json` (169), `build` pass; `go test` on `cmd/vein-api` pass; coverage `--ticket VEIN-038 --check` PASS (AC-05).
+- **Plan deviations:** problems read through a type guard, with "…and N more" past the first 200; a file over 3,145,719 bytes (its base64 fits the 4 MiB request) is refused before sending; notes instead of the import form with no tracks and instead of the invite for a switched-off person; empty states; the person panel takes focus and forgets its code when closed; texts for every import and people error code in both languages.
+- **Not done:** "Add a unit" hides only the home unit, not units the person is already in (a repeat answers `already_member`); focus does not return to the manage button when the panel closes.
 
 ## QA
 
