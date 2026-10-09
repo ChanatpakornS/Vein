@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 9)
 acs: [AC-07, AC-08]
 deferred: [AC-07, AC-08]
 depends_on: [VEIN-035]
-status: dev
+status: qa
 ---
 
 # VEIN-036 — Open admin home with the checklist
@@ -30,7 +30,13 @@ status: dev
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `435c5bf` VEIN-036 feat: admin home with the setup checklist; keep the page through sign-in
+- **Files (src/web):** `src/api/admin.ts`, `src/components/AdminPage.tsx`, `src/screens/AdminHomeScreen.tsx`, `AdminHomeScreen.test.tsx`, `app/(member)/admin/page.tsx` (new); `src/i18n/index.ts`, `en.json`, `th.json`, `src/api/queries.ts`, `src/components/Frame.tsx`, `SessionGate.tsx`, `app/(member)/layout.tsx`, `src/screens/SignInScreen.tsx`, `app/sign-in/page.tsx`, `src/screens/HomeScreen.tsx` and their tests
+- **Checks:** `pnpm format:check`, `lint`, `typecheck`, `check:api`, `test:json` (86), `build` pass; `gofmt`, `go vet`, `go test -race -count=1 ./...` pass; coverage with Vitest results `--ticket VEIN-036 --check` PASS (AC-07, AC-08).
+- **Plan deviations:** none; `LinkLineScreen` and `HomeScreen` test expectations changed as the plan says (`?next=`, `defaultLanguage`).
+- **Not done:** none.
 
 ## QA
 
