@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 1)
 acs: [AC-13, AC-15, AC-57]
 deferred: [AC-13, AC-15, AC-57]
 depends_on: [VEIN-041]
-status: qa
+status: feedback
 ---
 
 # VEIN-042 — Store rosters and shifts
@@ -44,8 +44,30 @@ The database stores monthly rosters and their shifts per unit, with times worked
 
 ## QA
 
-Pending.
+### Round 1 — FAIL
+
+- **Commands:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` run 1 exit 1 (one failure, below), run 2 exit 0 (16 packages); `TestAC06CheckNotLastOrgAdmin` alone ×3 and `-count=20` exit 0; coverage `--ticket VEIN-042 --check` PASS (AC-13 156, AC-15 167, AC-57 153).
+- **Tests added:** commit `8ea1014`: `internal/db/migration0015_qa_acceptance_test.go` with `testdata/migration0015_cases.sql` (sql-tester cases 1–40, 139 rows, plus case 37 as a Go subtest); `internal/roster/store_qa_acceptance_test.go` (`TestAC13AC57QAOverlapsAcrossMidnightAndTheMonthsEnd`, `TestAC13QAAddWritesEveryShiftOrNone`, `TestAC15QAMinimumRankIsFixedWhenTheShiftIsSaved`, `TestAC58QAAnotherOrganisationsShiftsCannotBeWritten`).
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-13 | `TestAC13AC57QAOverlapsAcrossMidnightAndTheMonthsEnd/AC-13/*`, `TestAC13QAAddWritesEveryShiftOrNone`, migration cases, `TestAC15BuildChecksTheHolderAndTheType/AC-13/*` | pass |
+| AC-15 | `TestAC15QAMinimumRankIsFixedWhenTheShiftIsSaved/*`, migration cases 19, 20, 22, 23, existing `TestAC15*` | pass |
+| AC-57 | `TestAC13AC57QAOverlapsAcrossMidnightAndTheMonthsEnd/AC-57/*`, migration case 11, `TestAC57ShiftTimesAreInTheOrganisationsTimeZone` | pass |
+
+- **Blocking:** `rbac TestAC06CheckNotLastOrgAdmin/AC-06/an_Unassign_that_starts_between_a_deactivation's_update_and_its_check_does_not_deadlock` timed out once under full-suite load ("did not wait for a lock backend holds within 30s"); outside this ticket's diff.
+- **Line coverage:** roster 84.4%, shifttype 86.4%, db 90.5%, httpapi 88.8%, rbac 79.2%.
+- **Notes (INFO):** a holder of another track can hold a shift in SQL (only `Build` checks); a published roster can go back to draft in SQL; roster and shift ids can be updated (no immutability trigger); deleting a track is refused by `persons_track_fk` first; unscoped `vein_app` gets 42501 before 23502; no index serves `shifts_min_rank_fk`.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-09
+
+- **Blocking:**
+  1. `0015_rosters.sql:77`: `ends_at <= starts_at + interval '1 day'` is calendar time in the session zone, so a 1440-minute type is refused on a spring-forward day; use `interval '24 hours'`, with a test in `America/New_York`. (review)
+  2. `roster/store.go` `Add`: overlap is checked only against stored shifts, so two overlapping shifts for one holder in the same batch are both written; check the batch against itself and document on `Add`/`Change` that callers hold `lockTree` (decision D1 keeps the check in Go). (review)
+  3. `roster/check.go:88`: `skipID` (and holder ids) compared case-sensitively, so an upper-case shift id in the URL overlaps itself; compare lower-cased. (review)
+  4. `roster/store.go:145`: `Touch` bumps the revision without comparing it, so a stale preview silently overwrites; take the expected revision, refuse with `ErrStaleRoster` (409 `roster_stale`, texts in both languages). (review)
+  5. `roster/check.go:57,64`: the roster's unit id is not lower-cased, so an upper-case id answers `not_member`/`type_not_at_unit`; an unknown roster unit is swallowed into `ErrTypeNotAtUnit` instead of `org.ErrUnknownUnit`. (review)
+  6. `rbac TestAC06CheckNotLastOrgAdmin` deadlock subtest flakes under full-suite load; make it robust without depending on timing (no skip). (QA)
+- **Non-blocking** (ride along): `roster.ErrRankNotInTrack` answers 500, reuse or map it; read dates with `to_char(..., 'YYYY-MM-DD')` instead of `::text`; reword the DST-gap comment in `roster.go` with the elapsed-time meaning. Left: membership checked on a snapshot (confirm `people` membership writes hold `lockTree`; Plan 4 callers take it); refusals for the other roster errors land with their routes (VEIN-043+); no DB overlap constraint (D1); no id-immutability triggers; published-to-draft not refused in SQL; no index for `shifts_min_rank_fk`.
