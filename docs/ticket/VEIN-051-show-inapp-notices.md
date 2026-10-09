@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 10)
 acs: [AC-14]
 deferred: []
 depends_on: [VEIN-050]
-status: qa
+status: done
 ---
 
 # VEIN-051 — Show in-app notices
@@ -52,8 +52,36 @@ Members see their unread notices on the home screen and can mark them read.
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Vitest:** `pnpm test:json` → 487 passed, 0 failed, 0 skipped.
+- **Coverage:** the check for VEIN-051 reports PASS. AC-14 passes, with 289 tests across Go and web.
+- **New QA tests:** QA added 5 AC-14 tests in `src/web/src/components/Notices.qa.test.tsx` (commit `f703b7b`):
+  - only unread ids are sent;
+  - there is no button when every notice is read;
+  - a double click sends one request;
+  - a list error is explained;
+  - the singular older-unread text.
+- **Chromium,** on a real build at 360px wide in th-TH, with the browser in the New York zone:
+  - publishing notified the ward's 4 members;
+  - the home screen shows the unread notice with its Bangkok time;
+  - the link opens `/roster?unit=&month=2026-11` showing the published shift;
+  - "Mark all as read" sets `read_at` for that member only, and the change survives a reload;
+  - the other organisation sees no notices;
+  - there were no console or CSP errors.
+- **Scope note:** this is the in-app part of AC-14. "Can be traded" stays with Plan 8 and LINE with Plan 9, as the AC table says.
+- **Older unread notices:** unread notices older than the newest 50 can't be reached from the UI. This is the disclosed server follow-up.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+There are no blocking findings, and QA passed. The non-blocking findings are recorded for the story review:
+
+1. `Notices.tsx:58`: the "Open the roster" link still renders when the month fails `isMonth` and the label says the notice can't be shown. Gate the href on the same check.
+2. `Notices.tsx:55`: `formatInstant` throws on an unparseable `createdAt`, which would take down the home screen. The server sends a fixed format, so this path is not realistic. A `Date.parse` guard would close it.
+3. `Notices.tsx:38`: an error listing the notices hides an error from marking them read. Render one ErrorMessage for each.
+
+There is also a follow-up: reaching unread notices older than the newest 50 needs a server change, either listing unread first or a mark-all call that takes no ids.
+
