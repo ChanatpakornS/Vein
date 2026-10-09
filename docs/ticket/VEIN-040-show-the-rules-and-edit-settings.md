@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 13)
 acs: [AC-07, AC-08]
 deferred: [AC-07]
 depends_on: [VEIN-039]
-status: qa
+status: feedback
 ---
 
 # VEIN-040 — Show the rules and edit settings in the browser
@@ -39,8 +39,23 @@ status: qa
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0; `pnpm typecheck`, `build` exit 0; `pnpm test:json` exit 0 (288 tests, 0 skipped; the new file 3 runs); coverage with Vitest results `--ticket VEIN-040 --check` PASS (AC-07 180, AC-08 257 tests); a Chromium run against the real API, 54 of 55 checks (the miss is `/favicon.ico` 404, outside this ticket).
+- **Tests added:** commit `9fce402`, `src/web/src/screens/Settings.qa.test.tsx` (26 tests against a fake API with the real rules).
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-07 | the rules in Thai, read-only, with each default and severity; the saved cutoff shown, or "Set in Settings" without `org.manage` at the root | pass |
+| AC-08 | cutoff bounds and refusals; Thai and English only, and the default reaching a new visitor; connect, change and disconnect LINE with the warning and confirm; secret and token never shown, stored in the page or kept in caches after leaving; links cleared on a new channel ID or disconnect and kept for the same ID; the session reloaded through SessionGate; refusal without `org.manage` at the root | pass |
+
+- **Notes:** `/favicon.ico` answers 404; while the screen is open the connect mutation still holds the secret and token in memory (dropped on leaving).
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-09
+
+- **Blocking:**
+  1. `SettingsScreen.tsx:232`: the LINE fields are sent untrimmed, so a pasted value with a trailing space or newline is refused as malformed. Trim them on submit. (review)
+  2. `admin.ts:355-366`, `SettingsScreen.tsx:50`: the secret and token stay in the connect mutation's variables while the screen shows "LINE is connected", and the form clears only after the session refetch settles. Clear the form at once, keep the outcome in screen state and reset the mutation after success; do not await the session invalidation in the hook. (review; QA note)
+- **Non-blocking** (ride along): `autoComplete="new-password"` on the secret and token; while connected, say links are kept for the same channel ID and warn only for a different one; the disconnect text says links "may" be cleared; focus returns after the confirm is answered; the rules table gets column and row headers; one busy flag disables save, connect and disconnect together; cancel in-flight settings reads before writing a result. Left: a shared cutoff bound constant; `/favicon.ico`.
