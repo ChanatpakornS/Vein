@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 9)
 acs: [AC-07, AC-08]
 deferred: [AC-07, AC-08]
 depends_on: [VEIN-035]
-status: qa
+status: feedback
 ---
 
 # VEIN-036 — Open admin home with the checklist
@@ -40,8 +40,23 @@ status: qa
 
 ## QA
 
-Pending.
+### Round 1 — FAIL
+
+- **Commands:** `pnpm typecheck` exit 0; `pnpm test:json` exit 1 (107 tests, 1 fails, 0 skipped); `pnpm build` exit 0; `go vet ./...` exit 0; `go test -race -count=1 -cover ./...` exit 0; coverage with Vitest results `--ticket VEIN-036 --check` FAIL (AC-07); a Chromium run against the built app.
+- **Tests added:** commit `6bc73e6`, `src/web/src/screens/AdminHome.qa.test.tsx` (21 tests).
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-07 | admin home behind sign-in and back; refusal without `org.manage`; home's admin link; seven steps in order, mark and reopen; pending and refused marks; loading; Thai by default; `next` kept; another person's sign-in clears queries | pass |
+| AC-07 | `AC-07/no next can leave this origin, however it is spelled` (`/\t/evil.example` and the `\n`, `\r` forms reach another site; in Chromium a sign-in at `?next=%2F%09%2Fevil.example%2F` ends at `http://evil.example/`) | **fail** |
+| AC-08 | the default language for a browser with no choice; a later default change; the browser's own choice wins | pass |
+
+- **Notes:** admin home relies on the API's 403 for refusal; a 5xx load is not tested (it retries).
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-09
+
+- **Blocking:**
+  1. `SignInScreen.tsx:90`: `safeNext` passes a tab, newline or carriage return after the first `/`, which browsers strip, so `?next=%2F%09%2Fevil.example` sends a person to another site right after they sign in. Validate by parsing: `new URL(next, window.location.origin)`, follow only a same-origin result (its path, query and hash), otherwise go home. (QA FAIL; review)
+- **Non-blocking** (ride along): on a 403 admin home shows only the refusal, not the heading (`AdminHomeScreen.tsx:22`); cancel in-flight `/setup` queries before writing a mark's answer to the cache (`admin.ts:39`). Left: home shows the admin link for `org.manage` at any unit while the checklist needs it at the root (needs the root unit in the session; QA's test asserts the current link rule).
