@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 3)
 acs: [AC-13]
 deferred: [AC-13]
 depends_on: [VEIN-043]
-status: todo
+status: dev
 ---
 
 # VEIN-044 — Read roster workbooks
