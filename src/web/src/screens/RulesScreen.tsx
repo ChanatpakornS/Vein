@@ -77,16 +77,18 @@ export function RulesScreen() {
         <table className="w-full text-left">
           <thead>
             <tr>
-              <th>{t('rules.rule')}</th>
-              <th>{t('rules.nursing')}</th>
-              <th>{t('rules.medicine')}</th>
-              <th>{t('rules.severity')}</th>
+              <th scope="col">{t('rules.rule')}</th>
+              <th scope="col">{t('rules.nursing')}</th>
+              <th scope="col">{t('rules.medicine')}</th>
+              <th scope="col">{t('rules.severity')}</th>
             </tr>
           </thead>
           <tbody>
             {rules.map((r) => (
               <tr key={r.rule}>
-                <td>{t(`rules.name.${r.rule}`)}</td>
+                <th scope="row" className="font-normal">
+                  {t(`rules.name.${r.rule}`)}
+                </th>
                 <td>{value(r.nursing)}</td>
                 <td>{value(r.medicine)}</td>
                 <td>{t(`rules.severities.${r.severity}`)}</td>

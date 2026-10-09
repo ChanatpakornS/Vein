@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   useConnectLine,
@@ -26,13 +26,19 @@ type Action = { isError: boolean; isSuccess: boolean; reset: () => void };
 // are sent once and never shown again. A new channel, or none, clears the
 // staff's LINE links, and the screen says so before the admin goes ahead.
 // Only an Org Admin of the root may read or change settings; anyone else is
-// told so instead of shown a form.
+// told so instead of shown a form. While one change is on its way, none of
+// the others can be sent.
 export function SettingsScreen() {
   const { t } = useTranslation();
   const settings = useSettings();
   const save = useSaveSettings();
   const connect = useConnectLine();
   const disconnect = useDisconnectLine();
+  // lineSaved says LINE was connected: the connect mutation is reset as soon
+  // as the API answers, so its secret and token are not kept, and the
+  // screen keeps the outcome instead.
+  const [lineSaved, setLineSaved] = useState(false);
+  const busy = save.isPending || connect.isPending || disconnect.isPending;
   const forbidden = settings.error instanceof ApiError && settings.error.code === 'forbidden';
   // latest forgets the outcome of the screen's other actions, so only the
   // latest action's refusal or result shows.
@@ -43,11 +49,12 @@ export function SettingsScreen() {
         action.reset();
       }
     }
+    setLineSaved(false);
   };
   let done = '';
   if (save.isSuccess) {
     done = t('settings.saved');
-  } else if (connect.isSuccess) {
+  } else if (lineSaved) {
     done = t('settings.lineSaved');
   } else if (disconnect.isSuccess) {
     done = t('settings.lineDisconnected');
@@ -64,6 +71,7 @@ export function SettingsScreen() {
           <GeneralForm
             settings={settings.data}
             save={save}
+            busy={busy}
             onAct={() => {
               latest(save);
             }}
@@ -72,8 +80,15 @@ export function SettingsScreen() {
             settings={settings.data}
             connect={connect}
             disconnect={disconnect}
+            busy={busy}
             onAct={(action) => {
               latest(action);
+            }}
+            onConnected={() => {
+              setLineSaved(true);
+            }}
+            onEdit={() => {
+              setLineSaved(false);
             }}
           />
         </>
@@ -87,6 +102,7 @@ export function SettingsScreen() {
 function GeneralForm(props: {
   settings: Settings;
   save: ReturnType<typeof useSaveSettings>;
+  busy: boolean;
   onAct: () => void;
 }) {
   const { save } = props;
@@ -150,7 +166,7 @@ function GeneralForm(props: {
       <ErrorMessage error={save.error} />
       <button
         type="submit"
-        disabled={save.isPending}
+        disabled={props.busy}
         className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
       >
         {t('settings.save')}
@@ -163,25 +179,46 @@ const noChannel = { loginChannelId: '', loginChannelSecret: '', messagingAccessT
 
 // LineSection connects the LINE Official Account, or, once one is
 // connected, shows only its channel ID and since when, and changes or
-// disconnects it. The secret and token stay in the form only until the API
-// takes them.
+// disconnects it. What is typed is sent trimmed, as a paste often brings a
+// space or a line break along. The secret and token stay in the form only
+// until the API takes them: on success the form is emptied and the
+// mutation reset at once. Before the admin sends a channel the section says
+// whether it keeps the staff's LINE links (the channel in use) or clears
+// them (any other).
 function LineSection(props: {
   settings: Settings;
   connect: ReturnType<typeof useConnectLine>;
   disconnect: ReturnType<typeof useDisconnectLine>;
+  busy: boolean;
   onAct: (action: Action) => void;
+  onConnected: () => void;
+  onEdit: () => void;
 }) {
   const { connect, disconnect } = props;
   const { line } = props.settings;
   const { t, i18n } = useTranslation();
   const [form, setForm] = useState(noChannel);
   const [confirming, setConfirming] = useState(false);
+  // focusTo is where focus goes once the disconnect question is answered.
+  const [focusTo, setFocusTo] = useState<'button' | 'heading' | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const disconnectButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (focusTo === 'button') {
+      disconnectButton.current?.focus();
+    } else if (focusTo === 'heading') {
+      heading.current?.focus();
+    }
+  }, [focusTo]);
   const set = (change: Partial<typeof form>) => {
     setForm((f) => ({ ...f, ...change }));
     if (connect.isError || connect.isSuccess) {
       connect.reset();
     }
+    props.onEdit();
   };
+  const channelId = form.loginChannelId.trim();
+  const keepsLinks = line.connected && channelId !== '' && channelId === line.loginChannelId;
   const since = line.connectedAt
     ? new Date(line.connectedAt).toLocaleDateString(i18n.language, {
         day: 'numeric',
@@ -191,7 +228,9 @@ function LineSection(props: {
     : '';
   return (
     <section className="flex flex-col gap-3 rounded border border-slate-300 p-3">
-      <h2 className="font-semibold">{t('settings.line')}</h2>
+      <h2 ref={heading} tabIndex={-1} className="font-semibold">
+        {t('settings.line')}
+      </h2>
       {line.connected && (
         <>
           <p>
@@ -203,6 +242,7 @@ function LineSection(props: {
             <DisconnectConfirm
               onAnswer={(yes) => {
                 setConfirming(false);
+                setFocusTo(yes ? 'heading' : 'button');
                 if (yes) {
                   props.onAct(disconnect);
                   disconnect.mutate();
@@ -211,10 +251,12 @@ function LineSection(props: {
             />
           ) : (
             <button
+              ref={disconnectButton}
               type="button"
-              disabled={disconnect.isPending}
+              disabled={props.busy}
               className="self-start rounded border border-slate-400 px-4 py-2 disabled:opacity-50"
               onClick={() => {
+                setFocusTo(null);
                 setConfirming(true);
               }}
             >
@@ -229,11 +271,20 @@ function LineSection(props: {
         onSubmit={(e) => {
           e.preventDefault();
           props.onAct(connect);
-          connect.mutate(form, {
-            onSuccess: () => {
-              setForm(noChannel);
+          connect.mutate(
+            {
+              loginChannelId: channelId,
+              loginChannelSecret: form.loginChannelSecret.trim(),
+              messagingAccessToken: form.messagingAccessToken.trim(),
             },
-          });
+            {
+              onSuccess: () => {
+                setForm(noChannel);
+                props.onConnected();
+                connect.reset();
+              },
+            },
+          );
         }}
       >
         {line.connected && <h3 className="font-medium">{t('settings.lineChange')}</h3>}
@@ -255,7 +306,7 @@ function LineSection(props: {
           onChange={(loginChannelSecret) => {
             set({ loginChannelSecret });
           }}
-          autoComplete="off"
+          autoComplete="new-password"
         />
         <Field
           label={t('settings.lineToken')}
@@ -264,13 +315,15 @@ function LineSection(props: {
           onChange={(messagingAccessToken) => {
             set({ messagingAccessToken });
           }}
-          autoComplete="off"
+          autoComplete="new-password"
         />
-        <p className="text-sm">{t('settings.lineLinksCleared')}</p>
+        <p className="text-sm">
+          {keepsLinks ? t('settings.lineLinksKept') : t('settings.lineLinksCleared')}
+        </p>
         <ErrorMessage error={connect.error} />
         <button
           type="submit"
-          disabled={connect.isPending}
+          disabled={props.busy}
           className="self-start rounded bg-green-700 px-4 py-2 text-white disabled:opacity-50"
         >
           {line.connected ? t('settings.lineChangeSubmit') : t('settings.lineConnect')}
@@ -280,8 +333,8 @@ function LineSection(props: {
   );
 }
 
-// DisconnectConfirm asks whether to disconnect LINE, saying that it clears
-// every staff member's LINE link. It takes focus when it appears.
+// DisconnectConfirm asks whether to disconnect LINE, saying that it may
+// clear every staff member's LINE link. It takes focus when it appears.
 function DisconnectConfirm(props: { onAnswer: (yes: boolean) => void }) {
   const { t } = useTranslation();
   const question = useFocusOnOpen<HTMLParagraphElement>();

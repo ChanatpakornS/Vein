@@ -331,6 +331,7 @@
     "lineSecretHint": "32 ตัวอักษร ได้แก่ 0 ถึง 9 และ a ถึง f",
     "lineToken": "Access token ของช่อง Messaging API",
     "lineLinksCleared": "การเชื่อมต่อช่องอื่นที่ไม่ใช่ช่องที่ใช้อยู่จะยกเลิกการเชื่อม LINE ของบุคลากรทุกคน และทุกคนต้องเชื่อม LINE ใหม่",
+    "lineLinksKept": "นี่คือช่องที่ใช้อยู่ การเชื่อม LINE ของบุคลากรทุกคนจะยังคงอยู่",
     "lineConnect": "เชื่อมต่อ LINE",
     "lineChange": "เปลี่ยนช่อง หรือ secret และ token",
     "lineChangeSubmit": "เปลี่ยนช่อง LINE",
@@ -338,7 +339,7 @@
     "lineConnected": "เชื่อมต่อแล้ว: ช่อง {{id}} ตั้งแต่ {{at}}",
     "lineConnectedNoDate": "เชื่อมต่อแล้ว: ช่อง {{id}}",
     "lineDisconnect": "ยกเลิกการเชื่อมต่อ LINE",
-    "lineDisconnectConfirm": "ยกเลิกการเชื่อมต่อ LINE หรือไม่ การเชื่อม LINE ของบุคลากรทุกคนจะถูกยกเลิก และทุกคนต้องเชื่อม LINE ใหม่",
+    "lineDisconnectConfirm": "ยกเลิกการเชื่อมต่อ LINE หรือไม่ หากช่องของระบบไม่ใช่ช่องเดียวกัน การเชื่อม LINE ของบุคลากรทุกคนจะถูกยกเลิก และทุกคนต้องเชื่อม LINE ใหม่",
     "lineDisconnectYes": "ใช่ ยกเลิกการเชื่อมต่อ LINE",
     "lineDisconnectNo": "เชื่อมต่อ LINE ต่อไป",
     "lineDisconnected": "ยกเลิกการเชื่อมต่อ LINE แล้ว"

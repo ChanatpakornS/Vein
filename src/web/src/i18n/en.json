@@ -332,6 +332,7 @@
     "lineSecretHint": "32 characters, 0 to 9 and a to f.",
     "lineToken": "Messaging API channel access token",
     "lineLinksCleared": "Connecting a channel other than the one in use clears every staff member’s LINE link: each of them links LINE again.",
+    "lineLinksKept": "This is the channel in use, so it keeps every staff member’s LINE link.",
     "lineConnect": "Connect LINE",
     "lineChange": "Change the channel or its secret and token",
     "lineChangeSubmit": "Change the LINE channel",
@@ -339,7 +340,7 @@
     "lineConnected": "Connected: channel {{id}}, since {{at}}.",
     "lineConnectedNoDate": "Connected: channel {{id}}.",
     "lineDisconnect": "Disconnect LINE",
-    "lineDisconnectConfirm": "Disconnect LINE? Every staff member’s LINE link is cleared, and each of them links LINE again.",
+    "lineDisconnectConfirm": "Disconnect LINE? Every staff member’s LINE link may be cleared (unless the server’s own channel is the same), and then each of them links LINE again.",
     "lineDisconnectYes": "Yes, disconnect LINE",
     "lineDisconnectNo": "Keep LINE connected",
     "lineDisconnected": "LINE is disconnected."
