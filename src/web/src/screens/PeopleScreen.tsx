@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   maxImportFileBytes,
@@ -119,6 +119,9 @@ export function PeopleScreen() {
   );
 }
 
+// maxDelay is the longest timeout a browser keeps: about 24.8 days.
+const maxDelay = 2 ** 31 - 1;
+
 // A Problem is one problem of a refused list, as far as it can be read.
 type Problem = { line: number; column: string; code: string };
 
@@ -159,8 +162,10 @@ function ImportForm() {
   const tooLarge = file !== null && file.size > maxImportFileBytes;
   const error = importPeople.error;
   const { shown, count } = problemsOf(error);
+  // text names a column or problem; one this app does not know yet is
+  // named in general words, never by its raw code.
   const text = (prefix: string, key: string) =>
-    i18n.exists(`${prefix}.${key}`) ? t(`${prefix}.${key}`) : key;
+    t(i18n.exists(`${prefix}.${key}`) ? `${prefix}.${key}` : `${prefix}.other`);
   return (
     <form
       className="flex flex-col gap-3 rounded border border-slate-300 p-3"
@@ -182,11 +187,13 @@ function ImportForm() {
         accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         onChange={(e) => {
           setFile(e.target.files?.[0] ?? null);
+          // The last result or problems were about the last file.
+          importPeople.reset();
         }}
       />
       {tooLarge && (
         <p className="text-red-700">
-          {t('people.fileTooLarge', { mb: Math.round(maxImportFileBytes / (1 << 20)) })}
+          {t('people.fileTooLarge', { mb: Math.floor(maxImportFileBytes / 1_000_000) })}
         </p>
       )}
       <ErrorMessage error={error} />
@@ -223,7 +230,9 @@ function ImportForm() {
 }
 
 // PersonPanel gives a person other units and a sign-in invite. The code is
-// kept only while the panel is open: closing it forgets the code.
+// shown only while the panel is open, the person is active and the code has
+// not expired; after that it is forgotten. The panel shows the error of its
+// latest action only.
 function PersonPanel(props: { person: PersonDetail; units: Unit[]; onClose: () => void }) {
   const { person, units } = props;
   const { t, i18n } = useTranslation();
@@ -233,6 +242,31 @@ function PersonPanel(props: { person: PersonDetail; units: Unit[]; onClose: () =
   const [unitId, setUnitId] = useState('');
   const heading = useFocusOnOpen<HTMLHeadingElement>();
   const unitName = new Map(units.map((u) => [u.id, u.name]));
+  const { reset: forgetCode } = invite;
+  const expiresAt = invite.data ? Date.parse(invite.data.expiresAt) : Number.NaN;
+  useEffect(() => {
+    if (!person.active) {
+      forgetCode();
+    }
+  }, [person.active, forgetCode]);
+  useEffect(() => {
+    if (Number.isNaN(expiresAt)) {
+      return undefined;
+    }
+    const timer = setTimeout(forgetCode, Math.min(Math.max(expiresAt - Date.now(), 0), maxDelay));
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [expiresAt, forgetCode]);
+  // clearOthers forgets the errors of the panel's other actions, so only
+  // the latest action's error is shown.
+  const clearOthers = (keep: { isError: boolean; reset: () => void }) => {
+    for (const action of [add, remove, invite]) {
+      if (action !== keep && action.isError) {
+        action.reset();
+      }
+    }
+  };
   return (
     <section className="flex flex-col gap-3 rounded border border-slate-300 p-3">
       <h2 ref={heading} tabIndex={-1} className="font-semibold">
@@ -249,6 +283,7 @@ function PersonPanel(props: { person: PersonDetail; units: Unit[]; onClose: () =
               disabled={remove.isPending}
               className="rounded border border-slate-400 px-3 py-1"
               onClick={() => {
+                clearOthers(remove);
                 remove.mutate({ id: person.id, unitId: id });
               }}
             >
@@ -270,6 +305,7 @@ function PersonPanel(props: { person: PersonDetail; units: Unit[]; onClose: () =
         disabled={!unitId || add.isPending}
         className="self-start rounded border border-slate-400 px-3 py-1"
         onClick={() => {
+          clearOthers(add);
           add.mutate(
             { id: person.id, unitId },
             {
@@ -289,7 +325,15 @@ function PersonPanel(props: { person: PersonDetail; units: Unit[]; onClose: () =
           disabled={invite.isPending}
           className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
           onClick={() => {
-            invite.mutate(person.id);
+            clearOthers(invite);
+            invite.mutate(person.id, {
+              onSuccess: (given) => {
+                // A code that has expired already is never shown.
+                if (Date.parse(given.expiresAt) <= Date.now()) {
+                  forgetCode();
+                }
+              },
+            });
           }}
         >
           {t('people.invite')}
@@ -297,12 +341,14 @@ function PersonPanel(props: { person: PersonDetail; units: Unit[]; onClose: () =
       ) : (
         <p>{t('people.inviteInactive', { name: person.name })}</p>
       )}
-      {invite.data && (
+      {person.active && invite.data && (
         <p role="status">
-          {t('people.code', {
-            code: invite.data.code,
-            until: new Date(invite.data.expiresAt).toLocaleString(i18n.language),
-          })}
+          {Number.isNaN(expiresAt)
+            ? t('people.codeNoExpiry', { code: invite.data.code })
+            : t('people.code', {
+                code: invite.data.code,
+                until: new Date(expiresAt).toLocaleString(i18n.language),
+              })}
         </p>
       )}
       <button

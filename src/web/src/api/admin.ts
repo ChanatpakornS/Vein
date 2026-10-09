@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
-import { api, unwrap } from './client';
+import { api, ApiError, unwrap } from './client';
 import type { components } from './schema';
 
 export type SetupStepName = components['schemas']['SetupStepName'];
@@ -54,13 +54,15 @@ export function useMarkStep() {
   });
 }
 
-// useChange runs a change and then reloads the data under key, so every
-// screen shows what the API holds.
+// useChange runs a change and then reloads the data under key, whether the
+// API made the change or refused it, so every screen shows what the API
+// holds: a refusal often means the list is out of date. The change stays
+// pending until the reload is done.
 function useChange<T, R>(key: QueryKey, call: (input: T) => Promise<R>) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: call,
-    onSuccess: () => client.invalidateQueries({ queryKey: key }),
+    onSettled: () => client.invalidateQueries({ queryKey: key }),
   });
 }
 
@@ -142,9 +144,17 @@ export function usePeople() {
 export const maxImportFileBytes = Math.floor(((4 << 20) - '{"file":""}'.length) / 4) * 3;
 
 // base64Of is file's bytes in base64, as the import takes them. It encodes
-// in chunks, so a large file does not overflow the call stack.
+// in chunks, so a large file does not overflow the call stack. A file
+// changed, moved or deleted since it was picked can no longer be read: that
+// is a file_unreadable error, which asks for the file again.
 export async function base64Of(file: Blob): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
+  let buffer: ArrayBuffer;
+  try {
+    buffer = await file.arrayBuffer();
+  } catch {
+    throw new ApiError(0, 'file_unreadable');
+  }
+  const bytes = new Uint8Array(buffer);
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) {
     binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -159,9 +169,11 @@ export function useImportPeople() {
   );
 }
 
-// useInvite gives a person a new one-time code, shown once.
+// useInvite gives a person a new one-time code, shown once. The code is
+// dropped from the cache as soon as no screen shows it.
 export function useInvite() {
   return useMutation({
+    gcTime: 0,
     mutationFn: async (id: string) =>
       unwrap(await api.POST('/people/{id}/invite', { params: { path: { id } } })),
   });

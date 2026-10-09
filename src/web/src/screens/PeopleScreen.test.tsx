@@ -1,8 +1,9 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import type { PersonDetail } from '../api/admin';
 import { base64Of, maxImportFileBytes } from '../api/admin';
-import { setLanguage } from '../i18n';
+import { i18n, setLanguage } from '../i18n';
 import { medicine, nursing, units, ward } from '../test/admin';
 import { apiError, json } from '../test/fetch';
 import { renderAt } from '../test/render';
@@ -28,6 +29,9 @@ function staffed(extra: Record<string, (r: Request) => Response | Promise<Respon
     ...extra,
   });
 }
+
+// inSixDays is when a code given now expires.
+const inSixDays = () => new Date(Date.now() + 6 * 24 * 3_600_000).toISOString();
 
 // xlsx is a stand-in for an .xlsx file: the API, not the app, reads it.
 const xlsx = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0xff])], 'staff.xlsx');
@@ -192,7 +196,7 @@ describe('AC-05 people', () => {
       [`POST /api/v1/people/${somchai.id}/memberships`]: () => json(somchai),
       [`DELETE /api/v1/people/${somchai.id}/memberships/${medicine.id}`]: () => json(somchai),
       [`POST /api/v1/people/${somchai.id}/invite`]: () =>
-        json({ code: 'K7Q2M9', expiresAt: '2026-10-15T02:00:00Z' }, 201),
+        json({ code: 'K7Q2M9', expiresAt: inSixDays() }, 201),
     });
     renderAt(<PeopleScreen />, '/admin/people');
     await userEvent.click(
@@ -220,7 +224,7 @@ describe('AC-05 people', () => {
   it('focuses the panel it opens, and forgets the code once closed', async () => {
     staffed({
       [`POST /api/v1/people/${somchai.id}/invite`]: () =>
-        json({ code: 'K7Q2M9', expiresAt: '2026-10-15T02:00:00Z' }, 201),
+        json({ code: 'K7Q2M9', expiresAt: inSixDays() }, 201),
     });
     renderAt(<PeopleScreen />, '/admin/people');
     const manage = await screen.findByRole('button', { name: 'Units and invite for Somchai' });
@@ -264,5 +268,211 @@ describe('AC-05 people', () => {
     const envelope = JSON.stringify({ file: '' }).length;
     expect(Math.ceil(maxImportFileBytes / 3) * 4 + envelope).toBeLessThanOrEqual(4 << 20);
     expect(Math.ceil((maxImportFileBytes + 3) / 3) * 4 + envelope).toBeGreaterThan(4 << 20);
+  });
+
+  it('asks for the file again when it can no longer be read', async () => {
+    const seen = staffed();
+    const moved = new File([new Uint8Array([1, 2, 3])], 'staff.xlsx');
+    vi.spyOn(moved, 'arrayBuffer').mockRejectedValue(new DOMException('gone', 'NotReadableError'));
+    await expect(base64Of(moved)).rejects.toMatchObject({ code: 'file_unreadable' });
+    renderAt(<PeopleScreen />, '/admin/people');
+    await userEvent.upload(await screen.findByLabelText('Staff list'), moved);
+    await userEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This file can no longer be read. Choose the file again.',
+    );
+    expect(seen.map((r) => r.method)).not.toContain('POST');
+  });
+
+  it('asks for the file again in Thai too', () => {
+    setLanguage('th');
+    expect(i18n.t('error.file_unreadable')).toBe('อ่านไฟล์นี้ไม่ได้แล้ว โปรดเลือกไฟล์อีกครั้ง');
+  });
+
+  it('clears the last result and problems when another file is chosen', async () => {
+    let first = true;
+    staffed({
+      'POST /api/v1/people/import': () => {
+        if (first) {
+          first = false;
+          return apiError(422, 'import_invalid', {
+            count: 1,
+            problems: [{ line: 3, column: 'rank', code: 'rank_unknown' }],
+          });
+        }
+        return json({ created: 1, updated: 0, unchanged: 0 });
+      },
+    });
+    renderAt(<PeopleScreen />, '/admin/people');
+    const input = await screen.findByLabelText('Staff list');
+    await userEvent.upload(input, xlsx);
+    await userEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(await screen.findByText('Line 3, rank: no such rank in this track')).toBeVisible();
+    await userEvent.upload(input, new File([new Uint8Array([1])], 'other.xlsx'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Line 3/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('1 new');
+    await userEvent.upload(input, xlsx);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('reloads the list after a refused change, so it shows what the API holds', async () => {
+    let reads = 0;
+    staffed({
+      'GET /api/v1/people': () => {
+        reads += 1;
+        return json(reads === 1 ? [somchai] : [{ ...somchai, active: false }]);
+      },
+      [`PUT /api/v1/people/${somchai.id}/active`]: () => apiError(404, 'not_found'),
+    });
+    renderAt(<PeopleScreen />, '/admin/people');
+    await userEvent.click(await screen.findByRole('button', { name: 'Switch off Somchai' }));
+    expect(await screen.findByRole('button', { name: 'Switch on Somchai' })).toBeInTheDocument();
+  });
+
+  it('shows only the latest action’s error in the panel', async () => {
+    staffed({
+      [`POST /api/v1/people/${somchai.id}/memberships`]: () => apiError(409, 'already_member'),
+      [`DELETE /api/v1/people/${somchai.id}/memberships/${medicine.id}`]: () => json(somchai),
+      [`POST /api/v1/people/${somchai.id}/invite`]: () => apiError(403, 'forbidden'),
+    });
+    renderAt(<PeopleScreen />, '/admin/people');
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Units and invite for Somchai' }),
+    );
+    await userEvent.selectOptions(screen.getByLabelText('Add a unit'), medicine.id);
+    await userEvent.click(screen.getByRole('button', { name: 'Add unit' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The person is already in this unit.',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Medicine' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Give a one-time code' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('You are not allowed to do this.');
+    await userEvent.selectOptions(screen.getByLabelText('Add a unit'), medicine.id);
+    await userEvent.click(screen.getByRole('button', { name: 'Add unit' }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('The person is already in this unit.');
+    });
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+  });
+
+  it('hides a code once the person is switched off, even when switched on again', async () => {
+    let active = true;
+    staffed({
+      'GET /api/v1/people': () => json([{ ...somchai, active }]),
+      [`PUT /api/v1/people/${somchai.id}/active`]: async (r) => {
+        active = ((await r.json()) as { active: boolean }).active;
+        return json({ ...somchai, active });
+      },
+      [`POST /api/v1/people/${somchai.id}/invite`]: () =>
+        json({ code: 'K7Q2M9', expiresAt: inSixDays() }, 201),
+    });
+    renderAt(<PeopleScreen />, '/admin/people');
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Units and invite for Somchai' }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Give a one-time code' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('K7Q2M9');
+    await userEvent.click(screen.getByRole('button', { name: 'Switch off Somchai' }));
+    await waitFor(() => {
+      expect(screen.queryByText(/K7Q2M9/)).not.toBeInTheDocument();
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Switch on Somchai' }));
+    expect(await screen.findByRole('button', { name: 'Give a one-time code' })).toBeInTheDocument();
+    expect(screen.queryByText(/K7Q2M9/)).not.toBeInTheDocument();
+  });
+
+  it('hides a code once it expires, and never shows one already expired', async () => {
+    let expiresAt = new Date(Date.now() + 150).toISOString();
+    staffed({
+      [`POST /api/v1/people/${somchai.id}/invite`]: () => json({ code: 'K7Q2M9', expiresAt }, 201),
+    });
+    renderAt(<PeopleScreen />, '/admin/people');
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Units and invite for Somchai' }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Give a one-time code' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('K7Q2M9');
+    await waitFor(() => {
+      expect(screen.queryByText(/K7Q2M9/)).not.toBeInTheDocument();
+    });
+    expiresAt = new Date(Date.now() - 1000).toISOString();
+    await userEvent.click(screen.getByRole('button', { name: 'Give a one-time code' }));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.queryByText(/K7Q2M9/)).not.toBeInTheDocument();
+  });
+
+  it('keeps no code in the cache once the panel closes', async () => {
+    staffed({
+      [`POST /api/v1/people/${somchai.id}/invite`]: () =>
+        json({ code: 'K7Q2M9', expiresAt: inSixDays() }, 201),
+    });
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <PeopleScreen />
+      </QueryClientProvider>,
+    );
+    const manage = await screen.findByRole('button', { name: 'Units and invite for Somchai' });
+    await userEvent.click(manage);
+    await userEvent.click(screen.getByRole('button', { name: 'Give a one-time code' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('K7Q2M9');
+    await userEvent.click(manage);
+    await waitFor(() => {
+      expect(
+        JSON.stringify(
+          client
+            .getMutationCache()
+            .getAll()
+            .map((m) => m.state.data),
+        ),
+      ).not.toContain('K7Q2M9');
+    });
+  });
+
+  it('leaves out an expiry it cannot read', async () => {
+    staffed({
+      [`POST /api/v1/people/${somchai.id}/invite`]: () =>
+        json({ code: 'K7Q2M9', expiresAt: 'soon' }, 201),
+    });
+    renderAt(<PeopleScreen />, '/admin/people');
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Units and invite for Somchai' }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Give a one-time code' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'One-time code: K7Q2M9. It is shown only now.',
+    );
+  });
+
+  it('says a rank is not in the track, in both languages', async () => {
+    staffed({ 'POST /api/v1/people/import': () => apiError(422, 'rank_not_in_track') });
+    renderAt(<PeopleScreen />, '/admin/people');
+    await userEvent.upload(await screen.findByLabelText('Staff list'), xlsx);
+    await userEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This rank is not one of the track’s ranks.',
+    );
+    setLanguage('th');
+    expect(i18n.t('error.rank_not_in_track')).toBe('ระดับนี้ไม่อยู่ในสายงานนี้');
+  });
+
+  it('names a problem or column it does not know in general words', async () => {
+    staffed({
+      'POST /api/v1/people/import': () =>
+        apiError(422, 'import_invalid', {
+          count: 1,
+          problems: [{ line: 4, column: 'shoeSize', code: 'shoe_too_big' }],
+        }),
+    });
+    renderAt(<PeopleScreen />, '/admin/people');
+    await userEvent.upload(await screen.findByLabelText('Staff list'), xlsx);
+    await userEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(await screen.findByText('Line 4, a cell: this value cannot be used')).toBeVisible();
+    expect(screen.queryByText(/shoe/)).not.toBeInTheDocument();
   });
 });

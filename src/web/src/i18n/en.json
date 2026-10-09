@@ -77,7 +77,8 @@
       "name": "name",
       "track": "track",
       "rank": "rank",
-      "homeUnit": "home unit"
+      "homeUnit": "home unit",
+      "other": "a cell"
     },
     "problems": {
       "staff_id_missing": "no staff ID",
@@ -88,7 +89,8 @@
       "track_unknown": "no such track",
       "rank_unknown": "no such rank in this track",
       "unit_unknown": "no such unit",
-      "unit_ambiguous": "more than one unit has this name; write its path, such as Medicine / Ward 5"
+      "unit_ambiguous": "more than one unit has this name; write its path, such as Medicine / Ward 5",
+      "other": "this value cannot be used"
     },
     "noTracks": "A staff list names each person’s track and rank.",
     "addTrackFirst": "Add a track first",
@@ -113,7 +115,8 @@
     "invite": "Give a one-time code",
     "inviteInactive": "Switch {{name}} on to give them a one-time code.",
     "code": "One-time code: {{code}}, valid until {{until}}. It is shown only now.",
-    "close": "Close"
+    "close": "Close",
+    "codeNoExpiry": "One-time code: {{code}}. It is shown only now."
   },
   "error": {
     "unknown": "Something went wrong. Please try again.",
@@ -159,7 +162,9 @@
     "staff_id_taken": "Another person has this staff ID.",
     "already_member": "The person is already in this unit.",
     "home_membership": "The home unit cannot be removed; change it with an import.",
-    "last_org_admin": "The last Org Admin cannot be switched off or lose the role."
+    "last_org_admin": "The last Org Admin cannot be switched off or lose the role.",
+    "file_unreadable": "This file can no longer be read. Choose the file again.",
+    "rank_not_in_track": "This rank is not one of the track’s ranks."
   },
   "admin": {
     "title": "Set up your hospital",
