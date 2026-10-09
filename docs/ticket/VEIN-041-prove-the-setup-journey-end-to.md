@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 14)
 acs: [AC-07]
 deferred: []
 depends_on: [VEIN-040]
-status: dev
+status: qa
 ---
 
 # VEIN-041 — Prove the setup journey end to end
@@ -28,7 +28,13 @@ A Go test drives `create-org`, sign-in with a lower-case staff ID, all seven ste
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `73767c6` VEIN-041 test: an Org Admin completes the setup checklist end to end; docs
+- **Files:** `src/server/cmd/vein-api/setup_journey_test.go` (new, `TestAC07AnOrgAdminCompletesTheSetupChecklist`); `src/server/README.md`, `src/web/README.md`
+- **Checks:** `gofmt -l .` empty; `go vet ./...` exit 0; `go test -race -count=1 ./...` exit 0; `pnpm format:check`, `lint`, `typecheck`, `check:api`, `test:json` (291), `build` pass; coverage `--ticket VEIN-041 --check` PASS (AC-07). The test was shown to fail on a wrong expected count.
+- **Plan deviations:** none.
+- **Not done:** none.
 
 ## QA
 
