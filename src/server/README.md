@@ -88,7 +88,7 @@ and refuses to start on a bad one:
 | `VEIN_BASE_DOMAIN` | `localhost` | The domain each organisation is a subdomain of, such as `vein.example`: a bare domain, with no port, scheme or path. Off `localhost`, the session cookie is `Secure`, so serve over HTTPS. |
 | `VEIN_WEB_DIR` | unset: no app | The app's static export, `../web/out` after `pnpm build` in `src/web`, read once when the server starts, so restart the server after a new build. Every path that `/api` and `GET /healthz` do not take is the app's: the page `<path>.html` or `<path>/index.html`, else the file the path names, else `404.html` with status 404. A path with a segment starting with `.`, other than `.well-known`, is always the 404 page. Each page is sent under a Content-Security-Policy that allows its own inline scripts by their hashes and nothing else inline. |
 | `VEIN_WEB_DEV_URL` | unset | Development only: the address of `pnpm dev` (`next dev`) on this machine, `localhost`, `127.0.0.1` or `[::1]`, such as `http://127.0.0.1:3000`. The server passes the app's paths to it with the host unchanged. Not with `VEIN_WEB_DIR`, and only with the base domain `localhost`. While it is set, `VEIN_ADDR` defaults to `127.0.0.1:8080` and must be a loopback address, since the dev server runs whatever code it is sent. |
-| `VEIN_LINE_CHANNEL_ID`, `VEIN_LINE_CHANNEL_SECRET` | unset: LINE linking answers 503 `line_unavailable` | The LINE Login channel people link LINE through. Set both or neither; register `https://<slug>.<base domain>/api/v1/line/callback` as its callback URL. |
+| `VEIN_LINE_CHANNEL_ID`, `VEIN_LINE_CHANNEL_SECRET` | unset: LINE linking answers 503 `line_unavailable` | The LINE Login channel people link LINE through at an organisation that has not connected its own LINE Official Account in Settings (`PUT /api/v1/settings/line`); once it has, linking uses the organisation's channel. Set both or neither; register `https://<slug>.<base domain>/api/v1/line/callback` as each channel's callback URL. |
 
 Create an organisation with its first Org Admin, who gets a one-time code
 to sign in with (valid 72 hours). Like serving, `create-org` connects as
@@ -110,6 +110,12 @@ echo '127.0.0.1 wattana.localhost' | sudo tee -a /etc/hosts
 ```
 
 For `curl`, name the host: `curl -H 'Host: wattana.localhost:8080' 127.0.0.1:8080/api/v1/org`.
+
+The Org Admin then sets the organisation up from admin home, `/admin`: the
+setup checklist (AC-07) leads through the unit tree, tracks and ranks,
+shift types, people (an `.xlsx` staff list, `POST /api/v1/people/import`),
+roles, the rules and the settings. Staff IDs match ignoring the case of A
+to Z, at sign-in and in an import (migration 0011).
 
 ### Without Docker
 
@@ -219,13 +225,15 @@ With Docker, `docker compose down -v` resets everything.
 | `internal/db` | Connections (`Open`, and `OpenApp` and `OpenAppConfig`, which return the checked `AppPool`), `Migrate`, tenant scoping (`InOrg`), and the store helpers `CheckID`, `InSavepoint`, `ConstraintViolated` and `ErrNotFound` |
 | `internal/db/migrations` | Forward-only SQL migrations, applied in name order |
 | `internal/names` | Cleaning and checking the names every store takes |
-| `internal/org` | Organisations, the unit tree, trading boundaries |
+| `internal/org` | Organisations, the unit tree, trading boundaries, settings and the setup checklist |
 | `internal/track` | Profession tracks and rank ladders |
-| `internal/people` | Staff and unit memberships |
+| `internal/people` | Staff and unit memberships, and applying an import |
+| `internal/staffimport` | Reading an `.xlsx` staff list and matching its tracks, ranks and units |
+| `internal/shifttype` | Shift types and which one a roster code means at a unit |
 | `internal/auth` | Password and code hashing, credentials, sessions |
 | `internal/rbac` | The permission catalogue, built-in and custom roles, assignments |
 | `internal/audit` | The append-only audit log's writer |
-| `internal/line` | LINE Login and the people's LINE links |
+| `internal/line` | LINE Login, the people's LINE links and the organisation's LINE channels |
 | `internal/eligibility` | Who may book a shift (structural checks) |
 | `internal/testdb` | Test helpers: pools on the migrated test database, and error assertions |
 | `compose.yaml`, `dev/initdb` | Local PostgreSQL: the Docker service and the role script |
