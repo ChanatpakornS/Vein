@@ -65,7 +65,9 @@ type Row struct {
 }
 
 // Read returns the people the first sheet of the workbook r lists, as
-// sheet.Read reads them.
+// sheet.Read reads them: every cell as Excel shows it, so a staff ID typed
+// as a number reads with the letters or zeros its format writes, and one
+// that Excel shows as a date reads as that date.
 func Read(r io.Reader) ([]Row, error) {
 	_, lines, err := sheet.Read(r, sheet.Options{Columns: columns, MaxRows: MaxRows, MaxLines: maxLines})
 	if err != nil {

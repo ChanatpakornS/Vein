@@ -60,30 +60,49 @@ func TestReadKeepsTheHeaderAndTheColumnsAsked(t *testing.T) {
 	}
 }
 
-// A whole number in column A reads as its digits when its format shows it
-// as a date, and as its format shows it when that is digits only.
+// A whole number in column A reads as its digits when the caller asks for
+// numeric IDs and its format shows it as a date, a time or a plain amount;
+// a format that writes letters or zeros, and every format without the
+// option, reads as Excel shows it.
 func TestReadTakesAWholeNumberInColumnAAsItsDigits(t *testing.T) {
+	text := func(s string) *string { return &s }
+	cells := []struct {
+		value  any
+		style  *excelize.Style
+		plain  string // without NumericIDs: "" for a date, "*" for any
+		digits string // with NumericIDs
+	}{
+		{1002, nil, "1002", "1002"},
+		{1002, &excelize.Style{NumFmt: 14}, "", "1002"},
+		{1002, &excelize.Style{NumFmt: 22}, "", "1002"},
+		{1002, &excelize.Style{NumFmt: 3}, "1,002", "1002"},
+		{1002, &excelize.Style{NumFmt: 2}, "1002.00", "1002"},
+		{1002, &excelize.Style{CustomNumFmt: text("[$-107]d/m/bbbb")}, "*", "1002"},
+		{1002, &excelize.Style{CustomNumFmt: text("[h]:mm")}, "*", "1002"},
+		{123, &excelize.Style{CustomNumFmt: text("00000")}, "00123", "00123"},
+		{7, &excelize.Style{CustomNumFmt: text(`"N"000`)}, "N007", "N007"},
+		{1002, &excelize.Style{CustomNumFmt: text("0000-00")}, "0010-02", "0010-02"},
+		{1002, &excelize.Style{CustomNumFmt: text(`"day "0`)}, "day 1002", "day 1002"},
+		{"1/2/2026", &excelize.Style{NumFmt: 14}, "1/2/2026", "1/2/2026"},
+	}
 	f := excelize.NewFile()
 	defer f.Close()
-	for i, r := range [][]any{{"ID"}, {1002}, {123}, {1002}, {"1/2/2026"}} {
-		if err := f.SetSheetRow("Sheet1", fmt.Sprintf("A%d", i+1), &r); err != nil {
+	if err := f.SetCellValue("Sheet1", "A1", "ID"); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range cells {
+		cell := fmt.Sprintf("A%d", i+2)
+		if err := f.SetCellValue("Sheet1", cell, c.value); err != nil {
 			t.Fatal(err)
 		}
-	}
-	date, err := f.NewStyle(&excelize.Style{NumFmt: 14})
-	if err != nil {
-		t.Fatal(err)
-	}
-	padded := "00000"
-	zeros, err := f.NewStyle(&excelize.Style{CustomNumFmt: &padded})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, s := range []struct {
-		cell  string
-		style int
-	}{{"A2", date}, {"A3", zeros}, {"A5", date}} {
-		if err := f.SetCellStyle("Sheet1", s.cell, s.cell, s.style); err != nil {
+		if c.style == nil {
+			continue
+		}
+		s, err := f.NewStyle(c.style)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.SetCellStyle("Sheet1", cell, cell, s); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -91,16 +110,49 @@ func TestReadTakesAWholeNumberInColumnAAsItsDigits(t *testing.T) {
 	if err := f.Write(&b); err != nil {
 		t.Fatal(err)
 	}
-	_, rows, err := sheet.Read(bytes.NewReader(b.Bytes()), sheet.Options{Columns: 1, MaxRows: 10, MaxLines: 10})
+	for _, numeric := range []bool{false, true} {
+		t.Run(fmt.Sprintf("NumericIDs=%t", numeric), func(t *testing.T) {
+			_, rows, err := sheet.Read(bytes.NewReader(b.Bytes()), sheet.Options{Columns: 1, MaxRows: 20, MaxLines: 20, NumericIDs: numeric})
+			if err != nil || len(rows) != len(cells) {
+				t.Fatalf("Read = %d rows, %v; want %d", len(rows), err, len(cells))
+			}
+			for i, c := range cells {
+				got := rows[i].Cell(1)
+				switch {
+				case numeric && got != c.digits:
+					t.Errorf("A%d = %q, want %q", i+2, got, c.digits)
+				case !numeric && c.plain == "" && (got == "" || got == fmt.Sprint(c.value)):
+					t.Errorf("A%d = %q, want it as Excel shows a date", i+2, got)
+				case !numeric && c.plain != "" && c.plain != "*" && got != c.plain:
+					t.Errorf("A%d = %q, want %q", i+2, got, c.plain)
+				}
+			}
+		})
+	}
+}
+
+// A shared string past the kept columns is something there only when its
+// text is not blank: its raw value is an index, never blank.
+func TestReadLooksAtTheTextOfSharedStringsPastTheKeptColumns(t *testing.T) {
+	_, rows, err := sheet.Read(bytes.NewReader(book(t,
+		[]any{"ID", "Name"},
+		[]any{"N001", "Ann", "   "},
+		[]any{"N002", "Bob", "", "  ", "spill"},
+		[]any{"N003", "Cid", " ", "\u00a0"},
+		[]any{nil, nil, "only beyond"},
+		[]any{nil, nil, "   "},
+	)), sheet.Options{Columns: 2, MaxRows: 10, MaxLines: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got []string
-	for _, r := range rows {
-		got = append(got, r.Cell(1))
+	want := []sheet.Row{
+		{Line: 2, Cells: []string{"N001", "Ann"}},
+		{Line: 3, Cells: []string{"N002", "Bob"}, Beyond: true},
+		{Line: 4, Cells: []string{"N003", "Cid"}},
+		{Line: 5, Beyond: true},
 	}
-	if want := []string{"1002", "00123", "1002", "1/2/2026"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("column A = %q, want %q", got, want)
+	if !reflect.DeepEqual(rows, want) {
+		t.Errorf("rows = %+v,\nwant %+v", rows, want)
 	}
 }
 

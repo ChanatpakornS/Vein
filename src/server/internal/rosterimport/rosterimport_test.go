@@ -302,3 +302,39 @@ func TestAC13ResolveReportsEveryProblem(t *testing.T) {
 		}
 	})
 }
+
+// AC-13: a cell of separators alone names no code and is reported; the
+// full-width comma and slash split codes as their ASCII forms do; and text
+// of spaces alone past the last day's column is nothing there.
+func TestAC13ResolveReadsSeparatorsAndBlankSpill(t *testing.T) {
+	f := newFixture(t)
+	wanted, problems := f.resolve(t, book(t,
+		header(30),
+		person("N001", map[int]string{1: "/", 2: " , / ", 3: "ช，บ", 4: "ช／บ", 5: "ช ／ บ"}),
+		append(person("N002", map[int]string{1: "ช"}), "   "),
+	))
+	want := []rosterimport.Problem{
+		{Line: 2, Column: "C", Day: 1, Code: "code_unknown"},
+		{Line: 2, Column: "D", Day: 2, Code: "code_unknown"},
+	}
+	if !reflect.DeepEqual(problems, want) {
+		t.Errorf("problems = %+v,\nwant %+v", problems, want)
+	}
+	type got struct {
+		holder, typeID string
+		day            int
+	}
+	var shifts []got
+	for _, w := range wanted {
+		shifts = append(shifts, got{w.Shift.HolderID, w.Shift.TypeID, w.Day})
+	}
+	wantShifts := []got{
+		{"ann", "morning", 3}, {"ann", "evening", 3},
+		{"ann", "morning", 4}, {"ann", "evening", 4},
+		{"ann", "morning", 5}, {"ann", "evening", 5},
+		{"ben", "morning", 1},
+	}
+	if !reflect.DeepEqual(shifts, wantShifts) {
+		t.Errorf("shifts = %+v,\nwant %+v", shifts, wantShifts)
+	}
+}

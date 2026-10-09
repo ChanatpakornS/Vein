@@ -68,6 +68,13 @@ type Options struct {
 	// rows included; a sheet that goes on past it is refused as too long
 	// without reading further.
 	MaxLines int
+	// NumericIDs has a whole number in column A read as its digits when its
+	// number format is a date's or a time's, or one of Excel's own that
+	// shows the number with thousands separators or decimals: an ID typed
+	// as a number that Excel took for a date or dressed as an amount. A
+	// format that writes more, such as "N"000 or 00000, still shows it.
+	// Without NumericIDs every cell reads as Excel shows it.
+	NumericIDs bool
 }
 
 // Row is one line below the header, as Excel shows its cells.
@@ -82,8 +89,9 @@ type Row struct {
 	// NotAnID reports a cell in column A that holds no ID as typed: an
 	// error value such as #N/A, TRUE or FALSE, a date, or a number that is
 	// not a whole number of at most 15 digits, the most Excel keeps exactly.
-	// A whole number in column A whose format shows it as more than digits,
-	// such as a date, is in Cells as its digits.
+	// With Options.NumericIDs, a whole number in column A whose number
+	// format is a date's, a time's or a plain amount's is an ID, and in
+	// Cells as its digits.
 	NotAnID bool
 }
 
@@ -124,11 +132,18 @@ func Read(r io.Reader, o Options) (header []string, rows []Row, err error) {
 	// excelize reads the cut-down sheet in place of the whole one, so that
 	// shared strings, number formats and the like read as Excel shows them.
 	f.Pkg.Store(part, kept.xml)
-	if data, ok := f.Pkg.Load("xl/sharedStrings.xml"); ok {
-		if raw, _ := data.([]byte); len(raw) > maxSharedStrings {
+	var shared []byte
+	if data, ok := f.Pkg.Load(sharedStringsPart); ok {
+		if shared, _ = data.([]byte); len(shared) > maxSharedStrings {
 			return nil, nil, fmt.Errorf("%w: the shared strings are larger than a list's can be", ErrUnreadable)
 		}
 	}
+	if len(kept.sharedBeyond) > 0 {
+		if err := kept.resolveSharedBeyond(shared, f.CharsetReader); err != nil {
+			return nil, nil, err
+		}
+	}
+	dates := dateStyles{f: f, known: map[string]bool{}}
 	cells, err := f.GetRows(sheets[0])
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrUnreadable, err)
@@ -147,10 +162,10 @@ func Read(r io.Reader, o Options) (header []string, rows []Row, err error) {
 		if len(rows) == o.MaxRows {
 			return nil, nil, ErrTooManyRows
 		}
-		// A whole number in column A that its format shows as more than
-		// digits, such as a date, is an ID typed as a number: it reads as
-		// its digits. A format that shows only digits, such as 00000, stays.
-		if n := kept.number[line]; n != "" && len(c) > 0 && !digits(names.Trim(c[0])) {
+		// A whole number in column A that its format shows as a date or
+		// an amount is an ID typed as a number, when the caller says so:
+		// it reads as its digits.
+		if n := kept.number[line]; o.NumericIDs && n != "" && len(c) > 0 && dates.of(kept.style[line]) {
 			c[0] = n
 		}
 		rows = append(rows, Row{Line: line, Cells: c, Beyond: kept.beyond[line], NotAnID: kept.notAnID[line]})
@@ -218,8 +233,14 @@ type kept struct {
 	beyond map[int]bool
 	// notAnID holds the lines whose cell in column A holds no ID as typed.
 	notAnID map[int]bool
-	// number holds the digits of the whole number in column A, by line.
+	// number holds the digits of the whole number in column A, by line,
+	// and style that cell's style index.
 	number map[int]string
+	style  map[int]string
+	// sharedBeyond holds, by line, the shared strings' indices of the
+	// cells past the kept columns of a line not yet known to have
+	// something there: whether they do depends on the strings' text.
+	sharedBeyond map[int][]int
 }
 
 // xmlCell is a sheet cell as its XML holds it.
@@ -253,11 +274,6 @@ func (c xmlCell) wholeNumber() string {
 	return strconv.FormatFloat(n, 'f', -1, 64)
 }
 
-// digits reports whether s is one or more ASCII digits.
-func digits(s string) bool {
-	return s != "" && strings.Trim(s, "0123456789") == ""
-}
-
 // notAnID reports whether the cell, as an ID, holds no ID as typed.
 func (c xmlCell) notAnID() bool {
 	switch c.Type {
@@ -279,7 +295,8 @@ func (c xmlCell) notAnID() bool {
 // whose XML is broken anywhere up to o.MaxLines is unreadable; one with a
 // row past o.MaxLines is too long. Its errors never hold cell text.
 func keepColumns(sheet []byte, charset func(string, io.Reader) (io.Reader, error), o Options) (kept, error) {
-	k := kept{beyond: map[int]bool{}, notAnID: map[int]bool{}, number: map[int]string{}}
+	k := kept{beyond: map[int]bool{}, notAnID: map[int]bool{}, number: map[int]string{}, style: map[int]string{},
+		sharedBeyond: map[int][]int{}}
 	d := xml.NewDecoder(bytes.NewReader(sheet))
 	d.CharsetReader = charset
 	var out bytes.Buffer
@@ -349,7 +366,7 @@ func keepColumns(sheet []byte, charset func(string, io.Reader) (io.Reader, error
 					k.last = max(k.last, line)
 				}
 				if col > o.Columns {
-					k.beyond[line] = k.beyond[line] || hasValue
+					k.markBeyond(line, c, hasValue)
 					continue
 				}
 				if col == 1 && c.notAnID() {
@@ -357,7 +374,7 @@ func keepColumns(sheet []byte, charset func(string, io.Reader) (io.Reader, error
 				}
 				if col == 1 {
 					if n := c.wholeNumber(); n != "" {
-						k.number[line] = n
+						k.number[line], k.style[line] = n, c.Style
 					}
 				}
 				writeCell(&out, c, col, line)
@@ -491,4 +508,192 @@ func blank(row []string) bool {
 		}
 	}
 	return true
+}
+
+// sharedStringsPart is the package part of the workbook's shared strings,
+// where excelize reads them.
+const sharedStringsPart = "xl/sharedStrings.xml"
+
+// markBeyond notes c, a cell of line past the kept columns, whose raw value
+// is not blank when hasValue. A shared string's raw value is its index in
+// the shared strings, so whether it shows anything waits for their text.
+func (k *kept) markBeyond(line int, c xmlCell, hasValue bool) {
+	if k.beyond[line] || !hasValue {
+		return
+	}
+	if c.Type != "s" {
+		k.beyond[line] = true
+		delete(k.sharedBeyond, line)
+		return
+	}
+	i, err := strconv.Atoi(strings.TrimSpace(c.value()))
+	if err != nil || i < 0 {
+		k.beyond[line] = true // excelize shows the raw value
+		delete(k.sharedBeyond, line)
+		return
+	}
+	k.sharedBeyond[line] = append(k.sharedBeyond[line], i)
+}
+
+// resolveSharedBeyond marks beyond each line of k.sharedBeyond with a
+// shared string past the kept columns that is not blank, or that shared,
+// the workbook's shared strings, does not hold.
+func (k *kept) resolveSharedBeyond(shared []byte, charset func(string, io.Reader) (io.Reader, error)) error {
+	want := map[int]bool{}
+	for _, is := range k.sharedBeyond {
+		for _, i := range is {
+			want[i] = false
+		}
+	}
+	filled, err := sharedFilled(shared, charset, want)
+	if err != nil {
+		return err
+	}
+	for line, is := range k.sharedBeyond {
+		for _, i := range is {
+			if f, ok := filled[i]; !ok || f {
+				k.beyond[line] = true
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// sharedFilled returns, for each index of want that the shared strings
+// shared hold, whether its text, as excelize reads it, is not blank.
+// Its errors never hold cell text.
+func sharedFilled(shared []byte, charset func(string, io.Reader) (io.Reader, error), want map[int]bool) (map[int]bool, error) {
+	got := map[int]bool{}
+	if len(shared) == 0 {
+		return got, nil
+	}
+	d := xml.NewDecoder(bytes.NewReader(shared))
+	d.CharsetReader = charset
+	var open []string
+	var text []byte
+	index := -1
+	for {
+		tok, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			return got, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: the shared strings' XML is broken", ErrUnreadable)
+		}
+		switch el := tok.(type) {
+		case xml.StartElement:
+			if len(open)+1 > maxDepth {
+				return nil, fmt.Errorf("%w: the shared strings' XML is nested too deep", ErrUnreadable)
+			}
+			open = append(open, el.Name.Local)
+			if len(open) == 2 && el.Name.Local == "si" {
+				index++
+				text = text[:0]
+			}
+		case xml.EndElement:
+			if len(open) == 0 {
+				return nil, fmt.Errorf("%w: the shared strings' XML is broken", ErrUnreadable)
+			}
+			if len(open) == 2 && open[1] == "si" {
+				if _, ok := want[index]; ok {
+					got[index] = names.Trim(string(text)) != ""
+				}
+			}
+			open = open[:len(open)-1]
+		case xml.CharData:
+			if len(open) < 2 || open[1] != "si" {
+				continue
+			}
+			if _, ok := want[index]; !ok {
+				continue
+			}
+			switch strings.Join(open[2:], "/") {
+			case "t", "r/t":
+				if len(text)+len(el) > maxCellText {
+					return nil, fmt.Errorf("%w: a cell is longer than Excel allows", ErrUnreadable)
+				}
+				text = append(text, el...)
+			}
+		}
+	}
+}
+
+// dateStyles tells which cell styles of f show a whole number as a date, a
+// time or a plain amount, and remembers the answer for each style index.
+type dateStyles struct {
+	f     *excelize.File
+	known map[string]bool
+}
+
+// of reports whether the cell style index style, "" for the default,
+// shows a whole number as a date, a time or a plain amount.
+func (ds dateStyles) of(style string) bool {
+	if is, ok := ds.known[style]; ok {
+		return is
+	}
+	is := false
+	idx := 0
+	if style != "" {
+		idx, _ = strconv.Atoi(style) // readCell checked it is 1 to 9 digits
+	}
+	if s, err := ds.f.GetStyle(idx); err == nil && s != nil {
+		if s.CustomNumFmt != nil {
+			is = dateFormat(*s.CustomNumFmt)
+		} else {
+			is = dateFormatID(s.NumFmt) || amountFormatID(s.NumFmt)
+		}
+	}
+	ds.known[style] = is
+	return is
+}
+
+// dateFormatID reports whether the built-in number format id shows a date
+// or a time: Excel's own, and those of its East Asian and Thai versions.
+func dateFormatID(id int) bool {
+	switch {
+	case id >= 14 && id <= 22, id >= 45 && id <= 47, id >= 27 && id <= 36, id >= 50 && id <= 58, id >= 71 && id <= 81:
+		return true
+	}
+	return false
+}
+
+// amountFormatID reports whether the built-in number format id shows a
+// whole number as its digits with thousands separators or decimals alone:
+// 0.00, #,##0, #,##0.00 and their accounting forms without a currency.
+func amountFormatID(id int) bool {
+	return id >= 2 && id <= 4 || id >= 37 && id <= 40
+}
+
+// dateFormat reports whether the number format code shows a positive
+// number as a date or a time: whether its first section has a year,
+// month, day, hour or second, outside quoted and escaped text, including a
+// Thai year (b) and elapsed time ([h]).
+func dateFormat(code string) bool {
+	rs := []rune(code)
+	for i := 0; i < len(rs); i++ {
+		switch r := rs[i]; r {
+		case ';':
+			return false
+		case '"':
+			for i++; i < len(rs) && rs[i] != '"'; i++ {
+			}
+		case '\\', '_', '*':
+			i++ // the next character is shown, padded or repeated
+		case '[':
+			end := i + 1
+			for end < len(rs) && rs[end] != ']' {
+				end++
+			}
+			if inner := strings.ToLower(string(rs[i+1 : min(end, len(rs))])); inner != "" && strings.Trim(inner, "hms") == "" {
+				return true
+			}
+			i = end
+		default:
+			if strings.ContainsRune("yYmMdDhHsSbB", r) {
+				return true
+			}
+		}
+	}
+	return false
 }

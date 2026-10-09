@@ -10,8 +10,10 @@
 // A, their name in column B, which is there for people and not read, and in
 // each day's column the codes of their shifts that day, empty for none. Two
 // or three shifts on one day are written with spaces, commas or "/" between
-// their codes, such as "ช/บ"; a cell is first taken whole as one code, so a
-// code that itself holds "/" can be used.
+// their codes, such as "ช/บ", the full-width "，" and "／" included; a cell
+// is first taken whole as one code, so a code that itself holds "/" can be
+// used. A staff ID typed as a whole number that Excel shows as a date or
+// as an amount, such as 1,002, reads as its digits.
 package rosterimport
 
 import (
@@ -96,7 +98,8 @@ type File struct {
 // one of more than MaxRows rows sheet.ErrTooManyRows. It needs no database,
 // so the API reads the file before its transaction begins.
 func Read(r io.Reader) (*File, error) {
-	header, lines, err := sheet.Read(r, sheet.Options{Columns: firstDayColumn - 1 + maxDays, MaxRows: MaxRows, MaxLines: maxLines})
+	header, lines, err := sheet.Read(r, sheet.Options{Columns: firstDayColumn - 1 + maxDays, MaxRows: MaxRows, MaxLines: maxLines,
+		NumericIDs: true})
 	if err != nil {
 		return nil, fmt.Errorf("read roster: %w", err)
 	}
@@ -176,8 +179,8 @@ func (w Wanted) Problem(code string) Problem {
 //     who is not a member of pl's unit (AC-13) leave out the whole row;
 //   - a row with something past the last day's column, too;
 //   - a day past the month's last day that names a shift, a code no type
-//     matches (AC-13) and a cell of more than MaxCodesPerDay codes leave out
-//     that day.
+//     matches (AC-13), a cell of separators alone, which names no code, and
+//     a cell of more than MaxCodesPerDay codes leave out that day.
 //
 // Unit IDs compare in any case, as UUIDs do and as roster.Build compares
 // them. Overlapping shifts are roster.PlanImport's to find, with the
@@ -263,7 +266,10 @@ func resolveDay(cell string, p people.Person, types []shifttype.Type, pl roster.
 	}
 	codes := []string{cell}
 	if _, whole := match(cell); !whole {
-		codes = strings.FieldsFunc(cell, func(r rune) bool { return r == ',' || r == '/' || names.Trim(string(r)) == "" })
+		codes = strings.FieldsFunc(cell, separator)
+	}
+	if len(codes) == 0 {
+		return nil, "code_unknown" // separators alone
 	}
 	if len(codes) > MaxCodesPerDay {
 		return nil, "too_many_codes"
@@ -281,4 +287,10 @@ func resolveDay(cell string, p people.Person, types []shifttype.Type, pl roster.
 		day = append(day, s)
 	}
 	return day, ""
+}
+
+// separator reports whether r separates the codes of a cell: a comma, a
+// "/", either of them full-width, or a space of any kind.
+func separator(r rune) bool {
+	return r == ',' || r == '/' || r == '，' || r == '／' || names.Trim(string(r)) == ""
 }
