@@ -1,4 +1,4 @@
-import { browser } from './browser';
+import { browser, revokeAfterMs } from './browser';
 
 describe('AC-13 saving a downloaded file', () => {
   // jsdom may have no object URLs: the test puts its own in, then puts
@@ -17,30 +17,62 @@ describe('AC-13 saving a downloaded file', () => {
     vi.restoreAllMocks();
   });
 
-  it('offers the decoded bytes under the file’s name, then drops the object URL', async () => {
-    let saved: Blob | undefined;
+  // stub puts in object URLs that remember what they were given.
+  function stub() {
+    const blobs: Blob[] = [];
     const create = vi.fn((blob: Blob) => {
-      saved = blob;
+      blobs.push(blob);
       return 'blob:roster';
     });
     const revoke = vi.fn();
     Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke });
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
-      this: HTMLAnchorElement,
-    ) {
-      expect(this.download).toBe('Ward 5 2026-11.xlsx');
-      expect(this.href).toBe('blob:roster');
+    return { blobs, revoke };
+  }
+
+  it('offers the decoded bytes under the file’s name, then drops the object URL a while later', async () => {
+    vi.useFakeTimers();
+    try {
+      const { blobs, revoke } = stub();
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+        this: HTMLAnchorElement,
+      ) {
+        expect(this.download).toBe('Ward 5 2026-11.xlsx');
+        expect(this.href).toBe('blob:roster');
+        expect(revoke).not.toHaveBeenCalled();
+      });
+      browser.save('Ward 5 2026-11.xlsx', 'UEsDBA==', 'application/x-test');
+      expect(click).toHaveBeenCalledOnce();
+      expect(blobs).toHaveLength(1);
+      expect(blobs[0]?.type).toBe('application/x-test');
+      expect([...new Uint8Array(await (blobs[0] ?? new Blob()).arrayBuffer())]).toEqual([
+        0x50, 0x4b, 0x03, 0x04,
+      ]);
+      // A browser may read the URL after the click returns.
+      vi.advanceTimersByTime(revokeAfterMs - 1);
       expect(revoke).not.toHaveBeenCalled();
-    });
-    browser.save('Ward 5 2026-11.xlsx', 'UEsDBA==', 'application/x-test');
-    expect(click).toHaveBeenCalledOnce();
-    expect(saved?.type).toBe('application/x-test');
-    expect([...new Uint8Array(await (saved ?? new Blob()).arrayBuffer())]).toEqual([
-      0x50, 0x4b, 0x03, 0x04,
-    ]);
-    await vi.waitFor(() => {
-      expect(revoke).toHaveBeenCalledWith('blob:roster');
-    });
-    expect(document.querySelector('a[download]')).toBeNull();
+      vi.advanceTimersByTime(1);
+      expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:roster');
+      expect(document.querySelector('a[download]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops the object URL even when the click throws', () => {
+    vi.useFakeTimers();
+    try {
+      const { revoke } = stub();
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {
+        throw new Error('blocked');
+      });
+      expect(() => {
+        browser.save('Ward 5 2026-11.xlsx', 'UEsDBA==', 'application/x-test');
+      }).toThrow('blocked');
+      expect(revoke).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(revokeAfterMs);
+      expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:roster');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

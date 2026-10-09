@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import type { ImportedShift, Roster, RosterImportResult, Shift } from '../api/roster';
 import { maxRosterFileBytes } from '../api/roster';
 import { browser } from '../browser';
-import { setLanguage } from '../i18n';
+import { i18n, languages, setLanguage } from '../i18n';
 import { addMonths } from '../i18n/format';
 import { morning, nursing, units, ward } from '../test/admin';
 import { apiError, json, type Reply } from '../test/fetch';
@@ -287,6 +287,129 @@ describe('AC-13 a Roster Manager imports a month from Excel', () => {
     expect(seen.filter((r) => r.path === importPath)).toHaveLength(0);
   });
 
+  it('saves the template asked for even when the month changes while it is fetched', async () => {
+    const save = vi.spyOn(browser, 'save').mockImplementation(() => undefined);
+    const next = addMonths(month, 1);
+    let send: (r: Response) => void = () => undefined;
+    open({
+      [`GET ${rosterPath()}/template`]: () =>
+        new Promise<Response>((resolve) => {
+          send = resolve;
+        }),
+      [`GET ${rosterPath(next)}`]: () => json(managed({ month: next, shifts: [] })),
+    });
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Download the month’s template' }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Next month' }));
+    expect(await screen.findByLabelText('Roster file')).toBeInTheDocument();
+    send(json({ fileName: 'Ward 5 2026-11.xlsx', file: 'UEsDBA==' }));
+    await waitFor(() => {
+      expect(save).toHaveBeenCalledWith(
+        'Ward 5 2026-11.xlsx',
+        'UEsDBA==',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      );
+    });
+  });
+
+  it('says the template could not be saved, and keeps no copy of it', async () => {
+    const save = vi.spyOn(browser, 'save').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    open({
+      [`GET ${rosterPath()}/template`]: () =>
+        json({ fileName: 'Ward 5 2026-11.xlsx', file: 'UEsDBA==' }),
+    });
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    const download = await screen.findByRole('button', { name: 'Download the month’s template' });
+    await userEvent.click(download);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The template could not be saved. Please try again.',
+    );
+    expect(save).toHaveBeenCalledOnce();
+    await waitFor(() => {
+      expect(download).toBeEnabled();
+    });
+    save.mockImplementation(() => undefined);
+    await userEvent.click(download);
+    await waitFor(() => {
+      expect(save).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('ties the too-large refusal to the file input as an alert', async () => {
+    open({});
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    await choose(new File([new Uint8Array(maxRosterFileBytes + 1)], 'big.xlsx'));
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent(/This file is too large/);
+    const input = screen.getByLabelText('Roster file');
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveAccessibleDescription(alert.textContent);
+    await choose();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Roster file')).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('announces the preview’s counts when the check is done', async () => {
+    open({ [`POST ${importPath}`]: answer(() => json(result())) });
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    await check();
+    const preview = await screen.findByRole('region', { name: 'What the file does' });
+    expect(within(preview).getByText('0 shifts to add, 0 to remove, 2 unchanged.')).toHaveAttribute(
+      'aria-live',
+      'polite',
+    );
+  });
+
+  // Every code the import route can refuse with, and its parameters.
+  const refusals: { code: string; status: number; params?: Record<string, unknown> }[] = [
+    { code: 'bad_request', status: 400 },
+    { code: 'bad_origin', status: 403 },
+    { code: 'unsupported_media_type', status: 415 },
+    { code: 'forbidden', status: 403 },
+    { code: 'not_found', status: 404 },
+    { code: 'payload_too_large', status: 413 },
+    { code: 'import_unreadable', status: 422 },
+    { code: 'import_empty', status: 422 },
+    { code: 'import_too_large', status: 422, params: { max: 5000 } },
+    { code: 'roster_header_invalid', status: 422, params: { column: 'G', want: 5 } },
+    { code: 'month_invalid', status: 422 },
+    { code: 'internal', status: 500 },
+    { code: 'unavailable', status: 503 },
+  ];
+
+  it.each(languages.flatMap((lng) => refusals.map((r) => ({ lng, ...r }))))(
+    'shows the import route’s refusal in $lng: $code',
+    async ({ lng, code, status, params }) => {
+      setLanguage(lng);
+      open({ [`POST ${importPath}`]: () => apiError(status, code, params) });
+      renderAt(<RosterScreen />, `/roster?month=${month}`);
+      await userEvent.upload(await screen.findByLabelText(i18n.t('roster.file', { lng })), xlsx);
+      await userEvent.click(screen.getByRole('button', { name: i18n.t('roster.check', { lng }) }));
+      const key = i18n.exists(`roster.errors.${code}`, { lng })
+        ? `roster.errors.${code}`
+        : `error.${code}`;
+      expect(i18n.exists(key, { lng })).toBe(true);
+      const want = i18n.t(key, { lng, ...params });
+      expect(want).not.toMatch(/{{|}}/);
+      expect(await screen.findByRole('alert')).toHaveTextContent(want);
+    },
+  );
+
+  it.each([
+    ['import_empty', undefined, 'The roster file has no row of people below its first row.'],
+    ['import_too_large', { max: 5000 }, 'A roster file has at most 5000 rows of people.'],
+  ] as const)('words %s for a roster file, not a list of people', async (code, params, text) => {
+    open({ [`POST ${importPath}`]: () => apiError(422, code, params) });
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    await check();
+    expect(await screen.findByRole('alert')).toHaveTextContent(text);
+  });
+
   it('is offered only to a Roster Manager', async () => {
     open({}, () => roster({ canManage: false }));
     renderAt(<RosterScreen />, `/roster?month=${month}`);
@@ -352,6 +475,97 @@ describe('AC-16 a re-import of a published roster', () => {
       ['Ann · Fri, Nov 6, 2026 · ด'],
     ]);
     expect(within(preview).getByText('…and 1 more.')).toBeInTheDocument();
+  });
+
+  it('names a holder it does not know as unknown, not as a former member', async () => {
+    const stranger = shift(
+      '00000000-0000-4000-8000-000000000058',
+      '00000000-0000-4000-8000-000000000099',
+      morning,
+      7,
+    );
+    const bos = shift('00000000-0000-4000-8000-000000000054', bo.id, morning, 5);
+    open(
+      {
+        [`POST ${importPath}`]: answer(() =>
+          json(
+            result({
+              removedCount: 2,
+              removed: [imported(stranger), imported(bos)],
+              kept: 0,
+            }),
+          ),
+        ),
+      },
+      () => managed({ people: [...roster().people, bo], shifts: [...roster().shifts, bos] }),
+    );
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    await check();
+    const preview = await screen.findByRole('region', { name: 'What the file does' });
+    expect(items(within(preview).getByRole('list'))).toEqual([
+      'Bo (no longer a member) · Thu, Nov 5, 2026 · ช',
+      'Unknown person · Sat, Nov 7, 2026 · ช',
+    ]);
+  });
+
+  it('asks for a new check when the check is of a later revision, and reloads the roster', async () => {
+    const mine = roster().shifts[0];
+    let revision = 3;
+    const seen = open(
+      {
+        [`POST ${importPath}`]: answer(() => {
+          revision = 5;
+          return json(
+            result({
+              revision: 5,
+              removedCount: 1,
+              removed: mine ? [imported(mine)] : [],
+              kept: 1,
+            }),
+          );
+        }),
+      },
+      () => managed({ revision }),
+    );
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    await check();
+    const preview = await screen.findByRole('region', { name: 'What the file does' });
+    await waitFor(() => {
+      expect(seen.filter((r) => r.path === rosterPath())).toHaveLength(2);
+    });
+    expect(
+      await within(preview).findByRole('button', { name: 'Import into the roster' }),
+    ).toBeEnabled();
+  });
+
+  it('shows a check of a later revision than the roster on screen as one to check again', async () => {
+    const mine = roster().shifts[0];
+    open(
+      {
+        [`POST ${importPath}`]: answer(() =>
+          json(
+            result({
+              revision: 5,
+              removedCount: 1,
+              removed: mine ? [imported(mine)] : [],
+              kept: 1,
+            }),
+          ),
+        ),
+      },
+      () => managed({ revision: 3 }),
+    );
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    await check();
+    const preview = await screen.findByRole('region', { name: 'What the file does' });
+    expect(
+      await within(preview).findByText(
+        'The roster changed since the file was checked. Check the file again.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(preview).queryByRole('button', { name: 'Import into the roster' }),
+    ).not.toBeInTheDocument();
   });
 
   it('is refused if the roster changed since the check, and asks for a new check', async () => {

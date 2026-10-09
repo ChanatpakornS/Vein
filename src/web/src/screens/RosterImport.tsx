@@ -1,11 +1,13 @@
 'use client';
 
+import { useQueryClient } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ShiftType } from '../api/admin';
 import { ApiError } from '../api/client';
 import {
   maxRosterFileBytes,
+  rosterKeys,
   useApplyImport,
   usePreviewImport,
   useRosterTemplate,
@@ -25,11 +27,12 @@ const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sh
 // what it would remove, the removals of people who are no longer members
 // first, the traded and open shifts it would change, which stay as they are
 // (AC-16), the rows and days it leaves out and why, and what it would add;
-// and only then import it, exactly as it was checked. A file that would
-// change nothing says so rather than offer an import, and so does a check
-// the roster has moved past since, or one the API refused as stale: the
-// file is checked again instead. The roster reloads after every import,
-// while which the import waits.
+// and only then import it, exactly the file that was checked. A file that
+// would change nothing says so rather than offer an import, and so does a
+// check of another revision than the roster shown, or one the API refused
+// as stale: the file is checked again instead. A check of a later revision
+// reloads the roster. The roster reloads after every import, while which
+// the import waits.
 export function RosterImport({
   roster,
   types,
@@ -41,24 +44,30 @@ export function RosterImport({
 }) {
   const { t, i18n } = useTranslation();
   const lng = i18n.language;
+  const client = useQueryClient();
   const template = useRosterTemplate();
   const preview = usePreviewImport();
   const apply = useApplyImport();
   const [file, setFile] = useState<File | null>(null);
+  const [saveFailed, setSaveFailed] = useState(false);
   const fileId = useId();
+  const tooLargeId = useId();
   const tooLarge = file !== null && file.size > maxRosterFileBytes;
   const input = { unitId: roster.unitId, month: roster.month };
   const personOf = new Map(roster.people.map((p) => [p.id, p]));
   const codeOf = new Map(types.map((st) => [st.id, st.code]));
+  // A holder the roster does not list is unknown, not a former member.
   const former = (s: ImportedShift) =>
-    s.holderId !== undefined && personOf.get(s.holderId)?.member !== true;
+    s.holderId !== undefined && personOf.get(s.holderId)?.member === false;
   const holderName = (holderId: string | undefined) => {
     if (!holderId) {
       return t('roster.openShift');
     }
     const p = personOf.get(holderId);
-    const name = p?.name ?? '?';
-    return p?.member === true ? name : t('roster.formerMember', { name });
+    if (!p) {
+      return t('roster.unknownPerson');
+    }
+    return p.member ? p.name : t('roster.formerMember', { name: p.name });
   };
   const shiftText = (s: ImportedShift) =>
     t('roster.importShift', {
@@ -80,29 +89,49 @@ export function RosterImport({
     });
   const staleError = apply.error instanceof ApiError && apply.error.code === 'roster_stale';
   const checked = preview.data;
+  // The file the check was made of: the one an import sends.
+  const checkedFile = preview.variables?.file;
   const changes = checked ? checked.addedCount + checked.removedCount : 0;
   // The removals of people who are no longer members come first: a file
-  // has no row for them, so it removes their shifts (open question 8).
+  // has no row for them, so it removes their shifts (open question 8). The
+  // API lists them first too, before it cuts the list short.
   const removed = checked
     ? [...checked.removed.filter(former), ...checked.removed.filter((s) => !former(s))]
     : [];
+  // downloadTemplate fetches the month's template and saves it, even if the
+  // screen has moved to another month meanwhile: it was asked for. The
+  // template names staff, so no copy of it is kept, whether it was saved or
+  // not; a refused fetch shows as template.error.
+  async function downloadTemplate() {
+    const got = await template.mutateAsync(input).catch(() => null);
+    if (!got) {
+      return;
+    }
+    try {
+      browser.save(got.fileName, got.file, xlsxType);
+    } catch {
+      setSaveFailed(true);
+    } finally {
+      template.reset();
+    }
+  }
   return (
     <div className="flex flex-col gap-3 rounded border border-slate-300 p-3">
       <h2 className="font-semibold">{t('roster.importTitle')}</h2>
       <p className="text-sm text-slate-600">{t('roster.importHint')}</p>
       <ErrorMessage error={template.error} />
+      {saveFailed && (
+        <p role="alert" className="text-red-700">
+          {t('roster.templateNotSaved')}
+        </p>
+      )}
       <button
         type="button"
         disabled={template.isPending}
         className="self-start underline disabled:opacity-50"
         onClick={() => {
-          template.mutate(input, {
-            onSuccess: (got) => {
-              browser.save(got.fileName, got.file, xlsxType);
-              // The template names staff: keep no copy of it.
-              template.reset();
-            },
-          });
+          setSaveFailed(false);
+          void downloadTemplate();
         }}
       >
         {t('roster.template')}
@@ -113,7 +142,17 @@ export function RosterImport({
           e.preventDefault();
           if (file && !tooLarge) {
             apply.reset();
-            preview.mutate({ ...input, file });
+            preview.mutate(
+              { ...input, file },
+              {
+                onSuccess: (got) => {
+                  if (got.revision > roster.revision) {
+                    // The roster shown is behind the one checked.
+                    void client.invalidateQueries({ queryKey: rosterKeys.all });
+                  }
+                },
+              },
+            );
           }
         }}
       >
@@ -124,6 +163,8 @@ export function RosterImport({
           id={fileId}
           type="file"
           accept={`.xlsx,${xlsxType}`}
+          aria-invalid={tooLarge || undefined}
+          aria-describedby={tooLarge ? tooLargeId : undefined}
           onChange={(e) => {
             setFile(e.target.files?.[0] ?? null);
             // The last check or import was about the last file.
@@ -132,11 +173,11 @@ export function RosterImport({
           }}
         />
         {tooLarge && (
-          <p className="text-red-700">
+          <p id={tooLargeId} role="alert" className="text-red-700">
             {t('roster.fileTooLarge', { mb: Math.floor(maxRosterFileBytes / 1_000_000) })}
           </p>
         )}
-        <ErrorMessage error={preview.error} />
+        <ErrorMessage error={preview.error} scope="roster.errors" />
         {staleError && (
           <p role="alert" className="text-red-700">
             {t('roster.importStale')}
@@ -152,7 +193,7 @@ export function RosterImport({
       </form>
       {checked && (
         <section aria-label={t('roster.preview')} className="flex flex-col gap-2">
-          <p>
+          <p aria-live="polite">
             {t('roster.previewCounts', {
               added: checked.addedCount,
               removed: checked.removedCount,
@@ -183,23 +224,23 @@ export function RosterImport({
           />
           {changes === 0 ? (
             <p>{t('roster.nothingToImport')}</p>
-          ) : roster.revision > checked.revision ? (
+          ) : roster.revision !== checked.revision ? (
             <p>{t('roster.checkAgain')}</p>
           ) : (
             <>
-              {!staleError && <ErrorMessage error={apply.error} />}
+              {!staleError && <ErrorMessage error={apply.error} scope="roster.errors" />}
               <button
                 type="button"
-                disabled={!file || apply.isPending || reloading}
+                disabled={!checkedFile || apply.isPending || reloading}
                 className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
                 onClick={() => {
-                  if (!file) {
+                  if (!checkedFile) {
                     return;
                   }
                   apply.mutate(
                     {
                       ...input,
-                      file,
+                      file: checkedFile,
                       revision: checked.revision,
                       planFingerprint: checked.planFingerprint,
                     },

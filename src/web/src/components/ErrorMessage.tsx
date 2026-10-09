@@ -8,15 +8,19 @@ import { ApiError } from '../api/client';
 // ErrorMessage shows a refusal in the reader's language: an API error by its
 // code and parameters, anything else as a general failure. It can take focus,
 // so a screen can move focus to it after a failed submit; id lets a field
-// name it in aria-describedby. Buddhist-era dates are Plan 5's (AC-11).
+// name it in aria-describedby. A screen whose words for a code differ
+// from the general ones gives scope: scope.<code> is then read before
+// error.<code>. Buddhist-era dates are Plan 5's (AC-11).
 export function ErrorMessage({
   error,
   id,
   ref,
+  scope,
 }: {
   error: unknown;
   id?: string;
   ref?: Ref<HTMLParagraphElement>;
+  scope?: string;
 }) {
   const { t, i18n } = useTranslation();
   if (!error) {
@@ -25,8 +29,13 @@ export function ErrorMessage({
   let text = t('error.unknown');
   if (error instanceof ApiError && error.code === 'locked') {
     text = lockText(t, i18n.language, error.params.until);
-  } else if (error instanceof ApiError && i18n.exists(`error.${error.code}`)) {
-    text = t(`error.${error.code}`, { ...error.params, ...contextOf(error) });
+  } else if (error instanceof ApiError) {
+    const key = [`${scope ?? 'error'}.${error.code}`, `error.${error.code}`].find((k) =>
+      i18n.exists(k),
+    );
+    if (key) {
+      text = t(key, { ...error.params, ...contextOf(error) });
+    }
   }
   return (
     <p id={id} ref={ref} tabIndex={-1} role="alert" className="text-red-700">

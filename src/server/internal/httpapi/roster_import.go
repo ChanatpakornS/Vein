@@ -68,8 +68,8 @@ type importedShiftBody struct {
 }
 
 // rosterImportResultBody is what an import does, or would do: the roster's
-// status and revision afterwards, the shifts it adds and removes, how many
-// it keeps, the problems of the cells it leaves out (AC-13), and the
+// status and revision afterwards, the shifts it adds and removes, those of
+// people no longer members of the unit first, how many it keeps, the problems of the cells it leaves out (AC-13), and the
 // conflicts, the traded shifts and vacancies the file would change, which
 // stay as they are (AC-16). PlanFingerprint names the whole plan, every
 // shift added and removed and every problem, so that an apply saves only
@@ -187,7 +187,7 @@ func importRoster(c *call) (int, any, error) {
 		b.Added = append(b.Added, importedShiftBody{Date: s.Date, ShiftTypeID: s.TypeID, HolderID: s.HolderID,
 			StartsAt: s.StartsAt.In(pl.Loc), EndsAt: s.EndsAt.In(pl.Loc)})
 	}
-	for _, s := range im.Remove[:min(len(im.Remove), maxChanges)] {
+	for _, s := range removalsListed(im.Remove, all, unitID) {
 		b.Removed = append(b.Removed, importedShiftBody{Date: s.Date, ShiftTypeID: s.TypeID, HolderID: s.HolderID,
 			StartsAt: s.StartsAt.In(pl.Loc), EndsAt: s.EndsAt.In(pl.Loc)})
 	}
@@ -215,6 +215,33 @@ func importRoster(c *call) (int, any, error) {
 	}
 	b.Status, b.Revision = r.Status, r.Revision
 	return http.StatusOK, b, nil
+}
+
+// removalsListed returns, in a new slice, the first maxChanges of remove
+// as an import lists them: the shifts of people who are no longer members
+// of unit unitID first, as a file has no row for them (open question 8),
+// then the rest, each in remove's order. A holder all does not name is not
+// taken for a former member.
+func removalsListed(remove []roster.Shift, all []people.Person, unitID string) []roster.Shift {
+	former := make(map[string]bool, len(all))
+	for _, p := range all {
+		if !isMember(p, unitID) {
+			former[strings.ToLower(p.ID)] = true
+		}
+	}
+	isFormer := func(s roster.Shift) bool { return s.HolderID != "" && former[strings.ToLower(s.HolderID)] }
+	listed := make([]roster.Shift, 0, min(len(remove), maxChanges))
+	for _, first := range []bool{true, false} {
+		for _, s := range remove {
+			if len(listed) == maxChanges {
+				return listed
+			}
+			if isFormer(s) == first {
+				listed = append(listed, s)
+			}
+		}
+	}
+	return listed
 }
 
 // heldElsewhere returns the shifts that the holders of shifts hold in

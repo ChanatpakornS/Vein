@@ -670,3 +670,49 @@ func TestTemplateFileNameDropsWhatAFileNameCannotHold(t *testing.T) {
 		}
 	}
 }
+
+// AC-16: the removals of people who are no longer members of the unit come
+// first, so that the cut to maxChanges never hides them behind members'.
+func TestAC16TheRemovalsOfFormerMembersComeFirstBeforeTheCut(t *testing.T) {
+	const unitID = "00000000-0000-4000-8000-0000000000aa"
+	member := people.Person{ID: "00000000-0000-4000-8000-000000000001", HomeUnitID: unitID}
+	secondary := people.Person{ID: "00000000-0000-4000-8000-000000000002", HomeUnitID: "00000000-0000-4000-8000-0000000000bb",
+		SecondaryUnitIDs: []string{strings.ToUpper(unitID)}}
+	former := people.Person{ID: "00000000-0000-4000-8000-000000000003", HomeUnitID: "00000000-0000-4000-8000-0000000000bb"}
+	all := []people.Person{member, secondary, former}
+	shiftOf := func(id, holderID string) roster.Shift { return roster.Shift{ID: id, HolderID: holderID} }
+	ids := func(shifts []roster.Shift) []string {
+		out := make([]string, len(shifts))
+		for i, s := range shifts {
+			out[i] = s.ID
+		}
+		return out
+	}
+	t.Run("AC-16/former members' removals first, each group in its order", func(t *testing.T) {
+		remove := []roster.Shift{shiftOf("m1", member.ID), shiftOf("f1", strings.ToUpper(former.ID)), shiftOf("s1", secondary.ID),
+			shiftOf("u1", "00000000-0000-4000-8000-000000000009"), shiftOf("f2", former.ID)}
+		got := removalsListed(remove, all, unitID)
+		if want := []string{"f1", "f2", "m1", "s1", "u1"}; !slices.Equal(ids(got), want) {
+			t.Errorf("listed = %v, want %v", ids(got), want)
+		}
+		if want := []string{"m1", "f1", "s1", "u1", "f2"}; !slices.Equal(ids(remove), want) {
+			t.Errorf("remove = %v, want it unchanged, %v", ids(remove), want)
+		}
+	})
+	t.Run("AC-16/the cut keeps a former member's removal from past the cap", func(t *testing.T) {
+		remove := make([]roster.Shift, 0, maxChanges+1)
+		for i := range maxChanges {
+			remove = append(remove, shiftOf(fmt.Sprintf("m%d", i), member.ID))
+		}
+		remove = append(remove, shiftOf("f", former.ID))
+		got := removalsListed(remove, all, unitID)
+		if len(got) != maxChanges || got[0].ID != "f" || got[maxChanges-1].ID != fmt.Sprintf("m%d", maxChanges-2) {
+			t.Errorf("listed %d, first %+v, last %+v", len(got), got[0], got[len(got)-1])
+		}
+	})
+	t.Run("AC-16/nothing to remove lists nothing", func(t *testing.T) {
+		if got := removalsListed(nil, all, unitID); len(got) != 0 {
+			t.Errorf("listed = %+v", got)
+		}
+	})
+}

@@ -406,6 +406,7 @@
     "importTitle": "Import from Excel",
     "importHint": "Download the month’s template: a row per member of the unit, by staff ID, and a column per day. Type each day’s shift codes, such as ช, or ช/บ for two shifts, then check the file. The file becomes the month’s roster: shifts it leaves out are removed, but a traded shift or an open shift is never changed, and a row or day with a problem keeps its shifts as they are.",
     "template": "Download the month’s template",
+    "templateNotSaved": "The template could not be saved. Please try again.",
     "file": "Roster file",
     "fileTooLarge": "This file is too large: a roster file is at most {{mb}} MB.",
     "check": "Check the file",
@@ -419,6 +420,7 @@
     "importShift": "{{name}} · {{date}} · {{code}}",
     "formerMember": "{{name}} (no longer a member)",
     "openShift": "Open shift",
+    "unknownPerson": "Unknown person",
     "toAdd": "To add",
     "toRemove": "To remove",
     "more": "…and {{count}} more.",
@@ -440,6 +442,10 @@
       "code_unknown": "no shift type of the person’s track has this code here",
       "shift_overlap": "overlaps another shift of the same person",
       "other": "this cell cannot be used"
+    },
+    "errors": {
+      "import_empty": "The roster file has no row of people below its first row.",
+      "import_too_large": "A roster file has at most {{max}} rows of people."
     }
   }
 }
