@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/xuri/excelize/v2"
@@ -55,12 +56,22 @@ func rosterFile(t *testing.T, days int, lines ...rosterLine) []byte {
 }
 
 // importRoster sends file to Ward 5A's roster for the month as c, applied
-// or previewed, and returns the result.
+// or previewed, and returns the result. To apply, it previews the file
+// first, and applies it with the plan fingerprint that preview answered.
 func (r rostered) importRoster(t *testing.T, c *client, file []byte, apply bool, revision int) rosterImportResultBody {
 	t.Helper()
-	return decodeBody[rosterImportResultBody](t, c.mustDo(http.MethodPost, r.rosterPath(r.ward.ID)+"/import",
-		map[string]any{"file": file, "apply": apply, "revision": revision}, http.StatusOK))
+	body := map[string]any{"file": file, "apply": false, "revision": revision}
+	preview := decodeBody[rosterImportResultBody](t, c.mustDo(http.MethodPost, r.rosterPath(r.ward.ID)+"/import", body, http.StatusOK))
+	if !apply {
+		return preview
+	}
+	body["apply"], body["planFingerprint"] = true, preview.PlanFingerprint
+	return decodeBody[rosterImportResultBody](t, c.mustDo(http.MethodPost, r.rosterPath(r.ward.ID)+"/import", body, http.StatusOK))
 }
+
+// anyFingerprint is a plan fingerprint for an apply refused before its
+// plan is worked out.
+const anyFingerprint = "0000"
 
 // AC-13: an import reports unknown staff IDs, unknown codes, overlapping
 // shifts and people who are not members of the unit, and saves the valid
@@ -138,7 +149,8 @@ func TestAC13AnImportSavesTheValidContentAsADraft(t *testing.T) {
 	t.Run("AC-13/a file applied over a roster changed since its preview is refused", func(t *testing.T) {
 		before := r.auditCount(t)
 		expectError(t, r.manager.do(http.MethodPost, r.rosterPath(r.ward.ID)+"/import",
-			map[string]any{"file": file, "apply": true, "revision": 0}), http.StatusConflict, "roster_stale")
+			map[string]any{"file": file, "apply": true, "revision": 0, "planFingerprint": applied.PlanFingerprint}),
+			http.StatusConflict, "roster_stale")
 		if n := r.auditCount(t); n != before {
 			t.Errorf("audit events %d → %d", before, n)
 		}
@@ -196,7 +208,8 @@ func TestAC13AnImportRefusesAFileThatIsNotTheMonthsRoster(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			expectError(t, r.manager.do(http.MethodPost, r.rosterPath(r.ward.ID)+"/import",
-				map[string]any{"file": c.file, "apply": true, "revision": 0}), http.StatusUnprocessableEntity, c.code)
+				map[string]any{"file": c.file, "apply": true, "revision": 0, "planFingerprint": anyFingerprint}),
+				http.StatusUnprocessableEntity, c.code)
 		})
 	}
 	t.Run("AC-13/the header names the column at fault", func(t *testing.T) {
@@ -219,6 +232,9 @@ func TestAC13AnImportRefusesAFileThatIsNotTheMonthsRoster(t *testing.T) {
 			{"file": nil, "apply": false, "revision": 0},
 			{"file": file, "apply": nil, "revision": 0},
 			{"file": file, "apply": true, "revision": nil},
+			{"file": file, "apply": true, "revision": 0},
+			{"file": file, "apply": true, "revision": 0, "planFingerprint": nil},
+			{"file": file, "apply": true, "revision": 0, "planFingerprint": ""},
 		} {
 			expectError(t, r.manager.do(http.MethodPost, r.rosterPath(r.ward.ID)+"/import", body), http.StatusBadRequest, "bad_request")
 		}
@@ -259,7 +275,8 @@ func TestAC13AnImportWithoutRosterManageAnywhereTakesNoLock(t *testing.T) {
 	holderPID := testdb.BackendPID(t, holder)
 	done := make(chan *http.Response, 1)
 	go func() {
-		done <- r.staff.do(http.MethodPost, r.rosterPath(r.ward.ID)+"/import", map[string]any{"file": file, "apply": true, "revision": 0})
+		done <- r.staff.do(http.MethodPost, r.rosterPath(r.ward.ID)+"/import",
+			map[string]any{"file": file, "apply": true, "revision": 0, "planFingerprint": anyFingerprint})
 	}()
 	expectError(t, finishedWithoutWaitingOn(t, r.pool, holderPID, done), http.StatusForbidden, "forbidden")
 }
@@ -269,6 +286,7 @@ func TestAC13AnImportWithoutRosterManageAnywhereTakesNoLock(t *testing.T) {
 func TestAC13AnImportWaitsForAnotherRosterWriteAndIsThenStale(t *testing.T) {
 	r := setUpRostered(t, newOrgFixture(t, testdb.New(t), nil))
 	file := rosterFile(t, r.month.Days(), rosterLine{"N0001", map[int]string{1: "ช"}})
+	preview := r.importRoster(t, r.manager, file, false, 0)
 	ctx := context.Background()
 	holder := testdb.BeginInOrg(t, r.pool, r.org.ID, pgx.ReadCommitted)
 	t.Cleanup(func() { _ = holder.Rollback(ctx) })
@@ -282,7 +300,8 @@ func TestAC13AnImportWaitsForAnotherRosterWriteAndIsThenStale(t *testing.T) {
 	holderPID := testdb.BackendPID(t, holder)
 	resp, done := make(chan *http.Response, 1), make(chan error, 1)
 	go func() {
-		resp <- r.manager.do(http.MethodPost, r.rosterPath(r.ward.ID)+"/import", map[string]any{"file": file, "apply": true, "revision": 0})
+		resp <- r.manager.do(http.MethodPost, r.rosterPath(r.ward.ID)+"/import",
+			map[string]any{"file": file, "apply": true, "revision": 0, "planFingerprint": preview.PlanFingerprint})
 		done <- nil
 	}()
 	testdb.WaitUntilWaitingOn(t, r.pool, lockWaiter(t, r.pool, holderPID, done), holderPID, done)
@@ -324,7 +343,7 @@ func TestAC16AReImportNeverOverwritesATradedShift(t *testing.T) {
 		t.Fatalf("preview = %+v", preview)
 	}
 	t.Run("AC-16/the traded shift is a conflict, and stays", func(t *testing.T) {
-		if len(preview.Conflicts) != 1 || preview.Conflicts[0].ID != tradedID || !preview.Conflicts[0].Traded ||
+		if preview.ConflictCount != 1 || len(preview.Conflicts) != 1 || preview.Conflicts[0].ID != tradedID || !preview.Conflicts[0].Traded ||
 			preview.Conflicts[0].HolderID != r.cat.ID {
 			t.Errorf("conflicts = %+v", preview.Conflicts)
 		}
@@ -367,8 +386,107 @@ func TestAC58AnotherOrganisationsRosterCannotBeImported(t *testing.T) {
 	other := setUpRostered(t, newOrgFixture(t, pool, nil))
 	file := rosterFile(t, r.month.Days(), rosterLine{"N0001", map[int]string{1: "ช"}})
 	expectError(t, r.admin.do(http.MethodPost, r.rosterPath(other.ward.ID)+"/import",
-		map[string]any{"file": file, "apply": true, "revision": 0}), http.StatusNotFound, "not_found")
+		map[string]any{"file": file, "apply": true, "revision": 0, "planFingerprint": anyFingerprint}), http.StatusNotFound, "not_found")
 	if got := other.getRoster(t, other.manager); got.Status != "none" {
 		t.Errorf("their roster = %+v, want none", got)
 	}
+}
+
+// AC-13: a row or a cell with a problem is left out, not read as empty, so
+// the roster's shifts it covers stay as they are.
+func TestAC13AProblemRowOrCellLeavesTheRostersShiftsAlone(t *testing.T) {
+	r := setUpRostered(t, newOrgFixture(t, testdb.New(t), nil))
+	days := r.month.Days()
+	first := r.importRoster(t, r.manager, rosterFile(t, days,
+		rosterLine{"N0001", map[int]string{1: "ช", 2: "ช"}},
+		rosterLine{"N0002", map[int]string{1: "ช", 2: "ช"}},
+	), true, 0)
+	// Cat is switched off since, so her row is left out whole.
+	testdb.InOrg(t, r.pool, r.org.ID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(context.Background(), `UPDATE persons SET active = false WHERE id = $1`, r.cat.ID)
+		return err
+	})
+	file := rosterFile(t, days,
+		rosterLine{"N0001", map[int]string{1: "X", 2: "ช"}},
+		rosterLine{"N0002", map[int]string{1: "ช"}},
+	)
+	wantProblems := []rosterimport.Problem{
+		{Line: 2, Column: "C", Day: 1, Code: "code_unknown"},
+		{Line: 3, Column: "A", Code: "holder_inactive"},
+	}
+	before := r.auditCount(t)
+	got := r.importRoster(t, r.manager, file, true, first.Revision)
+	if !got.Applied || got.RemovedCount != 0 || got.AddedCount != 0 || got.Kept != 1 || fmt.Sprint(got.Problems) != fmt.Sprint(wantProblems) {
+		t.Errorf("result = %+v", got)
+	}
+	if after := r.getRoster(t, r.manager); len(after.Shifts) != 4 || after.Revision != first.Revision {
+		t.Errorf("roster = %+v, want its four shifts as they were", after)
+	}
+	if n := r.auditCount(t); n != before {
+		t.Errorf("audit events %d → %d", before, n)
+	}
+}
+
+// AC-13: an apply saves exactly what its preview showed. When the plan,
+// worked out again, is not the previewed one, because of a change that
+// leaves the roster's revision as it was, the apply is refused and writes
+// nothing; a new preview shows the new plan, and applying that saves it.
+func TestAC13AnApplyWhosePlanChangedSinceItsPreviewIsRefused(t *testing.T) {
+	r := setUpRostered(t, newOrgFixture(t, testdb.New(t), nil))
+	file := rosterFile(t, r.month.Days(), rosterLine{"N0001", map[int]string{5: "ช", 6: "ช"}})
+	path := r.rosterPath(r.ward.ID) + "/import"
+	preview := r.importRoster(t, r.manager, file, false, 0)
+	if preview.AddedCount != 2 || preview.ProblemCount != 0 || preview.PlanFingerprint == "" {
+		t.Fatalf("preview = %+v", preview)
+	}
+	t.Run("AC-13/the same plan has the same fingerprint", func(t *testing.T) {
+		if again := r.importRoster(t, r.manager, file, false, 0); again.PlanFingerprint != preview.PlanFingerprint {
+			t.Errorf("fingerprint %q, then %q", preview.PlanFingerprint, again.PlanFingerprint)
+		}
+	})
+	// Ann is given a morning on the 5th in Surgery's roster, which leaves
+	// Ward 5A's revision as it was.
+	ctx := context.Background()
+	testdb.InOrg(t, r.pool, r.org.ID, func(tx pgx.Tx) error {
+		loc, err := roster.Location(r.org.TimeZone)
+		if err != nil {
+			return err
+		}
+		start, err := time.ParseInLocation(time.DateOnly+" 15:04", r.month.Date(5)+" 09:00", loc)
+		if err != nil {
+			return err
+		}
+		sr, _, err := roster.Ensure(ctx, tx, r.surgery.ID, r.month)
+		if err != nil {
+			return err
+		}
+		_, err = roster.Add(ctx, tx, sr, []roster.NewShift{{Date: r.month.Date(5), TypeID: r.morning.ID, TrackID: r.track.ID,
+			MinRankID: r.track.Ranks[0].ID, HolderID: r.ann.ID, StartsAt: start, EndsAt: start.Add(8 * time.Hour)}})
+		return err
+	})
+	before := r.auditCount(t)
+	expectError(t, r.manager.do(http.MethodPost, path,
+		map[string]any{"file": file, "apply": true, "revision": preview.Revision, "planFingerprint": preview.PlanFingerprint}),
+		http.StatusConflict, "roster_stale")
+	if got := r.getRoster(t, r.manager); got.Status != "none" {
+		t.Errorf("roster = %+v, want none", got)
+	}
+	if n := r.auditCount(t); n != before {
+		t.Errorf("audit events %d → %d", before, n)
+	}
+	t.Run("AC-13/a new preview shows the overlap, and applying it saves what it showed", func(t *testing.T) {
+		again := r.importRoster(t, r.manager, file, false, 0)
+		want := []rosterimport.Problem{{Line: 2, Column: "G", Day: 5, Code: "shift_overlap"}}
+		if again.AddedCount != 1 || fmt.Sprint(again.Problems) != fmt.Sprint(want) || again.PlanFingerprint == preview.PlanFingerprint {
+			t.Fatalf("preview = %+v", again)
+		}
+		applied := decodeBody[rosterImportResultBody](t, r.manager.mustDo(http.MethodPost, path,
+			map[string]any{"file": file, "apply": true, "revision": again.Revision, "planFingerprint": again.PlanFingerprint}, http.StatusOK))
+		if !applied.Applied || applied.AddedCount != 1 || applied.PlanFingerprint != again.PlanFingerprint {
+			t.Errorf("applied = %+v", applied)
+		}
+		if got := r.getRoster(t, r.manager); len(got.Shifts) != 1 || got.Shifts[0].Date != r.month.Date(6) {
+			t.Errorf("roster = %+v, want Ann's 6th alone", got.Shifts)
+		}
+	})
 }

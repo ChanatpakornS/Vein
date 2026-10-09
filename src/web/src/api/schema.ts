@@ -426,7 +426,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Preview, or with apply write, a roster file for a unit and month (AC-13, AC-16); needs roster.manage at the unit (403 forbidden). The file becomes the roster, a Draft if the month has none: shifts it names that the roster has are kept, new ones added, others removed. Cells with problems (unknown staff IDs, unknown codes, people who are not members of the unit, shifts that overlap another of the holder's, the same code twice in one cell included) are left out and listed; the rest is saved. A traded shift or a vacancy is never changed or removed, and is listed as a conflict. apply needs the revision the preview answered, 0 for a month with no roster (409 roster_stale when it changed since). An import that changes nothing is not counted or audited. A body without file, apply or revision answers 400 bad_request. A file that is not a workbook answers 422 import_unreadable, one with no people import_empty, more than 5,000 import_too_large, and a header that does not number the month's days roster_header_invalid with the column at fault; a month that is not YYYY-MM from 2000 to 2099, 422 month_invalid. Times are in the organisation's time zone (AC-57). */
+    /** Preview, or with apply write, a roster file for a unit and month (AC-13, AC-16); needs roster.manage at the unit (403 forbidden). The file becomes the roster, a Draft if the month has none: shifts it names that the roster has are kept, new ones added, others removed. Rows and cells with problems (unknown staff IDs, unknown codes, people who are not members of the unit, shifts that overlap another of the holder's, the same code twice in one cell included) are left out and listed, and the roster's shifts they cover stay as they are; the rest is saved. A traded shift or a vacancy is never changed or removed, and is listed as a conflict. apply needs the revision, 0 for a month with no roster, and the planFingerprint the preview answered; it saves exactly the previewed plan, and answers 409 roster_stale when the roster changed since or the plan, worked out again, differs from the previewed one (as when a holder was given a shift elsewhere since). An import that changes nothing is not counted or audited. A body without file, apply or revision, or an apply without planFingerprint, answers 400 bad_request. A file that is not a workbook answers 422 import_unreadable, one with no people import_empty, more than 5,000 import_too_large, and a header that does not number the month's days roster_header_invalid with the column at fault; a month that is not YYYY-MM from 2000 to 2099, 422 month_invalid. Times are in the organisation's time zone (AC-57). */
     post: operations['importRoster'];
     delete?: never;
     options?: never;
@@ -916,6 +916,8 @@ export interface components {
       apply: boolean;
       /** @description The revision the preview answered; 0 for a month with no roster */
       revision: number;
+      /** @description The planFingerprint the preview answered; required when apply is true (400 bad_request without it), 409 roster_stale when the plan is no longer that one */
+      planFingerprint?: string;
     };
     ImportedShift: {
       /** Format: date */
@@ -959,8 +961,11 @@ export interface components {
       removed: components['schemas']['ImportedShift'][];
       problemCount: number;
       problems: components['schemas']['RosterProblem'][];
+      conflictCount: number;
       /** @description Traded shifts and vacancies the file would change, which stay as they are (AC-16) */
       conflicts: components['schemas']['Shift'][];
+      /** @description Names the plan this answer shows: every shift added and removed and every problem. Send it back with apply to save exactly this plan. */
+      planFingerprint: string;
     };
     StartLineLink: {
       /** @description Must be true: the person agreed to link LINE. */

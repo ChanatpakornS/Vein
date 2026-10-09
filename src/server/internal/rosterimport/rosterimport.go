@@ -186,6 +186,18 @@ func (w Wanted) Problem(code string) Problem {
 // them. Overlapping shifts are roster.PlanImport's to find, with the
 // person's shifts in other rosters.
 func Resolve(rows []Row, all []people.Person, types []shifttype.Type, pl roster.Place) ([]Wanted, []Problem) {
+	wanted, problems, _ := ResolveWithHolds(rows, all, types, pl)
+	return wanted, problems
+}
+
+// ResolveWithHolds is Resolve, and also returns the holds of the rows and
+// days it leaves out that name a person, in the order of their problems: a
+// row's holds its person's whole month, and a day's that person's shifts
+// on the day. An import leaves the shifts they hold as they are, so that a
+// row or cell with a problem is left out rather than read as empty (AC-13).
+// A row whose staff ID names no one, and a day past the month's last, hold
+// nothing.
+func ResolveWithHolds(rows []Row, all []people.Person, types []shifttype.Type, pl roster.Place) ([]Wanted, []Problem, []roster.Hold) {
 	byKey := make(map[string]people.Person, len(all))
 	for _, p := range all {
 		byKey[people.StaffIDKey(p.StaffID)] = p
@@ -194,6 +206,7 @@ func Resolve(rows []Row, all []people.Person, types []shifttype.Type, pl roster.
 	seen := make(map[string]bool, len(rows))
 	var wanted []Wanted
 	var problems []Problem
+	var holds []roster.Hold
 	for _, r := range rows {
 		rowProblem := func(column, code string) {
 			problems = append(problems, Problem{Line: r.Line, Column: column, Code: code})
@@ -213,6 +226,9 @@ func Resolve(rows []Row, all []people.Person, types []shifttype.Type, pl roster.
 			continue
 		case seen[key]:
 			rowProblem("A", "staff_id_repeated")
+			if found {
+				holds = append(holds, roster.Hold{HolderID: p.ID})
+			}
 			continue
 		case !found:
 			seen[key] = true
@@ -220,15 +236,18 @@ func Resolve(rows []Row, all []people.Person, types []shifttype.Type, pl roster.
 			continue
 		}
 		seen[key] = true
+		column, code := "A", ""
 		switch {
 		case !p.Active:
-			rowProblem("A", "holder_inactive")
-			continue
+			code = "holder_inactive"
 		case !member(p.HomeUnitID) && !slices.ContainsFunc(p.SecondaryUnitIDs, member):
-			rowProblem("A", "not_member")
-			continue
+			code = "not_member"
 		case r.Beyond:
-			rowProblem("", "cell_outside_template")
+			column, code = "", "cell_outside_template"
+		}
+		if code != "" {
+			rowProblem(column, code)
+			holds = append(holds, roster.Hold{HolderID: p.ID})
 			continue
 		}
 		for d := 1; d <= maxDays; d++ {
@@ -247,6 +266,7 @@ func Resolve(rows []Row, all []people.Person, types []shifttype.Type, pl roster.
 			if code != "" {
 				problem.Code = code
 				problems = append(problems, problem)
+				holds = append(holds, roster.Hold{HolderID: p.ID, Date: pl.Month.Date(d)})
 				continue
 			}
 			for _, s := range day {
@@ -254,7 +274,7 @@ func Resolve(rows []Row, all []people.Person, types []shifttype.Type, pl roster.
 			}
 		}
 	}
-	return wanted, problems
+	return wanted, problems, holds
 }
 
 // resolveDay returns the shifts cell names for person p on day d, or the

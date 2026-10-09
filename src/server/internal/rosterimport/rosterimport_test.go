@@ -338,3 +338,42 @@ func TestAC13ResolveReadsSeparatorsAndBlankSpill(t *testing.T) {
 		t.Errorf("shifts = %+v,\nwant %+v", shifts, wantShifts)
 	}
 }
+
+// AC-13: the rows and cells left out for a problem that name a person hold
+// that person's shifts, the whole month's or the cell's day, so an import
+// leaves them as they are rather than read the row or cell as empty.
+func TestAC13ResolveWithHoldsHoldsWhatAProblemLeavesOut(t *testing.T) {
+	f := newFixture(t)
+	rows, err := read(t, book(t,
+		header(30),
+		person("N001", map[int]string{1: "ช", 2: "X", 3: "ช บ ด ช"}),
+		person("Z999", map[int]string{1: "ช"}),
+		person("N004", map[int]string{1: "ช"}),
+		person("N005", map[int]string{1: "ช"}),
+		person("n001", map[int]string{5: "ช"}),
+		person(nil, map[int]string{1: "ช"}),
+		person("N002", map[int]string{31: "ช", 4: "ช/บ"}),
+		append(person("N003", nil), "spill"),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wanted, problems, holds := rosterimport.ResolveWithHolds(rows, f.all, f.types, f.pl)
+	plainWanted, plainProblems := rosterimport.Resolve(rows, f.all, f.types, f.pl)
+	if !reflect.DeepEqual(wanted, plainWanted) || !reflect.DeepEqual(problems, plainProblems) {
+		t.Errorf("ResolveWithHolds = %+v, %+v; want Resolve's", wanted, problems)
+	}
+	// The unknown and missing staff IDs name no one, and day 31 is not a
+	// day of November, so they hold nothing.
+	want := []roster.Hold{
+		{HolderID: "ann", Date: "2026-11-02"},
+		{HolderID: "ann", Date: "2026-11-03"},
+		{HolderID: "dee"},
+		{HolderID: "eve"},
+		{HolderID: "ann"},
+		{HolderID: "cat"},
+	}
+	if !reflect.DeepEqual(holds, want) {
+		t.Errorf("holds = %+v,\nwant %+v", holds, want)
+	}
+}
