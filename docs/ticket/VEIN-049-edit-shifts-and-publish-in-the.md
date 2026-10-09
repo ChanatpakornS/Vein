@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-4-roster.md (Task 8)
 acs: [AC-15, AC-14]
 deferred: [AC-14]
 depends_on: [VEIN-048]
-status: qa
+status: feedback
 ---
 
 # VEIN-049 — Edit shifts and publish in the browser
@@ -41,8 +41,23 @@ A Roster Manager adds, changes and removes shifts in the grid and publishes the 
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** server `gofmt`, `vet`, `go test -race -count=1 -cover ./...` exit 0; web `typecheck`, `lint`, `format:check`, `test:json` (409 passed) exit 0; new tests 4 runs, no flakes; coverage `--ticket VEIN-049 --check` PASS (AC-14 270, AC-15 179); Chromium run on a built export 64 PASS, 0 FAIL.
+- **Tests added:** commit `7cb80dd`, `src/web/src/screens/RosterManage.qa.test.tsx` (70 tests: add, change, remove; minimum rank default, override and keeping it; every refusal code for save, remove and publish in English and Thai; stale publish and retry; notes instead of forms; viewers without `roster.manage`).
+- **Browser:** add creates a Draft, rank default RN1 and override RN2 stored; change and remove follow on the grid; `shift_overlap` in Thai; a stale publish reloads, the second press publishes and counts notices; a member sees the published roster and notices, no buttons; no CSP errors (the `::after` marker reads "(วันถัดไป)"); no overflow at 360 px; keyboard use works.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-14 (publishing, editing) | `RosterManage.qa.test.tsx` AC-14, developer's `RosterManage.test.tsx`, browser run | pass |
+| AC-15 | `RosterManage.qa.test.tsx` AC-15, browser run | pass |
+
+- **Notes:** opening a form, saving and Remove drop focus to `<body>`; Thai change and remove button names name only the code.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-09
+
+- **Blocking:**
+  1. `ShiftEditor.tsx:98-107`: removing the shift whose Change form is open leaves the form on a deleted shift, and Save then answers 404; close the form when its shift goes (derive it from the id in `roster.shifts`), and disable Remove while a save is pending. (review)
+- **Non-blocking** (ride along): Publish disabled while the roster refetches, and the stale publish alert cleared when the revision moves; focus to the form heading on open and back to Add or the editor heading on done or Remove (QA note 1); the next-day marker in "My shifts" as a real element, not CSS content; a note when a stored minimum rank is not in the holder's track instead of dropping it silently; tests for removing the open form, double submits, going back to the own rank, and the Thai marker. Left: confirming Remove (a design call); focus back to the grid cell.
