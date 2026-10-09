@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 11)
 acs: [AC-12, AC-11]
 deferred: []
 depends_on: [VEIN-062]
-status: todo
+status: blocked
 ---
 
 # VEIN-063 — Check the staff screens on a 360 px phone
@@ -29,7 +29,13 @@ Playwright shows that the dashboard, calendar, both list tabs and the detail fit
 
 ## Implementation
 
-Pending.
+### Blocked before round 1
+
+This ticket needs `@playwright/test` 1.56.1 as a devDependency, a new package that only the user can approve (plan open question 1; `docs/raw/2026-10-09-plan-5-open-questions-defaults.md`, item 1). The user was asked on 2026-10-09 and has not yet answered.
+
+- **Approved:** run this ticket as planned.
+- **Declined:** close this ticket as won't do. QA then checks the staff screens by hand at 360px, and AC-12 stays partial.
+
 
 ## QA
 
