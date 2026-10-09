@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-08-vein-m1-plan-3-admin-setup.md (Task 10)
 acs: [AC-01, AC-02, AC-03, AC-04]
 deferred: []
 depends_on: [VEIN-036]
-status: feedback
+status: done
 ---
 
 # VEIN-037 — Edit the tree, tracks and shift types in the browser
@@ -40,6 +40,13 @@ The screens `/admin/units`, `/admin/tracks` and `/admin/shift-types` add and edi
 - **Plan deviations:** the shift-type form empties after each addition (the plan's form kept its input); `UnitSelect` writes its non-breaking spaces as escapes; the existing `admin` text block was not moved.
 - **Not done:** none. Notes: the tracks screen shows its add form when reading tracks fails; adding a shift type with no track sends an empty `trackId`, which the API refuses.
 
+### Round 2
+
+- **Commits:** `25d80ab` VEIN-037 fix: ask for a track before a shift type; empty states, focus on open, named action column
+- **Files (src/web):** `src/components/useFocusOnOpen.ts` (new); `src/screens/ShiftTypesScreen.tsx`, `TracksScreen.tsx`, `UnitsScreen.tsx` and their tests; `src/i18n/en.json`, `th.json`
+- **Fixes:** with no tracks the shift-types screen asks for a track first, with a link to the tracks screen; ride-alongs: the tracks screen's empty state, the edit form from the current list row, focus on open, a named action column.
+- **Checks:** `pnpm format:check`, `lint`, `typecheck`, `check:api`, `test:json` (153), `build` pass; coverage `--ticket VEIN-037 --check` PASS. QA's tests unchanged.
+
 ## QA
 
 ### Round 1 — PASS
@@ -63,3 +70,10 @@ The screens `/admin/units`, `/admin/tracks` and `/admin/shift-types` add and edi
 - **Blocking:**
   1. `ShiftTypesScreen.tsx:121,133`: with no tracks (the checklist allows shift types before tracks), the form sends an empty `trackId` and the person reads only "Not found." Show a note with a link to the tracks screen instead of the form when there are no tracks, in both languages. (review; QA note)
 - **Non-blocking** (ride along): an empty state on the tracks screen (`TracksScreen.tsx:22-34`); the shift-type edit form takes its values from the current list row, not a snapshot (`ShiftTypesScreen.tsx:22`); an edit form takes focus when it opens, and the empty table header gets an accessible name. Left: hiding a unit's descendants in the move picker (the API refuses with a clear message, and QA's test drives that refusal); a lost update when two admins edit one shift type; the 00:00 + 1440 display.
+
+### Round 2 — 2026-10-09
+
+- **Checked by the orchestrator** (QA's tests unchanged): `pnpm typecheck` and `pnpm test:json` pass; coverage with Vitest results `--ticket VEIN-037 --check` PASS (AC-01 to AC-04 pass).
+- **Blocking:** none.
+- **Non-blocking** (left): the move picker offers a unit's descendants; a lost update when two admins edit one shift type; the 00:00 + 1440 display.
+
