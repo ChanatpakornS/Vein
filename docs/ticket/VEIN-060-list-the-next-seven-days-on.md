@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 8)
 acs: [AC-18]
 deferred: []
 depends_on: [VEIN-059]
-status: qa
+status: done
 ---
 
 # VEIN-060 — List the next seven days on the dashboard
@@ -52,8 +52,32 @@ The home screen lists the person's shifts from today to today + 6 in the organis
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Web:** check:api, typecheck, lint and format:check pass. test:json reports 587 passed, 0 skipped.
+- **Coverage:** the check for VEIN-060 reports PASS, with 32 passing AC-18 tests.
+- **New QA tests:** QA added 9 tests in `src/web/src/screens/Dashboard.qa.test.tsx` (commit `7dca70c`):
+  - day 0 and day 6 are in, while day 7 and a night that started yesterday are out;
+  - today is taken in Bangkok at 23:59:59 and at midnight, with the browser in New York, and with the browser a day ahead in Kiritimati;
+  - the window crosses a month, and a year with Buddhist-era dates;
+  - the empty state, in English and Thai;
+  - each row links to its detail, and the section links to the calendar.
+- **Chromium,** on a real build at 360px in th-TH, with the browser in New York while the hospital was already on the next day:
+  - with the real clock the list shows exactly the hospital's 7 days, from one request;
+  - with the clock fixed, the list crosses a month correctly and shows the empty state;
+  - the calendar link and a row's link to its detail work;
+  - the notices still list, mark read and link;
+  - no horizontal scroll and no console or CSP errors.
+- **Note:** the window itself is filtered by the server (`HeldBy`). No Go unit test leaves out a night that ends inside the range, but the browser run against the real server shows it works.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+There are no blocking findings, and QA passed. The non-blocking findings are recorded for the story review:
+
+1. `NextWeek.tsx:21-31`: a failed load of the organisation leaves this section with no message of its own. The frame already reports it (`Frame.tsx:22-23`, `org.unavailable`). Adding `org.error` to the section's error chain is a one-line ride-along.
+2. `Dashboard.test.tsx:41,61`: the fake time is hardcoded, while the expected dates come from the imported `month`.
+3. `NextWeek.tsx:22`: `todayAt` runs on every render, and today is not refreshed at midnight.
+
