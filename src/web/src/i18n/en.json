@@ -512,5 +512,14 @@
       "unit": "Your units have no published shift on this day."
     },
     "where": "{{unit}} · {{holder}}"
+  },
+  "calendar": {
+    "home": "Back to home",
+    "title": "My calendar",
+    "months": "Months",
+    "previous": "Previous month",
+    "next": "Next month",
+    "day": "{{date}}: {{codes}}",
+    "dayFree": "{{date}}: no shift"
   }
 }

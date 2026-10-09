@@ -1,0 +1,166 @@
+'use client';
+
+import Link from 'next/link';
+import { useTranslation } from 'react-i18next';
+import { useShiftTypes } from '../api/admin';
+import { useOrg } from '../api/queries';
+import { dayLink, useMyShifts, type Vein } from '../api/veins';
+import { ErrorMessage } from '../components/ErrorMessage';
+import { ShiftBadge } from '../components/ShiftBadge';
+import {
+  addMonths,
+  dateOf,
+  daysIn,
+  formatDate,
+  formatMonth,
+  isMonth,
+  monthAt,
+  todayAt,
+} from '../i18n/format';
+import { useQueryParams } from './useQueryParams';
+
+// CalendarScreen is the person's month (AC-19): /calendar?month=YYYY-MM,
+// by default the month it is in the organisation's time zone. Each day
+// shows the badges of the person's own shifts in published rosters, and
+// leads to that day's vein list; from Stage 2 it also counts the open
+// shifts they can book (Plan 8). Weeks start on Sunday, as Thai calendars
+// do. Seven columns fit a 360 px screen (AC-12); the month's name, the
+// weekdays and every date are in the reader's language, in Thai with
+// Buddhist-era years (AC-11).
+export function CalendarScreen() {
+  const { t, i18n } = useTranslation();
+  const lng = i18n.language;
+  const org = useOrg();
+  const types = useShiftTypes();
+  const [params, setParams] = useQueryParams(['month']);
+  const zone = org.data?.timeZone ?? '';
+  const now = new Date();
+  const month = isMonth(params.month) ? params.month : org.data ? monthAt(now, zone) : '';
+  const days = month ? daysIn(month) : 0;
+  const shifts = useMyShifts(month ? dateOf(month, 1) : '', month ? dateOf(month, days) : '');
+  const today = todayAt(now, zone);
+  // With no month in the URL and an organisation zone the browser cannot
+  // read, there is no month to open on: say so rather than a blank page.
+  const badZone = org.data !== undefined && month === '';
+  const error = org.error ?? shifts.error ?? types.error;
+  const loading = !error && !badZone && (org.isPending || shifts.isLoading || types.isPending);
+  const before = month ? addMonths(month, -1) : '';
+  const after = month ? addMonths(month, 1) : '';
+  const byDate = new Map<string, Vein[]>();
+  for (const s of shifts.data?.shifts ?? []) {
+    byDate.set(s.date, [...(byDate.get(s.date) ?? []), s]);
+  }
+  return (
+    <section className="flex flex-col gap-4">
+      <Link href="/" className="self-start underline">
+        {t('calendar.home')}
+      </Link>
+      <h1 className="text-xl font-semibold">{t('calendar.title')}</h1>
+      {month && (
+        <nav aria-label={t('calendar.months')} className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            disabled={!isMonth(before)}
+            className="rounded border border-slate-400 px-3 py-1 disabled:opacity-50"
+            onClick={() => {
+              setParams({ month: before });
+            }}
+          >
+            {t('calendar.previous')}
+          </button>
+          <h2 className="text-center font-semibold">{formatMonth(month, lng)}</h2>
+          <button
+            type="button"
+            disabled={!isMonth(after)}
+            className="rounded border border-slate-400 px-3 py-1 disabled:opacity-50"
+            onClick={() => {
+              setParams({ month: after });
+            }}
+          >
+            {t('calendar.next')}
+          </button>
+        </nav>
+      )}
+      {badZone && (
+        <p role="alert" className="text-red-700">
+          {t('roster.badZone', { zone })}
+        </p>
+      )}
+      {loading && <p>{t('app.loading')}</p>}
+      <ErrorMessage error={error} />
+      {month && shifts.data && types.data && (
+        <table className="w-full table-fixed border-collapse text-sm">
+          <caption className="sr-only">{formatMonth(month, lng)}</caption>
+          <thead>
+            <tr>
+              {weekdays(lng).map((d) => (
+                <th key={d} scope="col" className="py-1 font-medium">
+                  {d}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {weeks(month).map((week, w) => (
+              <tr key={w}>
+                {week.map((day, i) => {
+                  if (day === 0) {
+                    return <td key={i} />;
+                  }
+                  const date = dateOf(month, day);
+                  const mine = byDate.get(date) ?? [];
+                  const codes = mine
+                    .map((s) => types.data.find((st) => st.id === s.shiftTypeId)?.code ?? '?')
+                    .join(' ');
+                  return (
+                    <td key={i} className="h-16 border border-slate-200 p-0 align-top">
+                      <Link
+                        href={dayLink(date)}
+                        aria-label={t(codes ? 'calendar.day' : 'calendar.dayFree', {
+                          date: formatDate(date, lng),
+                          codes,
+                        })}
+                        aria-current={date === today ? 'date' : undefined}
+                        className="flex h-full flex-col gap-1 p-1 aria-[current=date]:bg-slate-100"
+                      >
+                        <span aria-hidden="true">{day}</span>
+                        {mine.map((s) => (
+                          <ShiftBadge
+                            key={s.id}
+                            type={types.data.find((st) => st.id === s.shiftTypeId)}
+                          />
+                        ))}
+                      </Link>
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+// weekdays are the short names of the days of the week in language, from
+// Sunday. 1 November 2026 was a Sunday.
+function weekdays(language: string): string[] {
+  const f = new Intl.DateTimeFormat(language, { weekday: 'short', timeZone: 'UTC' });
+  return Array.from({ length: 7 }, (_, i) => f.format(new Date(Date.UTC(2026, 10, 1 + i))));
+}
+
+// weeks lays month out in weeks from Sunday: each week is seven days of the
+// month, 0 for a day of the month before or after.
+function weeks(month: string): number[][] {
+  const [y, m] = month.split('-').map(Number);
+  const first = new Date(Date.UTC(y ?? 0, (m ?? 1) - 1, 1)).getUTCDay();
+  const cells = [
+    ...Array<number>(first).fill(0),
+    ...Array.from({ length: daysIn(month) }, (_, i) => i + 1),
+  ];
+  while (cells.length % 7 !== 0) {
+    cells.push(0);
+  }
+  return Array.from({ length: cells.length / 7 }, (_, w) => cells.slice(w * 7, w * 7 + 7));
+}
