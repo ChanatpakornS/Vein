@@ -293,3 +293,170 @@ func TestAC43AStoredQuotaEntryWithNoCodesIsRefused(t *testing.T) {
 		return nil
 	})
 }
+
+// race starts call on a transaction of f's organisation that is not tx,
+// waits until it waits for tx, then commits tx and returns call's error
+// once call returns. The second transaction is committed if call succeeds.
+func (f dbFixture) race(t *testing.T, tx pgx.Tx, call func(ctx context.Context, tx pgx.Tx, tree *org.Tree) error) error {
+	t.Helper()
+	ctx := context.Background()
+	other := testdb.BeginInOrg(t, f.pool, f.org.ID, pgx.ReadCommitted)
+	tree, err := org.LoadTree(ctx, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, holder := testdb.BackendPID(t, other), testdb.BackendPID(t, tx)
+	done := make(chan error, 1)
+	go func() {
+		err := call(ctx, other, tree)
+		if err == nil {
+			err = other.Commit(ctx)
+		}
+		done <- err
+	}()
+	testdb.WaitUntilBlockedBy(t, f.pool, pid, holder, done)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return <-done
+}
+
+// AC-43: Set and Clear take the organisation's lock themselves, so a lock
+// above, or a row, cannot change between their read and their write.
+func TestAC43SetAndClearTakeTheOrganisationsLock(t *testing.T) {
+	ctx := context.Background()
+	f := newDBFixture(t, testdb.New(t))
+	duty := func(limit int) rules.Row {
+		return rules.Row{UnitID: f.ward.ID, Rule: rules.Duty, Setting: rules.Setting{Severity: rules.Block, Limit: limit}}
+	}
+	t.Run("AC-43/Set waits for a lock above taken meanwhile", func(t *testing.T) {
+		holder := testdb.BeginInOrg(t, f.pool, f.org.ID, pgx.ReadCommitted)
+		if err := org.LockOrg(ctx, holder); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := holder.Exec(ctx, `INSERT INTO rule_settings (track_id, unit_id, rule, severity, limit_value, locked)
+			VALUES ($1, $2, 'week', 'block', 4800, true)`, f.nursing.ID, f.surgery.ID); err != nil {
+			t.Fatal(err)
+		}
+		err := f.race(t, holder, func(ctx context.Context, tx pgx.Tx, tree *org.Tree) error {
+			_, err := rules.Set(ctx, tx, tree, f.nursing.ID, rules.Row{UnitID: f.ward.ID, Rule: rules.Week,
+				Setting: rules.Setting{Severity: rules.Warn, Limit: 6000}})
+			return err
+		})
+		if !errors.Is(err, rules.ErrLockedAbove) {
+			t.Errorf("Set while the lock above was written = %v, want ErrLockedAbove", err)
+		}
+	})
+	t.Run("AC-43/Clear waits for the organisation's lock", func(t *testing.T) {
+		if err := f.set(t, duty(600)); err != nil {
+			t.Fatal(err)
+		}
+		holder := testdb.BeginInOrg(t, f.pool, f.org.ID, pgx.ReadCommitted)
+		if err := org.LockOrg(ctx, holder); err != nil {
+			t.Fatal(err)
+		}
+		var before *rules.Row
+		err := f.race(t, holder, func(ctx context.Context, tx pgx.Tx, _ *org.Tree) error {
+			var err error
+			before, err = rules.Clear(ctx, tx, f.nursing.ID, f.ward.ID, rules.Duty)
+			return err
+		})
+		if err != nil || before == nil || before.Setting.Limit != 600 {
+			t.Errorf("Clear = %+v, %v; want the 600-minute duty", before, err)
+		}
+	})
+	t.Run("AC-43/a Clear racing a Set deletes and returns the row the Set stored", func(t *testing.T) {
+		if err := f.set(t, duty(600)); err != nil {
+			t.Fatal(err)
+		}
+		setter := testdb.BeginInOrg(t, f.pool, f.org.ID, pgx.ReadCommitted)
+		tree, err := org.LoadTree(ctx, setter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rules.Set(ctx, setter, tree, f.nursing.ID, duty(700)); err != nil {
+			t.Fatal(err)
+		}
+		var cleared *rules.Row
+		err = f.race(t, setter, func(ctx context.Context, tx pgx.Tx, _ *org.Tree) error {
+			var err error
+			cleared, err = rules.Clear(ctx, tx, f.nursing.ID, f.ward.ID, rules.Duty)
+			return err
+		})
+		if err != nil || cleared == nil || cleared.Setting.Limit != 700 {
+			t.Errorf("Clear = %+v, %v; want the 700-minute duty the Set stored", cleared, err)
+		}
+	})
+	t.Run("AC-43/a Set racing a Clear replaces nothing", func(t *testing.T) {
+		if err := f.set(t, duty(600)); err != nil {
+			t.Fatal(err)
+		}
+		clearer := testdb.BeginInOrg(t, f.pool, f.org.ID, pgx.ReadCommitted)
+		if before, err := rules.Clear(ctx, clearer, f.nursing.ID, f.ward.ID, rules.Duty); err != nil || before == nil {
+			t.Fatalf("Clear = %+v, %v", before, err)
+		}
+		var replaced *rules.Row
+		err := f.race(t, clearer, func(ctx context.Context, tx pgx.Tx, tree *org.Tree) error {
+			var err error
+			replaced, err = rules.Set(ctx, tx, tree, f.nursing.ID, duty(700))
+			return err
+		})
+		if err != nil || replaced != nil {
+			t.Errorf("Set = %+v, %v; want it to replace nothing, as the row was cleared", replaced, err)
+		}
+		if d := f.resolve(t, f.ward.ID)[rules.Duty]; d.From != f.ward.ID || d.Setting.Limit != 700 {
+			t.Errorf("duty = %+v, want the ward's 700 minutes", d)
+		}
+	})
+}
+
+// AC-44: SetTrackProfile returns the profile it replaced even when another
+// change of the profile commits while it waits.
+func TestAC44SetTrackProfileRacingAnotherReturnsWhatItReplaced(t *testing.T) {
+	ctx := context.Background()
+	f := newDBFixture(t, testdb.New(t))
+	holder := testdb.BeginInOrg(t, f.pool, f.org.ID, pgx.ReadCommitted)
+	if _, err := rules.SetTrackProfile(ctx, holder, f.nursing.ID, rules.Medicine); err != nil {
+		t.Fatal(err)
+	}
+	var before rules.Profile
+	err := f.race(t, holder, func(ctx context.Context, tx pgx.Tx, _ *org.Tree) error {
+		var err error
+		before, err = rules.SetTrackProfile(ctx, tx, f.nursing.ID, rules.Nursing)
+		return err
+	})
+	if err != nil || before != rules.Medicine {
+		t.Errorf("SetTrackProfile = %q, %v; want it to replace medicine", before, err)
+	}
+}
+
+// AC-44: SetTrackProfile of a track deleted while it waits is not found.
+func TestAC44SetTrackProfileOfATrackDeletedMeanwhileIsNotFound(t *testing.T) {
+	ctx := context.Background()
+	f := newDBFixture(t, testdb.New(t))
+	holder := testdb.BeginInOrg(t, f.pool, f.org.ID, pgx.ReadCommitted)
+	if _, err := holder.Exec(ctx, "DELETE FROM tracks WHERE id = $1::uuid", f.nursing.ID); err != nil {
+		t.Fatal(err)
+	}
+	err := f.race(t, holder, func(ctx context.Context, tx pgx.Tx, _ *org.Tree) error {
+		_, err := rules.SetTrackProfile(ctx, tx, f.nursing.ID, rules.Medicine)
+		return err
+	})
+	if !errors.Is(err, db.ErrNotFound) {
+		t.Errorf("SetTrackProfile = %v, want db.ErrNotFound", err)
+	}
+}
+
+// AC-43: Set at a unit the tree does not hold is not found, and keeps the
+// cause for the log.
+func TestAC43SetAtAUnitTheTreeDoesNotHoldKeepsTheCause(t *testing.T) {
+	f := newDBFixture(t, testdb.New(t))
+	f.in(t, func(ctx context.Context, tx pgx.Tx, tree *org.Tree) error {
+		_, err := rules.Set(ctx, tx, tree, f.nursing.ID, rules.Row{UnitID: testdb.NewID(t, f.pool), Rule: rules.Rest,
+			Setting: rules.Setting{Severity: rules.Block, Limit: 600}})
+		if !errors.Is(err, db.ErrNotFound) || !errors.Is(err, org.ErrUnknownUnit) {
+			t.Errorf("Set = %v, want db.ErrNotFound wrapping org.ErrUnknownUnit", err)
+		}
+		return nil
+	})
+}

@@ -92,13 +92,17 @@ func Resolve(tree *org.Tree, p Profile, rows []Row, unitID string) (map[Rule]Res
 // validRow returns an error wrapping ErrInvalidSetting, naming r's unit and
 // rule, when r's setting is not one Evaluate can judge with: a check whose
 // severity is not one of Severities, or whose limit, or a quota's maximum,
-// is negative or too large to measure; a shift-type quota with a limit, or
-// with an entry that names no code; or a toggle with a severity or a limit.
+// is negative or too large to measure; a shift-type quota with a limit,
+// with no entries, or with an entry that names no code; any other rule with
+// quota entries; or a toggle with a severity or a limit.
 func validRow(r Row) error {
 	bad := func(what string, v any) error {
 		return fmt.Errorf("rules: unit %q: %s: %s %v: %w", r.UnitID, r.Rule, what, v, ErrInvalidSetting)
 	}
 	s := r.Setting
+	if r.Rule != TypeQuota && len(s.Quotas) > 0 {
+		return bad("quota entries", len(s.Quotas))
+	}
 	if r.Rule.Toggle() {
 		if s.Severity != "" {
 			return bad("severity", fmt.Sprintf("%q", s.Severity))
@@ -113,6 +117,9 @@ func validRow(r Row) error {
 	}
 	if r.Rule == TypeQuota && s.Limit != 0 {
 		return bad("limit", s.Limit)
+	}
+	if r.Rule == TypeQuota && len(s.Quotas) == 0 {
+		return bad("quota entries", 0)
 	}
 	if !measurable(s.Limit) {
 		return bad("limit", s.Limit)

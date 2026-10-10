@@ -38,20 +38,30 @@ func TrackProfile(ctx context.Context, tx pgx.Tx, trackID string) (Profile, erro
 
 // SetTrackProfile sets the defaults track trackID starts from (AC-44) and
 // returns the ones it replaces. A profile that is not one of Profiles
-// returns ErrInvalidProfile before the database is reached. It writes in a
-// savepoint, so a refusal leaves tx usable.
+// returns ErrInvalidProfile before the database is reached; another
+// organisation's track, an unknown ID and one that is not a UUID, an error
+// wrapping db.ErrNotFound. It reads and writes the track in one statement
+// that locks its row, so it needs no organisation lock, and what it returns
+// is the profile it replaced even when another change committed while it
+// waited. It writes in a savepoint, so a refusal leaves tx usable.
 func SetTrackProfile(ctx context.Context, tx pgx.Tx, trackID string, p Profile) (Profile, error) {
 	if !p.Valid() {
 		return "", ErrInvalidProfile
 	}
-	before, err := TrackProfile(ctx, tx, trackID)
-	if err != nil {
-		return "", err
+	if err := db.CheckID(trackID); err != nil {
+		return "", fmt.Errorf("track: %w", err)
 	}
-	err = db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
-		_, err := sp.Exec(ctx, "UPDATE tracks SET rule_defaults = $2 WHERE id = $1::uuid", trackID, string(p))
-		return err
+	var before Profile
+	err := db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		return sp.QueryRow(ctx, `
+			UPDATE tracks t SET rule_defaults = $2
+			FROM (SELECT id, rule_defaults FROM tracks WHERE id = $1::uuid FOR UPDATE) o
+			WHERE t.id = o.id
+			RETURNING o.rule_defaults`, trackID, string(p)).Scan(&before)
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("track %q: %w", trackID, db.ErrNotFound)
+	}
 	if err != nil {
 		return "", fmt.Errorf("set track profile: %w", err)
 	}
@@ -65,32 +75,38 @@ func Rows(ctx context.Context, tx pgx.Tx, trackID string) ([]Row, error) {
 		return nil, fmt.Errorf("track: %w", err)
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT unit_id::text, rule, coalesce(severity, ''), coalesce(limit_value, 0), quotas, coalesce(enabled, false), locked
+		SELECT `+rowColumns+`
 		FROM rule_settings WHERE track_id = $1::uuid ORDER BY unit_id, rule`, trackID)
 	if err != nil {
 		return nil, fmt.Errorf("rule settings: %w", err)
 	}
-	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Row, error) {
-		var r Row
-		var quotas []byte
-		if err := row.Scan(&r.UnitID, &r.Rule, &r.Setting.Severity, &r.Setting.Limit, &quotas, &r.Setting.On, &r.Locked); err != nil {
-			return Row{}, err
-		}
-		if quotas != nil {
-			var qs []quotaJSON
-			if err := json.Unmarshal(quotas, &qs); err != nil {
-				return Row{}, fmt.Errorf("quotas: %w", err)
-			}
-			for _, q := range qs {
-				r.Setting.Quotas = append(r.Setting.Quotas, Quota(q))
-			}
-		}
-		return r, nil
-	})
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Row, error) { return scanRow(row) })
 	if err != nil {
 		return nil, fmt.Errorf("rule settings: %w", err)
 	}
 	return out, nil
+}
+
+// rowColumns are the columns of rule_settings scanRow reads, in its order.
+const rowColumns = `unit_id::text, rule, coalesce(severity, ''), coalesce(limit_value, 0), quotas, coalesce(enabled, false), locked`
+
+// scanRow reads one row of rowColumns.
+func scanRow(row pgx.Row) (Row, error) {
+	var r Row
+	var quotas []byte
+	if err := row.Scan(&r.UnitID, &r.Rule, &r.Setting.Severity, &r.Setting.Limit, &quotas, &r.Setting.On, &r.Locked); err != nil {
+		return Row{}, err
+	}
+	if quotas != nil {
+		var qs []quotaJSON
+		if err := json.Unmarshal(quotas, &qs); err != nil {
+			return Row{}, fmt.Errorf("quotas: %w", err)
+		}
+		for _, q := range qs {
+			r.Setting.Quotas = append(r.Setting.Quotas, Quota(q))
+		}
+	}
+	return r, nil
 }
 
 // Set stores r for track trackID, replacing any row the unit had for the
@@ -98,9 +114,11 @@ func Rows(ctx context.Context, tx pgx.Tx, trackID string) ([]Row, error) {
 // validated first (Validate). A unit tree does not hold, and a track of
 // another organisation, return an error wrapping db.ErrNotFound; a rule a
 // unit above r.UnitID locked for the track, ErrLockedAbove. So that no
-// other change comes between the check of the locks and the write, the
-// caller holds the organisation's lock (httpapi's lockTree). It writes in
-// a savepoint, so a refusal leaves tx usable.
+// other change comes between the check of the locks and the write, Set
+// takes the organisation's lock (org.LockOrg) itself before it reads the
+// rows; the caller must read tree after taking that lock too (httpapi's
+// lockTree), or it may check a unit against a parent it no longer has. It
+// writes in a savepoint, so a refusal leaves tx usable.
 func Set(ctx context.Context, tx pgx.Tx, tree *org.Tree, trackID string, r Row) (*Row, error) {
 	set, err := Validate(r.Rule, r.Setting)
 	if err != nil {
@@ -109,7 +127,10 @@ func Set(ctx context.Context, tx pgx.Tx, tree *org.Tree, trackID string, r Row) 
 	r.Setting = set
 	path, err := pathTo(tree, r.UnitID)
 	if err != nil {
-		return nil, fmt.Errorf("unit: %w", db.ErrNotFound)
+		return nil, fmt.Errorf("unit: %w: %w", db.ErrNotFound, err)
+	}
+	if err := org.LockOrg(ctx, tx); err != nil {
+		return nil, err
 	}
 	rows, err := Rows(ctx, tx, trackID)
 	if err != nil {
@@ -163,37 +184,39 @@ func Set(ctx context.Context, tx pgx.Tx, tree *org.Tree, trackID string, r Row) 
 }
 
 // Clear deletes the row unit unitID has for rule of track trackID, so the
-// unit inherits it again, and returns the row, or nil when it had none.
-// It writes in a savepoint, so a refusal leaves tx usable.
+// unit inherits it again, and returns the row it deleted, or nil when it had
+// none. It takes the organisation's lock (org.LockOrg), as Set does, and
+// deletes and reads the row in one statement, so what it returns is the row
+// it deleted even when a Set committed while it waited. It writes in a
+// savepoint, so a refusal leaves tx usable.
 func Clear(ctx context.Context, tx pgx.Tx, trackID, unitID string, rule Rule) (*Row, error) {
 	if !rule.Known() {
 		return nil, fmt.Errorf("%w: %q", ErrUnknownRule, rule)
 	}
+	if err := db.CheckID(trackID); err != nil {
+		return nil, fmt.Errorf("track: %w", err)
+	}
 	if err := db.CheckID(unitID); err != nil {
 		return nil, fmt.Errorf("unit: %w", err)
 	}
-	rows, err := Rows(ctx, tx, trackID)
-	if err != nil {
+	if err := org.LockOrg(ctx, tx); err != nil {
 		return nil, err
 	}
-	var before *Row
-	for _, x := range rows {
-		if x.UnitID == unitID && x.Rule == rule {
-			before = &x
-		}
-	}
-	if before == nil {
-		return nil, nil
-	}
-	err = db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
-		_, err := sp.Exec(ctx, "DELETE FROM rule_settings WHERE track_id = $1::uuid AND unit_id = $2::uuid AND rule = $3",
-			trackID, unitID, string(rule))
+	var before Row
+	err := db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		var err error
+		before, err = scanRow(sp.QueryRow(ctx, `
+			DELETE FROM rule_settings WHERE track_id = $1::uuid AND unit_id = $2::uuid AND rule = $3
+			RETURNING `+rowColumns, trackID, unitID, string(rule)))
 		return err
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("clear rule setting: %w", err)
 	}
-	return before, nil
+	return &before, nil
 }
 
 // writeError returns the package's error for a write to rule_settings that

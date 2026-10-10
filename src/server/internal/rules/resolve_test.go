@@ -174,6 +174,13 @@ func TestAC43ResolveRejectsAnInvalidRow(t *testing.T) {
 			Quotas: []rules.Quota{{Codes: []string{"ช"}, Max: 2}, {Max: 2}}}}},
 		{"AC-43/a limit on the type quota", rules.Row{UnitID: "surgery", Rule: rules.TypeQuota, Setting: rules.Setting{Severity: rules.Block,
 			Limit: 5, Quotas: []rules.Quota{{Codes: []string{"ช"}, Max: 2}}}}},
+		{"AC-43/a type quota of no entries", rules.Row{UnitID: "surgery", Rule: rules.TypeQuota, Setting: rules.Setting{Severity: rules.Block}}},
+		{"AC-43/a type quota of an empty list of entries", rules.Row{UnitID: "surgery", Rule: rules.TypeQuota,
+			Setting: rules.Setting{Severity: rules.Block, Quotas: []rules.Quota{}}}},
+		{"AC-43/quotas on a check that is not the type quota", rules.Row{UnitID: "surgery", Rule: rules.Days, Setting: rules.Setting{Severity: rules.Block,
+			Limit: 6, Quotas: []rules.Quota{{Codes: []string{"ช"}, Max: 2}}}}},
+		{"AC-43/quotas on a toggle", rules.Row{UnitID: "surgery", Rule: rules.Reason, Setting: rules.Setting{On: true,
+			Quotas: []rules.Quota{{Codes: []string{"ช"}, Max: 2}}}}},
 		{"AC-43/a limit on a toggle", rules.Row{UnitID: "surgery", Rule: rules.OnTop, Setting: rules.Setting{Limit: 1, On: true}}},
 		{"AC-43/a row below a lock still counts", rules.Row{UnitID: "surgery", Rule: rules.TradeQuota, Setting: rules.Setting{Severity: "x", Limit: 4}}},
 	} {
