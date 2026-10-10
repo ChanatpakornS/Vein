@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 7)
 acs: [AC-62, AC-60]
 deferred: []
 depends_on: [VEIN-069]
-status: feedback
+status: dev
 ---
 
 # VEIN-070 — Define the pilot's hosting in Bangkok
