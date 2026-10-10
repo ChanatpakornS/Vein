@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-7-rule-engine.md (Task 1)
 acs: [AC-45, AC-46]
 deferred: []
 depends_on: [VEIN-072]
-status: feedback
+status: dev
 ---
 
 # VEIN-073 — Measure a schedule
