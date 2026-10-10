@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 6)
 acs: [AC-15, AC-35, AC-36, AC-37, AC-38, AC-39, AC-52, AC-55]
 deferred: []
 depends_on: [VEIN-086]
-status: dev
+status: done
 ---
 
 # VEIN-087 — Approve, override and reject
@@ -93,6 +93,50 @@ The approver's decision (D3, D4, D8, D20).
 **Not done:** None. `roster.Hand` has no test of its own in the roster package; the trade tests cover it (AC-15, AC-36 and AC-32 check the holder, traded flag, rostered holder, track and minimum rank).
 
 
+### Round 2
+
+**Commits:** `069642d` VEIN-087 fix: keep-writes classifier, approval notices and audit, compare-and-set Hand
+**Files:**
+- /home/user/Vein/src/server/internal/roster/store.go
+- /home/user/Vein/src/server/internal/roster/hand_test.go (new)
+- /home/user/Vein/src/server/internal/trade/decide.go
+- /home/user/Vein/src/server/internal/trade/decide_round2_test.go (new)
+- /home/user/Vein/src/server/internal/trade/export_test.go
+- /home/user/Vein/src/server/internal/trade/request.go (Pick doc comment only)
+- /home/user/Vein/src/server/internal/trade/state.go (package doc only)
+
+**Checks** (all run this round, from src/server):
+- `gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, all 21 packages pass, including QA's decide and request acceptance tests, which are unchanged
+- `psql` query for `vein_scratch_%` roles and databases → no rows, none left behind
+
+**Plan deviations:**
+- **Hand's signature:** it is now `roster.Hand(ctx, tx, id, fromID, holderID, at)`, where `fromID` is `""` for a vacant shift. On no rows it checks whether the shift exists: a missing shift returns db.ErrNotFound, and a changed holder returns a new `roster.ErrHolderChanged`. A new internal `trade.hand` maps ErrHolderChanged to ErrAlreadyDecided.
+  - Approve cannot hit that mapping through the public API, because it holds the locks. So I test it through an `export_test.go` wrapper (`trade.Hand`) that is given a stale shift.
+- **Who counts as "the other routed approvers":** I compute them the way Pick and MakeRequest routed the trade, `Approvers(s.UnitID, s.HolderID, r.RequesterID)`, then remove the decider.
+  - Reject works differently: it passes the decider into the routing exclusion, so when Pat decides, routing falls through to Sam.
+  - With my version, an approver the trade was never routed to is not told. The test pins this ("Pat approves: … no one else is told").
+  - I left Reject as it is. It is outside this round's findings.
+- **FYI exclusions:** the former holder is passed as a routing exclusion, as the review suggested. Because routing falls through to the next level, this can reach a higher unit's approver or an Org Admin. The routed approvers are filtered out of the result afterwards.
+- **KeepsWrites:** it also returns true for refusals that come before any write, such as MakeRequest's ErrBlocked and Release's ErrReasonRequired, since committing then keeps nothing. Its doc comment explains this, and it is the one place that lists which errors carry writes. The Approve, `decidable` and Pick docs now point to it.
+
+**Feedback addressed:**
+- **Review 1 (errors returned after writes):**
+  - Approve now runs `cleanReason` before `org.LockOrg` and `recheck`, and passes the cleaned reason to `overriding`.
+  - New exported `KeepsWrites(err)` is true for ErrExpired, ErrNotEligible, ErrBlocked, ErrOverrideRequired, ErrOverrideNotAllowed and ErrReasonRequired, including when wrapped.
+  - Tests: `TestAC55AC53KeepsWritesNamesTheRefusalsToCommit` (table), `TestAC37AnInvalidReasonWritesNothing` (failed before the fix: Dee was declined), `TestAC37ARefusedOverrideKeepsTheDeclines`.
+- **Review 4 (other approvers not told):** after the parties' notice, Approve sends KindTradeApproved to the routed approvers minus the decider, for a release and a vacancy alike. Test: `TestAC36TheOtherApproversAreToldOfTheApproval`, which failed before the fix.
+- **Review 5 (no audit for "taken" declines):** each request declined as taken now gets a `request.declined` record by the approver, with state going from its old state to declined and reason `listing_taken`. Test: `TestAC36ARequestDeclinedAsTakenIsAudited`, which failed before the fix.
+- **Review 8 (Hand overwrote unconditionally):** Hand now only updates when `holder_id IS NOT DISTINCT FROM NULLIF($4,'')::uuid`. Tests: `TestAC36HandComparesTheHolderItReplaces` in roster and `TestAC52AHolderChangedSinceTheCheckIsAlreadyDecided` in trade.
+- **Review 2 (ride-along):** the trade package doc in `state.go` now has a lock-order paragraph: org, then shift, then listing. It also says a listing-first action reads the listing unlocked to find the shift.
+- **Review 6 (ride-along):** the FYI leaves out `s.HolderID` and every routed approver. Test: `TestAC35TheFYILeavesOutTheHolderAndTheRoutedApprovers`, both subtests of which failed before the fix.
+- **QA conflicts:** none. No QA assertion broke, so nothing is held back and no held diff was written.
+
+**Not done:**
+- The Carried items (reviews 3, 7 and 9, and review 2's sweep test), which belong to VEIN-088 to VEIN-092.
+- Review 8's "path 2" (Hand to the current holder re-stamping `traded_at`) and "path 3" (no overlap check inside Hand) are not changed. The ticket asked only for compare-and-set.
+
 ## QA
 
 ### Round 1
@@ -166,3 +210,12 @@ QA verdict: PASS (47505d8, 8 tests). The code review found 9 issues: 4 block thi
 - Review 7 and QA's note to VEIN-092: the handler checks that the approver holds Approve Trade at the shift's unit (is among the routed approvers) and is active, and sets `MayOverride` only for a holder of Rule Override. Test both at the handler.
 - Review 9 to VEIN-090: a roster that goes back to Draft cancels its active and pending listings, or they can never be decided.
 
+### Round 2
+
+Verified by the orchestrator at `069642d`. The four blocking items and both ride-along items are fixed, with tests, and QA's acceptance files are unchanged and pass.
+
+- `gofmt -l .` printed nothing, `go vet ./...` exit 0, `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` all 21 packages ok
+- `ac_coverage.py --ticket VEIN-087 --check`: pass 8, fail 0, Check: PASS
+- No `vein_scratch_%` roles or databases left
+
+No blocking items remain. Recorded for the story review: Reject tells approvers found by routing with the decider excluded (which can fall through to the next level), while Approve tells the approvers the trade was routed to, minus the decider. `roster.Hand` still re-stamps `traded_at` when handed to the current holder and does no overlap check of its own; the trade checks cover overlap.
