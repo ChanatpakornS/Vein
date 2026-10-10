@@ -260,7 +260,8 @@ func lock(ctx context.Context, tx pgx.Tx, id string) (Listing, error) {
 // at now (AC-30): an OPEN or PENDING listing moves to CANCELLED, its live
 // requests are declined, and everyone involved is told. It refuses someone
 // who is not the holder of a released shift (ErrNotHolder), and a listing
-// that is no longer active (ErrAlreadyDecided, AC-52). Another
+// that is no longer active (ErrAlreadyDecided, AC-52), which it checks
+// before the holder. Another
 // organisation's listing reads as missing. It records listing.cancelled.
 func Cancel(ctx context.Context, tx pgx.Tx, holderID, listingID string, now time.Time) (Listing, error) {
 	l, err := lock(ctx, tx, listingID)
@@ -271,7 +272,15 @@ func Cancel(ctx context.Context, tx pgx.Tx, holderID, listingID string, now time
 	if err != nil {
 		return Listing{}, err
 	}
-	if l.Kind != KindRelease || !isHolder(s, holderID) {
+	if l.Kind != KindRelease {
+		return Listing{}, ErrNotHolder
+	}
+	// The state first: when an approval has moved the shift on, the old
+	// holder's cancel is the second action, and is told so (AC-52).
+	if _, err := Next(l.Kind, l.State, EventCancel); err != nil {
+		return Listing{}, err
+	}
+	if !isHolder(s, holderID) {
 		return Listing{}, ErrNotHolder
 	}
 	return closeListing(ctx, tx, audit.Person(holderID), l, s, EventCancel, "listing_cancelled", now)

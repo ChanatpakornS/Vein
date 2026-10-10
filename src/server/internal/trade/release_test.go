@@ -382,3 +382,25 @@ func TestAC26TogglesForAShift(t *testing.T) {
 		}
 	})
 }
+
+// AC-52: when an approval has moved the shift on, the old holder's cancel
+// is the second action and is told it was already decided, not that they
+// are not the holder.
+func TestAC52CancelAfterAnApprovalIsAlreadyDecided(t *testing.T) {
+	f := newFixture(t)
+	approved := f.tradeRaw(t, f.shift(t, f.ward, f.ann, f.morning, 10), f.cat.ID, trade.KindRelease, trade.Approved)
+	t.Run("AC-52/the old holder cancelling an approved listing is told it is already decided", func(t *testing.T) {
+		if _, err := f.cancel(t, f.ann, approved); !errors.Is(err, trade.ErrAlreadyDecided) {
+			t.Errorf("Cancel by Ann = %v, want ErrAlreadyDecided", err)
+		}
+	})
+	t.Run("AC-30/a non-holder still cannot cancel an open listing", func(t *testing.T) {
+		l, err := f.release(t, f.ann, f.shift(t, f.ward, f.ann, f.morning, 12), trade.Offer{}, at(1, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.cancel(t, f.cat, l.ID); !errors.Is(err, trade.ErrNotHolder) {
+			t.Errorf("Cancel by Cat = %v, want ErrNotHolder", err)
+		}
+	})
+}
