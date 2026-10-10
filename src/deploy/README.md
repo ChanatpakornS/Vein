@@ -126,7 +126,8 @@ authority is asked. No test contacts Let's Encrypt.
 export and a static `vein-api` for Linux, stamped with `git describe`'s
 version, into `dist/vein-<version>-linux-<arch>.tar.gz`, with its SHA-256
 beside it. The archive holds `bin/vein-api`, `web/` (the export), `deploy/`
-(these scripts, the units and the templates) and `VERSION`.
+(these scripts, the units and the templates, and of `aws/` the Bangkok
+stack's three files, not the monitor's) and `VERSION`.
 It writes the checksum with `sha256sum`, or `shasum -a 256` where that is
 missing, as on stock macOS; both write the line `sha256sum -c` reads. The
 files in the archive are readable by all and the programs executable,
@@ -346,3 +347,108 @@ on the server (`aws ssm start-session --region ap-southeast-7 --target
 5. run `sudo systemctl start vein-backup.service` once and check, with
    `aws s3 ls --region ap-southeast-7 s3://<DumpBucket>/`, that the dump
    arrived.
+
+## Monitoring
+
+AC-60 asks for 99.5% a month: at most 3 hours 36 minutes down in a
+30-day month, 3 hours 43 minutes in a 31-day one. Tests prove each
+mechanism now; the pilot's measured months are the evidence that the
+figure is met (Plan 6, D14; open question 10, default yes).
+
+`aws/monitor.json` is the stack `vein-pilot-monitor`, in `us-east-1`,
+because Route 53 publishes its health checks' metrics, and so the alarms
+on them, only there. Its rule `OnlyInUSEast1` refuses any other region.
+It is the one stack outside `ap-southeast-7`, and it holds no
+organisation's data (AC-62). It holds exactly these, and
+`TestAC62TheMonitorOutsideThailandHoldsNoOrganisationsData` fails on any
+other resource type:
+
+| Resource | What it keeps outside Thailand |
+|---|---|
+| `PilotHealthCheck`: Route 53 health check | the pilot's host name and whether `/healthz` answered 2xx or 3xx: `/healthz` answers only `{"status":"ok"}` or `{"status":"unavailable"}`, and the check is plain `HTTPS`, so it does not search or keep the body |
+| `PilotDown`: CloudWatch alarm | the check's 0-or-1 status, minute by minute |
+| `Alerts`, `AlertEmailSubscription`: SNS topic and email | the alert address and the alarm's own messages |
+| `MonthlyBudget`: AWS Budget | the account's cost figures and the alert address |
+
+None of them reads the database, the dump bucket, the server's disk or
+its journal, and the check opens only `/healthz`, never a page or the
+API. Budgets is a global service with no CloudFormation in
+`ap-southeast-7` (D12), so the budget lives here too.
+`TestAC62TheMonitorsScriptsReachOnlyUSEast1` checks that
+`deploy-monitor.sh` and `availability.sh` call AWS only with `--region
+us-east-1` and name no other region.
+
+- **The health check** opens `https://<pilot host>/healthz` every 30
+  seconds from Route 53's checkers around the world, and counts it
+  failed after 3 failures in a row. `/healthz` answers 503 when vein-api
+  cannot reach the database, so a database outage counts as down too.
+- **The alarm** emails `AlertEmail` when the check has failed for 2
+  minutes, or reports nothing, and again when it recovers.
+- **The budget** emails `AlertEmail` when the month's AWS cost passes 80%
+  of `MonthlyBudgetUSD`, or is forecast to pass 100% of it.
+
+`TestAC60TheServiceIsWatchedFromOutside` checks the health check's and the
+alarm's exact settings.
+
+These are parameters, not yet the user's decisions:
+
+- **Alert address** (open question 4): `AlertEmail` has no default; a
+  shared operations mailbox is recommended.
+- **Budget** (open question 2): `MonthlyBudgetUSD`, default 60 (US$60 a
+  month, D12), against the estimated US$40.
+
+`monitor.json`, `deploy-monitor.sh` and `availability.sh` run from an
+operator's machine with the repository and the AWS CLI v2, not on the
+server, so the release does not carry them (Release).
+
+**Checks to run by hand.** As for the Bangkok stack, until CI does
+(VEIN-069), run these on a machine that has the tools; each must exit 0:
+
+```sh
+cfn-lint --regions us-east-1 -- src/deploy/aws/monitor.json
+shellcheck -s sh src/deploy/aws/*.sh
+aws cloudformation validate-template --region us-east-1 \
+  --template-body file://src/deploy/aws/monitor.json
+```
+
+The last one needs credentials, so it is a **(human)** step too.
+
+**(human)** Before creating the stack, the user approves Route 53 health
+checks, SNS and Budgets (open question 9) and names the alert address
+(open question 4).
+
+**(human)** Once the pilot's address answers over HTTPS, with credentials
+for the pilot's AWS account:
+
+```sh
+src/deploy/aws/deploy-monitor.sh PilotHost=<slug>.<base domain> \
+  AlertEmail=<operations email> MonthlyBudgetUSD=<budget>
+```
+
+Leave out `MonthlyBudgetUSD` to keep US$60. **(human)** Confirm the
+subscription from the email AWS sends to the alert address; until then
+no alarm is delivered. Record the `HealthCheckId` output in the go-live
+record.
+
+**(human)** After each month, Bangkok time, with credentials that may
+read CloudWatch in `us-east-1`, measure the month:
+
+```sh
+src/deploy/aws/availability.sh 2026-11 <HealthCheckId output>
+```
+
+It reads the check's hourly averages of `HealthCheckStatus` from midnight
+Bangkok time on the 1st to midnight on the next month's 1st, divides
+their sum by the month's hours, so an hour with no measurement counts as
+down, and prints, for example, `2026-11: 99.92% available over 720 hours
+(720 measured); target 99.50%`. It exits 0 at or over the target, 1 under
+it, and 2 for a month that is not `YYYY-MM`. A failed read (expired
+credentials, no network) fails the script and prints no figure; it is
+never reported as 0%. It needs only `sh`, `awk` and the AWS CLI, so it
+runs on macOS too. CloudWatch keeps hourly data for 455 days, so run it
+within a year of the month. `TestAC60TheMonthlyAvailabilityIsMeasured`
+runs it with a stub `aws` on `PATH`; no test reaches AWS.
+
+**(human)** Record the printed line, with each outage and its cause, in a
+new file `docs/raw/<YYYY-MM>-pilot-availability.md`. The story review
+cites these records as AC-60's measured evidence.

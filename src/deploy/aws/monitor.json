@@ -1,0 +1,171 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Vein pilot monitoring: a Route 53 health check of /healthz from outside AWS's Bangkok region, an alarm that emails when it fails, and the monthly cost budget. Route 53 publishes health-check metrics only in us-east-1, so this stack lives there; it holds no organisation's data (AC-62). Plan 6, Task 8; apply with deploy-monitor.sh.",
+  "Parameters": {
+    "PilotHost": {
+      "Type": "String",
+      "AllowedPattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$",
+      "Description": "The pilot hospital's address, <slug>.<base domain>."
+    },
+    "AlertEmail": {
+      "Type": "String",
+      "AllowedPattern": "^[^@\\s]+@[^@\\s]+$",
+      "Description": "Who is told when Vein is down or the budget is spent: a shared operations mailbox is recommended (open question 4, not yet decided). It has no default."
+    },
+    "MonthlyBudgetUSD": {
+      "Type": "Number",
+      "Default": 60,
+      "MinValue": 1,
+      "Description": "The pilot's monthly AWS budget in US dollars: 60 until the user decides it (D12; open question 2)."
+    }
+  },
+  "Rules": {
+    "OnlyInUSEast1": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Equals": [
+              {
+                "Ref": "AWS::Region"
+              },
+              "us-east-1"
+            ]
+          },
+          "AssertDescription": "Route 53 health-check metrics, and alarms on them, exist only in us-east-1."
+        }
+      ]
+    }
+  },
+  "Resources": {
+    "Alerts": {
+      "Type": "AWS::SNS::Topic",
+      "Properties": {
+        "DisplayName": "Vein pilot"
+      }
+    },
+    "AlertEmailSubscription": {
+      "Type": "AWS::SNS::Subscription",
+      "Properties": {
+        "TopicArn": {
+          "Ref": "Alerts"
+        },
+        "Protocol": "email",
+        "Endpoint": {
+          "Ref": "AlertEmail"
+        }
+      }
+    },
+    "PilotHealthCheck": {
+      "Type": "AWS::Route53::HealthCheck",
+      "Properties": {
+        "HealthCheckConfig": {
+          "Type": "HTTPS",
+          "FullyQualifiedDomainName": {
+            "Ref": "PilotHost"
+          },
+          "Port": 443,
+          "ResourcePath": "/healthz",
+          "EnableSNI": true,
+          "RequestInterval": 30,
+          "FailureThreshold": 3
+        },
+        "HealthCheckTags": [
+          {
+            "Key": "Name",
+            "Value": "vein-pilot"
+          }
+        ]
+      }
+    },
+    "PilotDown": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "AC-60: Vein's /healthz has failed from outside for 2 minutes",
+        "Namespace": "AWS/Route53",
+        "MetricName": "HealthCheckStatus",
+        "Dimensions": [
+          {
+            "Name": "HealthCheckId",
+            "Value": {
+              "Ref": "PilotHealthCheck"
+            }
+          }
+        ],
+        "Statistic": "Minimum",
+        "Period": 60,
+        "EvaluationPeriods": 2,
+        "Threshold": 1,
+        "ComparisonOperator": "LessThanThreshold",
+        "TreatMissingData": "breaching",
+        "AlarmActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ]
+      }
+    },
+    "MonthlyBudget": {
+      "Type": "AWS::Budgets::Budget",
+      "Properties": {
+        "Budget": {
+          "BudgetName": "vein-pilot",
+          "BudgetType": "COST",
+          "TimeUnit": "MONTHLY",
+          "BudgetLimit": {
+            "Amount": {
+              "Ref": "MonthlyBudgetUSD"
+            },
+            "Unit": "USD"
+          }
+        },
+        "NotificationsWithSubscribers": [
+          {
+            "Notification": {
+              "NotificationType": "ACTUAL",
+              "ComparisonOperator": "GREATER_THAN",
+              "Threshold": 80,
+              "ThresholdType": "PERCENTAGE"
+            },
+            "Subscribers": [
+              {
+                "SubscriptionType": "EMAIL",
+                "Address": {
+                  "Ref": "AlertEmail"
+                }
+              }
+            ]
+          },
+          {
+            "Notification": {
+              "NotificationType": "FORECASTED",
+              "ComparisonOperator": "GREATER_THAN",
+              "Threshold": 100,
+              "ThresholdType": "PERCENTAGE"
+            },
+            "Subscribers": [
+              {
+                "SubscriptionType": "EMAIL",
+                "Address": {
+                  "Ref": "AlertEmail"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "HealthCheckId": {
+      "Description": "For availability.sh",
+      "Value": {
+        "Ref": "PilotHealthCheck"
+      }
+    }
+  }
+}
