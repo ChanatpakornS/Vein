@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-7-rule-engine.md (Task 1)
 acs: [AC-45, AC-46]
 deferred: []
 depends_on: [VEIN-072]
-status: dev
+status: done
 ---
 
 # VEIN-073 — Measure a schedule
@@ -54,6 +54,44 @@ VEIN-073 is done and committed on `claude/project-thread-56v07j` (not pushed). E
 
 **Not done:** None. The quotas and the other rules belong to VEIN-074, and pending trades to Plan 8, as the ticket says.
 
+
+### Round 2
+
+Blocking items 1–2 and ride-alongs 3–6 are fixed and committed (not pushed). All checks pass, and QA's file was not touched and still passes. Nothing is held: no fix conflicted with QA's assertions, so I wrote no held diff. One deviation on item 6, explained below.
+
+**Commits:** `cd16839` VEIN-073 fix: ignore empty and inverted spans, always measure s, nil zone is UTC (with both trailers)
+
+**Files:**
+- /home/user/Vein/src/server/internal/rules/measure.go
+- /home/user/Vein/src/server/internal/rules/measure_test.go
+
+**Checks:**
+- Test first: the new tests failed on the old code for the expected reasons. The nil zone panicked with `missing Location in call to Time.In`. Zero-length and inverted spans gave rest that should not exist, bridged two duties, and counted a day at noon. A missing `s` changed the results.
+- `gofmt -l .` (src/server) → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, all 20 packages ok. Postgres was already up on 127.0.0.1:55432.
+- `ac_coverage.py … --ticket VEIN-073 --check` → exit 0, Check: PASS. AC-45: 286 tests pass. AC-46: 14 tests pass.
+
+**Feedback addressed:**
+1. **Zero-length and inverted spans** → a new `valid(s)` check (End after Start). `sorted` drops invalid spans, so `merge`, `Duties` and `MostInWindow` never see them. `days` returns nothing for them. An invalid `s` measures as nothing: `RestAround` gives 0, false; `DutyAround`, `MostInWindow` and `DaysInARow` give 0.
+   - Regression test: `TestAC45EmptyAndInvertedSpansAreIgnored`. It covers `Duties`, a zero-length span that would join two shifts, invented rest, window time, a day at noon or midnight, and an invalid `s`.
+2. **`s` missing from the schedule** → a helper `with(schedule, s)` appends `s` to `slices.Clip(schedule)`, so the caller's slice is never changed. All four measures use it. Adding `s` twice changes nothing, because shared time counts once and days are a set. The unreachable fallback in `DutyAround` now returns 0.
+   - Regression test: `TestAC45ShiftMissingFromTheScheduleIsMeasuredAsIfIncluded`, 4 schedules compared with and without `s`.
+3. **Nil zone** → `DaysInARow` treats nil as UTC, and its doc comment says so. Test: `AC-45/a nil zone counts days in UTC`.
+4. **Weak tests** →
+   - The shorter-rest test now has sides that differ (7h after, and a mirror case of 6h before).
+   - The Bangkok test uses shifts on the 10th and 11th in Bangkok but the 9th and 11th in UTC. It expects 2 in Bangkok and 1 in UTC.
+   - New `TestAC45DaysAndRestAcrossDaylightSaving` (America/New_York, 2026-03-08 and 2026-11-01): a 23h day and a 25h day each count as one day, nights across each change, runs across each change, and rest across each change measured as 11h of elapsed time.
+5. **`merge` doc comment** → now says spans that touch stay separate at a gap of zero. The operator is unchanged.
+6. **Window edge** → `TestAC45WindowEdgeBeforeTheShift`. See the deviation below.
+
+**Plan deviations:**
+- **Item 6 as written can't be tested.** A prior shift ending 1ns after "168h before `s` starts" still shares no window with `s`. Windows are half-open with nanosecond precision, so no window can hold both that shift's last moment and `s`'s first one. The result is the same as for the exact edge.
+  - What I test instead: the shift ending exactly 168h before `s` starts is left out; ending exactly 168h before `s` ends is left out; ending 1ns after that gives 8h+1ns.
+- **Docs changed:** the doc comments that said "schedule holds s" now say `s` counts whether or not the schedule holds it.
+- Exported signatures, plan code paths and packages are unchanged.
+
+**Not done:** None. I left the non-blocking items alone as asked: the `time.Time` map keys and the float day count in `DaysInARow`, and rounding to whole minutes.
 
 ## QA
 
@@ -158,3 +196,6 @@ QA: PASS. Code review: `code-improver` over bdaf77c..547cf0c (notes kept outside
 
 **Non-blocking** (recorded): `DaysInARow` keys its map on `time.Time` and converts a float day count; correct today because every key is built in UTC. Results are exact durations; AC-46's whole-minute comparison is the caller's (QA observation 4).
 
+### Round 2
+
+Verified by the orchestrator on cd16839: `gofmt -l .` clean, `go vet ./...` exit 0, `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` every package ok (QA's file unedited and passing), and the coverage check for VEIN-073 passes (AC-45 and AC-46 pass). Checked that the plan's Task 2 `checks` passes the schedule after the trade, which already holds `s`, so measuring with `s` added changes nothing there. Blocking items 1 and 2 and ride-alongs 3 to 6 are fixed (item 6 tested at the edge that exists, as the developer explains). No blocking items remain.
