@@ -6,7 +6,7 @@ pilot (AC-60, AC-62). The plan is
 
 Steps marked **(human)** touch real accounts, money, DNS or secrets. No
 agent runs them; a person with the credentials does, and records the
-result where the step says.
+result where the step says. [Go live](#go-live) puts them in order.
 
 ## Database roles
 
@@ -503,3 +503,302 @@ runs it with a stub `aws` on `PATH`; no test reaches AWS.
 **(human)** Record the printed line, with each outage and its cause, in a
 new file `docs/raw/<YYYY-MM>-pilot-availability.md`. The story review
 cites these records as AC-60's measured evidence.
+
+## Go live
+
+**(human)** every step. No agent runs any of them: each touches the AWS
+account, DNS, a certificate authority, a secret or the pilot ward. The
+sections above say how each part works; this one puts them in order.
+Record each step's result in a new file
+`docs/raw/<YYYY-MM-DD>-pilot-go-live.md` (`docs/raw/` is add-only, so a
+correction is a new file). A record holds no password, no presigned URL
+and no one-time code: name the secret's ARN, never its value.
+
+### Before go live
+
+The provider is **Decided**: AWS Asia Pacific (Thailand), `ap-southeast-7`,
+Bangkok (open question 1, the user's answer of 2026-10-10). The other
+questions in `docs/raw/2026-10-10-plan-6-open-questions-defaults.md` are
+still open. Go-live waits until the user has answered each one, and the
+answers go at the top of the go-live record. The defaults below are
+recommendations, not answers:
+
+- **Budget** (open question 2): recommended about US$40 a month (one
+  `t4g.small`, a single-zone `db.t4g.micro`; an estimate not yet checked
+  against AWS's prices), with the budget alarm at US$60. Sets
+  `ServerInstanceType`, `DatabaseInstanceClass` and `MonthlyBudgetUSD`.
+- **Domain** (open question 3): no default. The base domain, such as a new
+  `vein.co.th` or a subdomain of the company's own, and who controls its
+  DNS. Sets `VEIN_BASE_DOMAIN` and the wildcard record.
+- **Credentials** (open question 4): recommended the product owner holds the
+  AWS root account and billing, one named operator deploys with their own
+  IAM credentials, and alerts go to a shared operations mailbox. Also to
+  name: the GitHub repository's admin, the DNS account and the LINE
+  channel. Sets `AlertEmail` and `VEIN_ACME_EMAIL`.
+- **Backup retention** (open question 5): recommended 14 days of
+  point-in-time recovery, 7 dumps on the server and 35 days in the bucket.
+  Any PDPA or hospital rule on how long backups may hold a deleted
+  person's data shortens it. Sets `DatabaseBackupDays`,
+  `DumpRetentionDays` and `VEIN_BACKUP_KEEP`.
+- **CI** (open questions 6 and 7): recommended approving the four GitHub
+  Actions, pinned by commit SHA, and the PostgreSQL project's apt
+  repository. CI (VEIN-069) is not built yet, so go-live does not wait on
+  it: until it lands, the release is built by hand with `build-release.sh`
+  (step 4) and the checks are run by hand.
+- **Let's Encrypt** (open question 8): recommended approving it. Go-live
+  needs it: there is no interim plain-HTTP pilot (step 4).
+- **AWS services** (open question 9): recommended approving EC2, RDS, S3,
+  Secrets Manager, CloudWatch, Systems Manager, Route 53 health checks,
+  SNS and Budgets, the services the two stacks use.
+- **Monthly measurement** (open question 10): default yes; AC-60 is proved
+  by tests now and measured each month of the pilot (Every month).
+
+### Decisions for go-live
+
+The earlier tickets left these to go-live. Each is settled here:
+
+- **The admin's `SET ROLE` membership** (VEIN-065). `sql/roles.sql` leaves
+  `vein_admin` a member of the owner with `INHERIT FALSE, SET TRUE`.
+  Decision: `vein_admin` keeps its `SET ROLE` membership. The restore
+  drills need it (step 8 creates `vein_restore` for the owner and drops it
+  as the owner), and revoking it would protect nothing, since a role with
+  `CREATEROLE` can grant itself the membership again. What keeps the owner
+  safe is that `vein_admin`'s password is only in Secrets Manager, read
+  with an operator's own credentials, and on no server.
+- **HSTS** (VEIN-067). Every HTTPS answer carries
+  `Strict-Transport-Security: max-age=63072000`, two years, from the first
+  go-live, with no `includeSubDomains` and no preload. Decision: keep it.
+  There is no plain-HTTP mode to fall back to (next item), so a short
+  max-age first would protect nothing. Browsers ignore the header over a
+  certificate they do not trust, so the staging certificate in step 4
+  records nothing; check staging with `curl -k` only.
+- **No plain-HTTP interim** (VEIN-068). With `VEIN_TLS_CACHE_DIR` commented
+  out, vein-api serves plain HTTP on `:8080`, while its session cookies stay
+  Secure, so no one could sign in; and the stack opens only 80 and 443.
+  Decision: the pilot never serves that way. Step 4 starts on Let's
+  Encrypt's staging directory, so go-live waits for open question 8.
+- **Termination protection** (VEIN-070). `deploy-stack.sh` does not set it.
+  Decision: steps 2 and 9 turn it on with
+  `aws cloudformation update-termination-protection --enable-termination-protection`
+  for both stacks and check it.
+- **The first backup** (VEIN-068). The timer's first run is up to a day
+  after install. Decision: step 8 runs `sudo systemctl start vein-backup`
+  at once, before the ward has data, and drills a restore of it.
+- **RDS minor upgrades** (VEIN-070). `AutoMinorVersionUpgrade` is off.
+  Decision: each month, check for a newer 17 minor version and apply it as
+  Hosting says, `DatabaseEngineVersion=17.<n>` with the same parameters,
+  outside 02:00 to 03:00 Bangkok time, when the dump and RDS's maintenance
+  window run.
+- **The pinned server image** (VEIN-070). Decision: step 2 looks the image
+  up once and records its `ServerImageId` in the go-live record; every
+  later deploy passes the same one, and a new image is a planned rebuild.
+- **The release, by hand** (VEIN-069 not built). Decision: until CI lands,
+  the operator builds it with `build-release.sh arm64` from a clean
+  checkout of a tag, after running every check by hand (step 4).
+- **The roles, with the operator's own credentials** (VEIN-070). Decision:
+  step 4 runs `sql/roles.sql` as `vein_admin` in Session Manager, with the
+  password pasted at psql's prompt; the server's role cannot read it.
+- **Alerts proved to arrive** (VEIN-071). Decision: step 9 confirms the SNS
+  subscription (not `PendingConfirmation`), drills the alarm, and takes the
+  pilot down once on purpose.
+- **The monthly record and certificate check** (Plan 6, D14; VEIN-071).
+  Decision: Every month, below.
+
+### The steps
+
+1. **Account (human).** In the pilot's AWS account, enable Asia Pacific
+   (Thailand), which is opt-in, from the console's AWS Regions page, and
+   check that
+   `aws account get-region-opt-status --region-name ap-southeast-7`
+   prints `ENABLED`. Give the operator who deploys their own IAM
+   credentials, limited to `ap-southeast-7` and `us-east-1` (the monitor).
+   The root account stays with its holder (Credentials, above).
+2. **Hosting (human).** Run the hand checks, then create `vein-pilot` as
+   Hosting says, with `deploy-stack.sh`, the answered parameters and the
+   looked-up `ServerImageId`. Record the outputs and the `ServerImageId`.
+   Turn on termination protection and check it prints `True`:
+
+   ```sh
+   aws cloudformation update-termination-protection --region ap-southeast-7 \
+     --enable-termination-protection --stack-name vein-pilot
+   aws cloudformation describe-stacks --region ap-southeast-7 --stack-name vein-pilot \
+     --query 'Stacks[0].EnableTerminationProtection'
+   ```
+
+   Record the region evidence for AC-62, the output of each of:
+
+   ```sh
+   aws rds describe-db-instances --region ap-southeast-7 \
+     --query 'DBInstances[].[DBInstanceIdentifier,AvailabilityZone,StorageEncrypted]'
+   aws s3api get-bucket-location --region ap-southeast-7 --bucket <DumpBucket>
+   aws ec2 describe-instances --region ap-southeast-7 --instance-ids <ServerInstanceId> \
+     --query 'Reservations[].Instances[].Placement.AvailabilityZone'
+   ```
+
+   Each must name `ap-southeast-7` (an `ap-southeast-7a` style zone, and
+   the bucket's `LocationConstraint`).
+3. **DNS (human).** At the domain's DNS host, add `*.<base domain>` as an A
+   record to the `ServerAddress` output, with a TTL of 300. Check
+   `dig +short <slug>.<base domain>` prints that address.
+4. **Server (human).** Build the release by hand until VEIN-069 lands: on
+   the operator's machine, from a clean checkout of a tag, run every check
+   (the plan's Task 9, step 4, and the hand checks of Hosting and
+   Monitoring), then `src/deploy/build-release.sh arm64` (the `t4g` server
+   is arm64). Check that the version in the archive's name has no
+   `-dirty`. The server has no SSH and its role cannot read the bucket, so
+   hand it the archive through a short-lived link:
+
+   ```sh
+   aws s3 cp --region ap-southeast-7 dist/vein-<version>-linux-arm64.tar.gz s3://<DumpBucket>/releases/
+   aws s3 presign --region ap-southeast-7 \
+     s3://<DumpBucket>/releases/vein-<version>-linux-arm64.tar.gz --expires-in 900
+   ```
+
+   In a Session Manager shell on the server, fetch it with
+   `curl -fsSo vein-<version>-linux-arm64.tar.gz '<presigned URL>'`, and
+   compare `sha256sum vein-<version>-linux-arm64.tar.gz` with the
+   `.sha256` line on the operator's machine. The link is a bearer
+   credential for 15 minutes: paste it nowhere else, and record neither it
+   nor the session. The bucket's lifecycle expires the copy with the dumps.
+   Then follow Hosting's server steps 1 to 4 in order: psql 17 and the CA
+   bundle (`https://truststore.pki.rds.amazonaws.com/ap-southeast-7/ap-southeast-7-bundle.pem`,
+   checked against AWS's RDS documentation); the two roles' passwords into
+   the environment only; `sql/roles.sql` as `vein_admin`, with the
+   operator's own credentials and the admin password pasted at psql's
+   prompt; and Install, which runs `install.sh`. psql and pg_dump from
+   `dnf` are on `PATH`, so `VEIN_PG_BIN` stays unset. In `owner.pgpass`,
+   add a second line for `vein_restore` with the owner's password, for the
+   restore drills. In `vein.env`, keep `VEIN_TLS_CACHE_DIR` and set
+   `VEIN_ACME_EMAIL` and
+   `VEIN_ACME_DIRECTORY=https://acme-staging-v02.api.letsencrypt.org/directory`
+   (HTTPS, step 1), only once the user has approved Let's Encrypt. Record
+   the release's version and checksum.
+5. **Organisation (human).** Create the pilot organisation as `vein`, with
+   `vein.env` loaded as the service loads it:
+
+   ```sh
+   sudo systemd-run --pipe --wait -p User=vein -p EnvironmentFile=/etc/vein/vein.env \
+     /opt/vein/current/bin/vein-api create-org -name '<hospital>' -slug <slug> \
+     -admin-staff-id <id> -admin-name '<name>'
+   ```
+
+   Give the one-time code it prints to the Org Admin in person, and record
+   only that it was handed over, by whom and when.
+6. **HTTPS (human).** Check that `curl -k https://<slug>.<base domain>/healthz`
+   answers `{"status":"ok"}` with the staging certificate. Then remove
+   `VEIN_ACME_DIRECTORY` from `/etc/vein/vein.env`, empty the cache with
+   `sudo find /var/lib/vein/tls -mindepth 1 -delete`, run
+   `sudo systemctl restart vein-api`, and check
+   `curl https://<slug>.<base domain>/healthz` with no `-k`. Record the date
+   of the Let's Encrypt approval and of this step, and the certificate's
+   expiry date from the `openssl s_client` command in Monitoring. From here
+   on, browsers keep the two-year HSTS for the pilot's address.
+7. **LINE (human).** Register `https://<slug>.<base domain>/api/v1/line/callback`
+   as the pilot channel's callback URL in the LINE Developers console. Set
+   the channel in Settings, or `VEIN_LINE_CHANNEL_ID` and
+   `VEIN_LINE_CHANNEL_SECRET` in `vein.env` and restart. Link one real LINE
+   account from the app: the first live LINE check (AC-09, VEIN-024's
+   carry-over). Record that it linked, not the account.
+8. **Backups (human).** Run `sudo systemctl start vein-backup` at once, so
+   the first dump does not wait for 02:30, and check that it is in
+   `/var/backups/vein` and that
+   `aws s3 ls --region ap-southeast-7 s3://<DumpBucket>/` lists it. Then
+   drill a restore of it, timed:
+
+   ```sh
+   # as vein_admin, the passwords in the environment as in step 4
+   psql "postgres://vein_admin@<DatabaseHost>:5432/postgres?sslmode=verify-full&sslrootcert=/etc/vein/database-ca.pem" \
+     -v database=vein_restore -f /opt/vein/current/deploy/sql/roles.sql
+   # as the owner
+   url='postgres://vein_owner@<DatabaseHost>:5432/vein_restore?sslmode=verify-full&sslrootcert=/etc/vein/database-ca.pem'
+   time sudo systemd-run --pipe --wait -p User=vein-owner -p EnvironmentFile=/etc/vein/owner.env \
+     -E VEIN_RESTORE_URL="$url" /opt/vein/current/deploy/restore.sh /var/backups/vein/<newest>.dump
+   sudo systemd-run --pipe --wait -p User=vein-owner -p EnvironmentFile=/etc/vein/owner.env \
+     -E VEIN_MIGRATE_URL="$url" /opt/vein/current/bin/vein-api migrate
+   sudo systemd-run --pipe --wait -p User=vein-owner -p EnvironmentFile=/etc/vein/owner.env \
+     /usr/bin/psql "$url" -X -At -c 'SELECT count(*) FROM orgs'
+   # as vein_admin again, through its SET ROLE membership
+   psql "postgres://vein_admin@<DatabaseHost>:5432/postgres?sslmode=verify-full&sslrootcert=/etc/vein/database-ca.pem" \
+     -c 'SET ROLE vein_owner' -c 'DROP DATABASE vein_restore'
+   ```
+
+   The count must be 1, the pilot organisation. Record how long the
+   restore took.
+9. **Monitoring (human).** Create `vein-pilot-monitor` with
+   `deploy-monitor.sh`, as Monitoring says, and record its three outputs.
+   Expect one "down" email and its recovery minutes later, from the new
+   alarm. Turn on its termination protection and check it prints `True`:
+
+   ```sh
+   aws cloudformation update-termination-protection --region us-east-1 \
+     --enable-termination-protection --stack-name vein-pilot-monitor
+   aws cloudformation describe-stacks --region us-east-1 --stack-name vein-pilot-monitor \
+     --query 'Stacks[0].EnableTerminationProtection'
+   ```
+
+   Confirm the email subscription until `aws sns list-subscriptions-by-topic`
+   prints an ARN, not `PendingConfirmation`, and drill the alarm with
+   `aws cloudwatch set-alarm-state --state-value ALARM` (both in
+   Monitoring). Then take the pilot down once on purpose, before the ward
+   uses it: `sudo systemctl stop vein-api` for 6 minutes (the alarm needs
+   about 4), then `sudo systemctl start vein-api`. Record the time of each
+   email. The 6 minutes count against the month (Every month).
+10. **Hand over (human).** The pilot ward's Org Admin signs in with the
+    one-time code, completes the setup checklist, imports the month's
+    roster and publishes it (Plans 3 and 4). Record the date: the pilot is
+    live from then.
+
+### Every month
+
+**(human)** In the first week after each month ends, Bangkok time:
+
+- **Availability.** Run `availability.sh` for the month, as Monitoring
+  says, only once the month has ended: it counts hours not yet past as
+  down. Record the printed line, each outage and its cause, in a new file
+  `docs/raw/<YYYY-MM>-pilot-availability.md`. Its exit code is the
+  verdict (0 at or over 99.5%); the printed figure is rounded to 2
+  decimals. The go-live month counts the hours before the monitor existed
+  as down, so record its line marked partial; the first full month is
+  AC-60's first measured evidence. The story review cites these files.
+- **The certificate.** Read its expiry date by hand with the
+  `openssl s_client` command in Monitoring, since the health check does
+  not validate it, and record it in the same file. vein-api renews 30 days
+  before expiry, so fewer than 30 days left means renewal is failing: see
+  `journalctl -u vein-api`.
+- **A restore drill**, as in step 8, from the newest dump in the bucket,
+  not the server: the operator presigns it with
+  `aws s3 presign --region ap-southeast-7` and the server fetches it with
+  `curl`, as in step 4. This is the check that a dump is whole, which
+  `backup.sh`'s `pg_restore --list` is not. Record the time it took.
+- **Security updates.** `sudo dnf upgrade --security -y && sudo reboot` in
+  a quiet hour, outside 02:00 to 03:00; the minutes it takes count against
+  the month.
+- **PostgreSQL's minor version.** List the 17 versions with
+  `aws rds describe-db-engine-versions --engine postgres --engine-version 17 --region ap-southeast-7`
+  and, if one is newer than the stack's, upgrade as Hosting says.
+- **Releases and cost.** Keep the running release and the one before it
+  in `/opt/vein/releases`, and remove older ones. Note the month's AWS
+  cost beside the budget.
+
+### When it goes wrong
+
+**(human)** Record each incident, its cause and its minutes down in the
+month's availability file.
+
+- **vein-api stops:** systemd restarts it 2 seconds later, every time; see
+  `systemctl status vein-api` and `journalctl -u vein-api`.
+- **The server's host fails or hangs:** the stack's alarms move it to new
+  hardware with the same address and disk, or reboot it. If it does not
+  come back, rebuild it from the same `ServerImageId` and redo step 4.
+- **The database is lost or damaged:** restore RDS to a point in time into
+  a new instance with
+  `aws rds restore-db-instance-to-point-in-time --region ap-southeast-7 …`,
+  point `VEIN_DATABASE_URL`, `VEIN_MIGRATE_URL` and both password files at
+  its host, and restart `vein-api`. If RDS's own backups are gone, restore
+  the newest dump from the bucket into a new database with `restore.sh`,
+  as in step 8.
+- **A release is bad:** roll back (Install).
+- **No alert email came for an outage:** check the subscription again
+  (Monitoring); a new `AlertEmail` needs its own confirmation.
+- **A certificate fails to renew:** read `journalctl -u vein-api`; check
+  that port 80 still answers and that `/var/lib/vein/tls` is writable.
