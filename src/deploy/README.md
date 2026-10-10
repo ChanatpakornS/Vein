@@ -21,8 +21,13 @@ Production has no superuser. `sql/roles.sql` creates, as a role with only
 - the database (`vein` by default), UTF8 with the C locale, which only
   these two roles may connect to.
 
-**(human)** Run it once, with psql 16 or newer, with the passwords from
-the secret store in the environment, never on the command line:
+**(human)** Run it once, with psql 16 or newer against a PostgreSQL 16 or
+newer server, with the passwords from the secret store in the
+environment, never on the command line. An empty password is refused.
+`CREATE ROLE` carries the passwords in its text, so a server that logs
+DDL (`log_statement = ddl` or `all`) writes them to its log: turn that
+off for the run, or change both passwords after it with `\password`,
+which sends only a hash.
 
 ```sh
 VEIN_OWNER_PASSWORD=... VEIN_APP_PASSWORD=... \
@@ -31,6 +36,14 @@ VEIN_OWNER_PASSWORD=... VEIN_APP_PASSWORD=... \
 ```
 
 A role or database that already exists is left as it is. To change a
-password, run `\password <role>` in psql as the admin.
+password, run `\password <role>` in psql as the admin. Before it changes
+anything, the script stops with an error and a non-zero exit if the owner
+or `vein_app` already exists with `SUPERUSER`, `CREATEDB`, `CREATEROLE`,
+`REPLICATION` or `BYPASSRLS`, or without `LOGIN`, or if the database
+already exists and the owner does not own it. Correct the role with
+`ALTER ROLE` or the database with `ALTER DATABASE … OWNER TO`, and run it
+again.
+
 `TestAC58TheProductionRolesNeedNoSuperuser` runs the script as such an
-admin, migrates as the owner and opens the database as `vein_app`.
+admin, migrates as the owner and opens the database as `vein_app`;
+`TestAC58TheRolesScriptRefusesWhatItCannotTrust` checks the refusals.

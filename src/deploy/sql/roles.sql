@@ -5,17 +5,26 @@
 --   - vein_app: the role vein-api serves as, which row-level security
 --     restricts (AC-58); the migrations grant it its privileges by name.
 --
--- Run it once, with psql 16 or newer, as a role with CREATEROLE and
--- CREATEDB, such as a managed server's admin user, connected to any
--- existing database (postgres):
+-- Run it once, with psql 16 or newer against a PostgreSQL 16 or newer
+-- server, as a role with CREATEROLE and CREATEDB, such as a managed
+-- server's admin user, connected to any existing database (postgres):
 --
 --   VEIN_OWNER_PASSWORD=... VEIN_APP_PASSWORD=... \
 --     psql "$ADMIN_URL" -v ON_ERROR_STOP=1 [-v owner=vein_owner] [-v database=vein] -f roles.sql
 --
 -- The passwords come from the environment, never the command line, which
--- other accounts on the machine can read. A role or database that already
--- exists is left as it is, password included: change a password with
--- ALTER ROLE … PASSWORD, or \password in psql.
+-- other accounts on the machine can read; an empty one is refused. CREATE
+-- ROLE carries them in its text, so a server that logs DDL
+-- (log_statement = ddl or all) writes them to its log: turn that off for
+-- the run, or change both passwords after it with \password, which
+-- sends only a hash.
+--
+-- A role or database that already exists is left as it is, password
+-- included: change a password with ALTER ROLE … PASSWORD, or \password in
+-- psql. But before it changes anything, the script stops with an error if
+-- the owner or vein_app already exists with SUPERUSER, CREATEDB,
+-- CREATEROLE, REPLICATION or BYPASSRLS, or without LOGIN, or if the
+-- database already exists and the owner does not own it.
 \set ON_ERROR_STOP on
 \if :{?owner}
 \else
@@ -35,6 +44,41 @@
 \else
   DO $$ BEGIN RAISE EXCEPTION 'VEIN_APP_PASSWORD is not set'; END $$;
 \endif
+-- An empty password would clear the role's password.
+SELECT :'owner_password' = '' AS owner_password_empty, :'app_password' = '' AS app_password_empty \gset
+\if :owner_password_empty
+  DO $$ BEGIN RAISE EXCEPTION 'VEIN_OWNER_PASSWORD is empty'; END $$;
+\endif
+\if :app_password_empty
+  DO $$ BEGIN RAISE EXCEPTION 'VEIN_APP_PASSWORD is empty'; END $$;
+\endif
+
+-- Trust no role or database that already exists until it is checked:
+-- either role with an attribute that escapes row-level security or
+-- changes the cluster, or a database another role owns, which PUBLIC may
+-- still connect to, stops the script here, before it changes anything.
+-- psql substitutes no variable inside a DO body, so the checks build the
+-- DO that raises the error and run it with \gexec.
+SELECT format('DO $vein$ BEGIN RAISE EXCEPTION ''%%'', %L; END $vein$',
+              string_agg(format('role %s already exists with %s', rolname,
+                                concat_ws(', ', CASE WHEN rolsuper THEN 'SUPERUSER' END,
+                                                CASE WHEN rolcreatedb THEN 'CREATEDB' END,
+                                                CASE WHEN rolcreaterole THEN 'CREATEROLE' END,
+                                                CASE WHEN rolreplication THEN 'REPLICATION' END,
+                                                CASE WHEN rolbypassrls THEN 'BYPASSRLS' END,
+                                                CASE WHEN NOT rolcanlogin THEN 'NOLOGIN' END)),
+                         '; ' ORDER BY rolname)
+              || '; correct it with ALTER ROLE, then run roles.sql again')
+FROM pg_roles
+WHERE rolname IN (:'owner', 'vein_app')
+  AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin)
+HAVING count(*) > 0 \gexec
+
+SELECT format('DO $vein$ BEGIN RAISE EXCEPTION ''%%'', %L; END $vein$',
+              format('database %s already exists, owned by %s, not %s; give it to %s with ALTER DATABASE … OWNER TO, or choose another name with -v database=',
+                     datname, pg_get_userbyid(datdba), :'owner', :'owner'))
+FROM pg_database
+WHERE datname = :'database' AND pg_get_userbyid(datdba) <> :'owner' \gexec
 
 SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L',
               :'owner', :'owner_password')

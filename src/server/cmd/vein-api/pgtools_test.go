@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -99,13 +100,22 @@ func newProduction(t *testing.T, admin *pgxpool.Pool, app *db.AppPool) *producti
 }
 
 // roles runs roles.sql as the admin for database, with env added to the
-// environment, and returns psql's output.
+// environment, and returns psql's output. The admin's password goes in
+// PGPASSWORD, not psql's command line, and the passwords roles.sql reads
+// come from env only, never from the shell that runs the tests.
 func (p *production) roles(database string, env ...string) (string, error) {
 	u := *p.server
-	u.User, u.Path = url.UserPassword(p.admin, p.adminPassword), "/postgres"
+	u.User, u.Path = url.User(p.admin), "/postgres"
 	cmd := exec.Command(p.psql, u.String(), "-X", "-q", "-v", "ON_ERROR_STOP=1",
 		"-v", "owner="+p.owner, "-v", "database="+database, "-f", rolesScript)
-	cmd.Env = append(os.Environ(), env...)
+	for _, kv := range os.Environ() {
+		switch strings.SplitN(kv, "=", 2)[0] {
+		case "VEIN_OWNER_PASSWORD", "VEIN_APP_PASSWORD", "PGPASSWORD":
+		default:
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	cmd.Env = append(append(cmd.Env, "PGPASSWORD="+p.adminPassword), env...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -120,14 +130,10 @@ func (p *production) passwords() []string {
 func (p *production) database(t *testing.T, admin *pgxpool.Pool) string {
 	t.Helper()
 	name, _ := freshName(t, "db")
+	dropDatabase(t, admin, name)
 	if out, err := p.roles(name, p.passwords()...); err != nil {
 		t.Fatalf("roles.sql: %v\n%s", err, out)
 	}
-	t.Cleanup(func() {
-		if _, err := admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
-			t.Errorf("drop scratch database %s: %v", name, err)
-		}
-	})
 	return name
 }
 
