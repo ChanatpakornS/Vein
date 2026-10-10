@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 1)
 acs: []
 deferred: []
 depends_on: [VEIN-063]
-status: dev
+status: done
 ---
 
 # VEIN-064 — Report the build version and log as JSON
@@ -51,6 +51,15 @@ The binary reports its build version, and logs as JSON, so a release and its log
 
 **Deviations:** none.
 
+### Round 2
+
+**Commit:** `25c8642` VEIN-064 fix: log the fatal error as JSON in JSON mode
+
+**Files:** `main.go`, `ops.go` (adds `jsonLogs`), `ops_test.go` and the server README.
+
+**B1:** with `VEIN_LOG_FORMAT=json`, the error main exits on is one JSON object at level ERROR (`vein-api: exiting`). Text mode keeps the plain `vein-api: <err>` line, and so does an invalid format, where no logger exists. This keeps the text-mode process tests of VEIN-015, VEIN-021 and VEIN-064's QA true. The README and the doc comment say exactly this. The new test, a JSON-mode serve with a bad database URL, failed before the fix and checks that no password leaks.
+
+**Checks (developer):** `gofmt` and `go vet` are clean, and `go test -race ./...` passes, with QA's tests unedited.
 
 ## QA
 
@@ -71,6 +80,9 @@ The binary reports its build version, and logs as JSON, so a release and its log
   - The README and `ops.go` mention `src/deploy/build-release.sh`, which VEIN-068 creates.
   - With `VEIN_LOG_FORMAT=json`, the fatal error is still a plain text line, though the README says every line is JSON.
 
+### Round 2 — orchestrator verification
+
+Run at `25c8642`: `gofmt -l` printed nothing, `go vet ./...` → exit 0, and `go test -count=1 ./cmd/vein-api/` → ok.
 
 ## Feedback
 
@@ -85,3 +97,6 @@ The binary reports its build version, and logs as JSON, so a release and its log
 
 **Non-blocking (left):** the `build-release.sh` reference becomes true in VEIN-068.
 
+### Round 2
+
+B1 is fixed, for JSON mode only, as decided, with no blocking items left.
