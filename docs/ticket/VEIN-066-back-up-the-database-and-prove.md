@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 3)
 acs: [AC-60]
 deferred: []
 depends_on: [VEIN-065]
-status: dev
+status: done
 ---
 
 # VEIN-066 — Back up the database and prove a restore
@@ -61,6 +61,53 @@ The backup and restore scripts are in, and a test proves a backup restores into 
 - Out of scope here, as the ticket defers them: the nightly timer (VEIN-068), the in-region S3 copy and its retention (VEIN-070), and the rest of AC-60 (VEIN-071).
 - An observation, not changed because it follows the plan: `backup.sh` and `restore.sh` pass the URL to `pg_dump`, `psql` and `pg_restore` with `--dbname`, so any password left in the URL would show up in the process list. The runbook tells operators to keep passwords in `PGPASSFILE`. The test puts passwords in the URL, which is fine there because the database is a throwaway one.
 
+
+### Round 2
+
+All seven feedback items are fixed. QA's failing subtest (a database holding only a stray function) now passes without any change to QA's file, every check below passes, and the work is committed but not pushed.
+
+**Commits:** `d3f7946` VEIN-066 fix: refuse any non-empty restore target and keep only whole dumps (with the Co-Authored-By and Claude-Session trailers)
+
+**Files:**
+- /home/user/Vein/src/deploy/restore.sh
+- /home/user/Vein/src/deploy/backup.sh
+- /home/user/Vein/src/deploy/README.md (Backups section updated to describe the new behaviour)
+- /home/user/Vein/src/server/cmd/vein-api/backup_refusals_test.go (new)
+
+**Checks:**
+- Red step: the new tests failed for the expected reasons before the fix:
+  - `00`, `01` and `08` reached pg_dump instead of being refused.
+  - A junk dump was promoted and its path printed.
+  - SIGTERM left a `.partial` file.
+  - A stale `.partial` survived the next run.
+  - A failed upload printed nothing.
+  - Targets holding only a type, a domain, a schema, or a schema with a function were restored into.
+- `cd src/server && gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, every package ok
+- The QA tests, the round 1 test and the new tests (`go test -run TestAC60 -v ./cmd/vein-api`) → all pass, including `.../a_database_holding_only_a_stray_function_is_refused` and all 10 subtests of `TestAC60QABackupFailsClearlyAndLeavesNoDump`.
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-066 --check` → exit 0, "Check: PASS", AC-60 43 pass
+- `dash -n` on both scripts → exit 0. shellcheck is not installed, so it was not run.
+- After the runs: 0 `vein_scratch_%` roles and 0 `vein_scratch_%` databases.
+
+**Feedback addressed:**
+1. A restore into a target holding only a function went ahead → `restore.sh` now counts relations, functions, types, extensions other than plpgsql, and schemas other than `public` (system and temp schemas excluded), and refuses if any exist. Regression tests: `TestAC60RestoreRefusesATargetHoldingAnything`, with a type, a domain, an empty schema of its own, and a function in a schema of its own; each must be refused as "not empty" and leave no `schema_migrations`.
+2. `KEEP=00` deleted every dump and `08` aborted → the validation now refuses any value starting with `0` (exit 2). Regression tests: `KEEP=00`, `01` and `08` are refused.
+3. Unchecked dumps were promoted → `pg_restore --list -- "$file.partial"` must succeed, then `sync`, then the rename; otherwise the script exits 1 and says why. Regression test: a fake pg_dump that writes junk and exits 0; no dump is promoted, no path is printed, and the older dumps stay.
+4. Rotation ran in a pipeline that hid failures → it now uses a sorted glob and `rm -f --`, with no pipeline, so a failed `rm` stops the run.
+5. SIGTERM left `.partial` files → HUP, INT and TERM now exit with 129, 130 and 143, which runs the EXIT cleanup. Each run also removes stale `vein-*.dump.partial` files before it dumps. Regression tests: SIGTERM sent to the process group while a fake pg_dump runs leaves the directory empty; a leftover `vein-...dump.partial` is swept and an unrelated `notes.partial` is kept.
+6. `restore.sh` now puts `--` before the dump path.
+7. A failed upload now prints `backup: VEIN_BACKUP_UPLOAD failed (exit N); the dump is kept at <path>` to stderr and exits with the upload's code. Nothing goes to stdout. Regression test: `a failed upload names the dump it kept`.
+
+**Plan deviations:**
+- `backup.sh` now needs `pg_restore` as well as `pg_dump`, from `VEIN_PG_BIN` or PATH. Its header comment says so.
+- It uses a plain `sync` with no file argument, because `sync FILE` is not portable to macOS.
+- `pg_restore --list` reads only the dump's table of contents, so a dump cut off after that point would still pass. A full restore check is out of scope here.
+
+**Not done:**
+- No test for item 4 failing partway, where `rm` is denied during rotation. I found no reliable way to set that up as root without changing the directory's permissions, which would also stop the dump from being written. The code path is simply `set -e` stopping on a failed `rm`.
+- No dedicated test for item 6 (`--`). It is a one-token change that the existing restore tests run through.
+- The non-blocking items (refusing a URL that carries a password, and two runs in the same second sharing a dump name) were left alone, as instructed.
 
 ## QA
 
@@ -140,3 +187,6 @@ QA: FAIL. Code review: `code-improver` over 25cfe0a..74ab738 (notes kept outside
 
 **Non-blocking** (recorded): refusing a URL that carries a password would enforce the runbook's PGPASSFILE rule, but the tests put passwords in throwaway URLs; left to the runbook. Same-second runs share a dump name (QA, undefined by the plan).
 
+### Round 2
+
+Verified by the orchestrator on d3f7946: `gofmt -l .` clean, `go vet ./...` exit 0, `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` every package ok (QA's previously failing stray-function subtest included), no `vein_scratch_%` roles or databases left, and the coverage check for VEIN-066 passes (AC-60 pass for this slice). Blocking items 1 to 5 and ride-alongs 6 and 7 are fixed. No blocking items remain. Recorded for later: `pg_restore --list` checks only a dump's table of contents, so a dump cut off after it would still be promoted; a nightly restore drill (VEIN-071) is the stronger check.
