@@ -2,7 +2,7 @@
 
 Date: 2026-10-10. The orchestrator recorded these from the system designer's open questions. The Plan 6 design gate is waived (see the M1 gate waiver). Questions marked **User** change an outside account, a cost or a supplier, so they wait for the user's word and are not taken under the waiver. Plan: [`2026-10-10-vein-m1-plan-6-pilot-hosting.md`](../plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md).
 
-1. **User. Provider and region.** Recommended: AWS Asia Pacific (Thailand), `ap-southeast-7`, Bangkok. VEIN-070 to VEIN-072 are written for AWS.
+1. **User. Provider and region.** Recommended: AWS Asia Pacific (Thailand), `ap-southeast-7`, Bangkok. VEIN-070 to VEIN-072 are written for AWS. **Decided 2026-10-10 (user): AWS, Bangkok.** The card answer was "Another provider", followed at once by "AWS is already correct"; read as keeping AWS. Revisit if the user names another provider.
 2. **User. Budget.** Recommended: about US$40 a month (the designer's estimate, unverified): one `t4g.small` server and a single-zone `db.t4g.micro` database, with a budget alarm at US$60. A database in two zones roughly doubles the database cost. This is a parameter; it holds up only go-live.
 3. **User. Domain.** The base domain for `<slug>.<base domain>`, and who controls its DNS. Go-live needs one wildcard A record. This is a parameter; it holds up only go-live.
 4. **User. Credentials.** Recommended: the product owner holds the AWS root account and billing, one named operator deploys, and alerts go to a shared operations inbox. Also to name: GitHub admin, the DNS account and the LINE channel. The alert address is a parameter.
