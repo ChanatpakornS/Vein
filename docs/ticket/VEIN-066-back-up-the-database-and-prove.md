@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 3)
 acs: [AC-60]
 deferred: []
 depends_on: [VEIN-065]
-status: qa
+status: feedback
 ---
 
 # VEIN-066 — Back up the database and prove a restore
@@ -64,8 +64,79 @@ The backup and restore scripts are in, and a test proves a backup restores into 
 
 ## QA
 
-Pending.
+### Round 1
+
+**Verdict:** FAIL
+
+One QA test fails, and it fails the same way on every run (3 of 3 with `-count=3`). The plan's Task 3 says `restore.sh` "refuses a database that holds anything", but it only checks for tables, so a target holding just a function gets the dump merged into it. Everything else in the AC-60 slice passes, including the main claim: a backup restores and the restored database is served.
+
+**Commands:**
+- `cd src/server && gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 -cover ./...` → exit 1 (only `cmd/vein-api` fails, on the subtest below; every other package ok; 0 skips)
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=3 -run TestAC60 ./cmd/vein-api` → exit 1 (the same subtest failed all 3 times)
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-066 --check` → exit 1
+
+**Tests added:** `TestAC60QABackupRestoresEveryOrganisationUnderRowLevelSecurity` (13 subtests) and `TestAC60QABackupFailsClearlyAndLeavesNoDump` (10 subtests), in `/home/user/Vein/src/server/cmd/vein-api/vein066_qa_acceptance_test.go`, commit `d8e6872`. Only that file is committed; nothing was pushed and no production file was changed.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-60 | `TestAC60ABackupRestoresIntoAnEmptyDatabase` + 4 subtests (developer's) | pass |
+| AC-60 | `.../AC-60/the default VEIN_BACKUP_KEEP keeps the newest 7 dumps and leaves other files alone` (8 older dumps, plus `notes.txt` and `vein-latest.dump`) | pass |
+| AC-60 | `.../AC-60/every table holds exactly the rows of both organisations that the backup held` (row count and md5 per public table, read as owner) | pass |
+| AC-60 | `.../AC-60/row-level security, policies, owners and privileges are as they were` (row-level security flags, pg_policies, owners, sorted ACLs, function ACLs and SECURITY DEFINER, schema ACL, default ACLs) | pass |
+| AC-60 | `.../AC-60/as vein_app each organisation sees only its own rows, and no organisation sees none` (persons, audit_events, memberships, orgs; no rows outside an org transaction; cannot update another org's persons) | pass |
+| AC-60 | `.../AC-60/vein-api serves the restored database: each admin signs in at their own subdomain only` (real `serve`: /healthz 200; each org's one-time code from before the backup signs in; `/api/v1/people` shows only that org; org A's code is refused at org B) | pass |
+| AC-60 | `.../AC-60/a second restore into the restored database is refused and changes nothing` | pass |
+| AC-60 | `.../AC-60/a database holding one stray table is refused and the dump is not merged in` | pass |
+| AC-60 | `.../AC-60/a database holding only a stray function is refused` | **fail** |
+| AC-60 | `.../AC-60/a truncated dump fails the restore and leaves the target empty` (cut to 2/3) | pass |
+| AC-60 | `.../AC-60/a file that is not a dump, or no file, fails the restore and leaves the target empty` | pass |
+| AC-60 | `.../AC-60/restore.sh without its dump argument or URL, or without psql, refuses` (usage is exit 2) | pass |
+| AC-60 | `.../AC-60/VEIN_BACKUP_KEEP=1 keeps only the new dump` | pass |
+| AC-60 | `.../AC-60/a failing upload is reported (behaviour the plan does not define)` (logs what happens, asserts nothing) | pass |
+| AC-60 | `TestAC60QABackupFailsClearlyAndLeavesNoDump/AC-60/{without VEIN_MIGRATE_URL, a server that is not there, a URL that is not a URL, without pg_dump, VEIN_BACKUP_KEEP=0, =-1, =abc, =1.5, ="7 " (exit 2), a pg_dump that dies part way}` — each must exit non-zero with a clear message, print no path, add no file or `.partial`, delete none of the older dumps, and not call the upload | pass (10 of 10) |
+
+**Blocking findings:**
+1. AC-60 (plan Task 3: "It refuses a database that holds anything"; the README and the script's comment say the same).
+   - **Expected:** `restore.sh` refuses a target that holds any object.
+   - **Actual:** the target was made with `roles.sql`, then the owner ran `CREATE FUNCTION public.stray() ...` in it. `restore.sh` exited 0 and restored all 21 tables next to the stray function.
+   - **Cause:** the emptiness check in `/home/user/Vein/src/deploy/restore.sh` counts only `pg_class` rows (tables, indexes, sequences, views) outside the system schemas. It never looks at functions (`pg_proc`), types, or user schemas.
+   - **Test:** `TestAC60QABackupRestoresEveryOrganisationUnderRowLevelSecurity/AC-60/a_database_holding_only_a_stray_function_is_refused`
+   - **Evidence:** `vein066_qa_acceptance_test.go:449: restore.sh into a database holding a function = exit 0, and merged 21 tables in beside it`
+   - **Not tested:** whether a target holding only a type or an empty schema also gets through. The check's query suggests it would.
+
+**Behaviour the plan does not define (reported, not graded):**
+- **Upload fails:** when `VEIN_BACKUP_UPLOAD` exits 3, `backup.sh` also exits 3. It prints no path and no message of its own, and the dump stays in the directory. The timer unit would fail, but the journal would only show whatever the upload program printed.
+- **Same-second runs:** dump names are only precise to the second, so two backups started in the same second would write to the same name. Not tested.
+- **Retention input:** `VEIN_BACKUP_KEEP=""` falls back to 7, and `"7 "` is refused with exit 2.
+- **Table without row-level security:** `schema_migrations` has none, in the source and in the restore alike. It holds no organisation's data.
+
+**Regressions:** None. Every other package passes, and so does the developer's `TestAC60ABackupRestoresIntoAnEmptyDatabase`.
+
+**Coverage check:** `Check: FAIL (VEIN-066 AC-60 fail)`. The AC-60 row reads 28 pass, 2 fail (the failing subtest and its parent test).
+
+**Line coverage:** audit 83.3%, auth 84.3%, db 90.5%, eligibility 96.1%, httpapi 87.6%, line 81.8%, names 100.0%, notice 74.3%, org 94.0%, people 91.3%, rbac 79.2%, roster 90.0%, rosterimport 90.1%, sheet 80.6%, shifttype 86.4%, staffimport 100.0%, testdb 74.8%, track 95.2%. cmd/vein-api: not reported, because the package failed.
+
+**Environment:** Postgres 16.15 at 127.0.0.1:55432. pg_dump, pg_restore and psql all come from the same directory, picked up through PATH. No AWS or S3 account was touched. After the runs there are 0 `vein_scratch_%` roles and 0 `vein_scratch_%` databases.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+QA: FAIL. Code review: `code-improver` over 25cfe0a..74ab738 (notes kept outside the repo). Triage by the orchestrator:
+
+**Blocking:**
+1. QA FAIL: `restore.sh` takes a target holding only a function as empty and merges the dump in beside it (`TestAC60QABackupRestoresEveryOrganisationUnderRowLevelSecurity/AC-60/a_database_holding_only_a_stray_function_is_refused`). Fix: the emptiness check also counts functions, types and user schemas (anything outside the system schemas and an empty `public`), as the plan's "refuses a database that holds anything" says.
+2. `backup.sh`: `VEIN_BACKUP_KEEP=00` passes validation, so rotation deletes every dump, the new one included; `08` aborts on octal arithmetic. Fix: refuse a value with a leading zero (`0*`).
+3. `backup.sh`: the dump is promoted to its final name unchecked, so a bad dump counts toward retention and pushes good ones out. Fix: `pg_restore --list` on the `.partial` file, and sync it, before the rename.
+4. `backup.sh`: rotation runs in a pipeline without pipefail, so a `find` failure is masked and old dumps pile up with exit 0. Fix: rotate with a glob (no pipeline) and `rm -f --`.
+5. `backup.sh`: the cleanup trap covers only EXIT, so a SIGTERM from systemd leaves `.partial` files that rotation never removes. Fix: trap HUP, INT and TERM to exit, and remove stale `vein-*.dump.partial` files before starting.
+
+**Ride-along:**
+6. `restore.sh`: put `--` before the dump path.
+7. `backup.sh`: when the upload fails, print the dump's path to stderr so the operator knows the file is kept.
+
+**Non-blocking** (recorded): refusing a URL that carries a password would enforce the runbook's PGPASSFILE rule, but the tests put passwords in throwaway URLs; left to the runbook. Same-second runs share a dump name (QA, undefined by the plan).
+
