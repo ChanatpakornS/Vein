@@ -253,10 +253,14 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 // each organisation's address (see hostPolicy), until ctx ends. ready, if
 // not nil, gets the HTTPS address.
 func serveTLS(ctx context.Context, s *tlsSettings, deps httpapi.Deps, listen listenFunc, ready func(addr string)) error {
-	m := s.manager(hostPolicy(deps.BaseDomain, func(ctx context.Context, slug string) error {
+	policy := hostPolicy(deps.BaseDomain, hostLookupTimeout, slog.Default(), func(ctx context.Context, slug string) error {
 		_, err := org.IDBySlug(ctx, deps.Pool, slug)
 		return err
-	}))
+	})
+	m := s.manager(policy)
+	if s.email == "" {
+		slog.WarnContext(ctx, "vein-api: VEIN_ACME_EMAIL is empty; the certificate authority has no contact to warn about expiring certificates")
+	}
 	httpsLn, err := listen(ctx, "tcp", s.httpsAddr)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
@@ -271,7 +275,7 @@ func serveTLS(ctx context.Context, s *tlsSettings, deps httpapi.Deps, listen lis
 	}
 	slog.InfoContext(ctx, "vein-api: serving", "version", version,
 		"https", httpsLn.Addr().String(), "http", httpLn.Addr().String())
-	return serveTLSOn(ctx, httpLn, httpsLn, m.HTTPHandler(nil), httpapi.NewServer(deps), m.TLSConfig(), shutdownTimeout)
+	return serveTLSOn(ctx, httpLn, httpsLn, m.HTTPHandler(httpsRedirect(policy)), httpapi.NewServer(deps), tlsConfig(m), shutdownTimeout)
 }
 
 // serverDeps returns the server's settings: the pool, the base domain from
