@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 3)
 acs: [AC-42, AC-45, AC-59]
 deferred: []
 depends_on: [VEIN-083]
-status: feedback
+status: dev
 ---
 
 # VEIN-084 — Check trades with pending trades and counts
