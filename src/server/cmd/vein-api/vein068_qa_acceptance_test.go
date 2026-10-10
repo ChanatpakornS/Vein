@@ -194,8 +194,8 @@ func (r *qa068Release) read(t *testing.T) {
 
 // AC-60: build-release.sh builds, for amd64 and for arm64 (the planned
 // server, a t4g, is arm64), one archive holding the app's export, a static
-// vein-api stamped with git describe's version, deploy/ and VERSION, with
-// its SHA-256 beside it.
+// vein-api stamped with git describe's version, deploy/ (aws/ included,
+// Plan 6, Task 7) and VERSION, with its SHA-256 beside it.
 func TestAC60QA068TheReleaseArchive(t *testing.T) {
 	repo := qa068RepoRoot(t)
 	for _, tc := range []struct {
@@ -256,6 +256,10 @@ func TestAC60QA068TheReleaseArchive(t *testing.T) {
 					"deploy/systemd/vein-migrate.service": 0,
 					"deploy/systemd/vein-backup.service":  0,
 					"deploy/systemd/vein-backup.timer":    0,
+					// Plan 6, Task 7: the release carries aws/ (VEIN-070).
+					"deploy/aws/pilot.json":       0,
+					"deploy/aws/deploy-stack.sh":  0o111,
+					"deploy/aws/upload-backup.sh": 0o111,
 				}
 				for name, exe := range want {
 					h, ok := r.entries[name]
@@ -757,14 +761,28 @@ func TestAC60QA068TheBackupTimer(t *testing.T) {
 }
 
 // AC-60: the two templates read as plain KEY=VALUE lines, as systemd's
-// EnvironmentFile does, every setting is one the program reads, and they
-// carry no secret: placeholders only.
+// EnvironmentFile does, every setting is one the program, backup.sh or a
+// script in aws/ reads, and they carry no secret: placeholders only.
 func TestAC60QA068TheEnvTemplates(t *testing.T) {
 	assign := regexp.MustCompile(`^#?([A-Z][A-Z0-9_]*)=(.*)$`)
 	goSrc := qa068NonTestGo(t)
 	backupSh, err := os.ReadFile(filepath.Join(deployDir, "backup.sh"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Plan 6, Task 7: aws/upload-backup.sh reads VEIN_BACKUP_BUCKET, so the
+	// scripts in aws/ count as readers too (VEIN-070).
+	awsScripts, err := filepath.Glob(filepath.Join(deployDir, "aws", "*.sh"))
+	if err != nil || len(awsScripts) == 0 {
+		t.Fatalf("src/deploy/aws/*.sh: %q, %v", awsScripts, err)
+	}
+	var awsSh []byte
+	for _, n := range awsScripts {
+		b, err := os.ReadFile(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		awsSh = append(awsSh, b...)
 	}
 	placeholder := regexp.MustCompile(`<[a-z ]+>`)
 	for _, name := range []string{"vein.env.example", "owner.env.example"} {
@@ -798,7 +816,7 @@ func TestAC60QA068TheEnvTemplates(t *testing.T) {
 					}
 					seen[key] = true
 				}
-				if key != "PGPASSFILE" && !bytes.Contains(goSrc, []byte(`"`+key+`"`)) && !bytes.Contains(backupSh, []byte(key)) {
+				if key != "PGPASSFILE" && !bytes.Contains(goSrc, []byte(`"`+key+`"`)) && !bytes.Contains(backupSh, []byte(key)) && !bytes.Contains(awsSh, []byte(key)) {
 					t.Errorf("line %d: nothing reads %s", n, key)
 				}
 				// No secret: a secret-like setting is commented out and
