@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 1)
 acs: [AC-27, AC-52, AC-58]
 deferred: []
 depends_on: [VEIN-081]
-status: dev
+status: done
 ---
 
 # VEIN-082 — Store listings, requests and decisions
@@ -74,6 +74,42 @@ The tables and the one state machine every later task moves listings through (D1
 
 **Not done:** None. Nothing was pushed and no packages were added.
 
+
+### Round 2
+
+Both Round 1 items are fixed and committed. `Next` now returns a new error, `ErrUnknownKind`, for a kind it does not know. `gofmt`, `go vet` and the full race test suite all pass.
+
+**Commits:** `166f09d` VEIN-082 fix: report an unknown listing kind as ErrUnknownKind
+
+**Files:**
+- /home/user/Vein/src/server/internal/trade/state.go
+- /home/user/Vein/src/server/internal/trade/state_test.go
+- /home/user/Vein/src/server/internal/trade/store.go
+
+**Checks** (run from src/server in this round, with Postgres at 127.0.0.1:55432 accepting connections):
+- Before the fix, the new test failed for the expected reason: `go test -run TestAC52NextRefuses ./internal/trade` failed to build with "undefined: trade.ErrUnknownKind".
+- `gofmt -l .` → exit 0, no output.
+- `go vet ./...` → exit 0.
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0. All 21 packages pass, including internal/trade and internal/db.
+- `go test -v -run 'TestAC52NextRefuses|TestListingStates' ./internal/trade` → 72 PASS lines, none failed or skipped.
+
+**Feedback addressed:**
+1. **Blocking (review 5): unknown kind.**
+   - **Code:** `Next` now looks up `transitions[k]` first. If the kind is not there, it returns `fmt.Errorf("%w %q", ErrUnknownKind, k)`.
+   - **New error:** `ErrUnknownKind` is exported next to `ErrAlreadyDecided` and `ErrWrongKind`, so callers can check it with `errors.Is`.
+   - **Unchanged:** the signature `Next(k Kind, s State, e Event) (State, error)`. A known kind whose state does not allow the event still returns `ErrAlreadyDecided`, and a vacancy still returns `ErrWrongKind` for pick, reject or drop.
+   - **Doc comment:** `Next`'s comment now names the new error.
+   - **Regression test:** `TestAC52NextRefusesAnUnknownKind` in state_test.go. It runs the kinds `""`, `"swap"` and `"Release"` with pick, approve and cancel. It also passes a zero `trade.Listing`, which is the reviewer's failure path. Each case must give `ErrUnknownKind`, must not give `ErrAlreadyDecided`, and must return an empty state. The subtests are named `AC-52/...`.
+2. **Ride-along (reviews 6 and 10): store.go doc comments.**
+   - `Requests` now says that a missing or foreign listing gives an empty list, not `db.ErrNotFound`, so the caller should call `Get` first.
+   - `ActiveFor` now says that false does not prove the shift exists in this organisation, so a caller that needs the shift must load it first.
+
+**Plan deviations:**
+- The plan's `Next` reported an unknown kind as `ErrAlreadyDecided`. This round adds `ErrUnknownKind`, as the Round 1 feedback asked.
+- The review suggested a plain `fmt.Errorf("trade: unknown kind %q", k)`. I used a sentinel instead, so callers and tests can match it with `errors.Is`.
+- An unknown state under a known kind still gives `ErrAlreadyDecided`. The feedback limits the new error to unknown kinds.
+
+**Not done:** None. Migration 0019 and QA's three files are untouched. Nothing was pushed and no packages were added.
 
 ## QA
 
@@ -154,3 +190,9 @@ QA verdict: PASS (1f0e0ed). The 0019 case list has 290 cases, a mutation check s
 - Review 3 and 9 as database constraints. Migration 0019 is pinned and the plan's later tasks were verified against it. The Go checks above cover both.
 - Review 8, the untested constraints, is resolved by QA's 290 cases.
 
+### Round 2 verification
+
+- Commit 166f09d fixes the blocking item and the ride-along. Migration 0019 and QA's files are unchanged.
+- `gofmt -l .` printed nothing, `go vet ./...` was clean, and `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` passed in all 21 packages. No scratch roles or databases were left.
+- Coverage `--ticket VEIN-082 --check`: Check: PASS.
+- Done in round 2.
