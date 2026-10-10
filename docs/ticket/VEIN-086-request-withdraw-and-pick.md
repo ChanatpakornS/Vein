@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 5)
 acs: [AC-28, AC-29, AC-41, AC-52, AC-53]
 deferred: []
 depends_on: [VEIN-085]
-status: qa
+status: feedback
 ---
 
 # VEIN-086 — Request, withdraw and pick
@@ -100,8 +100,76 @@ All four review notes are in and tested, the checks below pass, and the work is 
 
 ## QA
 
-Pending.
+### Round 1
+
+**Verdict:** PASS
+
+Everything passed and nothing was skipped. The new test file passed 3 times in a row under `-race`, so I saw no flakiness. One of my own first assertions was wrong and I corrected it (see Notes).
+
+**Commands** (run in `/home/user/Vein/src/server` unless marked):
+- `gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 -cover ./...` → exit 0, all 21 packages ok
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=3 -run 'QA|AC52|AC28|AC29|AC53' ./internal/trade/` → exit 0 (flakiness check)
+- From the repo root, `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-086 --check [--list-tests]` → exit 0
+- Query of `pg_roles` and `pg_database` for `vein_scratch_%` → exit 0, no rows, so nothing was left behind
+
+**Tests added:** commit `8b00208`, in `/home/user/Vein/src/server/internal/trade/request_qa_acceptance_test.go`. This is the only file in the commit. Nothing pushed, no packages added.
+- `TestAC28QARequestRefusals`
+- `TestAC28QAAnotherOrganisationsListingIsNotFound`
+- `TestAC28QAWithdrawOnlyBeforeApproval`
+- `TestAC28QAVacancyRequestTellsTheApprovers`
+- `TestAC29QAPickRefusals`
+- `TestAC41QABlockOnRecheckDoesNotDecline`
+- `TestAC53QARankChangeDeclinesWithTheReason`
+- `TestAC53QAInactivePickedRequesterReopensTheListing`
+- `TestAC52QATwoPicksAtOnce`
+- `TestAC52QATwoRequestsAtOnce`
+- `TestAC52QAWithdrawalAfterADeclineIsAlreadyDecided`
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-28 | Developer: `TestAC28APersonRequestsAListing/*`, `TestAC28ARejectedRequesterCannotRequestAgain/*`. QA: `TestAC28QARequestRefusals/AC-28/an inactive person cannot request, and nothing is written`, `.../a pending listing takes no new request`, `TestAC28QAAnotherOrganisationsListingIsNotFound/*` (request, withdraw and pick from another org all give db.ErrNotFound and change nothing), `TestAC28QAWithdrawOnlyBeforeApproval/*` (empty ID, holder, approved request), `TestAC28QAVacancyRequestTellsTheApprovers` | pass (73 tests) |
+| AC-29 | Developer: `TestAC29TheHolderPicksARequest/*` (✅/⚠️/🔶 with detail, pending, Sam and Pat told), `TestAC29APickNobodyCanDecideIsRefused`, `TestAC29APickRechecksTheRequest`. QA: `TestAC29QAPickRefusals/*` (another listing's request, withdrawn request, empty holder, after the cutoff; listing stays open and nobody is told) | pass (48 tests) |
+| AC-41 | Developer: Block refuses the request (Eve) and the pick. QA: `TestAC41QABlockOnRecheckDoesNotDecline/*` (Block on recheck keeps the request live and undeclined; the blocked pick leaves the listing open; with the rule Off the rule is not checked and the pick goes through), `TestAC28QARequestRefusals/AC-41/a blocked request writes no request and tells the holder nothing` | pass (71 tests) |
+| AC-52 | Developer: `TestAC52APickAndAWithdrawal`, `TestAC52AWithdrawalAfterAPickReopensTheListing/*`. QA: `TestAC52QATwoPicksAtOnce` (second gets ErrAlreadyDecided, first stands), `TestAC52QATwoRequestsAtOnce` (second gets ErrAlreadyRequested, one row), `TestAC52QAWithdrawalAfterADeclineIsAlreadyDecided` | pass (372 tests) |
+| AC-53 | Developer: `TestAC53ARequestNoLongerEligibleIsDeclined/*` (boundary change), `TestAC53ADeclineNeedsAReason/*`, `TestAC29APickRechecksTheRequest/AC-53/...`. QA: `TestAC53QARankChangeDeclinesWithTheReason/*` (rank change gives not_eligible with closed_at; others stay live; audited; a second review does not decline or notify again), `TestAC53QAInactivePickedRequesterReopensTheListing` | pass (17 tests) |
+
+**The four carried review items are each covered:**
+1. **Rejected requester gets ErrRejectedBefore:** `TestAC28ARejectedRequesterCannotRequestAgain` covers it.
+2. **Withdraw under the listing lock:** covered in three orders.
+   - Withdraw first, then pick: `TestAC52APickAndAWithdrawal`.
+   - Pick first, then withdraw, which reopens the listing with nothing picked: `TestAC52AWithdrawalAfterAPickReopensTheListing`.
+   - QA's new order, a Review decline first, then a withdraw that gets ErrAlreadyDecided: `TestAC52QAWithdrawalAfterADeclineIsAlreadyDecided`.
+3. **Decline requires a reason:** `TestAC53ADeclineNeedsAReason` tries empty and whitespace-only reasons on both closeRequest and closeListing.
+4. **Empty approvers gives ErrNoApprover:** `TestAC29APickNobodyCanDecideIsRefused` shows the listing stays open, the request stays active and nobody is told.
+
+**Decided default, question 2:** `TestAC41QABlockOnRecheckDoesNotDecline` confirms that only an inactive requester or an eligibility failure declines. A Block failure stays live with its result.
+
+**Blocking findings:** None
+**Regressions:** None
+**Coverage check:** `Check: PASS` (pass 5 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0)
+**Line coverage** (reported, not a gate): trade 84.8%, cmd/vein-api 98.1%, httpapi 87.9%, rules 92.6%, roster 85.0%, notice 78.3%, people 91.3%, db 90.5%, org 94.0%, rbac 74.8%, eligibility 96.1%. Every other package is between 74.2% and 100%.
+
+**Notes:**
+- I first expected a deactivated requester whose picked request is declined to get a TradeDeclined notice. That assertion failed, but by design: `notice.About` tells active people only (`/home/user/Vein/src/server/internal/notice/notice.go:99-119`). I replaced it with a check that a `request.declined` audit row exists. AC-53 asks for "declined with the reason", which the test still checks.
+- Not a blocker: a person whose earlier request was declined (for example as not eligible) may request the same listing again. The story is silent on this, so I did not test it.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+QA verdict: PASS (8b00208, 11 tests). All four carried review items are covered. The code review found 4 issues, and 3 of them block this ticket.
+
+**Blocking**
+1. Review 1: a vacancy request that nobody can decide is accepted and nobody is told. `MakeRequest` must refuse it with `ErrNoApprover` before the insert, the same way `Pick` does.
+2. Review 2: when a pending listing goes back to open (a withdrawal or a recheck decline of the picked request), the routed approvers are not told, and no listing event is recorded. Use one helper that notifies them and records `listing.reopened` (pending → open). Withdrawing a vacancy request should also tell its approvers.
+3. Review 3: `closeRequest` has no state guard. Add `AND state IN ('active','picked')`, map no rows to `ErrAlreadyDecided`, and refuse a target state that is not closed. Guard the update that sets `picked` the same way.
+
+**Carried**
+- Review 4 goes to VEIN-091. Pick writes the AC-53 declines and then returns `ErrNotEligible`. The plan's `keepDeclines` in Task 10 commits despite that error. Check that it covers Pick and Review, and test that at the handler level.
+
+**Non-blocking, recorded**
+- A request declined as not eligible may be made again. The story says nothing about this.
+
