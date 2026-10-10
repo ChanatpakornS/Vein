@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-7-rule-engine.md (Task 5)
 acs: [AC-42, AC-43]
 deferred: []
 depends_on: [VEIN-076]
-status: todo
+status: dev
 ---
 
 # VEIN-077 — Check a trade on PostgreSQL
