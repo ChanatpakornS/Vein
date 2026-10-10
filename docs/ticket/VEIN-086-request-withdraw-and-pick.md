@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 5)
 acs: [AC-28, AC-29, AC-41, AC-52, AC-53]
 deferred: []
 depends_on: [VEIN-085]
-status: todo
+status: dev
 ---
 
 # VEIN-086 — Request, withdraw and pick
