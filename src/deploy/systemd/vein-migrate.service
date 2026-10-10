@@ -1,0 +1,17 @@
+# vein-api migrate, as the owner; install.sh starts it before vein-api
+# restarts on a new release (Plan 6, Task 5).
+[Unit]
+Description=Vein database migrations
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=vein-owner
+Group=vein-owner
+EnvironmentFile=/etc/vein/owner.env
+ExecStart=/opt/vein/current/bin/vein-api migrate
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

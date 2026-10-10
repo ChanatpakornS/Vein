@@ -119,3 +119,64 @@ certificate and checks HSTS and the redirect;
 `TestServeOverHTTPSRefusesACertificateForAnUnknownAddress` checks that a
 name with no organisation fails the handshake before any certificate
 authority is asked. No test contacts Let's Encrypt.
+
+## Release
+
+`build-release.sh amd64|arm64` builds, from a clean checkout, the app's
+export and a static `vein-api` for Linux, stamped with `git describe`'s
+version, into `dist/vein-<version>-linux-<arch>.tar.gz`, with its SHA-256
+beside it. The archive holds `bin/vein-api`, `web/` (the export), `deploy/`
+(these scripts, the units and the templates) and `VERSION`.
+
+## Install
+
+On the server, one Linux machine with systemd, the release lives in
+`/opt/vein/releases/<version>`, and `/opt/vein/current` points at the one
+running. Two system users split the database roles:
+
+| User | Runs | Reads |
+|---|---|---|
+| `vein` | `vein-api.service`, serving on 80 and 443 | `/etc/vein/app.pgpass` (vein_app's password) |
+| `vein-owner` | `vein-migrate.service`, `vein-backup.service` | `/etc/vein/owner.pgpass` (the owner's password) |
+
+So the serving process never holds the owner's password, which row-level
+security does not restrict.
+
+**(human)** Copy the release to the server, check its SHA-256, unpack it
+and run `sudo vein-<version>-linux-<arch>/deploy/install.sh`. The first
+run creates the users and copies `vein.env.example` and
+`owner.env.example` to `/etc/vein/vein.env` and `/etc/vein/owner.env`,
+then stops. Fill them in, write the two password files (mode 0600, each
+owned by its user, one line `host:5432:vein:<role>:<password>`), put the
+database's CA certificate at `/etc/vein/database-ca.pem`, and run it
+again. Until the user approves Let's Encrypt, keep `VEIN_TLS_CACHE_DIR`
+and `VEIN_ACME_EMAIL` commented out in `vein.env` and follow HTTPS above
+once they do; set `VEIN_BACKUP_KEEP` in `owner.env` as Backups says. It
+then:
+
+1. points `/opt/vein/current` at the release;
+2. runs `vein-migrate.service` (`vein-api migrate` as the owner) and stops
+   if it fails;
+3. enables `vein-backup.timer`, every night at 02:30 Bangkok time;
+4. enables and restarts `vein-api.service`.
+
+`vein-api.service` restarts vein-api 2 seconds after it stops, for any
+reason, with no limit on restarts, and gives it 20 seconds to finish its
+requests on a stop (AC-60). Check it with `systemctl status vein-api` and
+`journalctl -u vein-api`.
+
+**Roll back** by pointing `/opt/vein/current` at the previous release and
+restarting: `sudo ln -sfn /opt/vein/releases/<previous> /opt/vein/current
+&& sudo systemctl restart vein-api`. Migrations are forward-only, so roll
+back only to a release whose code runs on the migrated schema; when a
+release adds a migration, its ticket says whether the previous one still
+does.
+
+`TestAC60TheServiceRestartsWheneverItStops`,
+`TestAC60TheDatabaseIsBackedUpEveryNight` and
+`TestAC60TheShippedSettingsStartTheServer` read the units and the
+templates as systemd and `vein-api` do. Where `systemd-analyze` is
+installed, `systemd-analyze verify --root=<scratch root>` checks the units
+without installing them (the plan, Task 5, step 4). No test runs
+`install.sh`: it creates users and writes `/opt`, `/etc` and systemd's
+units, so its first run is the go-live's, on the real server.

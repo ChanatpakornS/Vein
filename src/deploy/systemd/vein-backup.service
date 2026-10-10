@@ -1,0 +1,17 @@
+# One backup of the database, as the owner (Plan 6, Tasks 3 and 5; AC-60).
+[Unit]
+Description=Vein database backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=vein-owner
+Group=vein-owner
+EnvironmentFile=/etc/vein/owner.env
+ExecStart=/opt/vein/current/deploy/backup.sh
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/backups/vein

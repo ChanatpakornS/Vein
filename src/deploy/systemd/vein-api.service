@@ -1,0 +1,37 @@
+# vein-api, serving the app and the API over HTTPS (Plan 6, Task 5; AC-60).
+[Unit]
+Description=Vein API and app
+After=network-online.target
+Wants=network-online.target
+# Never give up restarting: the default stops after 5 starts in 10 seconds.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=vein
+Group=vein
+EnvironmentFile=/etc/vein/vein.env
+ExecStart=/opt/vein/current/bin/vein-api
+Restart=always
+RestartSec=2
+# vein-api waits up to 10 seconds for requests in flight after SIGTERM.
+KillSignal=SIGTERM
+TimeoutStopSec=20
+# Ports 80 and 443, and nothing else a root process could do.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+StateDirectory=vein
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
