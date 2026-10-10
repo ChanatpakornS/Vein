@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-7-rule-engine.md (Task 5)
 acs: [AC-42, AC-43]
 deferred: []
 depends_on: [VEIN-076]
-status: dev
+status: done
 ---
 
 # VEIN-077 — Check a trade on PostgreSQL
@@ -63,6 +63,49 @@ VEIN-077 is in one commit and all checks pass. `rules.Check(ctx, tx, Request)` n
 - No test covers a vacancy, a shift with no holder, so no holder result. The plan has none, and the roster helpers the fixture uses always create a held shift.
 - Nothing pushed.
 
+
+### Round 2
+
+All six Round 1 items are fixed in one commit, and every check passes. None of the fixes conflicts with QA's tests. `vein077_qa_acceptance_test.go` is unchanged, so nothing was held back and there is no held diff.
+
+**Commits:** `c457511` VEIN-077 fix: validate the taker and Now first, and never call a vacancy the taker's own shift
+
+**Files:**
+- /home/user/Vein/src/server/internal/rules/check.go
+- /home/user/Vein/src/server/internal/rules/check_test.go
+
+**Checks** (run this round from `src/server`, against Postgres at 127.0.0.1:55432):
+- Tests first: the new vacancy tests failed for the expected reasons. A vacancy with an empty taker returned `the person already holds the shift`. A zero Now with an unknown shift returned `not found` instead of `ErrInvalidInput`. Both pass after the fix.
+- I checked that the two new pin tests can fail. With `Lookaround` set to 30 days, the 60-day test failed (Actual 61, want 121). With `Zone` forced to UTC, the midnight test failed on both days in a row (2, want 3) and the type quota (passed at 1). I restored both changes before running the full checks.
+- `gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, all 20 packages ok
+- Leftover check (psql as `vein`, `vein_scratch_%` in `pg_database` and `pg_roles`) → exit 0, no rows
+
+**Feedback addressed:**
+1. **A vacancy with an empty taker returned `ErrOwnShift`.** `Check` now returns `ErrInvalidInput` for a zero Now and an error wrapping `db.ErrNotFound` for an empty or non-UUID `TakerID`, before any query. The own-shift test runs only when the shift has a holder (`s.HolderID != ""`). `rules` now imports `db`. New test `TestAC42ACheckOfAVacancyAndOfAMalformedRequest`:
+   - a vacancy (`holder_id` set to NULL by the new `vacate` test helper) with `HolderTrades: 99` gives no Holder result and passes;
+   - a vacancy with an empty `TakerID` gives `db.ErrNotFound`, not `ErrOwnShift`;
+   - a non-UUID `TakerID` gives `db.ErrNotFound`;
+   - a zero Now with an unknown shift gives `ErrInvalidInput`, which shows the Now check runs before the shift is read.
+2. **A person with no home unit.** The schema forbids it, so I added no guard and wrote down why in `party`'s doc comment:
+   - Migration 0004's deferred constraint trigger `persons_home_required` refuses, at commit, a person added without a home membership, and any membership change or delete that leaves one without.
+   - `memberships_unit_fk` has no `ON DELETE`, so a unit with members cannot be deleted.
+   - One gap is left: because the trigger is deferred, a transaction that removes a home membership and then calls `Check` before committing would still hit the old "unknown unit" error.
+3. **Activity check.** The `Check` doc comment now says it does not read whether either party is active, and that trading (Plan 8) refuses the trade.
+4. **`Lookaround` and time-zone pins.**
+   - `TestAC42TheScheduleReachesSixtyDaysEitherSide`: Cat works every day from 11 September to 9 November and from 11 November to 9 January, all published. Days in a row must be 121. The new `addRun` helper builds these runs.
+   - `TestAC42AShiftAfterMidnightCountsOnItsDayInTheOrganisationsZone`: the traded shift is a new 01:00 type "ร" on 1 December in Bangkok (18:00 on 30 November UTC). Days in a row must be 3, using Bangkok days. A type quota of ร at most 1, set at Surgery, must fail at 2, using the Bangkok month.
+5. **Discarded errors.** All five `r, _ := f.check(...)` in `check_test.go` now fail the test on the error.
+6. **Time zone.** No code changes `orgs.time_zone` after creation: `org.Insert` takes the column default, and `org.UpdateSettings` writes only the cutoff and the language. `shiftOf`'s doc comment now records this, why `Start` in the zone is used rather than `shift_date`, and that a feature making the zone editable must decide which one is authoritative. The database itself does not stop the zone being changed: `vein_app` has table-level UPDATE on `orgs` and nothing blocks the column.
+
+**Plan deviations:**
+- `rules` now imports `db` to validate `TakerID`.
+- The `Check` doc comment no longer lists `ErrInvalidInput` among `Evaluate`'s errors, because `Check` now catches a zero Now itself.
+
+**Not done:**
+- No guard for the deferred home-unit gap described under item 2. The ticket asked for a guard only if the schema allows a person with no home unit, and it does not at commit.
+- Nothing pushed, and no packages added.
 
 ## QA
 
@@ -151,3 +194,10 @@ QA verdict: PASS (fbb515d). Default 7 is proven at the `Check` layer. The code r
 **Non-blocking, recorded**
 - Eligibility of a secondary-unit taker belongs to AC-22, and QA left it out of scope.
 
+### Round 2 verification
+
+- Commit c457511 fixes both blocking items and all four ride-alongs. QA's file is unchanged since fbb515d.
+- `gofmt -l .` printed nothing. `go vet ./...` was clean. `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` passed in all 20 packages. No scratch roles or databases were left.
+- Coverage `--ticket VEIN-077 --check`: pass 2, Check: PASS.
+- Recorded for Plan 8: `Check` does not read whether a party is active. A home membership that is removed earlier in the same uncommitted transaction still gives "unknown unit". The org time zone is fixed only in code, not by the database.
+- Done in round 2.
