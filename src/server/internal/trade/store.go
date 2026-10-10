@@ -75,14 +75,28 @@ func scanRequest(row pgx.Row) (Request, error) {
 // Get returns listing id. A listing of another organisation, an unknown
 // ID and one that is not a UUID return an error wrapping db.ErrNotFound.
 func Get(ctx context.Context, tx pgx.Tx, id string) (Listing, error) {
-	return getListing(ctx, tx, id, "")
+	return getListing(ctx, tx, id, noLock)
 }
 
-func getListing(ctx context.Context, tx pgx.Tx, id, suffix string) (Listing, error) {
+// lockMode says whether getListing locks the row it reads.
+type lockMode bool
+
+// The ways getListing reads a listing.
+const (
+	noLock    lockMode = false // a plain read
+	forUpdate lockMode = true  // locked until the transaction ends
+)
+
+// getListing returns listing id, read as mode says.
+func getListing(ctx context.Context, tx pgx.Tx, id string, mode lockMode) (Listing, error) {
 	if err := db.CheckID(id); err != nil {
 		return Listing{}, fmt.Errorf("listing: %w", err)
 	}
-	l, err := scanListing(tx.QueryRow(ctx, "SELECT "+listingColumns+" FROM listings WHERE id = $1"+suffix, id))
+	q := "SELECT " + listingColumns + " FROM listings WHERE id = $1"
+	if mode == forUpdate {
+		q += " FOR UPDATE"
+	}
+	l, err := scanListing(tx.QueryRow(ctx, q, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Listing{}, fmt.Errorf("listing %q: %w", id, db.ErrNotFound)
 	}
