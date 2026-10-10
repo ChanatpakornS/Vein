@@ -319,8 +319,9 @@ func TestAC30QAOnlyOpenOrPendingReleasesAreCancelled(t *testing.T) {
 	f := newFixture(t)
 	approved := f.tradeRaw(t, f.shift(t, f.ward, f.ann, f.morning, 10), f.cat.ID, trade.KindRelease, trade.Approved)
 	t.Run("AC-30/an approved listing cannot be cancelled by the old holder", func(t *testing.T) {
-		if _, err := f.cancel(t, f.ann, approved); !errors.Is(err, trade.ErrNotHolder) {
-			t.Errorf("Cancel by Ann = %v, want ErrNotHolder", err)
+		// AC-52: the approval came first, so Ann's cancel is told so.
+		if _, err := f.cancel(t, f.ann, approved); !errors.Is(err, trade.ErrAlreadyDecided) {
+			t.Errorf("Cancel by Ann = %v, want ErrAlreadyDecided", err)
 		}
 	})
 	t.Run("AC-30/an approved listing cannot be cancelled by the new holder", func(t *testing.T) {
