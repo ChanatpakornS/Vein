@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 2)
 acs: [AC-58]
 deferred: []
 depends_on: [VEIN-064]
-status: dev
+status: done
 ---
 
 # VEIN-065 — Create the production database roles without a superuser
@@ -56,6 +56,54 @@ The production roles script is in place. Its test shows that migrations run unde
 
 **Not done:** None.
 
+
+### Round 2
+
+I fixed items 1 to 6. All the checks pass and the commit is made. Nothing was pushed. I left the admin's membership in the owner in place, because QA's test pins it.
+
+**Commits:** `58e6cab` VEIN-065 fix: refuse untrusted existing roles, databases and empty passwords (both trailers)
+
+**Files:**
+- /home/user/Vein/src/deploy/sql/roles.sql
+- /home/user/Vein/src/deploy/README.md
+- /home/user/Vein/src/server/cmd/vein-api/pgtools_test.go
+- /home/user/Vein/src/server/cmd/vein-api/roles_refusal_test.go (new)
+
+**Checks:**
+- Red step: `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -count=1 ./cmd/vein-api -run 'TestAC58TheRolesScript|TestAC58TheProduction|TestAC58QAProduction'` → exit 1, and only the 4 new subtests failed, each for the expected reason:
+  - with an empty password the script exited 0, and psql said "empty string is not a valid password, clearing password";
+  - with an owner that already had CREATEDB, the script failed at the GRANT, not on the attribute;
+  - with a database another role owns, the script exited 0 with only two warnings.
+  After the fix the same run → exit 0, and all 17 subtests pass, QA's 9 among them.
+- `cd src/server && gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, all 19 packages ok
+- `python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-065 --check` (repo root, with `VEIN_TEST_REQUIRE_PG_TOOLS=1`) → exit 0, AC-58 pass (1950 tests), Check: PASS
+- Leftovers: 0 `vein_scratch_%` roles and 0 such databases on 127.0.0.1:55432.
+
+**Feedback addressed:**
+1. **Untrusted existing roles and databases** → `roles.sql` now fails with ERROR and exit 3 in two cases:
+   - the owner or `vein_app` already exists with SUPERUSER, CREATEDB, CREATEROLE, REPLICATION or BYPASSRLS, or without LOGIN. The message is "role X already exists with CREATEDB, …; correct it with ALTER ROLE, then run roles.sql again".
+   - the database exists and the owner does not own it. The message is "database D already exists, owned by Y, not X; …".
+   - Each check is a `SELECT format('DO $vein$ … RAISE EXCEPTION ''%'', %L …') … \gexec`, so psql never has to substitute a variable inside a DO body.
+   - Regression tests in `TestAC58TheRolesScriptRefusesWhatItCannotTrust`:
+     - `AC-58/an owner that already exists with CREATEDB stops the script` checks for a non-zero exit, the message, and that no database was created.
+     - `AC-58/a database that another role owns stops the script` uses a database owned by the scratch admin, and checks for a non-zero exit, the message, and that no owner role was created.
+   - Per your instruction, the `vein_app` attribute check is in the script but has no test of its own. The other tests show it raises nothing for the normal `vein_app` on the shared server.
+   - QA probe 1, an owner made by another admin, still fails: now at the attribute check if the role has excess attributes, otherwise at the GRANT as before.
+2. **Empty passwords** → `\gset` of `:'owner_password' = ''` and `:'app_password' = ''`, then `\if` raises "VEIN_OWNER_PASSWORD is empty" or "VEIN_APP_PASSWORD is empty". The test cases are `AC-58/an empty VEIN_OWNER_PASSWORD is refused and creates nothing` and `AC-58/an empty VEIN_APP_PASSWORD is refused and creates nothing`. Each checks for a non-zero exit and that neither the owner nor the database exists.
+3. **Database cleanup** → a new helper, `dropDatabase(t, admin, name)`, registers the drop before the script runs. `production.database` and the new tests use it.
+4. **Inherited passwords** → `production.roles` removes `VEIN_OWNER_PASSWORD`, `VEIN_APP_PASSWORD` and `PGPASSWORD` from the child environment.
+5. **Admin password** → it now goes in `PGPASSWORD`. The URL passed to psql carries only the user name.
+6. **Docs** → the README and the `roles.sql` header now say:
+   - the server must be PostgreSQL 16 or newer, as well as psql;
+   - empty passwords are refused;
+   - with `log_statement = ddl` or `all`, the server writes the passwords to its log, so turn that off for the run or change both passwords afterwards with `\password`, which sends only a hash;
+   - which existing roles and databases make the script stop.
+
+**Plan deviations:** The checks run before the script changes anything, not after it creates the roles as the feedback described. The result is the same, because a role or database the script creates always passes them. Checking first means a refusal leaves nothing behind, and the database test confirms that no owner is created. The README still repeats `-v ON_ERROR_STOP=1`, which the feedback records as non-blocking.
+
+**Not done:** None. The admin's SET ROLE membership in the owner stays, as instructed; the feedback leaves it for the go-live runbook to decide.
 
 ## QA
 
@@ -124,3 +172,6 @@ QA: PASS. Code review: `code-improver` over c908cd4..a16bd7d (notes kept outside
 
 **Non-blocking** (recorded): the admin keeps its `SET ROLE` membership in the owner after the run; revoking it would contradict QA's test that pins the membership (inherit false, set true), so it is left for the go-live runbook to decide. `-v ON_ERROR_STOP=1` on the README command line repeats the script's own `\set ON_ERROR_STOP on`.
 
+### Round 2
+
+Verified by the orchestrator on 58e6cab: `gofmt -l .` clean, `go vet ./...` exit 0, `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` all 19 packages ok (QA's 9 subtests and the 4 new refusal subtests included), no `vein_scratch_%` roles or databases left, and the coverage check for VEIN-065 passes (AC-58 pass). Blocking items 1 and 2 and ride-alongs 3 to 6 are fixed; checks run before the script changes anything, which also leaves nothing behind on a refusal. No blocking items remain.
