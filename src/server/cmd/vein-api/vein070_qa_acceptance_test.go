@@ -618,7 +618,8 @@ func TestAC62QA070TheSecurityGroups(t *testing.T) {
 }
 
 // AC-62 and AC-60: the server's role may put dumps in the bucket, read the
-// three passwords and use Session Manager, and nothing else.
+// two app passwords and use Session Manager, and nothing else; not the RDS
+// master secret.
 func TestAC62QA070LeastPrivilege(t *testing.T) {
 	tpl := qa070Read(t)
 	if got := tpl.ofType("AWS::IAM::Role"); !slices.Equal(got, []string{"ServerRole"}) {
@@ -651,7 +652,7 @@ func TestAC62QA070LeastPrivilege(t *testing.T) {
 		}
 	})
 
-	t.Run("AC-62/inline grants are exactly s3:PutObject on the bucket's objects and secretsmanager:GetSecretValue on the three passwords", func(t *testing.T) {
+	t.Run("AC-62/inline grants are exactly s3:PutObject on the bucket's objects and secretsmanager:GetSecretValue on the two app passwords", func(t *testing.T) {
 		type grant struct{ action, resource string }
 		var got []grant
 		for _, p := range qa070AsList(role["Policies"]) {
@@ -680,7 +681,6 @@ func TestAC62QA070LeastPrivilege(t *testing.T) {
 			{"s3:PutObject", js(qa070Sub("${DumpBucket.Arn}/*"))},
 			{"secretsmanager:GetSecretValue", js(qa070Ref("OwnerPassword"))},
 			{"secretsmanager:GetSecretValue", js(qa070Ref("AppPassword"))},
-			{"secretsmanager:GetSecretValue", js(qa070GetAtt("Database", "MasterUserSecret.SecretArn"))},
 		}
 		less := func(a, b grant) int { return strings.Compare(a.action+a.resource, b.action+b.resource) }
 		slices.SortFunc(got, less)
@@ -688,7 +688,14 @@ func TestAC62QA070LeastPrivilege(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("grants =\n%v\nwant\n%v", got, want)
 		}
+		// The admin runs roles.sql with an operator's own credentials, so
+		// the server may not read RDS's master secret (VEIN-070, Feedback,
+		// Round 1).
+		master := regexp.MustCompile(`MasterUserSecret`)
 		for _, g := range got {
+			if master.MatchString(g.resource) {
+				t.Errorf("%s is granted on the RDS master secret, %s", g.action, g.resource)
+			}
 			if strings.Contains(g.action, "*") {
 				t.Errorf("action %q has a wildcard", g.action)
 			}
@@ -855,7 +862,7 @@ func TestAC60QA070TheParametersHaveTheRecommendedDefaults(t *testing.T) {
 		"DatabaseStorageGiB":    {"Type": "Number", "Default": float64(20)},
 		"DatabaseBackupDays":    {"Type": "Number", "Default": float64(14), "MinValue": float64(7), "MaxValue": float64(35)},
 		"DumpRetentionDays":     {"Type": "Number", "Default": float64(35)},
-		"ServerImageId":         {"Default": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64"},
+		"ServerImageId":         {"Type": "AWS::EC2::Image::Id"},
 	} {
 		t.Run("AC-60/"+name, func(t *testing.T) {
 			p, ok := tpl.parameters[name]
@@ -866,6 +873,12 @@ func TestAC60QA070TheParametersHaveTheRecommendedDefaults(t *testing.T) {
 				if !reflect.DeepEqual(p[k], v) {
 					t.Errorf("%s = %#v, want %#v", k, p[k], v)
 				}
+			}
+			// A pinned image ID, passed on every deploy, so CloudFormation
+			// never re-resolves "latest" and replaces the server (VEIN-070,
+			// Feedback, Round 1).
+			if _, ok := p["Default"]; ok && name == "ServerImageId" {
+				t.Errorf("ServerImageId has a default, %v; want none", p["Default"])
 			}
 			if d, ok := p["Default"].(float64); ok {
 				if lo, ok := p["MinValue"].(float64); ok && d < lo {
