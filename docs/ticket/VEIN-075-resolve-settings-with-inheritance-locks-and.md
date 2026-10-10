@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-7-rule-engine.md (Task 3)
 acs: [AC-43]
 deferred: []
 depends_on: [VEIN-074]
-status: feedback
+status: dev
 ---
 
 # VEIN-075 — Resolve settings with inheritance, locks and the stricter value
