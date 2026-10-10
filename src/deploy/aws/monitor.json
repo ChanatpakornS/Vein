@@ -80,7 +80,7 @@
     "PilotDown": {
       "Type": "AWS::CloudWatch::Alarm",
       "Properties": {
-        "AlarmDescription": "AC-60: Vein's /healthz has failed from outside for 2 minutes",
+        "AlarmDescription": "AC-60: Vein's /healthz has failed from outside. The alarm fires about 4 minutes into an outage (3 failed checks 30 s apart, then 2 one-minute periods) and emails once, then once more on recovery.",
         "Namespace": "AWS/Route53",
         "MetricName": "HealthCheckStatus",
         "Dimensions": [
@@ -113,7 +113,6 @@
       "Type": "AWS::Budgets::Budget",
       "Properties": {
         "Budget": {
-          "BudgetName": "vein-pilot",
           "BudgetType": "COST",
           "TimeUnit": "MONTHLY",
           "BudgetLimit": {
@@ -165,6 +164,18 @@
       "Description": "For availability.sh",
       "Value": {
         "Ref": "PilotHealthCheck"
+      }
+    },
+    "AlertsTopicArn": {
+      "Description": "For checking that the email subscription is confirmed: until it is, no alert is delivered",
+      "Value": {
+        "Ref": "Alerts"
+      }
+    },
+    "PilotDownAlarmName": {
+      "Description": "For the alarm drill, set-alarm-state",
+      "Value": {
+        "Ref": "PilotDown"
       }
     }
   }

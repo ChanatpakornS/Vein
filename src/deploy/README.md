@@ -382,13 +382,34 @@ us-east-1` and name no other region.
   seconds from Route 53's checkers around the world, and counts it
   failed after 3 failures in a row. `/healthz` answers 503 when vein-api
   cannot reach the database, so a database outage counts as down too.
-- **The alarm** emails `AlertEmail` when the check has failed for 2
-  minutes, or reports nothing, and again when it recovers.
+- **The alarm** emails `AlertEmail` when the check reads down for 2
+  one-minute periods in a row, or reports nothing, and again when it
+  recovers. Together with the check's 3 failures 30 seconds apart, it
+  fires about 4 minutes into an outage, not 2.
 - **The budget** emails `AlertEmail` when the month's AWS cost passes 80%
   of `MonthlyBudgetUSD`, or is forecast to pass 100% of it.
 
 `TestAC60TheServiceIsWatchedFromOutside` checks the health check's and the
 alarm's exact settings.
+
+What the monitor does not do:
+
+- **One email per outage.** The alarm emails once when it fires and once
+  when it recovers; a long outage sends no reminders.
+- **A "down" email at creation.** Missing data counts as down, so the new
+  alarm fires once, minutes after the stack is created, until Route 53
+  publishes the check's first data, then recovers. Expect that pair of
+  emails; they are not an outage.
+- **No certificate check.** Route 53's HTTPS check does not validate the
+  certificate, so an expired or wrong certificate stays green while
+  browsers refuse the site. vein-api renews its certificate itself
+  (HTTPS, above), but a failed renewal is not caught here: read the
+  expiry date by hand when you measure each month, with
+  `openssl s_client -connect <pilot host>:443 -servername <pilot host>
+  </dev/null 2>/dev/null | openssl x509 -noout -enddate`.
+- **No early forecast.** AWS forecasts cost only after about 5 weeks of
+  billing history, so on a new account the 100%-forecast email cannot
+  come in the first month; the 80%-actual one still does.
 
 These are parameters, not yet the user's decisions:
 
@@ -425,10 +446,40 @@ src/deploy/aws/deploy-monitor.sh PilotHost=<slug>.<base domain> \
   AlertEmail=<operations email> MonthlyBudgetUSD=<budget>
 ```
 
-Leave out `MonthlyBudgetUSD` to keep US$60. **(human)** Confirm the
-subscription from the email AWS sends to the alert address; until then
-no alarm is delivered. Record the `HealthCheckId` output in the go-live
-record.
+Leave out `MonthlyBudgetUSD` to keep US$60. It prints the stack's
+outputs: `HealthCheckId`, `AlertsTopicArn` and `PilotDownAlarmName`.
+Record all three in the go-live record.
+
+**(human, required)** Confirm the subscription. AWS emails the alert
+address a link; until someone opens it, SNS drops every alarm without a
+word, while the stack still reports success. Open the link, then check
+that the subscription is no longer pending:
+
+```sh
+aws sns list-subscriptions-by-topic --region us-east-1 \
+  --topic-arn <AlertsTopicArn output> \
+  --query 'Subscriptions[].SubscriptionArn' --output text
+```
+
+It must print an ARN (`arn:aws:sns:us-east-1:…`), not
+`PendingConfirmation`. The monitor is not live until it does. Check
+again whenever `AlertEmail` changes, since a new address needs its own
+confirmation.
+
+**(human, required, once)** Drill the alarm, so an email is proved to
+arrive, not assumed:
+
+```sh
+aws cloudwatch set-alarm-state --region us-east-1 \
+  --alarm-name <PilotDownAlarmName output> \
+  --state-value ALARM --state-reason "VEIN-071 alarm drill"
+```
+
+The alert address must receive the "ALARM" email within a few minutes.
+The alarm then returns to OK at its next evaluation, which sends the
+recovery email. Record the drill, and both emails' times, in the
+go-live record. If no email arrives, the monitor is not live: check the
+subscription again.
 
 **(human)** After each month, Bangkok time, with credentials that may
 read CloudWatch in `us-east-1`, measure the month:

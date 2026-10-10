@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -225,4 +226,72 @@ func TestAC60TheMonthlyAvailabilityIsMeasured(t *testing.T) {
 			t.Errorf("availability.sh with a failing aws = %v, %q; want a failure and no figure", err, out)
 		}
 	})
+}
+
+// monitorDoc reads monitor.json as plain JSON, for the parts the template
+// type does not carry.
+func monitorDoc(t *testing.T) map[string]any {
+	t.Helper()
+	_, raw := readTemplate(t, "monitor.json")
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+// AC-60: an email subscription nobody confirmed drops every alert while
+// the stack reports success, so the stack gives the operator what they need
+// to see the subscription confirmed and to drill the alarm, and the README
+// makes both required steps.
+func TestAC60TheAlertsAreProvedToArrive(t *testing.T) {
+	doc := monitorDoc(t)
+	outputs, _ := doc["Outputs"].(map[string]any)
+	for name, ref := range map[string]string{"AlertsTopicArn": "Alerts", "PilotDownAlarmName": "PilotDown"} {
+		t.Run("AC-60/the stack outputs "+name, func(t *testing.T) {
+			out, _ := outputs[name].(map[string]any)
+			if !reflect.DeepEqual(out["Value"], map[string]any{"Ref": ref}) {
+				t.Errorf("Outputs.%s = %v, want the Ref of %s", name, outputs[name], ref)
+			}
+		})
+	}
+	readme, err := os.ReadFile(filepath.Join(deployDir, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"aws sns list-subscriptions-by-topic --region us-east-1",
+		"PendingConfirmation",
+		"aws cloudwatch set-alarm-state --region us-east-1",
+		"--state-value ALARM",
+	} {
+		t.Run("AC-60/the README's runbook carries "+want, func(t *testing.T) {
+			if !strings.Contains(string(readme), want) {
+				t.Errorf("src/deploy/README.md does not carry %q", want)
+			}
+		})
+	}
+}
+
+// AC-60: the alarm says how long it takes to notice: 3 failed checks 30 s
+// apart, then 2 one-minute periods, about 4 minutes.
+func TestAC60TheAlarmStatesItsDetectionTime(t *testing.T) {
+	tpl, _ := readTemplate(t, "monitor.json")
+	d, _ := tpl.Resources["PilotDown"].Properties["AlarmDescription"].(string)
+	if !strings.Contains(d, "about 4 minutes") || strings.Contains(d, "for 2 minutes") {
+		t.Errorf("AC-60/AlarmDescription %q, want it to state about 4 minutes", d)
+	}
+}
+
+// AC-60: the budget's name is left to CloudFormation, so a second or a
+// replacement monitor stack does not fail on a name already taken.
+func TestAC60TheBudgetHasNoFixedName(t *testing.T) {
+	tpl, _ := readTemplate(t, "monitor.json")
+	b, _ := tpl.Resources["MonthlyBudget"].Properties["Budget"].(map[string]any)
+	if b == nil {
+		t.Fatal("AC-60/MonthlyBudget has no Budget")
+	}
+	if name, ok := b["BudgetName"]; ok {
+		t.Errorf("AC-60/the budget is named %v; leave the name to CloudFormation", name)
+	}
 }
