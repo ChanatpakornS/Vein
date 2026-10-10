@@ -19,18 +19,18 @@ import (
 // is an approved release, where the person was its holder or its taker,
 // or a pending one, where they hold the shift or made the picked request.
 // Vacancies and reassignments are not trades of anyone's (decision D7).
-// An exceptID of "" leaves nothing out. A person ID that is not a UUID
-// returns an error wrapping db.ErrNotFound.
+// An exceptID of "" leaves nothing out. A person or listing ID that is
+// not a UUID returns an error wrapping db.ErrNotFound.
 func Trades(ctx context.Context, tx pgx.Tx, personID string, from, to time.Time, exceptID string) (int, error) {
 	if err := db.CheckID(personID); err != nil {
 		return 0, fmt.Errorf("trades: person: %w", err)
 	}
-	var except *string
-	if exceptID != "" {
-		except = &exceptID
+	except, err := listingParam(exceptID)
+	if err != nil {
+		return 0, fmt.Errorf("trades: listing: %w", err)
 	}
 	var n int
-	err := tx.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		SELECT (SELECT count(*)
 		        FROM trade_decisions d
 		        JOIN listings l ON l.org_id = d.org_id AND l.id = d.listing_id AND l.kind = 'release'
@@ -53,19 +53,24 @@ func Trades(ctx context.Context, tx pgx.Tx, personID string, from, to time.Time,
 // PendingTakes returns the shifts person personID is taking in trades
 // still pending, other than listing exceptID's: the shifts of the
 // listings whose picked request is theirs (AC-42, AC-45). They count in
-// the person's schedule before an approver decides.
+// the person's schedule before an approver decides. A shift of a roster
+// that is not published (any more) is not listed: it is in no one's
+// schedule. An exceptID of "" leaves nothing out. A person or listing ID
+// that is not a UUID returns an error wrapping db.ErrNotFound.
 func PendingTakes(ctx context.Context, tx pgx.Tx, personID, exceptID string) ([]string, error) {
 	if err := db.CheckID(personID); err != nil {
 		return nil, fmt.Errorf("pending takes: person: %w", err)
 	}
-	var except *string
-	if exceptID != "" {
-		except = &exceptID
+	except, err := listingParam(exceptID)
+	if err != nil {
+		return nil, fmt.Errorf("pending takes: listing: %w", err)
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT l.shift_id::text
 		FROM listings l
 		JOIN trade_requests r ON r.org_id = l.org_id AND r.id = l.picked_request_id
+		JOIN shifts s ON s.org_id = l.org_id AND s.id = l.shift_id
+		JOIN rosters ro ON ro.org_id = s.org_id AND ro.id = s.roster_id AND ro.status = 'published'
 		WHERE l.state = 'pending' AND r.requester_id = $1 AND l.id IS DISTINCT FROM $2::uuid
 		ORDER BY l.shift_id`, personID, except)
 	if err != nil {
@@ -78,8 +83,25 @@ func PendingTakes(ctx context.Context, tx pgx.Tx, personID, exceptID string) ([]
 	return ids, nil
 }
 
+// listingParam returns listing ID id as the query's parameter: nil for
+// "", which leaves nothing out, and an error wrapping db.ErrNotFound for
+// an ID that is not a UUID, before Postgres refuses it and aborts the
+// transaction.
+func listingParam(id string) (*string, error) {
+	if id == "" {
+		return nil, nil
+	}
+	if err := db.CheckID(id); err != nil {
+		return nil, err
+	}
+	return &id, nil
+}
+
 // checker runs the rules for trades in one request's work, counting each
-// party's trades and pending takes once (AC-59).
+// party's trades and pending takes once (AC-59). Like rules.Checker, it
+// sees what the transaction saw when it first read each: its reads are
+// valid only until the transaction first writes a shift, listing, request
+// or decision. Call reset after each such write before checking again.
 type checker struct {
 	tx     pgx.Tx
 	rules  *rules.Checker
@@ -101,9 +123,17 @@ func newChecker(ctx context.Context, tx pgx.Tx, now time.Time) (*checker, error)
 	return &checker{tx: tx, rules: c, now: now, counts: map[countKey]int{}, takes: map[string][]string{}}, nil
 }
 
+// reset forgets every count, pending take and rules.Checker read, so that
+// the next check reads what the transaction has written since.
+func (c *checker) reset() {
+	clear(c.counts)
+	clear(c.takes)
+	c.rules.Reset()
+}
+
 // trades returns Trades for personID in month m, read once.
 func (c *checker) trades(ctx context.Context, personID string, m roster.Month, exceptID string) (int, error) {
-	k := countKey{personID: strings.ToLower(personID), exceptID: exceptID, month: m}
+	k := countKey{personID: strings.ToLower(personID), exceptID: strings.ToLower(exceptID), month: m}
 	if n, ok := c.counts[k]; ok {
 		return n, nil
 	}
@@ -132,7 +162,7 @@ func (c *checker) check(ctx context.Context, s roster.Shift, takerID, listingID 
 			return rules.Report{}, err
 		}
 	}
-	key := strings.ToLower(takerID) + " " + listingID
+	key := strings.ToLower(takerID) + " " + strings.ToLower(listingID)
 	takes, ok := c.takes[key]
 	if !ok {
 		if takes, err = PendingTakes(ctx, c.tx, takerID, listingID); err != nil {

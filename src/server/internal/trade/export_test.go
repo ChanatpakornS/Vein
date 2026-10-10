@@ -19,3 +19,24 @@ func CheckFor(ctx context.Context, tx pgx.Tx, s roster.Shift, takerID, listingID
 	}
 	return c.check(ctx, s, takerID, listingID)
 }
+
+// Checker is the actions' checker, for the tests.
+type Checker struct{ c *checker }
+
+// NewCheckerFor returns the checker an action makes, for the tests.
+func NewCheckerFor(ctx context.Context, tx pgx.Tx, now time.Time) (*Checker, error) {
+	c, err := newChecker(ctx, tx, now)
+	if err != nil {
+		return nil, err
+	}
+	return &Checker{c: c}, nil
+}
+
+// Check runs the checker's check of takerID taking shift s of listing
+// listingID.
+func (c *Checker) Check(ctx context.Context, s roster.Shift, takerID, listingID string) (rules.Report, error) {
+	return c.c.check(ctx, s, takerID, listingID)
+}
+
+// Reset forgets what the checker has read.
+func (c *Checker) Reset() { c.c.reset() }

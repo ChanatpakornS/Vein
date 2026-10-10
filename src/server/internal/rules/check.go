@@ -51,7 +51,9 @@ type Request struct {
 // reading once what its checks share: the unit tree, the time zone and the
 // cutoff, each person, each track's rules, each shift, and each taker's
 // published schedule (AC-59). It sees what the transaction saw when it
-// first read each, so it serves one request's work, not a session's.
+// first read each, so it serves one request's work, not a session's, and
+// its reads are valid only until the transaction first writes: call Reset
+// after a write before checking again.
 type Checker struct {
 	tx     pgx.Tx
 	tree   *org.Tree
@@ -99,6 +101,17 @@ func NewChecker(ctx context.Context, tx pgx.Tx) (*Checker, error) {
 	return &Checker{tx: tx, tree: tree, loc: loc, cutoff: settings.TradeCutoffHours,
 		persons: map[string]people.Person{}, tracks: map[string]trackRules{}, shifts: map[string]roster.Scheduled{},
 		schedules: map[string]schedule{}}, nil
+}
+
+// Reset forgets the shifts, schedules, persons and track rules the
+// Checker has read, so that its next check reads what the transaction has
+// written since. It keeps the unit tree, the time zone and the cutoff,
+// which trading does not write.
+func (c *Checker) Reset() {
+	clear(c.persons)
+	clear(c.tracks)
+	clear(c.shifts)
+	clear(c.schedules)
 }
 
 // Tree returns the unit tree the Checker read.

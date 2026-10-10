@@ -22,45 +22,53 @@ func (f fixture) tradeRaw(t *testing.T, shiftID, takerID string, kind trade.Kind
 	t.Helper()
 	var listing string
 	f.in(t, func(ctx context.Context, tx pgx.Tx) error {
-		var holder *string
-		if err := tx.QueryRow(ctx, "SELECT holder_id::text FROM shifts WHERE id = $1", shiftID).Scan(&holder); err != nil {
-			return err
-		}
-		lister := f.pat.ID
-		if holder != nil {
-			lister = *holder
-		}
-		var request string
-		if err := tx.QueryRow(ctx, `INSERT INTO listings (shift_id, kind, listed_by) VALUES ($1, $2, $3) RETURNING id::text`,
-			shiftID, kind, lister).Scan(&listing); err != nil {
-			return err
-		}
-		if err := tx.QueryRow(ctx, `INSERT INTO trade_requests (listing_id, requester_id) VALUES ($1, $2) RETURNING id::text`,
-			listing, takerID).Scan(&request); err != nil {
-			return err
-		}
-		rs, closed := "picked", "NULL"
-		if state == trade.Approved {
-			rs, closed = "approved", "now()"
-		}
-		if _, err := tx.Exec(ctx, `UPDATE trade_requests SET state = $2, closed_at = `+closed+` WHERE id = $1`, request, rs); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE listings SET state = $2, picked_request_id = $3, closed_at = `+closed+` WHERE id = $1`,
-			listing, state, request); err != nil {
-			return err
-		}
-		if state != trade.Approved {
-			return nil
-		}
-		if _, err := tx.Exec(ctx, "UPDATE shifts SET holder_id = $2, traded_at = now() WHERE id = $1", shiftID, takerID); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `INSERT INTO trade_decisions (shift_id, listing_id, request_id, outcome, decided_by, holder_id, taker_id, results)
-			VALUES ($1, $2, $3, 'approved', $4, $5, $6, '[]')`, shiftID, listing, request, f.pat.ID, holder, takerID)
+		var err error
+		listing, err = f.tradeIn(ctx, tx, shiftID, takerID, kind, state)
 		return err
 	})
 	return listing
+}
+
+// tradeIn writes, in tx, what tradeRaw commits, and returns the listing's
+// ID.
+func (f fixture) tradeIn(ctx context.Context, tx pgx.Tx, shiftID, takerID string, kind trade.Kind, state trade.State) (string, error) {
+	var holder *string
+	if err := tx.QueryRow(ctx, "SELECT holder_id::text FROM shifts WHERE id = $1", shiftID).Scan(&holder); err != nil {
+		return "", err
+	}
+	lister := f.pat.ID
+	if holder != nil {
+		lister = *holder
+	}
+	var listing, request string
+	if err := tx.QueryRow(ctx, `INSERT INTO listings (shift_id, kind, listed_by) VALUES ($1, $2, $3) RETURNING id::text`,
+		shiftID, kind, lister).Scan(&listing); err != nil {
+		return "", err
+	}
+	if err := tx.QueryRow(ctx, `INSERT INTO trade_requests (listing_id, requester_id) VALUES ($1, $2) RETURNING id::text`,
+		listing, takerID).Scan(&request); err != nil {
+		return "", err
+	}
+	rs, closed := "picked", "NULL"
+	if state == trade.Approved {
+		rs, closed = "approved", "now()"
+	}
+	if _, err := tx.Exec(ctx, `UPDATE trade_requests SET state = $2, closed_at = `+closed+` WHERE id = $1`, request, rs); err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE listings SET state = $2, picked_request_id = $3, closed_at = `+closed+` WHERE id = $1`,
+		listing, state, request); err != nil {
+		return "", err
+	}
+	if state != trade.Approved {
+		return listing, nil
+	}
+	if _, err := tx.Exec(ctx, "UPDATE shifts SET holder_id = $2, traded_at = now() WHERE id = $1", shiftID, takerID); err != nil {
+		return "", err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO trade_decisions (shift_id, listing_id, request_id, outcome, decided_by, holder_id, taker_id, results)
+		VALUES ($1, $2, $3, 'approved', $4, $5, $6, '[]')`, shiftID, listing, request, f.pat.ID, holder, takerID)
+	return listing, err
 }
 
 // AC-45: the trade quota counts the trades a person gave and took,
