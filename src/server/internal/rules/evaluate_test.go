@@ -587,3 +587,31 @@ func TestAC42AShiftWithNoIDDropsOnlyItself(t *testing.T) {
 		t.Errorf("rest = %+v, want a failure at 60", got)
 	}
 }
+
+// Default 6 (D8): days in a row fails only when the trade adds a working
+// day; a shift on days already worked passes, however long the run.
+func TestAC42DaysPassWhenTheTradeAddsNoDay(t *testing.T) {
+	settings := only(rules.Days, rules.Defaults(rules.Nursing)[rules.Days])
+	var run []rules.Shift
+	for d := 1; d <= 9; d++ {
+		run = append(run, shift(fmt.Sprint("d", d), "ช", at(d, 7, 0), 8*h))
+	}
+	for _, c := range []struct {
+		name   string
+		s      rules.Shift
+		pass   bool
+		actual string
+	}{
+		{"AC-42/a shift on a day of a run already too long passes", shift("new", "บ", at(5, 17, 0), 4*h), true, "9"},
+		{"AC-42/a night across two worked days passes", shift("new", "ด", at(5, 23, 0), 8*h), true, "9"},
+		{"AC-42/a shift that adds a day to the run fails", shift("new", "ช", at(10, 7, 0), 8*h), false, "10"},
+		{"AC-42/a night that runs into a new day fails", shift("new", "ด", at(9, 23, 0), 8*h), false, "10"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := result(t, evaluate(t, trade(c.s, run, settings)), rules.Days, rules.Taker)
+			if got.Passed != c.pass || got.Actual != c.actual {
+				t.Errorf("days = %+v, want passed %v, actual %s", got, c.pass, c.actual)
+			}
+		})
+	}
+}

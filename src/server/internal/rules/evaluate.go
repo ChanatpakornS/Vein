@@ -171,7 +171,8 @@ var ErrInvalidShift = errors.New("shift does not end after it starts")
 // in; a schedule that already broke a rule elsewhere does not fail the
 // trade. Rest fails only on a side of the shift's duty whose gap the trade
 // makes new or shorter; Duty fails only when the duty that holds the shift
-// is new or longer than it was without it. The shift-type quota cannot rise
+// is new or longer than it was without it; Days fails only when the shift
+// adds a day no other shift has time on. The shift-type quota cannot rise
 // when a shift leaves a schedule, so it is not checked for the holder.
 //
 // A shift in the schedule whose End is not after its Start holds no time:
@@ -296,7 +297,7 @@ func checks(in Input, side Side, p Party, before []Shift) ([]Result, error) {
 			r.Passed, r.Actual = w <= limit, minutes(w)
 		case Days:
 			n := DaysInARow(spans, s, in.Zone)
-			r.Measure, r.Passed, r.Actual = Count, n <= set.Limit, strconv.Itoa(n)
+			r.Measure, r.Passed, r.Actual = Count, n <= set.Limit || !newDay(prior, s, in.Zone), strconv.Itoa(n)
 		case TypeQuota:
 			out = append(out, typeQuotas(set, side, in.Shift, after, in.Zone)...)
 			continue
@@ -421,6 +422,17 @@ func restAdded(prior []Span, s Span) (rest time.Duration, judged, ok bool) {
 		rest = shortest
 	}
 	return rest, judged, ok
+}
+
+// newDay reports whether s has time on a day of loc that prior has none on.
+func newDay(prior []Span, s Span, loc *time.Location) bool {
+	worked := map[time.Time]bool{}
+	for _, p := range prior {
+		for _, d := range days(p, loc) {
+			worked[d] = true
+		}
+	}
+	return slices.ContainsFunc(days(s, loc), func(d time.Time) bool { return !worked[d] })
 }
 
 // dutyAdded returns the length of the duty that holds s once it is added
