@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 8)
 acs: [AC-60, AC-62]
 deferred: []
 depends_on: [VEIN-070]
-status: feedback
+status: dev
 ---
 
 # VEIN-071 — Watch the pilot from outside and report its monthly availability
