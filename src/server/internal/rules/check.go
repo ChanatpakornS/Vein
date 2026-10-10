@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/eligibility"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
@@ -44,12 +45,24 @@ type Request struct {
 // Lookaround of the shift, and evaluates them. Each check fails only where
 // the trade adds to it (Evaluate, D8).
 //
-// A shift of a Draft, and a shift or person of another organisation,
-// return an error wrapping db.ErrNotFound; a taker who holds the shift,
-// ErrOwnShift. Errors of Resolve (ErrUnknownProfile, ErrInvalidSetting) and
-// of Evaluate (ErrInvalidInput for a zero Now, ErrInvalidSetting) are
-// returned wrapped. Check only reads, so it takes no lock.
+// A zero Now returns ErrInvalidInput, and a TakerID that is empty or not a
+// UUID an error wrapping db.ErrNotFound, before anything is read. A shift
+// of a Draft, and a shift or person of another organisation, return an
+// error wrapping db.ErrNotFound; a taker who holds the shift, ErrOwnShift.
+// A vacancy has no holder, so it has no holder results and is never the
+// taker's own shift. Errors of Resolve (ErrUnknownProfile,
+// ErrInvalidSetting) and of Evaluate (ErrInvalidSetting) are returned
+// wrapped. Check only reads, so it takes no lock.
+//
+// Check does not read whether the taker or the holder is active: the
+// caller, trading (Plan 8), refuses a trade by or with a person who is not.
 func Check(ctx context.Context, tx pgx.Tx, req Request) (Report, error) {
+	if req.Now.IsZero() {
+		return Report{}, fmt.Errorf("check: now is zero: %w", ErrInvalidInput)
+	}
+	if err := db.CheckID(req.TakerID); err != nil {
+		return Report{}, fmt.Errorf("check: taker: %w", err)
+	}
 	tree, err := org.LoadTree(ctx, tx)
 	if err != nil {
 		return Report{}, err
@@ -70,7 +83,7 @@ func Check(ctx context.Context, tx pgx.Tx, req Request) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	if strings.EqualFold(s.HolderID, req.TakerID) {
+	if s.HolderID != "" && strings.EqualFold(s.HolderID, req.TakerID) {
 		return Report{}, ErrOwnShift
 	}
 	taker, err := party(ctx, tx, tree, req.TakerID, s.UnitID, req.TakerTrades)
@@ -95,8 +108,15 @@ func Check(ctx context.Context, tx pgx.Tx, req Request) (Report, error) {
 	return Evaluate(in)
 }
 
-// shiftOf returns the part of s the rules need. The quotas take its day and
-// month from Start, in the organisation's zone.
+// shiftOf returns the part of s the rules need. The quotas and Days take
+// its day and month from Start, in the organisation's zone, not from its
+// stored date: Start is the instant the other rules measure, and the
+// taker's schedule will hold shifts of trades (Plan 8) that carry no roster
+// date. The two agree, because roster.Build works Start out from the date
+// in that zone, and no code changes an organisation's time_zone once it is
+// created (org.Insert takes the column's default; org.UpdateSettings
+// writes only the cutoff and the language). A feature that lets the zone
+// change must decide which of the two is authoritative.
 func shiftOf(s roster.Scheduled) Shift {
 	return Shift{ID: s.ID, UnitID: s.UnitID, TrackID: s.TrackID, MinRankLevel: s.MinRankLevel, Code: s.Code,
 		Start: s.StartsAt, End: s.EndsAt}
@@ -104,6 +124,12 @@ func shiftOf(s roster.Scheduled) Shift {
 
 // party reads person personID, a party to a trade of a shift of unit
 // shiftUnitID, with their settings for it and trades before it.
+//
+// A person always has a home unit, so party does not guard against an
+// empty p.HomeUnitID: migration 0004's persons_home_required refuses, at
+// commit, a person added without a home membership and a change or delete
+// that leaves one without, and memberships_unit_fk keeps a unit with
+// members from being deleted.
 func party(ctx context.Context, tx pgx.Tx, tree *org.Tree, personID, shiftUnitID string, trades int) (Party, error) {
 	p, err := people.Get(ctx, tx, personID)
 	if err != nil {
