@@ -233,6 +233,13 @@ which `track.List` returns tracks by name. Its tests' order assertions use
 ASCII names that sort the same under C and en_US, so none of them checks
 an order that depends on the locale.
 
+The tests of the deployment scripts in `src/deploy` run PostgreSQL's
+client programs, `psql`, `pg_dump` and `pg_restore`, from the directory
+`VEIN_PG_BIN` names, such as `/usr/lib/postgresql/17/bin`, or else from
+`PATH`. Their major version must be at least the server's. Without them
+those tests skip; with `VEIN_TEST_REQUIRE_PG_TOOLS=1`, as CI sets, they
+fail instead.
+
 Some tests create databases and roles named `vein_scratch_…`, superuser
 and `BYPASSRLS` roles among them, and drop each when the test ends. A
 killed run leaves them behind: the `cmd/vein-api` tests drop their own
