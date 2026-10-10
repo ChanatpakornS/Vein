@@ -67,3 +67,25 @@ func TestListingStates(t *testing.T) {
 		}
 	}
 }
+
+// A kind the machine does not know is a programming error, such as the
+// zero Listing of an ignored Get error: it is ErrUnknownKind, never the
+// "someone acted first" of ErrAlreadyDecided (AC-52).
+func TestAC52NextRefusesAnUnknownKind(t *testing.T) {
+	for _, kind := range []trade.Kind{"", "swap", "Release"} {
+		for _, e := range []trade.Event{trade.EventPick, trade.EventApprove, trade.EventCancel} {
+			t.Run(fmt.Sprintf("AC-52/kind %q on %s is unknown, not already decided", kind, e), func(t *testing.T) {
+				got, err := trade.Next(kind, trade.Open, e)
+				if !errors.Is(err, trade.ErrUnknownKind) || errors.Is(err, trade.ErrAlreadyDecided) || got != "" {
+					t.Errorf("Next = %q, %v; want ErrUnknownKind", got, err)
+				}
+			})
+		}
+	}
+	t.Run("AC-52/the zero listing is unknown, not already decided", func(t *testing.T) {
+		var l trade.Listing
+		if _, err := trade.Next(l.Kind, l.State, trade.EventPick); !errors.Is(err, trade.ErrUnknownKind) {
+			t.Errorf("Next(zero Listing) = %v; want ErrUnknownKind", err)
+		}
+	})
+}

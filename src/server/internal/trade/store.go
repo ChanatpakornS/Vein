@@ -94,7 +94,8 @@ func getListing(ctx context.Context, tx pgx.Tx, id, suffix string) (Listing, err
 
 // ActiveFor returns shift shiftID's open or pending listing, and whether it
 // has one (AC-27). A shift ID that is not a UUID returns an error wrapping
-// db.ErrNotFound.
+// db.ErrNotFound. false does not prove the shift exists in this
+// organisation: a caller that needs the shift must load it first.
 func ActiveFor(ctx context.Context, tx pgx.Tx, shiftID string) (Listing, bool, error) {
 	if err := db.CheckID(shiftID); err != nil {
 		return Listing{}, false, fmt.Errorf("active listing: shift: %w", err)
@@ -110,7 +111,8 @@ func ActiveFor(ctx context.Context, tx pgx.Tx, shiftID string) (Listing, bool, e
 	return l, true, nil
 }
 
-// Requests returns listing listingID's requests, oldest first.
+// Requests returns listing listingID's requests, oldest first. A missing
+// or foreign listing yields none, not db.ErrNotFound: call Get first.
 func Requests(ctx context.Context, tx pgx.Tx, listingID string) ([]Request, error) {
 	if err := db.CheckID(listingID); err != nil {
 		return nil, fmt.Errorf("requests: listing: %w", err)

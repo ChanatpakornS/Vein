@@ -6,7 +6,10 @@
 // expires.
 package trade
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // State is where a listing is (the story's listing states).
 type State string
@@ -75,6 +78,9 @@ var (
 	// picking, rejecting or dropping on a vacancy, whose pick is the
 	// approval.
 	ErrWrongKind = errors.New("the listing's kind does not allow this")
+	// ErrUnknownKind reports a kind the state machine does not know, such
+	// as the zero Listing's: a programming error, not a conflict.
+	ErrUnknownKind = errors.New("trade: unknown listing kind")
 )
 
 // transitions are the allowed moves, by kind, then state, then event.
@@ -88,17 +94,22 @@ var transitions = map[Kind]map[State]map[Event]State{
 	},
 }
 
-// Next returns the state a listing of kind k in state s moves to on e. An
-// event its kind never allows (picking, rejecting or dropping a picked
+// Next returns the state a listing of kind k in state s moves to on e. A
+// kind the machine does not know returns an error wrapping ErrUnknownKind.
+// An event its kind never allows (picking, rejecting or dropping a picked
 // request of a vacancy) returns
 // ErrWrongKind; any other move the state does not allow returns
 // ErrAlreadyDecided, since only another action can have put the listing
 // there (AC-52).
 func Next(k Kind, s State, e Event) (State, error) {
+	byState, known := transitions[k]
+	if !known {
+		return "", fmt.Errorf("%w %q", ErrUnknownKind, k)
+	}
 	if k == KindVacancy && (e == EventPick || e == EventReject || e == EventDrop) {
 		return "", ErrWrongKind
 	}
-	next, ok := transitions[k][s][e]
+	next, ok := byState[s][e]
 	if !ok {
 		return "", ErrAlreadyDecided
 	}
