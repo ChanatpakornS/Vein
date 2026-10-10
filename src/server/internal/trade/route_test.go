@@ -56,6 +56,14 @@ func TestAC33AC34ADecisionGoesToTheNearestApprovers(t *testing.T) {
 			}
 		})
 	}
+	t.Run("AC-34/an Org Admin assignment at a unit the tree does not hold covers nothing", func(t *testing.T) {
+		// Such as a unit made after the tree was read.
+		stale := append(slices.Clone(holders), rbac.Holder{PersonID: "gil", UnitID: "newward", OrgAdmin: true})
+		got, err := trade.Route(tree, stale, "ward3a", "ann")
+		if err != nil || !slices.Equal(got, []string{"oli"}) {
+			t.Errorf("Route = %v, %v; want [oli]", got, err)
+		}
+	})
 	t.Run("AC-33/an unknown unit is an error", func(t *testing.T) {
 		if _, err := trade.Route(tree, holders, "nowhere"); !errors.Is(err, org.ErrUnknownUnit) {
 			t.Errorf("Route = %v, want ErrUnknownUnit", err)
