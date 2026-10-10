@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 11)
 acs: [AC-12, AC-11]
 deferred: []
 depends_on: [VEIN-062]
-status: qa
+status: dev
 ---
 
 # VEIN-063 — Check the staff screens on a 360 px phone
@@ -66,8 +66,49 @@ This ticket needs `@playwright/test` 1.56.1 as a devDependency, a new package th
 
 ## QA
 
-Pending.
+### Round 1 — FAIL
+
+- **Passing checks:**
+  - typecheck, lint, format:check and build pass.
+  - test:json reports 597 passed.
+  - The Go suite passes.
+- **Playwright:** `pnpm test:e2e` → 32 passed, 4 failed. The same 4 fail on every repeat (`--repeat-each=3`).
+- **Coverage:** the check fails for the ticket (AC-12 and AC-11) and for the plan, where AC-11 fails through those same 4 tests.
+- **New QA tests:** QA added 36 tests in `src/web/e2e/qa.spec.ts` (commit `d3907c3`), 18 each at 320 and 360px.
+  - **Data:** long Thai and Latin unit, rank, person and hospital names, and a shift on every day.
+  - **Fit:** nothing past the screen edge and no inner box scrolling sideways.
+  - **Language and dates:** `lang="th"` and พ.ศ. dates, with no Gregorian year anywhere.
+  - **Buttons:** the nav buttons are whole, on one line, at least 24px, and they work.
+  - **Today:** bold and ringed, not colour alone.
+  - **English:** each screen also checked in English.
+- **Blocking:**
+  1. **English calendar at 360px:** "Next month" spans 256–370px, so the page scrolls sideways by 10px. The cause is this ticket's `shrink-0 whitespace-nowrap` on the nav buttons: both labels plus the heading need about 354px, against 328px of content width. The same tests pass at the base commit `63f6340`.
+  2. **English at 320px:** the calendar overflows by 50px, and the vein list's "Next day", on both tabs, spans 236–329px.
+- **Weak spots in the developer's checks** (QA's spec covers them):
+  - `overflow()` reads only the document's `scrollWidth`, so an inner box that scrolls sideways passes;
+  - the today test checks only bold;
+  - the dashboard test checks no date;
+  - the unit-tab test checks neither the selected tab nor the vacancy.
+- **Checks that held:** each check can fail, as shown in scratch worktrees. `vitest.json` survives the e2e run. The lockfile adds only the approved packages.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+**Blocking:**
+- **B1 (QA):** with `shrink-0 whitespace-nowrap`, the nav buttons overflow in English: the calendar at 360px, and the calendar and both vein-list tabs at 320px. The nav must fit at 320px and 360px in both languages, with each label whole on one line.
+- **B2:** `e2e/export.ts:37`: an unmocked API call answers 599 but fails no test, so a check can pass on an error state. Record the misses and assert there are none after each test.
+- **B3:** `phone.spec.ts:149/:176`: overflow is read once, right after the first text shows, before fonts and layout settle. Wait for `document.fonts.ready` and poll.
+- **B4:** `phone.spec.ts:137`: the calendar's check text is the single character `ด`, which a weekday label can match. Use an exact mocked label, and on the dashboard and detail assert that the mocked data rendered.
+
+**Ride-alongs:**
+- `export.ts:44`: resolve the path and keep it under `out/`, because `%2f` escapes after URL normalisation.
+- `export.ts:50`: narrow the bare catch to ENOENT, and say "run pnpm build" when `out/` is missing.
+
+**Non-blocking (left):**
+- `export.ts:8`: the MIME table lacks `.map`, `.png`, `.webp`, `.woff` and `.webmanifest`.
+- `phone.spec.ts:154`: `lines()` compares rect tops, which is fragile with Thai marks.
+- `phone.spec.ts:173`: use `nth(i)` rather than the snapshot from `buttons.all()`.
+- The developer's `overflow()` misses inner boxes that scroll sideways. QA covers it.
+
