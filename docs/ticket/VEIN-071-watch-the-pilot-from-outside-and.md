@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 8)
 acs: [AC-60, AC-62]
 deferred: []
 depends_on: [VEIN-070]
-status: dev
+status: done
 ---
 
 # VEIN-071 — Watch the pilot from outside and report its monthly availability
@@ -81,6 +81,72 @@ The ticket is committed and its checks pass. One plan change clashes with QA's r
 **Orchestrator decision on the held change:** not taken. The monitor stack is applied from an operator's machine, not the server, so the release keeps only the Bangkok stack's files and QA's archive list stands. The held diff was stashed, not applied.
 
 
+### Round 2
+
+Items 3–5 and the template and runbook half of item 2 are committed, and every check passes on that commit. Item 1, the `--no-fail-on-empty-changeset` flag, clashes with QA's exact list of deploy arguments, so it is held back uncommitted, as you asked.
+
+**Commits:** `204a158` VEIN-071 fix: prove alerts arrive, state the monitor's limits, drop the fixed budget name (not pushed; both trailers included)
+
+**Files:**
+- /home/user/Vein/src/deploy/aws/monitor.json (committed)
+  - New outputs `AlertsTopicArn` (Ref Alerts) and `PilotDownAlarmName` (Ref PilotDown), alongside `HealthCheckId`.
+  - `AlarmDescription` now says the alarm fires about 4 minutes into an outage (3 failed checks 30 s apart, then 2 one-minute periods), emails once, then once more on recovery.
+  - The fixed `BudgetName` is removed, so CloudFormation names the budget.
+  - Still exactly the five resources QA pinned.
+- /home/user/Vein/src/deploy/README.md (committed)
+  - The alarm bullet now gives the detection time as about 4 minutes.
+  - A new list, "What the monitor does not do":
+    - one email per outage, with no reminders;
+    - a "down" email and a recovery email once at creation, before Route 53 has data;
+    - no certificate check by the HTTPS check, with an `openssl s_client … | openssl x509 -noout -enddate` command to read the expiry by hand each month;
+    - no forecast budget alert until about 5 weeks of billing history.
+  - The deploy step now records all three outputs.
+  - New **(human, required)** step: `aws sns list-subscriptions-by-topic --region us-east-1 --topic-arn <AlertsTopicArn output> --query 'Subscriptions[].SubscriptionArn' --output text`. It must print an ARN, not `PendingConfirmation`, and must be re-checked whenever `AlertEmail` changes.
+  - New **(human, required, once)** alarm drill: `aws cloudwatch set-alarm-state --region us-east-1 --alarm-name <PilotDownAlarmName output> --state-value ALARM --state-reason "VEIN-071 alarm drill"`. Both emails' times go in the go-live record.
+- /home/user/Vein/src/server/cmd/vein-api/monitor_test.go (committed). Three new tests; I saw each fail before the fix:
+  - `TestAC60TheAlertsAreProvedToArrive`: the two new outputs, and that the README carries the confirmation and drill commands.
+  - `TestAC60TheAlarmStatesItsDetectionTime`
+  - `TestAC60TheBudgetHasNoFixedName`
+- /home/user/Vein/src/deploy/aws/deploy-monitor.sh (held, uncommitted)
+- /home/user/Vein/src/server/cmd/vein-api/monitor_test.go (held, uncommitted): a one-line change to my own expectation for the flag.
+
+**Held change (blocking item 1):**
+- **Where:** left uncommitted in the working tree and saved at /tmp/claude-0/-home-user-Vein/7106330e-5570-5329-9fb0-e141f6421103/scratchpad/vein071_held.diff
+- **What it does:** deploy-monitor.sh's deploy call gets `--no-fail-on-empty-changeset`, matching VEIN-070's deploy-stack.sh, and its header says an unchanged re-run succeeds and prints the outputs again. My `TestAC62TheMonitorsScriptsReachOnlyUSEast1` expects the flag; with the held change applied it passes.
+- **What fails:** one assertion in QA's file, which I did not edit:
+  - Test: `TestAC62QA071DeployMonitor/AC-62/with_no_parameters_it_passes_no_overrides,_from_any_directory`
+  - `vein071_qa_acceptance_test.go:469: aws was run as [["cloudformation" "deploy" "--region" "us-east-1" "--stack-name" "vein-pilot-monitor" "--template-file" "monitor.json" "--no-fail-on-empty-changeset"] [... describe-stacks ...]] want [["cloudformation" "deploy" "--region" "us-east-1" "--stack-name" "vein-pilot-monitor" "--template-file" "monitor.json"] [... describe-stacks ...]]`
+  - The want is at lines 464–467. QA's other two DeployMonitor subtests still pass with the flag.
+- **To finish it:** QA adds `"--no-fail-on-empty-changeset"` to the deploy line at line 464, then you commit the held diff.
+- **To undo it:** `git checkout -- src/deploy/aws/deploy-monitor.sh src/server/cmd/vein-api/monitor_test.go`.
+
+**Checks** (all on commit 204a158, before the held change was applied):
+- `cd src/server && gofmt -l .` → exit 0, prints nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → every package ok, including all QA acceptance files. Postgres was already up on 55432.
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-071 --check` → exit 0. AC-60 has 208 passing tests and AC-62 has 66. Check: PASS.
+- `python3 -m json.tool monitor.json` → valid JSON. `sh -n deploy-monitor.sh` (held version) → no errors.
+- Leftovers: 0 `vein_scratch_%` roles and 0 such databases (counted as `vein`), and no `dist/` directory.
+- With the held change applied: `go test -race -run 'TestAC62TheMonitorsScriptsReachOnlyUSEast1|TestAC62QA071DeployMonitor'` → FAIL, only the QA subtest quoted above.
+
+**Plan deviations:**
+1. I added a second output, `PilotDownAlarmName`, because the drill's `set-alarm-state` needs the alarm's name and CloudFormation generates it.
+2. The certificate note includes a by-hand openssl expiry check. The feedback only asked for the limitation to be stated.
+
+**Feedback addressed:**
+- 1, the flag → held, see above.
+- 2, unconfirmed subscription → topic ARN output, the required confirmation step with the `PendingConfirmation` check, and the alarm drill in the runbook (committed).
+- 3, detection time and email behaviour → `AlarmDescription` and README now say about 4 minutes, the "down" email at creation, and one email per outage.
+- 4, limits → README notes the certificate is not validated and the forecast alert needs about 5 weeks of history.
+- 5, budget name → `BudgetName` removed.
+
+**Not done:**
+- Committing item 1, until QA updates the pinned argument list.
+- The non-blocking items, as instructed.
+- Nothing ran against AWS. shellcheck, cfn-lint and `validate-template` remain the by-hand (human) checks.
+
+The held change for item 1 was committed by the orchestrator as `9912e0e`, after QA updated its own deploy-call assertion in `5e358ec`.
+
 ## QA
 
 ### Round 1
@@ -146,3 +212,6 @@ QA: PASS. Code review: `code-improver` over 98e5f76..8991fd3 (notes kept outside
 
 **Non-blocking** (recorded for VEIN-072 and the story review): availability.sh does not refuse a month that has not ended (it would count the unelapsed hours as down; QA's tests use future months), counts the hours before the stack existed as down, prints a figure rounded to 2 decimals while comparing the unrounded one (QA pins this), and does not cap extra datapoints at 100%; a failing `aws` passes its own exit code through. The region check in the tests reads only lines that start an `aws` call.
 
+### Round 2
+
+QA round 2: PASS (`5e358ec` updates QA's deploy-call assertion to the decided flag). Verified by the orchestrator: items 2 to 5 are in `204a158` (the topic ARN and alarm name outputs, the required confirmation step and alarm drill, the wording, no fixed budget name); the held change matched the developer's saved diff, the full suite passes on it, and it is committed as `9912e0e`; the coverage check for VEIN-071 passes (AC-60 and AC-62 pass). No blocking items remain.
