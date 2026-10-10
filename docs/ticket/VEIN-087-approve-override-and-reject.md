@@ -52,6 +52,8 @@ The approver's decision (D3, D4, D8, D20).
 
 - Carried from VEIN-082 reviews 1 and 3: Approve and Reject compare the request ID the approver saw with picked_request_id under the listing lock; the decision's shift and taker are checked against the listing and request in Go.
 
+- Carried from VEIN-084 review 2: if a check reuses the checker after a decision write in the same transaction, call its reset first.
+
 ## Implementation
 
 Pending.
