@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 2)
 acs: [AC-33, AC-34]
 deferred: []
 depends_on: [VEIN-082]
-status: todo
+status: dev
 ---
 
 # VEIN-083 — Route a trade to its approvers
