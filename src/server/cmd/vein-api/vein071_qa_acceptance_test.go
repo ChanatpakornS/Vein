@@ -461,7 +461,8 @@ func TestAC62QA071DeployMonitor(t *testing.T) {
 			t.Fatalf("deploy-monitor.sh: %v\n%s", err, out)
 		}
 		want := [][]string{
-			{"cloudformation", "deploy", "--region", "us-east-1", "--stack-name", "vein-pilot-monitor", "--template-file", "monitor.json"},
+			{"cloudformation", "deploy", "--region", "us-east-1", "--stack-name", "vein-pilot-monitor", "--template-file", "monitor.json",
+				"--no-fail-on-empty-changeset"},
 			{"cloudformation", "describe-stacks", "--region", "us-east-1", "--stack-name", "vein-pilot-monitor",
 				"--query", "Stacks[0].Outputs", "--output", "table"},
 		}
