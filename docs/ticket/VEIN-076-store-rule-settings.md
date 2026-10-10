@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-7-rule-engine.md (Task 4)
 acs: [AC-43, AC-44, AC-58]
 deferred: []
 depends_on: [VEIN-075]
-status: dev
+status: done
 ---
 
 # VEIN-076 — Store rule settings
@@ -80,6 +80,63 @@ VEIN-076 is done: rule settings are now stored per track and unit, with migratio
 
 **Not done:** None.
 
+
+### Round 2
+
+Items 1–4 and 6 are fixed and committed. Item 5 is not committed, because it breaks two of QA's assertions. Its diff is saved and the working tree is clean. QA's test that was failing, `TestAC43QAStoredRowsTheShapeAllows/AC-43/a stored type quota of no entries is refused`, now passes.
+
+**Commits:** `89a3eaf` VEIN-076 fix: lock and atomic writes in Set and Clear, refuse empty stored quotas (on top of `5434ee9`)
+
+**Files:**
+- /home/user/Vein/src/server/internal/rules/resolve.go
+- /home/user/Vein/src/server/internal/rules/resolve_test.go
+- /home/user/Vein/src/server/internal/rules/store.go
+- /home/user/Vein/src/server/internal/rules/store_test.go
+
+**Checks (run this round, src/server, Postgres at 127.0.0.1:55432):**
+- `gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, all 20 packages ok
+- psql query for `vein_scratch_%` roles and databases → exit 0, nothing left
+- `git diff --quiet -- src/server/go.mod src/server/go.sum` → exit 0, no packages added
+- After restoring the tree, `go test -race -count=1 ./internal/rules` → ok
+
+**Test-first:** I wrote every new test before the fix and saw each fail for the expected reason. For example, `Set`/`Clear` finished without waiting for the lock, `Clear` returned the old 600-minute row, and `SetTrackProfile` returned `nursing` and nil. All pass after the fix.
+
+**Feedback addressed:**
+1. **Empty stored quota, and quotas on other rules.**
+   - Fix: `validRow` now refuses a type-quota row with no entries (nil or `[]`). It also refuses quota entries on any other rule, toggles included; this check runs before the toggle early-return.
+   - Tests: 4 new cases in `TestAC43ResolveRejectsAnInvalidRow`, plus QA's test.
+2. **Organisation lock.**
+   - Fix: `Set` calls `org.LockOrg` after `Validate` and `pathTo` and before it reads the rows. I kept validation first so an invalid setting is still refused before the database is reached. `Clear` also calls `org.LockOrg`. `Set`'s doc comment says the caller must read the tree after taking the lock.
+   - Tests in `TestAC43SetAndClearTakeTheOrganisationsLock`:
+     - "AC-43/Set waits for a lock above taken meanwhile": another transaction holds the lock and writes a locked row above; `Set` waits, then returns `ErrLockedAbove`.
+     - "AC-43/Clear waits for the organisation's lock".
+3. **`Clear` reads then deletes.**
+   - Fix: one `DELETE ... RETURNING` inside the savepoint; `pgx.ErrNoRows` becomes nil, nil. The row scan moved into a shared `scanRow` and `rowColumns`, which `Rows` uses too.
+   - Tests:
+     - "AC-43/a Clear racing a Set deletes and returns the row the Set stored": the Set's 700 is returned, not the old 600.
+     - "AC-43/a Set racing a Clear replaces nothing".
+   - Both use a new `dbFixture.race` helper built on `testdb.WaitUntilBlockedBy`.
+4. **`Set` drops the cause.**
+   - Fix: `fmt.Errorf("unit: %w: %w", db.ErrNotFound, err)`.
+   - Test: `TestAC43SetAtAUnitTheTreeDoesNotHoldKeepsTheCause` checks the error is both `db.ErrNotFound` and `org.ErrUnknownUnit`.
+6. **`SetTrackProfile` ignores rows changed.**
+   - Fix: one `UPDATE ... FROM (SELECT ... FOR UPDATE) ... RETURNING o.rule_defaults`; no row gives `db.ErrNotFound`. It also checks the track ID before the query, as `TrackProfile` does.
+   - Tests:
+     - `TestAC44SetTrackProfileRacingAnotherReturnsWhatItReplaced`: returns `medicine`, the value committed while it waited.
+     - `TestAC44SetTrackProfileOfATrackDeletedMeanwhileIsNotFound`.
+
+**Plan deviations:**
+- `Clear` now checks the track ID format itself; the `Rows` call that used to do this is gone.
+- `LockOrg` in `Set` comes after `Validate`, not first as the review's snippet had it, for the reason under item 2.
+- Migration 0018 and its pin are unchanged (item 7 not taken).
+
+**Not done:**
+- Item 5 (`Clear` returns `ErrNotFound` for another organisation's track or unit, like `Set`) is held.
+  - It contradicts QA's `TestAC58QAAnotherOrganisationsRuleSettingsCannotBeChanged`. Line 280 expects `Clear(other.nursing, other.ward)` to return nil, nil, and line 288 expects `Clear(f.nursing, other.ward)` to return no error. With the change, both return `db.ErrNotFound`, and the test fails at lines 281 and 289.
+  - The change and its test, `TestAC58ClearOfAnotherOrganisationsTrackOrUnitIsNotFound`, are saved in /tmp/claude-0/-home-user-Vein/7106330e-5570-5329-9fb0-e141f6421103/scratchpad/vein076_held.diff. It applies cleanly on `89a3eaf`.
+  - I reverted the working tree so the branch stays green. To take item 5, QA's assertions need to change first.
 
 ## QA
 
@@ -161,3 +218,10 @@ QA's verdict is FAIL (83b9a76, with 87 SQL cases). One AC-43 test fails: a store
 **Not taken**
 7. Tightening `rule_settings_shape` in migration 0018 would change its pinned SHA-256 and the plan's verified migration. Item 1 already covers the read side.
 
+### Round 2 verification
+
+- Commit 89a3eaf fixes blocking items 1 to 4 and ride-along 6. QA's previously failing test now passes.
+- Ride-along 5 was dropped by the orchestrator. It conflicts with QA's AC-58 test, which expects `Clear` on another organisation's track or unit to clear nothing and return no error. Both behaviours reveal nothing about another organisation, so AC-58 holds either way. VEIN-078's handler checks the track and unit before calling `Clear`. The held diff stays in the scratchpad and is not applied.
+- `gofmt -l .` printed nothing, `go vet ./...` was clean, and `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` passed in all 20 packages. No scratch roles or databases were left.
+- Coverage `--ticket VEIN-076 --check`: pass 3, Check: PASS.
+- Done in round 2.
