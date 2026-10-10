@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-7-rule-engine.md (Task 7)
 acs: [AC-44, AC-43, AC-07]
 deferred: []
 depends_on: [VEIN-078]
-status: dev
+status: done
 ---
 
 # VEIN-079 — Show a track's rules in the browser
@@ -62,6 +62,41 @@ The rules step now shows a track's rules at a unit, loaded from the server. All 
 
 **Not done:** None. Changing, locking and clearing rules in the browser belongs to VEIN-080.
 
+
+### Round 2
+
+All five findings are fixed, each with a new test. All the web checks pass and the work is in one commit. None of the fixes conflicted with QA's tests, so there is no held diff. I did not push.
+
+**Commits:** `46e5b6c` VEIN-079 fix: check the URL's track and unit, show loading, offer defaults only at the root
+
+**Files:**
+- /home/user/Vein/src/web/src/screens/RulesScreen.tsx
+- /home/user/Vein/src/web/src/screens/RulesScreen.test.tsx (4 new tests)
+- /home/user/Vein/src/web/src/i18n/en.json and /home/user/Vein/src/web/src/i18n/th.json (new key `rules.value.none`, set to "—" in both)
+
+**Checks** (run in src/web this round):
+- Red step: `npx vitest run src/screens/RulesScreen.test.tsx` → 4 failed, 7 passed. Each new test failed for the reason it targets.
+- After the fix: `RulesScreen.test.tsx` and `Rules.qa.test.tsx` → 18 passed.
+- `pnpm format:check` → exit 0
+- `pnpm lint` → exit 0
+- `pnpm typecheck` → exit 0
+- `pnpm test` → exit 0: 46 files, 610 tests passed
+- `pnpm check:api` → exit 0
+- `pnpm build` → exit 0, and `/admin/rules` is in the export
+- I did not touch the server, so I did not run the Go checks.
+
+**Feedback addressed:**
+1. Unchecked `?track=` / `?unit=` → each is used only if it is in the loaded tracks or units list. Otherwise the page falls back to the first track and the root (the first unit), as RosterScreen does. Test: `AC-43 falls back to the first track and the root for a track or unit that is not listed`. It checks both selects and that only `nursing root` was asked for.
+2. No loading state → `{(tracks.isPending || units.isPending || rules.isLoading) && <p>{t('app.loading')}</p>}` sits above the error message. I did not use keepPreviousData. Test: `AC-43 shows that the rules are loading while another unit is asked for`. It holds the ward's GET /rules open and checks that "Loading…" shows, then goes away.
+3. Defaults select shown at every unit → it, and its mutation error, now render only when `unitId === rootId`. Test: `AC-44 offers to switch the defaults only at the root`. It opens at the ward with no select, switches to the root and the select appears, and no PUT is sent.
+4. (ride-along) A missing limit showed as 0 → it now shows "—" for rest, duty, week, days and trade_quota. Test: `AC-43 shows a dash for a missing limit and the id of a unit not listed`.
+5. (ride-along) An unlisted source unit showed '' → the unit's id is shown instead, covered by the same test.
+
+**Plan deviations:**
+- The review suggested a literal '—'. The TypeScript standards forbid user-facing string literals in components, so I added the dash as an i18n key in both language files.
+- For finding 3 the review also suggested a test with a failing PUT at a non-root unit. The select is no longer shown there, so that PUT cannot happen. The new test instead proves that no select is shown and no PUT is sent.
+
+**Not done:** None. The non-blocking point (an Org Admin below the root should open at their own unit) is still left for the story review, as the feedback recorded.
 
 ## QA
 
@@ -138,3 +173,9 @@ QA verdict: PASS (881a6f6). QA restored three proofs that were lost when VEIN-04
 **Non-blocking, recorded for the story review**
 - An Org Admin below the root who opens /admin/rules with no unit in the link sees the root's refusal first. This follows the plan, but opening at the admin's own unit would be friendlier.
 
+### Round 2 verification
+
+- Commit 46e5b6c fixes all three blocking items and both ride-alongs. QA's file is unchanged since 881a6f6, and only web files changed.
+- `pnpm format:check`, `lint`, `typecheck`, `check:api` and `test:json` all passed.
+- Coverage `--ticket VEIN-079 --check`: pass 3, Check: PASS.
+- Done in round 2.
