@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 5)
 acs: [AC-60]
 deferred: []
 depends_on: [VEIN-067]
-status: todo
+status: dev
 ---
 
 # VEIN-068 — Package a release and run it under systemd
