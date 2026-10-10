@@ -1,0 +1,190 @@
+import { expect, test } from '@playwright/test';
+import type { Locator } from '@playwright/test';
+import { overflow, serveExport, type Api } from './export';
+
+// AC-12: the staff screens fit a 360 px phone in Thai, the longer of the
+// two languages, with long names: no page scrolls sideways. AC-11: the
+// dates are Thai, with Buddhist-era years.
+
+const ward = {
+  id: '00000000-0000-4000-8000-000000000003',
+  parentId: '00000000-0000-4000-8000-000000000002',
+  name: 'หอผู้ป่วยอายุรกรรมหญิงชั้นห้าตึกเฉลิมพระเกียรติ',
+  boundary: false,
+};
+const units = [
+  { id: '00000000-0000-4000-8000-000000000001', name: 'โรงพยาบาลวัฒนา', boundary: true },
+  {
+    id: '00000000-0000-4000-8000-000000000002',
+    parentId: '00000000-0000-4000-8000-000000000001',
+    name: 'กลุ่มงานการพยาบาลผู้ป่วยอายุรกรรม',
+    boundary: true,
+  },
+  ward,
+];
+const nursing = {
+  id: '00000000-0000-4000-8000-000000000010',
+  name: 'พยาบาลวิชาชีพ',
+  ranks: [
+    { id: '00000000-0000-4000-8000-000000000012', name: 'พยาบาลวิชาชีพชำนาญการพิเศษ', level: 2 },
+  ],
+};
+const night = {
+  id: '00000000-0000-4000-8000-000000000021',
+  code: 'ด',
+  label: 'เวรดึกต่อเนื่องข้ามวัน',
+  start: '20:00',
+  lengthMinutes: 720,
+  colour: '#1e3a8a',
+  trackId: nursing.id,
+};
+const me = {
+  id: '6f1c2a52-6a0e-4c47-9d1a-0b5f7f2b1e01',
+  staffId: 'A0001',
+  name: 'สมศรีสุดาวรรณ ประเสริฐวงศ์ตระกูลไพบูลย์',
+};
+const date = '2026-11-03';
+const shift = {
+  id: '00000000-0000-4000-8000-000000000062',
+  unitId: ward.id,
+  date,
+  shiftTypeId: night.id,
+  trackId: nursing.id,
+  minRankId: nursing.ranks[0]?.id ?? '',
+  startsAt: `${date}T20:00:00+07:00`,
+  endsAt: '2026-11-04T08:00:00+07:00',
+  holder: { id: me.id, name: me.name },
+  status: 'rostered',
+};
+const veins = { timeZone: 'Asia/Bangkok', shifts: [shift] };
+
+const api: Api = {
+  'GET /api/v1/session': {
+    person: me,
+    passwordSet: true,
+    lineLinked: false,
+    lineAvailable: true,
+    grants: [],
+    units: [ward.id],
+  },
+  'GET /api/v1/org': {
+    name: 'โรงพยาบาลวัฒนาเฉลิมพระเกียรติ',
+    slug: 'wattana',
+    defaultLanguage: 'th',
+    timeZone: 'Asia/Bangkok',
+  },
+  'GET /api/v1/notifications': {
+    unread: 1,
+    notices: [
+      {
+        id: '00000000-0000-4000-8000-000000000071',
+        kind: 'roster.published',
+        createdAt: '2026-10-20T10:00:00+07:00',
+        read: false,
+        roster: {
+          id: '00000000-0000-4000-8000-000000000050',
+          unitId: ward.id,
+          unitName: ward.name,
+          month: '2026-11',
+        },
+      },
+    ],
+  },
+  'GET /api/v1/units': units,
+  'GET /api/v1/tracks': [nursing],
+  'GET /api/v1/shift-types': [night],
+  'GET /api/v1/my-shifts': veins,
+  'GET /api/v1/unit-shifts': {
+    timeZone: 'Asia/Bangkok',
+    shifts: [
+      shift,
+      {
+        ...shift,
+        id: '00000000-0000-4000-8000-000000000064',
+        holder: undefined,
+        status: 'vacancy',
+      },
+    ],
+  },
+  [`GET /api/v1/shifts/${shift.id}`]: {
+    ...shift,
+    rosterStatus: 'published',
+    timeZone: 'Asia/Bangkok',
+    history: [
+      {
+        at: '2026-10-20T09:00:00+07:00',
+        action: 'shift.created',
+        actor: 'รัชนีพรรณ หัวหน้าหอผู้ป่วยอายุรกรรม',
+        changes: [
+          { field: 'date', to: date },
+          { field: 'shiftType', to: night.id },
+          { field: 'holder', to: me.name },
+        ],
+      },
+      {
+        at: '2026-10-20T10:00:00+07:00',
+        action: 'roster.published',
+        actor: 'รัชนีพรรณ',
+        changes: [],
+      },
+    ],
+  },
+};
+
+// Each page, the Thai text it must show, and the long name it must wrap.
+const pages: [string, string, RegExp, string][] = [
+  ['the dashboard', '/', /เวร 7 วันข้างหน้า/, ward.name],
+  ['the calendar', '/calendar?month=2026-11', /พฤศจิกายน 2569/, 'ด'],
+  ['the vein list', `/shifts?date=${date}`, /3 พฤศจิกายน พ\.ศ\. 2569/, me.name],
+  ['the unit’s vein list', `/shifts?date=${date}&tab=unit`, /3 พฤศจิกายน พ\.ศ\. 2569/, me.name],
+  ['the shift', `/shifts/detail?id=${shift.id}`, /3 พ\.ย\. 2569/, nursing.ranks[0]?.name ?? ''],
+];
+
+for (const [name, path, thai, long] of pages) {
+  test(`AC-12 ${name} fits a 360 px phone in Thai (AC-11)`, async ({ page }) => {
+    await serveExport(page, api);
+    await page.goto(path);
+    await expect(page.getByText(thai).first()).toBeVisible();
+    await expect(page.getByText(long).first()).toBeVisible();
+    expect(await overflow(page)).toBe(0);
+  });
+}
+
+// lines is how many lines the text of a button takes.
+async function lines(button: Locator): Promise<number> {
+  return button.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+  });
+}
+
+// A button that breaks its label across two lines splits a Thai phrase, as
+// "วัน / ก่อน" does, which reads badly on a phone (AC-12).
+for (const [name, path, nav] of [
+  ['the vein list', `/shifts?date=${date}`, 'วัน'],
+  ['the calendar', '/calendar?month=2026-11', 'เดือน'],
+] as const) {
+  test(`AC-12 the buttons of ${name} keep their Thai labels on one line`, async ({ page }) => {
+    await serveExport(page, api);
+    await page.goto(path);
+    const buttons = page.getByRole('navigation', { name: nav, exact: true }).getByRole('button');
+    await expect(buttons).toHaveCount(2);
+    for (const button of await buttons.all()) {
+      expect(await lines(button)).toBe(1);
+    }
+    expect(await overflow(page)).toBe(0);
+  });
+}
+
+// A phone's screen in sunlight washes out a pale background, so the
+// calendar marks today in a way that does not rest on colour alone (AC-12).
+test('AC-12 the calendar marks today in bold, not by colour alone', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-03T09:00:00+07:00'));
+  await serveExport(page, api);
+  await page.goto('/calendar?month=2026-11');
+  const today = page.locator('a[aria-current="date"]');
+  await expect(today).toHaveCount(1);
+  const weight = await today.evaluate((el) => Number(getComputedStyle(el).fontWeight));
+  expect(weight).toBeGreaterThanOrEqual(600);
+});

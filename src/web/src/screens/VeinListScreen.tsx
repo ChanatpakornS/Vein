@@ -50,7 +50,7 @@ export function VeinListScreen() {
           <button
             type="button"
             disabled={!isDate(addDays(date, -1))}
-            className="rounded border border-slate-400 px-3 py-1 disabled:opacity-50"
+            className="shrink-0 rounded border border-slate-400 px-3 py-1 whitespace-nowrap disabled:opacity-50"
             onClick={() => {
               setParams({ date: addDays(date, -1) });
             }}
@@ -61,7 +61,7 @@ export function VeinListScreen() {
           <button
             type="button"
             disabled={!isDate(addDays(date, 1))}
-            className="rounded border border-slate-400 px-3 py-1 disabled:opacity-50"
+            className="shrink-0 rounded border border-slate-400 px-3 py-1 whitespace-nowrap disabled:opacity-50"
             onClick={() => {
               setParams({ date: addDays(date, 1) });
             }}

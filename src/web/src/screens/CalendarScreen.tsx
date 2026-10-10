@@ -61,7 +61,7 @@ export function CalendarScreen() {
           <button
             type="button"
             disabled={!isMonth(before)}
-            className="rounded border border-slate-400 px-3 py-1 disabled:opacity-50"
+            className="shrink-0 rounded border border-slate-400 px-3 py-1 whitespace-nowrap disabled:opacity-50"
             onClick={() => {
               setParams({ month: before });
             }}
@@ -72,7 +72,7 @@ export function CalendarScreen() {
           <button
             type="button"
             disabled={!isMonth(after)}
-            className="rounded border border-slate-400 px-3 py-1 disabled:opacity-50"
+            className="shrink-0 rounded border border-slate-400 px-3 py-1 whitespace-nowrap disabled:opacity-50"
             onClick={() => {
               setParams({ month: after });
             }}
@@ -121,7 +121,7 @@ export function CalendarScreen() {
                           codes,
                         })}
                         aria-current={date === today ? 'date' : undefined}
-                        className="flex h-full flex-col gap-1 p-1 aria-[current=date]:bg-slate-100"
+                        className="flex h-full flex-col gap-1 p-1 aria-[current=date]:bg-slate-100 aria-[current=date]:font-bold aria-[current=date]:ring-2 aria-[current=date]:ring-slate-800 aria-[current=date]:ring-inset"
                       >
                         <span aria-hidden="true">{day}</span>
                         {mine.map((s) => (
