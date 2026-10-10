@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-7-rule-engine.md (Task 6)
 acs: [AC-43, AC-44, AC-06, AC-50, AC-58]
 deferred: []
 depends_on: [VEIN-077]
-status: feedback
+status: dev
 ---
 
 # VEIN-078 — Edit rules over the API
