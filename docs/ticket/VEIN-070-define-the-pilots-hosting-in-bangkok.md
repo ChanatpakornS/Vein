@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 7)
 acs: [AC-62, AC-60]
 deferred: []
 depends_on: [VEIN-069]
-status: qa
+status: feedback
 ---
 
 # VEIN-070 — Define the pilot's hosting in Bangkok
@@ -77,8 +77,89 @@ The hosting definition for Bangkok is written and committed, and both checks pas
 
 ## QA
 
-Pending.
+### Round 1
+
+**Verdict:** FAIL. The only failure is the one you predicted. `build-release.sh` does not ship `deploy/aws/` yet, so the updated VEIN-068 archive test fails. Every check of the hosting itself passes.
+
+**Commands:**
+- `cd src/server && gofmt -l .` → exit 0, prints nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 -cover ./...` → exit 1. Only `cmd/vein-api` fails, and only in `TestAC60QA068TheReleaseArchive`. Every other package is ok.
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-070 --check --list-tests` → exit 1
+- Clean-up: 0 `vein_scratch_%` roles, 0 such databases, no `dist/`, working tree clean. The test database was already up.
+
+**Tests added or changed:** commit `9bae7c6` "VEIN-070 test: acceptance tests for AC-62, AC-60", with the trailers you gave. Not pushed.
+
+- **New: `/home/user/Vein/src/server/cmd/vein-api/vein070_qa_acceptance_test.go`**
+  - `TestAC62QA070EveryRegionalResourceIsPinnedToBangkok`: the region rule is the only rule and has no condition; no other region or partition is named anywhere, ARNs included; no key replicates, copies or names a region; no global or cross-region resource type and no Transform; the only data stores are Database, DumpBucket and Server.
+  - `TestAC62QA070TheScriptsCallAWSOnlyInBangkok`: runs both scripts with a stub `aws`, with `AWS_REGION` and `AWS_DEFAULT_REGION` set to other regions and no credentials.
+    - `deploy-stack.sh`: the exact deploy and describe calls, run from the script's own directory, with and without parameters.
+    - `upload-backup.sh`: the exact `s3 cp` call; refuses an unset bucket or two dumps without calling aws; exits non-zero when aws fails.
+    - Neither script holds credentials or region variables, and both are executable.
+  - `TestAC60QA070TheDatabase`: not public, only its own security group, encrypted PostgreSQL 17 on gp3, backups kept for `DatabaseBackupDays`, deletion protection, a final snapshot (Snapshot deletion and replace policies). Backups start at 01:00 and maintenance at Monday 02:00 Bangkok time, worked out from the UTC windows. RDS keeps the admin's password.
+  - `TestAC62QA070TheDumpBucket`: all four public-access blocks, no ACL, website or CORS settings; default encryption; versioning on; a rule expiring every object after `DumpRetentionDays`; the only bucket policy denies `s3:*` without TLS on the bucket and its objects, and allows nothing.
+  - `TestAC62QA070TheSecurityGroups`: the server group takes exactly 80 and 443, IPv4 and IPv6. The database group takes exactly 5432 from the server group. There are no separate ingress or egress resources, no SSH key pair, and no all-protocol rules.
+  - `TestAC62QA070LeastPrivilege`: one role, assumable only by EC2. The only managed policy is `AmazonSSMManagedInstanceCore`. The inline grants are exactly `s3:PutObject` on `${DumpBucket.Arn}/*` and `secretsmanager:GetSecretValue` on the three passwords: no action wildcards, no `*` resource, no NotAction or NotResource. The instance profile holds only that role.
+  - `TestAC60QA070TheServerAutoRecovers`: the recover and reboot alarms watch `Ref Server` in AWS/EC2 and fire on Maximum ≥ 1. The fixed address is attached to the server; its disk is encrypted gp3; IMDSv2 only.
+  - `TestAC62QA070NoSecretInTheTemplate`: no secret-like key has a literal value; no access-key pattern, PEM block, `{{resolve:`, or long token; the two passwords are generated (length ≥ 32); outputs give secrets only by ARN.
+  - `TestAC60QA070TheParametersHaveTheRecommendedDefaults`: t4g.small, db.t4g.micro, 20 GiB, `DatabaseBackupDays` 14 (7 to 35), `DumpRetentionDays` 35, the AL2023 arm64 image, and a PostgreSQL 17 version its pattern accepts. VpcId and the subnets have no default. Every Ref, GetAtt and Sub target exists, and every parameter is used.
+  - I checked these tests catch real errors on a scratch copy of the repo: a public database, port 22 opened, `s3:*`, a `ReplicaRegions` entry, TLS-only flipped, a literal `MasterUserPassword`, a changed default, and a recovery alarm on the wrong instance. Each made tests fail. The scratch copy was deleted.
+- **Changed: `/home/user/Vein/src/server/cmd/vein-api/vein068_qa_acceptance_test.go`**, as you decided:
+  - `TestAC60QA068TheReleaseArchive` now expects `deploy/aws/pilot.json`, plus `deploy/aws/deploy-stack.sh` and `deploy/aws/upload-backup.sh` with mode 0111. The "no extra files" and "same as src/" checks still apply.
+  - `TestAC60QA068TheEnvTemplates` now also accepts keys read by `src/deploy/aws/*.sh`.
+  - Every other assertion is unchanged.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-62 | `TestAC62QA070*` (6 functions), the developer's `TestAC62EveryStoreOfAnOrganisationsDataIsInThailand` and `TestAC62UploadBackupCopiesADumpOnlyToTheBucketInBangkok`: 46 tests | pass |
+| AC-60 (this ticket's part) | `TestAC60QA070TheDatabase`, `TestAC60QA070TheServerAutoRecovers`, `TestAC60QA070TheParametersHaveTheRecommendedDefaults`, `TestAC60TheHostingRecoversFromAFailedServer` | pass |
+| AC-60 (release carries aws/) | `TestAC60QA068TheReleaseArchive/AC-60/{amd64,arm64}/AC-60/the_archive_holds_bin/vein-api,_web/,_deploy/_and_VERSION,_the_scripts_executable` | **fail** (expected) |
+
+**Blocking findings:**
+1. AC-60, Plan 6 Task 7 ("The release now carries `aws/`"): the archive should hold `deploy/aws/{pilot.json,deploy-stack.sh,upload-backup.sh}` with the scripts executable. It holds none of them, because `build-release.sh` is unchanged (plan deviation 1). This is your decision applied, not a regression. Evidence, for both amd64 and arm64:
+   `vein068_qa_acceptance_test.go:267: deploy/aws/pilot.json is missing or not a regular file`, the same for `deploy-stack.sh` and `upload-backup.sh`, plus the line-290 "differs from src/deploy/aws/..." follow-on for each.
+   - For the developer's next round:
+     - `build-release.sh`: copy `aws/` and `chmod 0755` the two scripts.
+     - `owner.env.example`: point back to `/opt/vein/current/deploy/aws/upload-backup.sh` and add a commented `#VEIN_BACKUP_BUCKET=`.
+     - README: drop the manual copy step.
+   - `TestAC60QA068TheEnvTemplates` passes today only because that key is not in the template yet. It will accept the key once added.
+
+**Regressions:** None.
+
+**Coverage check:** `Check: FAIL (VEIN-070 AC-60 fail)`. AC-60 has 149 passing and 5 failing tests, all 5 in `TestAC60QA068TheReleaseArchive`; AC-62 has 46 passing. Nothing was skipped.
+
+**Line coverage:** not a gate.
+- vein-api: not reported, because its package failed.
+- 74–80%: notice 74.3%, testdb 74.8%, rbac 79.2%.
+- 80–90%: sheet 80.6%, line 81.8%, audit 83.3%, auth 84.3%, shifttype 86.4%, httpapi 87.6%.
+- 90% and up: roster 90.0%, rosterimport 90.1%, db 90.5%, people 91.3%, org 94.0%, track 95.2%, eligibility 96.1%, names 100%, staffimport 100%.
+
+**Things the plan does not define (reported, not asserted):**
+- With versioning on, an expired dump stays as an old version for another 7 days (`NoncurrentVersionExpiration` 7), so it really lasts about `DumpRetentionDays` + 7 days. `DumpRetentionDays` allows 7 to 400.
+- If the stack is deleted, the bucket and its dumps are kept (`DumpBucket` has DeletionPolicy and UpdateReplacePolicy Retain).
+- Neither security group sets outbound rules, so all outbound traffic is allowed by default.
+- The database is in one zone only (`MultiAZ: false`).
+- The secrets use Secrets Manager's default AWS-managed key.
+- `deploy-stack.sh`: reading the script, a failed deploy stops it before `describe-stacks` because of `set -e`. I did not test this.
+- `pilot.json` matches the plan's JSON exactly; the only diff is the code-fence line.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+QA: FAIL, on the one assertion the orchestrator asked QA to add (the release must carry `deploy/aws/`, as the plan says). Code review: `code-improver` over a289dc3..6777d7b (notes kept outside the repo). Triage by the orchestrator:
+
+**Blocking:**
+1. QA FAIL: `build-release.sh` does not ship `deploy/aws/`. Fix: copy `aws/` into the release with the two scripts 0755; point `owner.env.example` at `/opt/vein/current/deploy/aws/upload-backup.sh` with a commented `#VEIN_BACKUP_BUCKET=` line; drop the README's manual copy step.
+2. `pilot.json` `ServerImageId` is an SSM "latest" parameter, which CloudFormation re-resolves on every update, so a routine redeploy after AWS publishes a new image replaces the only server and destroys its disk (local dumps, certificates, `/etc/vein`). Fix: a plain `AWS::EC2::Image::Id` parameter with no default; the runbook's (human) step looks the current AL2023 arm64 image up once in ap-southeast-7 and passes it on every deploy. This changes an assertion in QA's `vein070_qa_acceptance_test.go` (the image default), so the developer holds it uncommitted and QA updates its own test first.
+3. `pilot.json` pins `DatabaseEngineVersion` 17.10 while `AutoMinorVersionUpgrade` is true, so after RDS upgrades the minor version the next stack update asks for a downgrade and fails. Fix: `AutoMinorVersionUpgrade: false`, and a runbook step for deliberate minor upgrades (change the parameter, redeploy).
+4. `pilot.json` `ServerRole` can read the RDS master secret, so any process on the host, a compromised vein-api included, can fetch the admin's credentials through the instance metadata and bypass row-level security. Fix: drop the master secret from the role; the admin runs `sql/roles.sql` once with an operator's own credentials through Session Manager, as a (human) runbook step. This changes QA's least-privilege assertion (three passwords to two), so it is held with item 2.
+
+**Ride-along:**
+5. `OwnerPassword` and `AppPassword`: `DeletionPolicy` and `UpdateReplacePolicy` Retain, so a stack deletion does not orphan the retained database and bucket.
+6. `DumpBucket` lifecycle: `AbortIncompleteMultipartUpload` after 1 day.
+7. `Server.MetadataOptions`: `HttpPutResponseHopLimit: 1`.
+
+**Non-blocking** (recorded for VEIN-072 and the story review): termination protection on the stack (a runbook step rather than a third call in `deploy-stack.sh`, whose calls QA pins); `--` before the dump path in `upload-backup.sh` (the path comes from `backup.sh`; QA pins the call); the maintenance window sits next to the nightly dump time; the region check in `hosting_test.go` reads only lines starting with `aws `. QA observations: an expired dump lingers 7 more days as a noncurrent version; outbound traffic is unrestricted; the database is single-zone; the secrets use the AWS-managed key.
+
