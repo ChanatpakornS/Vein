@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 2)
 acs: [AC-33, AC-34]
 deferred: []
 depends_on: [VEIN-082]
-status: qa
+status: feedback
 ---
 
 # VEIN-083 — Route a trade to its approvers
@@ -64,8 +64,80 @@ I implemented VEIN-083 test-first from plan 8, Task 2, and committed it. All che
 
 ## QA
 
-Pending.
+### Round 1
+
+**Verdict:** PASS
+
+Everything passed, including the 6 acceptance tests I added. No test was skipped (0 `--- SKIP` lines in `trade` and `rbac`), and no `vein_scratch_%` roles or databases are left (0 of each).
+
+**Commands:**
+- `cd src/server && gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 -cover ./...` → exit 0, all 21 packages ok
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-083 --check --list-tests` → exit 0
+- `go test -count=1 -v ./internal/trade ./internal/rbac | grep -c -- '--- SKIP'` → 0
+- Scratch leftovers at 127.0.0.1:55432 (`pg_roles` / `pg_database` like `vein_scratch_%`) → 0 / 0
+
+**Tests added:** `TestAC33AC34QARoutingReadsOnlyThisOrgsActiveApprovers`, with 6 subtests, in `/home/user/Vein/src/server/internal/trade/route_qa_acceptance_test.go`, commit `4f32492`. They run on the test database and fill gaps the developer's tests left:
+- Roles without `trade.approve` don't count: Staff, Roster Manager, Rule Override, and a custom role with only `roster.manage` and `roster.view`.
+- `HoldersOf` lists exactly this organisation's approvers.
+- Another organisation's approvers, and its Org Admins, are never chosen, not even as the fallback.
+- When the shift's holder and the picked requester are both at the same ancestor level, both are left out and that level still decides through the person who remains.
+- An inactive Org Admin is not the fallback.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-33 | `TestAC33AC34ADecisionGoesToTheNearestApprovers/AC-33/*` (4 subtests: the shift's unit decides, nearest ancestor, Org Admin assignment makes no level, unknown unit is an error) | pass |
+| AC-33 | `TestAC33ApproversAreReadFromTheRoleAssignments` (PostgreSQL: built-in and custom roles, a deactivated approver is skipped) | pass |
+| AC-33 | `TestAC33AC34QARoutingReadsOnlyThisOrgsActiveApprovers/AC-33/a_role_without_trade.approve_makes_no_approver,_so_it_falls_to_the_Org_Admins`, `.../AC-33/HoldersOf_lists_only_this_org's_assignments_that_hold_the_permission`, `.../AC-33/another_organisation's_approvers_never_decide` | pass |
+| AC-34 | `TestAC33AC34ADecisionGoesToTheNearestApprovers/AC-34/*` (5 subtests: a party is excluded and it goes up, a level with someone left keeps it, falls to the Org Admins over the unit, an Org Admin who is a party is excluded, nobody left gives an empty result) | pass |
+| AC-34 | `TestAC33AC34QARoutingReadsOnlyThisOrgsActiveApprovers/AC-34/another_organisation's_Org_Admins_are_never_the_fallback`, `.../AC-34/the_holder_and_the_picked_requester_at_one_level_are_both_left_out`, `.../AC-34/an_inactive_Org_Admin_is_not_the_fallback` | pass |
+
+The parts the ticket defers (the decision notices to Task 5, the approvals queue to Task 11) were not tested.
+
+**Regressions:** None
+**Coverage check:** Check: PASS
+**Line coverage** (reported, not a gate):
+
+| Package | Coverage |
+|---|---|
+| trade | 92.3% |
+| rbac | 74.8% |
+| cmd/vein-api | 98.1% |
+| audit | 83.3% |
+| auth | 84.3% |
+| db | 90.5% |
+| eligibility | 96.1% |
+| httpapi | 88.0% |
+| line | 81.8% |
+| names | 100.0% |
+| notice | 74.3% |
+| org | 94.0% |
+| people | 91.3% |
+| roster | 84.5% |
+| rosterimport | 90.1% |
+| rules | 94.2% |
+| sheet | 80.6% |
+| shifttype | 86.4% |
+| staffimport | 100.0% |
+| testdb | 74.8% |
+| track | 95.2% |
+
+Only my test file was committed. Nothing was pushed and no packages were added.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+QA verdict: PASS (4f32492). QA's tests cover review findings 3 and 4: an inactive Org Admin, roles without `trade.approve`, and another organisation's approvers.
+
+**Blocking**
+1. Review 1: `Route` drops every error from `tree.Contains`. Skip only `org.ErrUnknownUnit`, which means an assignment at a unit the tree does not hold, and return any other error. Stop ignoring the `ok` from the tree lookup, and test it.
+
+**Ride-along**
+2. Review 2: document that an empty result from `Route` and `Approvers` means nobody can decide.
+
+**Carried to VEIN-086**
+- Review 2: when the decision route is empty, a pick must be refused with a clear error. An example is a sole Org Admin who is also the holder. It must not leave the listing pending with nobody told. The notice-only callers (home-unit approvers) may still accept an empty result.
+
