@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 5)
 acs: [AC-60]
 deferred: []
 depends_on: [VEIN-067]
-status: dev
+status: done
 ---
 
 # VEIN-068 — Package a release and run it under systemd
@@ -74,6 +74,70 @@ VEIN-068 is built and committed, not pushed. All three checks pass, and VEIN-064
 - `build-release.sh arm64` was not built; only amd64 was.
 - `shellcheck` was not run because it is not installed.
 
+
+### Round 2
+
+All six blocking items and all four ride-alongs (7–10) are fixed and committed in one commit, not pushed. Every check passes, QA's acceptance file included, and it is unedited. No fix conflicted with a QA test, so nothing was left uncommitted.
+
+**Commits:** `0063296` VEIN-068 fix: roll back a failed migrate, keep the live release, refuse unfinished settings, bound the one-shots
+
+**Files:**
+- /home/user/Vein/src/deploy/install.sh
+- /home/user/Vein/src/deploy/build-release.sh
+- /home/user/Vein/src/deploy/systemd/vein-migrate.service
+- /home/user/Vein/src/deploy/systemd/vein-backup.service
+- /home/user/Vein/src/deploy/README.md (Release and Install sections, roll back, the test paragraph)
+- /home/user/Vein/.gitignore (outside `src/`; feedback item 10 names it)
+- /home/user/Vein/src/server/cmd/vein-api/install_test.go (new)
+- /home/user/Vein/src/server/cmd/vein-api/build_release_test.go (new)
+
+**Checks:**
+- `cd src/server && gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, all 19 packages ok. This includes `vein068_qa_acceptance_test.go`, which builds the real amd64 and arm64 releases and runs `sha256sum -c` and its `systemd-analyze verify`.
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py ... --ticket VEIN-068 --check` → exit 0. AC-60: 131 tests pass, 0 skipped. Check: PASS.
+- `systemd-analyze verify --root=<scratch>` on all four units → exit 0, printed nothing. A control copy with a bad `TimeoutStartSec` was reported, so a clean run means something.
+- `dash -n` on `install.sh` and `build-release.sh` → both parse. shellcheck is not installed.
+- After the tests, nothing on the host changed:
+  - there is no `/etc/vein`, `/opt/vein`, `/var/backups/vein` or `/etc/systemd/system/vein-*`;
+  - there is no `vein` or `vein-owner` user;
+  - there is no `dist/`;
+  - 0 `vein_scratch_%` roles and 0 such databases.
+
+**Feedback addressed:**
+1. **Failed migrate** → `current` points back at the release it pointed at before. On a first install, `current` is removed. If a same-version release had been moved aside, it is put back. Tests: `TestAC60InstallShRollsBackAFailedMigrate`, 3 subtests.
+2. **Same-version rerun or in-place rollback** → install.sh compares the release's real path (`pwd -P`) with the target and skips the copy when they match. Otherwise the old directory is moved to `.old` and removed only after migrate succeeds. Tests: `TestAC60InstallShKeepsTheLiveRelease`, 4 subtests (rerun from `releases/v1`, rerun through `current`, roll back to v1, a rebuilt v1).
+3. **umask and env file modes** → `umask 022`, `/opt/vein` and `/opt/vein/releases` are created 0755, and the copied release gets `chmod -R u+rwX,go+rX,go-w`. Both env files are set to root:root 0600 on every run. Tests: `TestAC60InstallShIgnoresRootsUmask` (run under umask 077 from a release whose files are 0600/0700; a hand-made 0644 `vein.env` owned by vein is set back).
+4. **Placeholders and pgpass files** → before `current` moves, install.sh refuses:
+   - a `<...>` on a line that is not a comment;
+   - each env file's `PGPASSFILE` when it is unset or missing, not owned by its unit's user, or not mode 600 or 400.
+   
+   Tests: `TestAC60InstallShRefusesUnfinishedSettings`. The cases are placeholders in each file, a placeholder in a comment, modes 0644, 0640 and 0604, the wrong owner (root, or vein for the owner's file), a missing file, and 0400 accepted.
+5. **One-shot timeouts** → `TimeoutStartSec=15min` on migrate and `2h` on backup, plus `UMask=0077` on both. Test: `TestAC60TheOneShotsCannotHang`.
+6. **sha256sum missing** → falls back to `shasum -a 256`, sets `COPYFILE_DISABLE=1` for tar, and an EXIT trap (with HUP, INT and TERM traps) removes the stage, plus the archive and checksum on failure. Tests: `TestAC60BuildReleaseOnAnyMaintainersMachine`. One subtest builds with `sha256sum` absent from PATH: the checksum line is exact and `sha256sum -c` accepts it. Another shows a failed build leaves `dist/` empty.
+7. **Executable bits** → the stage gets `chmod 0755` on the binary and the three scripts, plus a mode normalisation. Test: scripts checked out 0644 still ship 0755.
+8. **Restart check** → after the restart, install.sh runs `sleep 3`, then `systemctl is-active --quiet vein-api.service`. If it is not active, it exits 1 and points at `journalctl -u vein-api`. Test: a subtest in `TestAC60InstallShInstallsAndRunsARelease`.
+9. **One-shot hardening** → empty `CapabilityBoundingSet=`, `PrivateDevices`, `ProtectKernelTunables`, `ProtectKernelModules`, `ProtectControlGroups` and `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`, all checked by the same unit test.
+10. **Filled-in env files** → `.gitignore` adds `/src/deploy/*.env`. I checked that a stray `src/deploy/x.env` stays untracked.
+
+The non-blocking items were left alone.
+
+**Plan deviations:**
+1. **How install.sh is tested.** A root prefix would have broken QA's pinned literal lines: `install -d -m 0700 -o vein-owner -g vein-owner /var/backups/vein` and `install -m 0600 -o root -g root "$release/deploy/$f.example" "/etc/vein/$f"`. A prefix also cannot make `install -o vein` work without the users existing on the host. So install.sh keeps its real paths, and the tests run it in `unshare --mount --propagation private`:
+   - `/opt` and `/var/backups` are bind-mounted from scratch directories;
+   - `/etc` is an overlay whose writes land in a scratch upper directory;
+   - `systemctl`, `useradd` and `sleep` are stubs on PATH;
+   - a guard exits 99, before install.sh runs, unless marker files show the scratch mounts are in place.
+   
+   These tests need Linux and root, and skip otherwise (for example on macOS). Here they run.
+2. **`build_release_test.go` stubs the toolchain.** It runs the real `build-release.sh` with stub `go`, `pnpm` and `git`, so it takes seconds. QA's test still does the real builds.
+3. **Small additions beyond the listed fixes, in the same spirit:**
+   - `umask 022` and mode normalisation in `build-release.sh`. `cp -R` keeps a source file's 0600 whatever the umask, so a checkout made under umask 077 would otherwise ship files vein cannot read.
+   - install.sh moves the env-file and pgpass checks before the release copy, so a refused run changes nothing under `/opt/vein`.
+
+**Not done:**
+- install.sh has still never run on a real systemd host. Its first real run is the (human) go-live step.
+- shellcheck was not run because it is not installed. Only `dash -n` was.
 
 ## QA
 
@@ -179,3 +243,6 @@ QA: PASS. Code review: `code-improver` over f9603fd..e1d3cf9 (notes kept outside
 
 **Non-blocking** (recorded for the story review or VEIN-072): a reproducible archive (sorted entries, fixed mtimes, `gzip -n`) and refusing a `-dirty` tree; pruning old releases; further vein-api hardening (`SystemCallFilter` and the like), which needs a real start test; `Restart=always` with `RestartSec=2` and no start limit (QA pins this); the first backup after a fresh install is up to a day away; `vein-backup.service` sets no `VEIN_PG_BIN`. QA observation for go-live (VEIN-072): with the TLS lines commented out until Let's Encrypt is approved, the server serves plain HTTP on :8080 while cookies are still Secure, so sign-in would not work in that interim setup.
 
+### Round 2
+
+Verified by the orchestrator on 0063296: `gofmt -l .` clean, `go vet ./...` exit 0, `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` every package ok (QA's VEIN-068 tests unedited and passing), coverage check for VEIN-068 passes, and the host is unchanged afterwards (no `/etc/vein`, `/opt/vein`, `/var/backups/vein`, `vein` user or `dist/`; no `vein_scratch_%` roles or databases). Blocking items 1 to 6 and ride-alongs 7 to 10 are fixed. No blocking items remain. Recorded: the install.sh tests need Linux and root (they run it inside a private mount namespace) and skip elsewhere, so a non-root CI runner will not exercise them.
