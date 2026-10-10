@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 1)
 acs: [AC-27, AC-52, AC-58]
 deferred: []
 depends_on: [VEIN-081]
-status: feedback
+status: dev
 ---
 
 # VEIN-082 — Store listings, requests and decisions
