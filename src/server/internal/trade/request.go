@@ -218,8 +218,10 @@ func Withdraw(ctx context.Context, tx pgx.Tx, requesterID, requestID string, now
 // (AC-28, AC-53), and returns it. The approvers the pick was routed to,
 // the holder and r's requester left out as Pick leaves them, are told
 // with a notice of kind, and listing.reopened is recorded for actor. Every
-// path that returns a pending listing to OPEN goes through it. A listing
-// no longer pending with r picked returns ErrAlreadyDecided.
+// path that drops a pick its requester withdrew or Vein declined goes
+// through it; an approver's rejection (Reject) unpicks itself and records
+// listing.rejected instead. A listing no longer pending with r picked
+// returns ErrAlreadyDecided.
 func reopen(ctx context.Context, tx pgx.Tx, actor audit.Actor, tree *org.Tree, l Listing, s roster.Shift, r Request,
 	kind notice.Kind) (Listing, error) {
 	to, err := unpick(ctx, tx, l, r.ID)

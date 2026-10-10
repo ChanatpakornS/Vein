@@ -59,3 +59,12 @@ var ErrNotClosed = errNotClosed
 
 // PickRequest runs pickRequest, for the tests.
 func PickRequest(ctx context.Context, tx pgx.Tx, id string) error { return pickRequest(ctx, tx, id) }
+
+// ErrMismatch is errMismatch, for the tests.
+var ErrMismatch = errMismatch
+
+// WriteDecision writes a rejection by approverID of request r of listing
+// l, of shift s, at at, for the tests.
+func WriteDecision(ctx context.Context, tx pgx.Tx, l Listing, s roster.Shift, r Request, approverID string, at time.Time) error {
+	return writeDecision(ctx, tx, decided{listing: l, shift: s, request: r, outcome: "rejected", by: approverID, at: at})
+}

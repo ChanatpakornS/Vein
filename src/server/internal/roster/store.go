@@ -365,6 +365,37 @@ func Change(ctx context.Context, tx pgx.Tx, id string, s NewShift) (Shift, error
 	return out, nil
 }
 
+// Hand gives shift id to person holderID, as an approved trade or a
+// reassignment does (AC-36, AC-40), and returns the shift as it now is: it
+// counts as traded from at, and keeps its rostered holder, so that a new
+// import recognises it and never changes it (AC-16). Its minimum rank and
+// track do not change (AC-15). The caller checks the trade first, holding
+// the shift's lock (LockShift) and the organisation's (org.LockOrg), as for
+// Add. A shift or person that is not the organisation's returns an error
+// wrapping db.ErrNotFound. It writes in a savepoint, so a refusal leaves tx
+// usable.
+func Hand(ctx context.Context, tx pgx.Tx, id, holderID string, at time.Time) (Shift, error) {
+	for _, ref := range []string{id, holderID} {
+		if err := db.CheckID(ref); err != nil {
+			return Shift{}, fmt.Errorf("hand shift: %w", err)
+		}
+	}
+	var out Shift
+	err := db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		var err error
+		out, err = scanShift(sp.QueryRow(ctx, `
+			UPDATE shifts SET holder_id = $2, traded_at = $3 WHERE id = $1 RETURNING `+shiftColumns, id, holderID, at))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("shift %q: %w", id, db.ErrNotFound)
+		}
+		return writeError(err)
+	})
+	if err != nil {
+		return Shift{}, fmt.Errorf("hand shift: %w", err)
+	}
+	return out, nil
+}
+
 // overlapWithin returns an error wrapping ErrOverlap if two of shifts of
 // one holder share a moment. Sorted by holder, then start, a shift overlaps
 // an earlier one of its holder exactly when it starts before the latest end
