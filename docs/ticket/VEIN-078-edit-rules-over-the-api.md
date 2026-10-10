@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-7-rule-engine.md (Task 6)
 acs: [AC-43, AC-44, AC-06, AC-50, AC-58]
 deferred: []
 depends_on: [VEIN-077]
-status: dev
+status: done
 ---
 
 # VEIN-078 — Edit rules over the API
@@ -77,6 +77,87 @@ The four rule routes are in and all checks pass. The rules can be read, set, cle
 - I did not run `.claude/scripts/ac_coverage.py` with test results (`--run`/`--results`), which is QA's step. Without results it reports "Tests read: 0". The new tests carry AC-06, AC-43, AC-44, AC-50 and AC-58 in their names (`TestAC44…`, `TestAC43…`, `TestAC06…`, `TestAC58…`, subtests `AC-50/…`, `AC-58/…`).
 - No packages were added; go.mod, go.sum and pnpm-lock.yaml are unchanged.
 
+
+### Round 2
+
+I fixed the blocking item, but QA's tests in `vein078_acceptance_test.go` (a64ed48) send PUT bodies that the new rule refuses. As you instructed, I committed nothing. The change is in the working tree, and the diff is saved to `/tmp/claude-0/-home-user-Vein/7106330e-5570-5329-9fb0-e141f6421103/scratchpad/vein078_held.diff` (348 lines). Before this change can be committed, QA has to add `"locked":false` (or `true`) to the bodies listed below.
+
+**Commits:** none
+
+**Files (uncommitted):**
+- `/home/user/Vein/src/server/internal/httpapi/rules.go`
+  - In `ruleChangeBody`, `Severity`, `Limit`, `On` and `Locked` are now pointers.
+  - A new `setting(rule)` method refuses a field the rule does not use, and a toggle with no `on`, with 422 `rule_field_invalid` and `params.field`. A missing `limit` wraps `rules.ErrInvalidLimit`, so it answers 422 `rule_limit_invalid`. A missing `severity` still answers `rule_severity_invalid` through `rules.Validate`.
+  - `setRule` refuses a missing `locked` with 422 `rule_field_invalid` (field `locked`).
+  - Order of checks: authorize (403), track (404), unknown rule (404), fields the rule does not use, missing values and bounds (422), missing `locked` (422), then `rules.Set` (409).
+- `/home/user/Vein/src/server/internal/httpapi/rules_test.go`
+  - My existing PUT bodies now send `locked`.
+  - New `TestAC43ARuleChangeNamesEveryFieldTheRuleUses` covers:
+    - trade_quota with no limit, and a null limit
+    - a check with no severity
+    - a toggle with no `on`
+    - a check, a toggle and type_quota each with no `locked`
+    - `on` on a check, `quotas` on rest, `limit` on type_quota, `severity` and `limit` on a toggle
+    - after the refusals, Surgery's lock is still in place, no trade_quota row was written, and no `rule.set` event was recorded
+    - a full body still sets a trade quota of 0 and a locked toggle
+- `/home/user/Vein/src/server/internal/httpapi/openapi.json` (edited by hand): `RuleChange` now has `"required": ["locked"]` and a description. The `setRule` summary lists the new 422 code.
+- `/home/user/Vein/src/web/src/api/schema.ts`: regenerated with `pnpm gen:api`. `RuleChange.locked` is now required.
+- `/home/user/Vein/src/web/src/i18n/en.json`, `/home/user/Vein/src/web/src/i18n/th.json`: a new `error.rule_field_invalid` text with `{{field}}`.
+
+**Checks** (all run in this round, on the uncommitted tree):
+- Test-first red run: 10 of the new cases failed for the expected reason, 200 instead of 422. The 'check without locked' case had lifted Surgery's lock.
+- `cd src/server && gofmt -l .` → exit 0, printed nothing.
+- `go vet ./...` → exit 0.
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → **exit 1**.
+  - 19 of 20 packages pass.
+  - `internal/httpapi` fails only in QA's `TestAC43ResolutionAndBoundsOverTheAPI`, `TestAC06RuleRoutesFollowTheRoleAtTheUnit`, `TestAC50RuleChangesAreAuditedWithBeforeAndAfter` and `TestAC58RulesStayInTheirOrganisation`. Each gets 422 `rule_field_invalid` `{"field":"locked"}` where it wants 200.
+  - All my tests and the 403 sweep in `vein023_acceptance_test.go` pass.
+- `cd src/web && pnpm format:check` → exit 0.
+- `pnpm lint` → exit 0.
+- `pnpm typecheck` → exit 0.
+- `pnpm test` → exit 0, 44 files, 597 tests passed.
+- `pnpm check:api` → exit 0.
+- Leftover `vein_scratch_%` roles or databases (psql as vein@127.0.0.1:55432/vein_test against `pg_roles` and `pg_database`) → none.
+
+**QA requests that break** (all are in `src/server/internal/httpapi/vein078_acceptance_test.go`, and all leave out `locked`):
+
+`qa078Put` calls `o.t.Fatalf` on the parent test, so the run shows only the first break in each test (lines 222, 424, 472, 572). I listed the rest by reading every request against the order of checks above.
+
+Want 200, get 422 `rule_field_invalid` (locked):
+- `TestAC43ResolutionAndBoundsOverTheAPI`:
+  - Lines 222, 223, 230 (rest).
+  - Lines 247, 263, 272, 273, 277 (duty).
+  - Line 292, the 10 in-bounds cases: rest 1 and 2880, duty 1 and 2880, week 1 and 10080, days 1 and 31, trade_quota 0 and 100.
+  - Line 316, week with each of block, override, warn and off (4 requests).
+  - Line 358, the type_quota cases "10 lines", "4 codes", "0 days" and "31 days".
+- `TestAC06RuleRoutesFollowTheRoleAtTheUnit`:
+  - Lines 424 and 425 (rest).
+  - Line 458: `{"severity":"block","limit":3000}` on week, expected 200. This request leaves `locked` out to lift a lock, which is exactly the behaviour the round-1 feedback forbids, so this test contradicts the feedback.
+- `TestAC50RuleChangesAreAuditedWithBeforeAndAfter`: lines 472 and 473 (rest), and line 476 `{"on":false}` on on_top.
+- `TestAC58RulesStayInTheirOrganisation`: line 572 (rest).
+
+Want 409 `rule_locked`, get 422 `rule_field_invalid` (locked), because the body is checked before the lock above:
+- Lines 256 and 269 (duty) in AC43.
+- Line 452 (days) in AC06.
+- Line 506 (rest) in AC50.
+
+Unaffected: the 403 cases (lines 398/407, 433, 434, 448, 510), the 404 cases (371, 380, 382, 581, 582), and the 422 cases that want `rule_limit_invalid`, `rule_severity_invalid` or `rule_quota_invalid` (lines 292, 326, 358, 508). Their checks come before the `locked` check.
+
+**Plan deviations:**
+- New error code `rule_field_invalid` (422, with `params.field`). It covers a missing `on`, a missing `locked`, and any field the rule does not use. The feedback named no code for these; a missing limit uses `rule_limit_invalid`, as the feedback asked.
+- `severity` is also a pointer, so a severity sent for a toggle can be refused as a field the rule does not use.
+- `quotas` stays a slice; `null` reads as absent, and `[]` on type_quota still answers `rule_quota_invalid`.
+- The `locked` check runs after value validation and before `rules.Set`. So a value error keeps its own code, and a body without `locked` answers 422 even at a unit below a lock.
+
+**Feedback addressed:**
+- Blocking 1:
+  - `limit`, `on` and `locked` are now required pointers. A missing `limit` answers 422 `rule_limit_invalid`. A missing `on` or `locked`, or a field the rule does not use, answers 422 `rule_field_invalid`.
+  - openapi.json is updated by hand, and schema.ts is regenerated.
+  - The regression tests are in `TestAC43ARuleChangeNamesEveryFieldTheRuleUses`.
+
+**Not done:**
+- Nothing is committed, as you instructed. QA needs to add `locked` to the bodies listed above; the test at line 458 needs `"locked":false` and should then still pass.
+- After that, the held diff can be committed as `VEIN-078 fix: require every field a rule uses, and locked, in the rule PUT body`.
 
 ## QA
 
@@ -164,3 +245,10 @@ QA verdict: PASS (a64ed48). The code review and QA both found the same gap: PUT 
 **Non-blocking, recorded**
 - DELETE at a unit below a lock removes that unit's own row, which does not count. PUT there answers 409. Removing a row that does not count changes nothing in effect, so DELETE stays allowed.
 
+### Round 2 verification
+
+- QA updated its PUT bodies to send `locked` and added refusal cases in 714a0ec. The developer's held change matched vein078_held.diff exactly and was committed as 0a55622.
+- `gofmt -l .` printed nothing, `go vet ./...` was clean, and `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` passed in all 20 packages. The web checks `pnpm format:check`, `lint`, `typecheck`, `check:api` and `test:json` all passed. No scratch roles or databases were left.
+- Coverage `--ticket VEIN-078 --check`: pass 5, Check: PASS.
+- VEIN-079 and VEIN-080 must send the full body, `locked` included.
+- Done in round 2.
