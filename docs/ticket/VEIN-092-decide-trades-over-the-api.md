@@ -54,6 +54,8 @@ Seven `permitted` routes for approvers (D3, D16, D17).
 
 - Carried from VEIN-087 review 1: use `trade.KeepsWrites(err)` to commit the transaction before reporting an error that carries writes (expiry, AC-53 declines).
 
+- Carried from VEIN-088 review 5: read the shift (`roster.GetShift`) to authorise Approve Trade and Rule Override at its unit before calling Candidates or Reassign. On ErrNotEligible, ErrBlocked, ErrOverrideRequired and ErrOverrideNotAllowed return the report from the error path too.
+
 ## Implementation
 
 Pending.

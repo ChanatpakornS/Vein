@@ -52,6 +52,8 @@ Six `member` routes that check `trade.participate` themselves (D16).
 
 - Carried from VEIN-086 review 4: Pick and Review write AC-53 declines then return ErrNotEligible; confirm keepDeclines commits them for every such route and test it at the handler.
 
+- Carried from VEIN-088 review 5: read the shift (`roster.GetShift`) to authorise at its unit before calling Candidates or Reassign. On ErrNotEligible, ErrBlocked, ErrOverrideRequired and ErrOverrideNotAllowed return the report from the error path too.
+
 ## Implementation
 
 Pending.

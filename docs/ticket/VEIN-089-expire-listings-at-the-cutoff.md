@@ -42,6 +42,8 @@ Listings expire on time without anyone acting (D9).
 
 - Carried from VEIN-087 review 2: the expiry sweep locks in the order org, then shift, then listing (unlocked listing read to find the shift, then lock the shift, then the listing). Test the sweep racing Approve.
 
+- Carried from VEIN-088 review 5: when Reassign or a decision got there first, closeListing returns ErrAlreadyDecided; the sweep skips that listing and carries on with the batch.
+
 ## Implementation
 
 Pending.
