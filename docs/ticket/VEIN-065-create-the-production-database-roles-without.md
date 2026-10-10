@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 2)
 acs: [AC-58]
 deferred: []
 depends_on: [VEIN-064]
-status: qa
+status: feedback
 ---
 
 # VEIN-065 — Create the production database roles without a superuser
@@ -59,8 +59,69 @@ The production roles script is in place. Its test shows that migrations run unde
 
 ## QA
 
-Pending.
+### Round 1
+
+**Verdict:** PASS
+
+Every AC-58 behaviour this ticket covers is proved by a passing test. The full suite passes with no test skipped, and the coverage check passes. Two cases the ticket and code leave undefined (a role or database that already exists) are reported below as findings, not as failures.
+
+**Commands:**
+- `cd src/server && gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 -cover ./...` → exit 0, all 19 packages ok
+- `python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-065 --check --list-tests` (from the repo root, with `VEIN_TEST_REQUIRE_PG_TOOLS=1`) → exit 0
+- Leftovers: no `vein_scratch_%` role or database remains on 127.0.0.1:55432 (count 0).
+
+**Tests added:** `TestAC58QAProductionRoles` with 9 subtests, in `/home/user/Vein/src/server/cmd/vein-api/vein065_qa_acceptance_test.go`, commit `3feebc4` ("VEIN-065 test: acceptance tests for AC-58", with both trailers; not pushed). I kept the earlier run's file, which was complete and sound. I added one guard: the rerun test now fails if its before-snapshot is missing either role, the SCRAM password hash or the database, so an empty snapshot can no longer pass by comparing equal to itself. No production file was touched.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-58 | `TestAC58TheProductionRolesNeedNoSuperuser` (the developer's 4 subtests) | pass |
+| AC-58 | `TestAC58QAProductionRoles/AC-58/without VEIN_APP_PASSWORD the script stops and creates nothing`: no owner role and no database are created | pass |
+| AC-58 | `.../neither role is superuser, createdb, createrole, replication or bypassrls, and both log in`: checks the owner and vein_app | pass |
+| AC-58 | `.../the database is UTF8 with C, and only vein_app and the owner may connect`: PUBLIC has no CONNECT, TEMPORARY or CREATE; vein_app has CONNECT and TEMPORARY but not CREATE; a third role cannot connect | pass |
+| AC-58 | `.../the admin may SET ROLE to the owner but does not inherit its privileges`: membership has inherit false, set true | pass |
+| AC-58 | `.../a rerun, even with another owner password, leaves roles, passwords and grants unchanged`: the snapshot covers pg_authid attributes and passwords, the database's owner, encoding, collation and ACL, and pg_auth_members; the owner still logs in with its first password | pass |
+| AC-58 | `.../the owner owns every migrated object and vein_app owns none`: every table, view, sequence, function and type in public | pass |
+| AC-58 | `.../every table vein_app can reach has row-level security` | pass |
+| AC-58 | `.../vein_app sees another organisation's row as not there`: as org A, vein_app sees A once and B never; with no org set it sees neither; updating B affects 0 rows | pass |
+| AC-58 | `.../vein_app cannot change the schema, roles or databases`: each of these fails with 42501: CREATE TABLE, SCHEMA, FUNCTION and VIEW; disabling RLS and removing FORCE on orgs; DROP POLICY; DROP TABLE; TRUNCATE; CREATE ROLE; CREATE DATABASE; reading schema_migrations; SET ROLE to the owner | pass |
+
+**Blocking findings:** None.
+
+**Findings with no defined outcome (reported, not judged):** I probed these with a throwaway test that I then deleted and did not commit. I did not test a vein_app role that already exists with weaker attributes, because vein_app is cluster-wide and already exists on the test server.
+1. **Owner role already exists and was made by someone else** (here the test superuser, with CREATEDB BYPASSRLS). roles.sql exits 3 at line 51 with `ERROR: permission denied to grant role "vein_scratch_owner_…" DETAIL: Only roles with the ADMIN option on role … may grant this role.` No database is created, and the role keeps CREATEDB and BYPASSRLS.
+2. **Owner role already exists, made by the same admin, with CREATEDB.** roles.sql exits 0 with no output, creates the database, and the owner keeps CREATEDB. The weaker attribute is neither reported nor fixed.
+3. **Database already exists and is owned by the admin.** roles.sql exits 0 with only two warnings: `roles.sql:62: WARNING: no privileges could be revoked` and `roles.sql:63: WARNING: no privileges were granted`. The database stays owned by the admin, PUBLIC can still connect (`datacl={=Tc/<admin>,<admin>=CTc/<admin>}`), and vein_app gets no CONNECT grant. Since `ON_ERROR_STOP` does not stop on warnings, this setup is left in place and the exit code shows nothing wrong.
+
+Whether these cases should fail clearly is for the designer to decide; the ticket and script do not say.
+
+**Regressions:** None.
+**Coverage check:** `Check: PASS`. AC-58 is pass with 1945 tests (`Summary: pass 1 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0`).
+**Line coverage:** cmd/vein-api 97.8%, audit 83.3%, auth 84.3%, db 90.5%, eligibility 96.1%, httpapi 87.6%, line 81.8%, names 100.0%, notice 74.3%, org 94.0%, people 91.3%, rbac 79.2%, roster 90.0%, rosterimport 90.1%, sheet 80.6%, shifttype 86.4%, staffimport 100.0%, testdb 74.8%, track 95.2%.
+
+**Files:**
+- Test added: /home/user/Vein/src/server/cmd/vein-api/vein065_qa_acceptance_test.go
+- Under test: /home/user/Vein/src/deploy/sql/roles.sql
+- Developer's tests: /home/user/Vein/src/server/cmd/vein-api/roles_test.go and /home/user/Vein/src/server/cmd/vein-api/pgtools_test.go
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+QA: PASS. Code review: `code-improver` over c908cd4..a16bd7d (notes kept outside the repo). Triage by the orchestrator:
+
+**Blocking** (correctness, with a realistic path; QA's undefined-outcome probes confirm 1):
+1. `roles.sql` trusts a role or database that already exists. An owner or `vein_app` with SUPERUSER, BYPASSRLS, CREATEDB, CREATEROLE or REPLICATION passes silently (QA probe 2), and a database not owned by the owner leaves PUBLIC able to connect with only two warnings and exit 0 (QA probe 3). Fix: after creating, check both roles' attributes and the database's owner, and fail with a clear message (exit non-zero) when any is wrong. QA probe 1 (owner made by another admin) already fails; keep it failing.
+2. `roles.sql` accepts an empty `VEIN_OWNER_PASSWORD` or `VEIN_APP_PASSWORD` (set but empty), which clears the login password. Fix: refuse an empty value, as for a missing one.
+
+**Ride-along** (cheap, take them in the same round):
+3. `pgtools_test.go`: register the drop-database cleanup before running the script, so a script that fails after creating the database does not leak it.
+4. `pgtools_test.go`: strip any inherited `VEIN_OWNER_PASSWORD` / `VEIN_APP_PASSWORD` from the child environment, so a developer's shell cannot turn the "without a password" tests into false failures.
+5. `pgtools_test.go`: pass the admin password through `PGPASSWORD`, not in psql's argv.
+6. `src/deploy/README.md` and the `roles.sql` header: require a PostgreSQL 16 or newer server as well as psql 16, and say that a server logging DDL (`log_statement = ddl` or `all`) writes the passwords to its log.
+7. `roles.sql`: revoke the admin's membership in the owner at the end when the script granted it, so the admin keeps no standing `SET ROLE` into the owner.
+
+**Non-blocking** (recorded): `-v ON_ERROR_STOP=1` on the README command line repeats the script's own `\set ON_ERROR_STOP on`.
+
