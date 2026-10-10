@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 4)
 acs: []
 deferred: []
 depends_on: [VEIN-066]
-status: qa
+status: feedback
 ---
 
 # VEIN-067 — Serve HTTPS with automatic certificates
@@ -68,8 +68,92 @@ VEIN-067 is built and committed (not pushed). With `VEIN_TLS_CACHE_DIR` set, vei
 
 ## QA
 
-Pending.
+### Round 1
+
+**Verdict:** PASS
+
+VEIN-067 does what Task 4 and D6 promise. The full suite passes with nothing skipped, and the coverage check passes. Three behaviours the ticket doesn't define are listed under Observations; none blocks.
+
+**Commands:**
+- `cd src/server && gofmt -l .` → exit 0, prints nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 -cover ./...` → exit 0, all 19 packages ok
+- `go test -count=1 -json ./...` → 5974 pass, 0 fail, 0 skip
+- My VEIN067 tests run 3 times in a row with `-race` → pass every time (not flaky)
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-067 --check` → exit 0
+- Leftover check on 127.0.0.1:55432 → 0 `vein_scratch_%` roles, 0 such databases
+
+**Tests added:** commit `1ae39d0` on `claude/project-thread-56v07j`, not pushed. The file is /home/user/Vein/src/server/cmd/vein-api/vein067_qa_acceptance_test.go, and it is the only file committed. No production code changed and no package added.
+
+How the tests avoid the outside network:
+- `VEIN_ACME_DIRECTORY` points at a local 127.0.0.1 listener that counts the connections it gets and drops each one.
+- Where HTTPS has to work end to end, a self-signed certificate is placed in the cache directory in autocert's own format.
+
+| Claim (plan Task 4 / D6) | Test | Result |
+|---|---|---|
+| The host policy refuses names that are not an existing org's address, before any ACME call. Refused through `serve` with the real test DB: an unknown slug, the bare base domain, a name below an org's address, `<slug>.vein.example.evil`, another domain, no SNI, `www`, and an over-long label. The ACME directory gets 0 connections each time. | `TestVEIN067HostPolicyAsksTheDatabaseBeforeAnyACMECall/refused_*` | pass |
+| An existing org's address passes the policy and only then reaches ACME, case-insensitively. This also shows the refusals come from the policy, not from a broken ACME setup. | `.../allowed_on_to_the_authority_*` | pass |
+| HSTS `max-age=63072000` is on every HTTPS answer: 200 healthz and `/api/v1/org`, 401 people, 404 unknown route, POST, HEAD, and a Host header that is not the SNI name. No ACME call happens while a cached certificate is served. | `TestVEIN067HTTPSAndHTTPWithACachedCertificate/HSTS_on_every_HTTPS_answer` | pass |
+| Plain HTTP redirects GET and HEAD to HTTPS with 302, keeping path and query. | `.../HTTP_redirects_GET_and_HEAD_to_HTTPS,_path_and_query_kept` | pass |
+| Plain HTTP answers http-01 challenges: 200 with the token for an org's address, 404 for an unknown token (not redirected), 403 for an unknown org's host. | `.../HTTP_answers_http-01_challenges_only_for_an_organisation's_address` | pass |
+| Both listeners close when `serve`'s context ends; `serve` returns nil. | end of `TestVEIN067HTTPSAndHTTPWithACachedCertificate` | pass |
+| Without `VEIN_TLS_CACHE_DIR` (unset, blank, or unset alongside `VEIN_HTTPS_ADDR`/`VEIN_ACME_DIRECTORY`), serving is as before: one listener on `VEIN_ADDR`, plain HTTP, no HSTS. | `TestVEIN067WithoutTheCacheDirectoryServingIsUnchanged/*` | pass |
+| Bad TLS settings fail fast (well under 5 s, before any DB connection) with a message naming the variable: localhost unset or given, the dev proxy off and on localhost, a plain-http directory, `https://` with no host, a non-URL, a bad escape. | `TestVEIN067BadTLSSettingsFailBeforeServeConnects/*` | pass |
+| When the HTTPS or HTTP address is already in use, the error names the address and nothing is left listening. | `TestVEIN067AnAddressInUseIsReportedAndNothingIsLeftListening/*` | pass |
+
+The developer's `tls_test.go` also passes. It tests `readTLSSettings`, `hostPolicy` with a fake lookup (including a DB-error refusal), `serveTLSOn` with HSTS and the redirect, and the case where one listener fails and both stop.
+
+**Observations (behaviour the ticket doesn't define; reported, not required):**
+1. **"Suspended" orgs:** the codebase has no suspension concept. Nothing in the schema or Go code mentions one, and `org_by_slug` only checks that the slug exists. So the only refusal possible is "no such organisation", and that one is tested.
+2. **Dev-proxy refusal:** `readTLSSettings`'s check ("cannot be set with VEIN_WEB_DEV_URL") can't be reached through `serve`. Off localhost, `serverDeps` refuses first with "VEIN_WEB_DEV_URL is for development only; it needs VEIN_BASE_DOMAIN unset or localhost". On localhost, the localhost check fires first. The combination is still refused fast with a clear message.
+3. **Plain-HTTP edge cases** (autocert's default handler):
+   - POST over HTTP gets `400 Use HTTPS`, not a redirect.
+   - HTTP answers carry no HSTS header.
+   - A Host header with a port (`host:80`) redirects to `https://host:443/x`, with an explicit `:443`.
+
+**Blocking findings:** None.
+**Regressions:** None. The full Go suite passes, VEIN-064 to VEIN-066 QA tests included.
+**Coverage check:** `Check: PASS` (VEIN-067 has 0 ACs; it is an enabler).
+**Line coverage:**
+
+| Package | Coverage |
+|---|---|
+| cmd/vein-api | 98.3% |
+| audit | 83.3% |
+| auth | 84.3% |
+| db | 90.5% |
+| eligibility | 96.1% |
+| httpapi | 87.6% |
+| line | 81.8% |
+| names | 100.0% |
+| notice | 74.3% |
+| org | 94.0% |
+| people | 91.3% |
+| rbac | 79.2% |
+| roster | 90.0% |
+| rosterimport | 90.1% |
+| sheet | 80.6% |
+| shifttype | 86.4% |
+| staffimport | 100.0% |
+| testdb | 74.8% |
+| track | 95.2% |
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+QA: PASS. Code review: `code-improver` over 0faa03a..709d1f1 (notes kept outside the repo). Triage by the orchestrator:
+
+**Blocking** (correctness, with a realistic path):
+1. The certificate host policy's database lookup has no timeout and logs nothing, so a database outage makes every handshake fail silently, and any stranger's handshake for an unknown slug holds an app-pool connection for as long as it takes. Fix: bound the lookup (a few seconds) and log errors other than not-found.
+2. Nothing checks `VEIN_TLS_CACHE_DIR` at startup. An unwritable cache shows up only at the first issuance, and a cache that cannot keep certificates re-asks Let's Encrypt on every restart, which can exhaust its duplicate-certificate limit. Fix: in `readTLSSettings`, create the directory with 0700 and write and remove a probe file, refusing to start if either fails.
+
+**Ride-along:**
+3. Plain HTTP redirects any Host header to HTTPS. Fix: redirect only an organisation's address under the base domain (keep the 302 and the path and query QA's test pins), and answer 404 otherwise.
+4. `tls.go`: the closure parameter `h` shadows the outer `h`; rename it.
+5. Set `MinVersion: tls.VersionTLS12` explicitly, and log a warning at startup when `VEIN_ACME_EMAIL` is empty.
+6. `tls_test.go`: the unknown-address test passes on any handshake failure; assert that the server refused it.
+
+**Non-blocking** (recorded): the HSTS max-age is two years from the first go-live, and QA's test pins it; a short max-age first is a go-live runbook choice. A negative cache or rate limit on unknown-slug lookups is left for later. POST over HTTP gets autocert's `400 Use HTTPS` (QA observation).
+
