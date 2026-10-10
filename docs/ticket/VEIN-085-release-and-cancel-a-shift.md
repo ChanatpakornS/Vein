@@ -43,6 +43,8 @@ The first two actions, and the pattern every later one follows: lock the row, mo
   `shift.flagged`.
 - **`trade.TogglesFor`** resolves a shift's toggles at its unit.
 
+- Carried from VEIN-082 review 7: replace getListing's free-form SQL suffix with a typed flag for GetForUpdate.
+
 ## Implementation
 
 Pending.

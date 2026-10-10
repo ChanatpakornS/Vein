@@ -46,6 +46,8 @@ The requester's and the holder's actions, each with the rules (D4).
   just declined returns `ErrNotEligible`; a Block, `ErrBlocked`.
 - A pick racing a withdrawal: the second finds the state moved (AC-52).
 
+- Carried from VEIN-082 reviews 2, 4 and 9: refuse a rejected requester (ErrRejectedBefore); withdraw under the listing lock so a pick/withdraw race leaves no pending listing with a withdrawn pick; decline requires a reason.
+
 ## Implementation
 
 Pending.

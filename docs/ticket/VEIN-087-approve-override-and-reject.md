@@ -50,6 +50,8 @@ The approver's decision (D3, D4, D8, D20).
   the listing returns to open and the other requests stay (AC-39).
 - A vacancy's approval is its pick (AC-32).
 
+- Carried from VEIN-082 reviews 1 and 3: Approve and Reject compare the request ID the approver saw with picked_request_id under the listing lock; the decision's shift and taker are checked against the listing and request in Go.
+
 ## Implementation
 
 Pending.
