@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 4)
 acs: []
 deferred: []
 depends_on: [VEIN-066]
-status: dev
+status: done
 ---
 
 # VEIN-067 — Serve HTTPS with automatic certificates
@@ -65,6 +65,57 @@ VEIN-067 is built and committed (not pushed). With `VEIN_TLS_CACHE_DIR` set, vei
 
 **Not done:** None. Turning HTTPS on in production is the (human) runbook step and waits for the user to approve Let's Encrypt.
 
+
+### Round 2
+
+All six fixes are in one commit (not pushed), and every check passed in this round. None of the fixes conflicted with QA's tests: `vein067_qa_acceptance_test.go` is unedited and passes.
+
+**Commits:** `93482bc` VEIN-067 fix: bound and log the host lookup, probe the cache dir, redirect only org addresses (with the two requested trailers)
+
+**Files:**
+- /home/user/Vein/src/server/cmd/vein-api/tls.go
+- /home/user/Vein/src/server/cmd/vein-api/main.go
+- /home/user/Vein/src/server/cmd/vein-api/tls_test.go
+- /home/user/Vein/src/server/README.md
+
+**Checks:**
+- `gofmt -l .` (src/server) → exit 0, prints nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, all 19 packages ok, QA's VEIN-067 tests included
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-067 --check` → exit 0, Check: PASS (enabler, 0 ACs)
+- `git status` after the commit → clean; go.mod and go.sum unchanged
+- Leftover check on 127.0.0.1:55432 → 0 `vein_scratch_%` roles, 0 databases
+- `/nonexistent` was not created. The tests run as root, so this matters for QA's `/nonexistent/vein-tls` cases.
+
+**Feedback addressed:**
+1. **Unbounded, silent lookup** → `hostPolicy(domain, timeout, log, exists)` now limits the lookup to `hostLookupTimeout` (3 s). Any failure other than `db.ErrNotFound`, a timeout included, is logged at ERROR with the host name, and the name is refused either way. `serveTLS` passes `slog.Default()`.
+   - Regression tests: `TestTheHostPolicyLogsAndRefusesAFailedLookup` and `TestTheHostPolicyCutsOffALookupThatHangs` (the lookup blocks until its context ends; the test uses a 50 ms timeout and expects `context.DeadlineExceeded` plus a log line). The existing policy test also asserts that not-found refusals log nothing.
+2. **Unchecked cache directory** → `readTLSSettings` calls `probeCacheDir` last, after the localhost, dev-proxy and directory-URL checks. It runs `MkdirAll(dir, 0o700)`, then creates, writes, closes and removes a temp file. On failure, startup is refused with an error naming `VEIN_TLS_CACHE_DIR` and the path. The check runs last so that QA's fail-fast cases still get their own messages first.
+   - Regression test: `TestReadTLSSettingsRefusesACacheDirectoryItCannotWrite` covers a path that is a file and a path below a file, both directly and through `serve` before it connects. I used file paths rather than chmod because chmod does not stop root from writing.
+   - Also added: `TestReadTLSSettingsCreatesTheCacheDirectoryPrivateAndLeavesItEmpty` (mode is 0700, no probe file left).
+   - My settings tests now use `t.TempDir()` instead of `/var/lib/vein/tls` and `/c`, which as root would have created real directories.
+3. **Redirect for any Host** → new `httpsRedirect(policy)` is passed as the fallback to `m.HTTPHandler`:
+   - Host is stripped of its port and checked with the same host policy, so this lookup is bounded too.
+   - Not an organisation's address → 404.
+   - GET/HEAD → 302 to `https://<host><RequestURI>`.
+   - Other methods → 400 "Use HTTPS", as before.
+   - Regression test: `TestHTTPSRedirectSendsOnlyAnOrganisationsAddress` (httptest, no network) covers foreign, unknown-slug, bare-domain, nested, suffix-trick and IP Hosts, all 404 with no Location header.
+4. **Shadowed `h`** → the closure parameter is renamed `handler`.
+5. **TLS version and email** → `tlsConfig(m)` sets `MinVersion: tls.VersionTLS12` (tested by `TestTLSConfigRefusesVersionsBelowTLS12`). `serveTLS` logs a WARN at startup when `VEIN_ACME_EMAIL` is empty.
+6. **Weak unknown-address test** → `TestServeOverHTTPSRefusesACertificateForAnUnknownAddress` now points `VEIN_ACME_DIRECTORY` at a local 127.0.0.1 listener that counts connections. It asserts two things:
+   - the client error is a `*net.OpError` with `Op == "remote error"`, meaning the server sent an alert;
+   - the authority got 0 connections.
+
+   No test contacts any outside network.
+
+**Plan deviations:**
+- **Redirect URL with a port:** a Host with a port now redirects without it (`host:80` → `https://host/...`). autocert's default added `:443`. QA's test only logs this case.
+- **Redirect check queries the database:** the redirect check uses the same host policy, so each plain-HTTP request for an organisation's subdomain costs one lookup of up to 3 s. While the database is down, plain HTTP returns 404 instead of redirecting.
+- **Logging inside the policy:** the go-standards rule says not to log and also return an error. Feedback item 1 asks for the log, and autocert turns the error into a bare handshake failure, so the log is kept, with a comment saying why.
+- **README:** /home/user/Vein/src/server/README.md now describes the cache-directory probe, the redirect limited to organisation addresses, TLS 1.2, and the empty-email warning. /home/user/Vein/src/deploy/README.md still matches and is unchanged.
+- **HSTS:** the value is unchanged, and the non-blocking items were left alone.
+
+**Not done:** None.
 
 ## QA
 
@@ -157,3 +208,6 @@ QA: PASS. Code review: `code-improver` over 0faa03a..709d1f1 (notes kept outside
 
 **Non-blocking** (recorded): the HSTS max-age is two years from the first go-live, and QA's test pins it; a short max-age first is a go-live runbook choice. A negative cache or rate limit on unknown-slug lookups is left for later. POST over HTTP gets autocert's `400 Use HTTPS` (QA observation).
 
+### Round 2
+
+Verified by the orchestrator on 93482bc: `gofmt -l .` clean, `go vet ./...` exit 0, `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` every package ok (QA's VEIN-067 tests unedited and passing), go.mod and go.sum unchanged, no `vein_scratch_%` roles or databases left, and the coverage check for VEIN-067 passes. Blocking items 1 and 2 and ride-alongs 3 to 6 are fixed. No blocking items remain. Recorded: plain-HTTP redirects now cost one bounded host lookup each, and return 404 while the database is down.
