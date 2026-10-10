@@ -3,6 +3,7 @@ package rules_test
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -33,10 +34,10 @@ var tree = func() *org.Tree {
 var nurse = eligibility.Person{TrackID: "nursing", RankLevel: 1, UnitIDs: []string{"5a", "3a"}}
 
 // shift is a Nursing shift of Ward 5A with code, starting at start and
-// lasting d, dated by its start in Bangkok.
+// lasting d.
 func shift(id, code string, start time.Time, d time.Duration) rules.Shift {
 	return rules.Shift{ID: id, UnitID: "5a", TrackID: "nursing", MinRankLevel: 1, Code: code,
-		Date: start.In(bangkok).Format(time.DateOnly), Start: start, End: start.Add(d)}
+		Start: start, End: start.Add(d)}
 }
 
 // only returns Nursing's defaults with every check but rule Off, and rule
@@ -398,5 +399,191 @@ func TestAC42ShiftsWithNoTime(t *testing.T) {
 				t.Errorf("err = %v, want ErrInvalidShift", err)
 			}
 		})
+	}
+}
+
+// AC-41: a severity that is empty or not one of AC-41's four is an error,
+// never a silent pass, for the taker's checks and the holder's trade quota.
+func TestAC41AnInvalidSeverityIsAnError(t *testing.T) {
+	s := shift("new", "ช", at(20, 7, 0), 8*h)
+	for _, sev := range []rules.Severity{"", "maybe", "Block"} {
+		for _, rule := range rules.Checks {
+			t.Run(fmt.Sprintf("AC-41/taker's %s at %q", rule, sev), func(t *testing.T) {
+				settings := rules.Defaults(rules.Nursing)
+				x := settings[rule]
+				x.Severity = sev
+				settings[rule] = x
+				if _, err := rules.Evaluate(trade(s, nil, settings)); !errors.Is(err, rules.ErrInvalidSetting) {
+					t.Errorf("err = %v, want ErrInvalidSetting", err)
+				}
+			})
+		}
+		t.Run(fmt.Sprintf("AC-41/holder's trade quota at %q", sev), func(t *testing.T) {
+			in := trade(s, nil, rules.Defaults(rules.Nursing))
+			in.Holder = &rules.Party{Person: nurse, Trades: 9,
+				Settings: rules.Settings{rules.TradeQuota: {Severity: sev, Limit: 4}}}
+			if _, err := rules.Evaluate(in); !errors.Is(err, rules.ErrInvalidSetting) {
+				t.Errorf("err = %v, want ErrInvalidSetting", err)
+			}
+		})
+	}
+	t.Run("AC-41/a negative limit is an error", func(t *testing.T) {
+		settings := rules.Defaults(rules.Nursing)
+		settings[rules.Duty] = rules.Setting{Severity: rules.Block, Limit: -1}
+		if _, err := rules.Evaluate(trade(s, nil, settings)); !errors.Is(err, rules.ErrInvalidSetting) {
+			t.Errorf("err = %v, want ErrInvalidSetting", err)
+		}
+	})
+	t.Run("AC-41/a limit too large for a duration is an error", func(t *testing.T) {
+		settings := rules.Defaults(rules.Nursing)
+		settings[rules.Rest] = rules.Setting{Severity: rules.Block, Limit: math.MaxInt}
+		if _, err := rules.Evaluate(trade(s, nil, settings)); !errors.Is(err, rules.ErrInvalidSetting) {
+			t.Errorf("err = %v, want ErrInvalidSetting", err)
+		}
+	})
+}
+
+// Default 6 (D8): rest fails only on a side whose gap the trade makes new
+// or shorter.
+func TestAC42RestCountsOnlyTheGapsTheTradeShortens(t *testing.T) {
+	settings := only(rules.Rest, rules.Defaults(rules.Nursing)[rules.Rest])
+	night := shift("night", "ด", at(9, 20, 0), 12*h) // ends 08:00 on the 10th
+	late := shift("late", "บ", at(10, 15, 0), 8*h)   // 7h after the night: already short
+	next := shift("next", "ช", at(11, 5, 0), 8*h)
+	for _, c := range []struct {
+		name     string
+		s        rules.Shift
+		schedule []rules.Shift
+		pass     bool
+		actual   string
+	}{
+		// S joins late's duty at its end; the 7h gap before it is unchanged.
+		{"AC-42/a trade that joins the end of a duty after a short rest passes",
+			shift("new", "ด", at(10, 23, 30), 4*h), []rules.Shift{night, late}, true, "420"},
+		// S joins late's duty at its start, cutting the gap to 6h.
+		{"AC-42/a trade that joins the start of that duty and cuts the rest fails",
+			shift("new", "ช", at(10, 14, 0), h), []rules.Shift{night, late}, false, "360"},
+		// S stands alone 10h after the night and 6h before next.
+		{"AC-42/a trade between two duties is judged on both new gaps",
+			shift("new", "ช", at(10, 18, 0), 5*h), []rules.Shift{night, next}, false, "360"},
+		// S joins late's end; the duty after comes 12h after S ends.
+		{"AC-42/a new gap at the limit passes beside an unchanged short one",
+			shift("new", "ด", at(10, 23, 30), 4*h),
+			[]rules.Shift{night, late, shift("next", "ช", at(11, 15, 30), 8*h)}, true, "720"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := result(t, evaluate(t, trade(c.s, c.schedule, settings)), rules.Rest, rules.Taker)
+			if got.Passed != c.pass || got.Actual != c.actual {
+				t.Errorf("rest = %+v, want passed %v, actual %s", got, c.pass, c.actual)
+			}
+		})
+	}
+}
+
+// Default 6 (D8): duty fails only when the trade makes the duty that holds
+// it longer, or makes a new one, over the limit.
+func TestAC42DutyFailsOnlyWhenTheTradeLengthensIt(t *testing.T) {
+	settings := only(rules.Duty, rules.Defaults(rules.Nursing)[rules.Duty])
+	// A 13h duty: 06:00–12:00, a 30-minute break, 12:30–19:00.
+	long := []rules.Shift{shift("a", "ช", at(10, 6, 0), 6*h), shift("b", "บ", at(10, 12, 30), 6*h+30*time.Minute)}
+	// Two duties, 06:00–11:00 and 13:00–19:00, with a 2h break.
+	split := []rules.Shift{shift("a", "ช", at(10, 6, 0), 5*h), shift("b", "บ", at(10, 13, 0), 6*h)}
+	for _, c := range []struct {
+		name     string
+		s        rules.Shift
+		schedule []rules.Shift
+		pass     bool
+		actual   string
+	}{
+		{"AC-42/a trade inside a duty already too long passes",
+			shift("new", "ด", at(10, 12, 0), 30*time.Minute), long, true, "780"},
+		{"AC-42/a trade that lengthens a duty already too long fails",
+			shift("new", "ด", at(10, 19, 30), h), long, false, "870"},
+		{"AC-42/a trade that joins two duties into one too long fails",
+			shift("new", "ด", at(10, 11, 30), h), split, false, "780"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := result(t, evaluate(t, trade(c.s, c.schedule, settings)), rules.Duty, rules.Taker)
+			if got.Passed != c.pass || got.Actual != c.actual {
+				t.Errorf("duty = %+v, want passed %v, actual %s", got, c.pass, c.actual)
+			}
+		})
+	}
+}
+
+// AC-45: a shift counts toward a quota on the day and in the month its
+// Start falls on in the organisation's zone.
+func TestAC45TheQuotaMonthComesFromTheStartInTheZone(t *testing.T) {
+	settings := only(rules.TypeQuota, rules.Defaults(rules.Nursing)[rules.TypeQuota])
+	// 23:30 UTC on 31 October is 06:30 on 1 November in Bangkok.
+	s := shift("n", "บ", time.Date(2026, time.October, 31, 23, 30, 0, 0, time.UTC), 4*h)
+	octoberUTC := []rules.Shift{
+		shift("o1", "ช", time.Date(2026, time.October, 2, 1, 0, 0, 0, time.UTC), 2*h),
+		shift("o2", "บ", time.Date(2026, time.October, 2, 4, 0, 0, 0, time.UTC), 2*h),
+		shift("o3", "ช", time.Date(2026, time.October, 3, 1, 0, 0, 0, time.UTC), 2*h),
+		shift("o4", "บ", time.Date(2026, time.October, 3, 4, 0, 0, 0, time.UTC), 2*h),
+	}
+	sameDay := shift("nm", "ช", at(1, 11, 0), 4*h) // 1 November in Bangkok, 04:00 UTC
+	t.Run("AC-45/in Bangkok the shift is in November", func(t *testing.T) {
+		in := trade(s, append(slices.Clone(octoberUTC), sameDay), settings)
+		got := result(t, evaluate(t, in), rules.TypeQuota, rules.Taker)
+		if !got.Passed || got.Actual != "1" {
+			t.Errorf("type quota = %+v, want a pass at 1", got)
+		}
+	})
+	t.Run("AC-45/with no zone the shift is in October, by UTC", func(t *testing.T) {
+		late := shift("om", "ช", time.Date(2026, time.October, 31, 10, 0, 0, 0, time.UTC), 4*h)
+		in := trade(s, append(slices.Clone(octoberUTC), late), settings)
+		in.Zone = nil
+		got := result(t, evaluate(t, in), rules.TypeQuota, rules.Taker)
+		if got.Passed || got.Actual != "3" {
+			t.Errorf("type quota = %+v, want a failure at 3", got)
+		}
+	})
+	t.Run("AC-45/a shift with no time does not count toward a quota", func(t *testing.T) {
+		empty := shift("e", "ช", at(5, 7, 0), 0)
+		sched := []rules.Shift{empty, shift("x", "บ", at(5, 15, 0), 8*h),
+			shift("m2", "ช", at(2, 7, 0), 8*h), shift("a2", "บ", at(2, 15, 0), 8*h),
+			shift("nm", "บ", at(20, 15, 0), 8*h)}
+		got := result(t, evaluate(t, trade(shift("n", "ช", at(20, 7, 0), 8*h), sched, settings)), rules.TypeQuota, rules.Taker)
+		if !got.Passed || got.Actual != "2" {
+			t.Errorf("type quota = %+v, want a pass at 2", got)
+		}
+	})
+}
+
+// AC-42: input Evaluate cannot judge is an error, never a pass.
+func TestAC42InvalidInputIsAnError(t *testing.T) {
+	s := shift("new", "ช", at(20, 7, 0), 8*h)
+	nursing := rules.Defaults(rules.Nursing)
+	for _, c := range []struct {
+		name string
+		mod  func(in *rules.Input)
+	}{
+		{"AC-42/a negative cutoff is an error", func(in *rules.Input) { in.CutoffHours = -1 }},
+		{"AC-42/a cutoff too large for a duration is an error", func(in *rules.Input) { in.CutoffHours = math.MaxInt }},
+		{"AC-42/a zero Now is an error", func(in *rules.Input) { in.Now = time.Time{} }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			in := trade(s, nil, nursing)
+			c.mod(&in)
+			if _, err := rules.Evaluate(in); !errors.Is(err, rules.ErrInvalidInput) {
+				t.Errorf("err = %v, want ErrInvalidInput", err)
+			}
+		})
+	}
+}
+
+// AC-42: a traded shift with no ID drops only its own copy from the
+// schedule, not every shift that has no ID.
+func TestAC42AShiftWithNoIDDropsOnlyItself(t *testing.T) {
+	s := shift("", "ช", at(10, 7, 0), 8*h)
+	other := shift("", "ด", at(9, 22, 0), 8*h) // ends 06:00: 1h of rest
+	r := evaluate(t, trade(s, []rules.Shift{s, other}, rules.Defaults(rules.Nursing)))
+	if got := result(t, r, rules.Overlap, rules.Taker); !got.Passed {
+		t.Errorf("overlap = %+v, want the shift not to overlap itself", got)
+	}
+	if got := result(t, r, rules.Rest, rules.Taker); got.Passed || got.Actual != "60" {
+		t.Errorf("rest = %+v, want a failure at 60", got)
 	}
 }

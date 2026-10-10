@@ -3,6 +3,7 @@ package rules
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,9 +21,8 @@ type Shift struct {
 	MinRankLevel int
 	// Code is the shift type's code, which TypeQuota counts.
 	Code string
-	// Date is the local date the shift starts on, YYYY-MM-DD: its calendar
-	// month is the month the quotas count it in (AC-45).
-	Date       string
+	// Start and End bound the shift. The quotas count it on the date, and
+	// in the calendar month, its Start falls on in Input.Zone (AC-45).
 	Start, End time.Time
 }
 
@@ -31,10 +31,11 @@ func (s Shift) span() Span { return Span{Start: s.Start, End: s.End} }
 // Party is one side of a trade: the taker, or the holder giving the shift.
 type Party struct {
 	Person eligibility.Person
-	// Schedule is the taker's shifts, in every unit, approved and pending
-	// (AC-42, AC-45), from at least 64 days before the shift to 64 days
-	// after it and across its whole month. The traded shift may be among
-	// them; Evaluate counts it once. The holder's is not read: giving a
+	// Schedule is the taker's published shifts, in every unit (AC-42,
+	// AC-45, D9); Plan 8 adds their approved and pending trades. It runs
+	// from at least 64 days before the shift to 64 days after it and
+	// across its whole month. The traded shift may be among them; Evaluate
+	// counts it once. The holder's is not read: giving a
 	// shift away adds to no check but the trade quota.
 	Schedule []Shift
 	// Trades is how many trades the party gave or took, approved or
@@ -53,12 +54,13 @@ type Input struct {
 	Taker Party
 	// Holder is nil for a vacancy, which has no one to give it.
 	Holder *Party
-	// Now is when the check runs, which the cutoff is measured from.
+	// Now is when the check runs, which the cutoff is measured from. It
+	// must not be zero.
 	Now time.Time
-	// CutoffHours is the organisation's trade cutoff (AC-08).
+	// CutoffHours is the organisation's trade cutoff (AC-08), zero or more.
 	CutoffHours int
-	// Zone is the organisation's time zone, whose calendar days Days
-	// counts (AC-57). A nil Zone counts days in UTC.
+	// Zone is the organisation's time zone, whose calendar days Days and
+	// the quotas count (AC-45, AC-57). A nil Zone counts days in UTC.
 	Zone *time.Location
 }
 
@@ -148,6 +150,15 @@ func (r Report) CanApprove(override bool) bool {
 // ErrMissingSetting reports a party whose Settings lack a check.
 var ErrMissingSetting = errors.New("no setting for a rule")
 
+// ErrInvalidSetting reports a setting Evaluate cannot judge with: a
+// severity that is not one of Severities, or a limit that is negative or
+// too large to measure. Such a setting is an error, never a pass.
+var ErrInvalidSetting = errors.New("invalid setting")
+
+// ErrInvalidInput reports input Evaluate cannot judge: a zero Now, or a
+// CutoffHours that is negative or too large to measure.
+var ErrInvalidInput = errors.New("invalid input")
+
 // ErrInvalidShift reports a traded shift whose End is not after its Start:
 // it holds no time, so no check can judge it.
 var ErrInvalidShift = errors.New("shift does not end after it starts")
@@ -158,18 +169,31 @@ var ErrInvalidShift = errors.New("shift does not end after it starts")
 // result. A check fails only where the trade adds to it: a rest, duty,
 // window or run of days that holds the shift, or a month the shift counts
 // in; a schedule that already broke a rule elsewhere does not fail the
-// trade. The shift-type quota cannot rise when a shift leaves a schedule,
-// so it is not checked for the holder.
+// trade. Rest fails only on a side of the shift's duty whose gap the trade
+// makes new or shorter; Duty fails only when the duty that holds the shift
+// is new or longer than it was without it. The shift-type quota cannot rise
+// when a shift leaves a schedule, so it is not checked for the holder.
 //
 // A shift in the schedule whose End is not after its Start holds no time:
 // it overlaps nothing and every measure leaves it out.
 //
 // Evaluate returns an error for a traded shift whose End is not after its
-// Start (ErrInvalidShift), for input eligibility cannot judge, and for a
-// party whose Settings lack a check (ErrMissingSetting).
+// Start (ErrInvalidShift), for a zero Now or a bad CutoffHours
+// (ErrInvalidInput), for input eligibility cannot judge, for a party whose
+// Settings lack a check (ErrMissingSetting), and for a party whose setting
+// has a bad severity or limit (ErrInvalidSetting).
 func Evaluate(in Input) (Report, error) {
 	if !valid(in.Shift.span()) {
 		return Report{}, fmt.Errorf("shift %s: %w", in.Shift.ID, ErrInvalidShift)
+	}
+	if in.Now.IsZero() {
+		return Report{}, fmt.Errorf("now is zero: %w", ErrInvalidInput)
+	}
+	if in.CutoffHours < 0 || int64(in.CutoffHours) > math.MaxInt64/int64(time.Hour) {
+		return Report{}, fmt.Errorf("cutoff of %d hours: %w", in.CutoffHours, ErrInvalidInput)
+	}
+	if in.Zone == nil {
+		in.Zone = time.UTC
 	}
 	var out []Result
 	add := func(r Result) { out = append(out, r) }
@@ -192,7 +216,7 @@ func Evaluate(in Input) (Report, error) {
 	add(Result{Rule: Cutoff, Side: Taker, Severity: Block, Passed: left > cutoff, Measure: Minutes,
 		Limit: minutes(cutoff), Actual: minutes(left)})
 
-	others := without(in.Taker.Schedule, in.Shift.ID)
+	others := without(in.Taker.Schedule, in.Shift)
 	overlaps := 0
 	for _, o := range others {
 		if valid(o.span()) && o.Start.Before(in.Shift.End) && in.Shift.Start.Before(o.End) {
@@ -202,16 +226,15 @@ func Evaluate(in Input) (Report, error) {
 	add(Result{Rule: Overlap, Side: Taker, Severity: Block, Passed: overlaps == 0, Measure: Count,
 		Limit: "0", Actual: strconv.Itoa(overlaps)})
 
-	after := append(others, in.Shift)
-	taker, err := checks(in, Taker, in.Taker, after)
+	taker, err := checks(in, Taker, in.Taker, others)
 	if err != nil {
 		return Report{}, err
 	}
 	out = append(out, taker...)
 	if in.Holder != nil {
-		set, ok := in.Holder.Settings[TradeQuota]
-		if !ok {
-			return Report{}, fmt.Errorf("holder: %s: %w", TradeQuota, ErrMissingSetting)
+		set, err := setting(in.Holder.Settings, TradeQuota)
+		if err != nil {
+			return Report{}, fmt.Errorf("%s: %w", Holder, err)
 		}
 		if r, on := tradeQuota(set, Holder, in.Holder.Trades); on {
 			add(r)
@@ -220,18 +243,38 @@ func Evaluate(in Input) (Report, error) {
 	return Report{Results: out}, nil
 }
 
-// checks runs the settable checks on party p's schedule after the trade.
-func checks(in Input, side Side, p Party, after []Shift) ([]Result, error) {
-	spans := make([]Span, len(after))
-	for i, s := range after {
-		spans[i] = s.span()
+// setting returns settings' setting for rule, checked: an error when it is
+// missing, its severity is not one of Severities, or it is on and its limit
+// is negative or too large to measure in minutes.
+func setting(settings Settings, rule Rule) (Setting, error) {
+	set, ok := settings[rule]
+	if !ok {
+		return Setting{}, fmt.Errorf("%s: %w", rule, ErrMissingSetting)
+	}
+	if !set.Severity.Valid() {
+		return Setting{}, fmt.Errorf("%s: severity %q: %w", rule, set.Severity, ErrInvalidSetting)
+	}
+	if set.Severity != Off && (set.Limit < 0 || int64(set.Limit) > math.MaxInt64/int64(time.Minute)) {
+		return Setting{}, fmt.Errorf("%s: limit %d: %w", rule, set.Limit, ErrInvalidSetting)
+	}
+	return set, nil
+}
+
+// checks runs the settable checks on party p's schedule after the trade:
+// before, which does not hold the traded shift, with it added.
+func checks(in Input, side Side, p Party, before []Shift) ([]Result, error) {
+	prior := make([]Span, len(before))
+	for i, s := range before {
+		prior[i] = s.span()
 	}
 	s := in.Shift.span()
+	after := append(slices.Clip(before), in.Shift)
+	spans := with(prior, s)
 	var out []Result
 	for _, rule := range Checks {
-		set, ok := p.Settings[rule]
-		if !ok {
-			return nil, fmt.Errorf("%s: %s: %w", side, rule, ErrMissingSetting)
+		set, err := setting(p.Settings, rule)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", side, err)
 		}
 		if set.Severity == Off {
 			continue
@@ -240,14 +283,14 @@ func checks(in Input, side Side, p Party, after []Shift) ([]Result, error) {
 		r := Result{Rule: rule, Side: side, Severity: set.Severity, Measure: Minutes, Limit: strconv.Itoa(set.Limit)}
 		switch rule {
 		case Rest:
-			rest, ok := RestAround(spans, s)
-			r.Passed = !ok || rest >= limit
+			rest, judged, ok := restAdded(prior, s)
+			r.Passed = !ok || !judged || rest >= limit
 			if ok {
 				r.Actual = minutes(rest)
 			}
 		case Duty:
-			d := DutyAround(spans, s)
-			r.Passed, r.Actual = d <= limit, minutes(d)
+			d, longer := dutyAdded(prior, s)
+			r.Passed, r.Actual = d <= limit || !longer, minutes(d)
 		case Week:
 			w := MostInWindow(spans, s)
 			r.Passed, r.Actual = w <= limit, minutes(w)
@@ -255,7 +298,7 @@ func checks(in Input, side Side, p Party, after []Shift) ([]Result, error) {
 			n := DaysInARow(spans, s, in.Zone)
 			r.Measure, r.Passed, r.Actual = Count, n <= set.Limit, strconv.Itoa(n)
 		case TypeQuota:
-			out = append(out, typeQuotas(set, side, in.Shift, after)...)
+			out = append(out, typeQuotas(set, side, in.Shift, after, in.Zone)...)
 			continue
 		case TradeQuota:
 			r, _ = tradeQuota(set, side, p.Trades)
@@ -278,13 +321,17 @@ func tradeQuota(set Setting, side Side, trades int) (r Result, on bool) {
 
 // typeQuotas checks each TypeQuota entry the shift's code is in: the days
 // of the shift's month on which after holds a shift of every code of the
-// entry. An entry fails only when the shift's own day is such a day.
-func typeQuotas(set Setting, side Side, s Shift, after []Shift) []Result {
-	month := monthOf(s.Date)
+// entry, each shift on the date its Start falls on in loc. An entry fails
+// only when the shift's own day is such a day. Shifts with no time are left
+// out.
+func typeQuotas(set Setting, side Side, s Shift, after []Shift, loc *time.Location) []Result {
+	day := func(x Shift) string { return x.Start.In(loc).Format(time.DateOnly) }
+	month := func(date string) string { return date[:len("2006-01")] }
+	own := day(s)
 	codesOn := map[string][]string{} // date → codes worked that day
 	for _, a := range after {
-		if monthOf(a.Date) == month {
-			codesOn[a.Date] = append(codesOn[a.Date], a.Code)
+		if d := day(a); valid(a.span()) && month(d) == month(own) {
+			codesOn[d] = append(codesOn[d], a.Code)
 		}
 	}
 	var out []Result
@@ -307,29 +354,91 @@ func typeQuotas(set Setting, side Side, s Shift, after []Shift) []Result {
 			}
 		}
 		out = append(out, Result{Rule: TypeQuota, Side: side, Severity: set.Severity,
-			Passed: !qualifies(s.Date) || n <= q.Max, Measure: Count, Limit: strconv.Itoa(q.Max), Actual: strconv.Itoa(n),
+			Passed: !qualifies(own) || n <= q.Max, Measure: Count, Limit: strconv.Itoa(q.Max), Actual: strconv.Itoa(n),
 			Detail: strings.Join(q.Codes, "+")})
 	}
 	return out
 }
 
-// without returns schedule without the shift with ID id, in a new slice.
-func without(schedule []Shift, id string) []Shift {
+// without returns schedule without shift s, in a new slice: the shifts
+// with s's ID, or, when s has no ID, the shifts identical to it.
+func without(schedule []Shift, s Shift) []Shift {
 	out := make([]Shift, 0, len(schedule)+1)
-	for _, s := range schedule {
-		if s.ID != id {
-			out = append(out, s)
+	for _, x := range schedule {
+		if !same(x, s) {
+			out = append(out, x)
 		}
 	}
 	return out
 }
 
-// monthOf returns the YYYY-MM of date, a YYYY-MM-DD.
-func monthOf(date string) string {
-	if len(date) < 7 {
-		return date
+// same reports whether a and b are the same shift: the same ID, or, with
+// no ID, the same in every field.
+func same(a, b Shift) bool {
+	if a.ID != "" || b.ID != "" {
+		return a.ID == b.ID
 	}
-	return date[:7]
+	return a.UnitID == b.UnitID && a.TrackID == b.TrackID && a.MinRankLevel == b.MinRankLevel &&
+		a.Code == b.Code && a.Start.Equal(b.Start) && a.End.Equal(b.End)
+}
+
+// restAdded returns the rest next to the duty that holds s once it is
+// added to prior, which does not hold it. Each side of that duty is judged
+// only when its gap is new or shorter than it was without s: judged is
+// whether any side is, and rest is the shortest judged gap, or the shortest
+// gap when none is. ok is false when there is no other duty.
+func restAdded(prior []Span, s Span) (rest time.Duration, judged, ok bool) {
+	duties, i := dutyOf(prior, s)
+	if i < 0 {
+		return 0, false, false
+	}
+	before := Duties(prior)
+	var shortest time.Duration
+	side := func(gap time.Duration, shortened bool) {
+		if !ok || gap < shortest {
+			shortest, ok = gap, true
+		}
+		if shortened && (!judged || gap < rest) {
+			rest, judged = gap, true
+		}
+	}
+	if i > 0 {
+		// duties[i-1] is a duty of prior too, as s is at least
+		// ContinuousGap after it; without s its gap ran to the next one.
+		end := duties[i-1].End
+		next := slices.IndexFunc(before, func(d Span) bool { return d.Start.After(end) })
+		gap := duties[i].Start.Sub(end)
+		side(gap, next < 0 || gap < before[next].Start.Sub(end))
+	}
+	if i+1 < len(duties) {
+		// Likewise duties[i+1]; without s its gap ran from the one before.
+		start := duties[i+1].Start
+		prev := slices.IndexFunc(before, func(d Span) bool { return !d.Start.Before(start) }) - 1
+		gap := start.Sub(duties[i].End)
+		side(gap, prev < 0 || gap < start.Sub(before[prev].End))
+	}
+	if !judged {
+		rest = shortest
+	}
+	return rest, judged, ok
+}
+
+// dutyAdded returns the length of the duty that holds s once it is added
+// to prior, which does not hold it, and whether that duty is new or longer
+// than every duty of prior it takes in.
+func dutyAdded(prior []Span, s Span) (d time.Duration, longer bool) {
+	duties, i := dutyOf(prior, s)
+	if i < 0 {
+		return 0, false
+	}
+	held := duties[i]
+	d = held.End.Sub(held.Start)
+	for _, b := range Duties(prior) {
+		if !b.Start.Before(held.Start) && !b.End.After(held.End) && b.End.Sub(b.Start) == d {
+			return d, false
+		}
+	}
+	return d, true
 }
 
 // minutes returns d in whole minutes, as text.
