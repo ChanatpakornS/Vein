@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-7-rule-engine.md (Task 7)
 acs: [AC-44, AC-43, AC-07]
 deferred: []
 depends_on: [VEIN-078]
-status: feedback
+status: dev
 ---
 
 # VEIN-079 — Show a track's rules in the browser
