@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 7)
 acs: [AC-62, AC-60]
 deferred: []
 depends_on: [VEIN-069]
-status: dev
+status: done
 ---
 
 # VEIN-070 — Define the pilot's hosting in Bangkok
@@ -74,6 +74,64 @@ The hosting definition for Bangkok is written and committed, and both checks pas
   - the `OnlyInThailand` rule, the t4g instance types and RDS PostgreSQL 17.10 being available in ap-southeast-7;
   - `aws s3 cp` working under `vein-backup.service`'s sandboxing (ProtectHome, ProtectSystem=strict) with the instance role. The README's step 6 has the human run one backup by hand and check the bucket.
 
+
+### Round 2
+
+All seven feedback items are fixed. Items 1, 3, 5, 6 and 7 are committed and every test passes on the commit. Items 2 and 4 are in the working tree, uncommitted, and fail exactly the two QA assertions you expected and nothing else.
+
+**Commits:** `9b706e5` VEIN-070 fix: ship aws/ in the release, pin minor upgrades, retain secrets (with the two trailers you gave; not pushed)
+
+**Files in the commit:**
+- /home/user/Vein/src/deploy/build-release.sh
+- /home/user/Vein/src/deploy/owner.env.example
+- /home/user/Vein/src/deploy/README.md
+- /home/user/Vein/src/deploy/aws/pilot.json
+- /home/user/Vein/src/server/cmd/vein-api/hosting_test.go
+
+**Held, uncommitted (items 2 and 4):**
+- /home/user/Vein/src/deploy/aws/pilot.json
+- /home/user/Vein/src/deploy/aws/deploy-stack.sh (usage comment only)
+- /home/user/Vein/src/deploy/README.md
+- /home/user/Vein/src/server/cmd/vein-api/hosting_test.go
+- The diff is saved at /tmp/claude-0/-home-user-Vein/7106330e-5570-5329-9fb0-e141f6421103/scratchpad/vein070_held.diff. I compared it with `cmp` against the restored working tree and they are the same.
+
+**Feedback addressed:**
+1. **The release lacks `aws/`** → `build-release.sh` now copies `deploy/aws/` and sets both scripts to 0755. `owner.env.example` points `VEIN_BACKUP_UPLOAD` at `/opt/vein/current/deploy/aws/upload-backup.sh` and adds a commented `#VEIN_BACKUP_BUCKET=`. The README's manual copy step is gone, and its runbook steps are renumbered 1–5. QA's `TestAC60QA068TheReleaseArchive` passes again.
+2. **(held) The image re-resolves on every update** → `ServerImageId` is now a plain `AWS::EC2::Image::Id` with no default. A README (human) step looks up the AL2023 arm64 image once in ap-southeast-7 with `aws ssm get-parameter` and passes `ServerImageId=ami-…` on every deploy. The README explains that a new ID replaces the server and its disk. The `deploy-stack.sh` usage comment shows the parameter. New test: `TestAC60TheStackSurvivesARoutineRedeploy/AC-60/the server's image is a fixed ID the human passes…`.
+3. **A redeploy would ask RDS to downgrade** → `AutoMinorVersionUpgrade` is now false, and the `DatabaseEngineVersion` description says so. A new README (human) step covers deliberate minor upgrades: list the versions, redeploy with the same parameters plus `DatabaseEngineVersion=17.<n>`, and plan for some downtime. Regression test: `TestAC60TheStackSurvivesARoutineRedeploy/AC-60/RDS does not upgrade the minor version…`.
+4. **(held) The server's role can read the master secret** → it is removed from the `ReadPasswords` grant. In the README, step 2 reads only the two roles' passwords. Step 3 is a new (human) step: the operator reads `DatabaseAdminSecret` on their own machine with their own credentials, then pastes it at psql's prompt in the Session Manager shell and stores it nowhere on the server. New test: `TestAC62TheBucketAndTheServerKeepNothingStray/AC-62/the server's role cannot read the database admin's password`.
+5. **Secrets orphaned on stack deletion** → `OwnerPassword` and `AppPassword` now have `DeletionPolicy` and `UpdateReplacePolicy` set to Retain, and the README's resource table now says they are kept. Test: `TestAC60TheStackSurvivesARoutineRedeploy/AC-60/the roles' passwords outlive the stack…`.
+6. **Incomplete uploads kept** → `AbortIncompleteMultipartUpload` `DaysAfterInitiation: 1`. Test: `TestAC62TheBucketAndTheServerKeepNothingStray/AC-62/the bucket aborts an incomplete upload after a day`.
+7. **Metadata hop limit** → `HttpPutResponseHopLimit: 1`. Test: `TestAC62TheBucketAndTheServerKeepNothingStray/AC-62/the instance metadata answers one hop only`.
+
+For each behaviour I watched the new test fail for the expected reason before changing `pilot.json`.
+
+**Checks:**
+- On the commit, with the held change stashed:
+  - `gofmt -l .` → prints nothing.
+  - `go vet ./...` → exit 0.
+  - `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0; 19 of 19 packages ok, no FAIL, QA's vein068 and vein070 files included.
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-070 --check` → exit 0, "Check: PASS". AC-60 has 157 passing tests, AC-62 has 49. I ran this on the tree just before committing, which is exactly what went into `9b706e5`.
+- With the held change in place:
+  - `gofmt -l .` → prints nothing.
+  - `go vet ./...` → exit 0.
+  - `go test -race -count=1 ./...` → exit 1. Only `cmd/vein-api` fails, and only on these two assertions:
+    - `TestAC62QA070LeastPrivilege/AC-62/inline_grants_are_exactly_s3:PutObject_on_the_bucket's_objects_and_secretsmanager:GetSecretValue_on_the_three_passwords`, at `vein070_qa_acceptance_test.go:689`. The template now grants `s3:PutObject` on `${DumpBucket.Arn}/*` and GetSecretValue on `Ref AppPassword` and `Ref OwnerPassword`; the test still expects the `Fn::GetAtt [Database, MasterUserSecret.SecretArn]` grant as well.
+    - `TestAC60QA070TheParametersHaveTheRecommendedDefaults/AC-60/ServerImageId`, at `vein070_qa_acceptance_test.go:867`: `Default = <nil>, want "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64"`.
+  - Every other test and package passes, my new held tests included.
+- `sh -n` on `build-release.sh` and `deploy-stack.sh` → ok. `pilot.json` parses as JSON.
+- Clean-up: 0 `vein_scratch_%` roles, 0 such databases, no `dist/`.
+
+**Plan deviations:**
+- The abort rule for incomplete uploads sits in the existing `expire-dumps` lifecycle rule rather than in a rule of its own. QA's expiry check still passes.
+- The `DatabaseAdminSecret` output is kept so operators can find the ARN. Only the role's grant on it is gone.
+- `aws`, cfn-lint and shellcheck are still not installed here, so none of them were run. No test reached AWS.
+
+**Not done:**
+- QA needs to update two assertions in `vein070_qa_acceptance_test.go` before the held change can be committed. The ServerImageId check should expect `Type: AWS::EC2::Image::Id` with no default. The least-privilege check should expect two passwords, not three. I did not edit QA's files.
+- The non-blocking items are left alone, as asked.
+
+The held change for items 2 and 4 was committed by the orchestrator as `e61b759`, after QA updated its own assertions in `a347d48`.
 
 ## QA
 
@@ -163,3 +221,6 @@ QA: FAIL, on the one assertion the orchestrator asked QA to add (the release mus
 
 **Non-blocking** (recorded for VEIN-072 and the story review): termination protection on the stack (a runbook step rather than a third call in `deploy-stack.sh`, whose calls QA pins); `--` before the dump path in `upload-backup.sh` (the path comes from `backup.sh`; QA pins the call); the maintenance window sits next to the nightly dump time; the region check in `hosting_test.go` reads only lines starting with `aws `. QA observations: an expired dump lingers 7 more days as a noncurrent version; outbound traffic is unrestricted; the database is single-zone; the secrets use the AWS-managed key.
 
+### Round 2
+
+QA round 2: PASS (`a347d48` updates QA's own two assertions to the decided behaviour; the full suite and the coverage check pass with the held change in place). Verified by the orchestrator: the held change matched the developer's saved diff, the full suite passes on it (`go test -race -count=1 ./...` every package ok), and it is committed as `e61b759`; the coverage check for VEIN-070 passes (AC-60 and AC-62 pass). Blocking items 1 to 4 and ride-alongs 5 to 7 are fixed. No blocking items remain.
