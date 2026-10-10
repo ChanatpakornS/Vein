@@ -94,7 +94,7 @@ it builds on real code instead of guesses.
 | 2 | Sign-in, RBAC, audit writer | AC-06, AC-09, AC-58 (server permissions), AC-50 (write side) | An invited person signs in to the web app; every endpoint checks roles | [Done](2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md) (VEIN-013–VEIN-027) |
 | 3 | Admin setup | AC-01–08 | An Org Admin completes the setup checklist in the browser, including people import | [Done](2026-10-08-vein-m1-plan-3-admin-setup.md) (VEIN-028–VEIN-041) |
 | 4 | Roster | AC-13–17, AC-57 | A Roster Manager imports, edits and publishes a month; members get an in-app notice | [Done](2026-10-09-vein-m1-plan-4-roster.md) (VEIN-042–VEIN-052) |
-| 5 | Listing views and LINE link | AC-10–12, AC-18–21 (Stage 1 parts) | Staff browse dashboard → calendar → list → detail in Thai with พ.ศ. dates, with LINE linked | [Written](2026-10-09-vein-m1-plan-5-listing-line.md) (VEIN-053–VEIN-063) |
+| 5 | Listing views and LINE link | AC-10–12, AC-18–21 (Stage 1 parts) | Staff browse dashboard → calendar → list → detail in Thai with พ.ศ. dates, with LINE linked | [Done](2026-10-09-vein-m1-plan-5-listing-line.md) (VEIN-053–VEIN-063) |
 | 6 | Pilot hosting | AC-60, AC-62 | Stage 1 runs for a pilot ward, with CI, backups, monitoring and Thai-region hosting | Not written |
 | 7 | Rule engine | AC-41–46 | Rule settings with inheritance, locks and the stricter-value rule; every M1 rule tested at its limits | Not written |
 | 8 | Trading | AC-25–40, AC-52–56, AC-59, Stage 2 parts of AC-18–20 | Release → request → pick → approve works end to end, plus vacancies, override, expiry and emergency reassignment | Not written |

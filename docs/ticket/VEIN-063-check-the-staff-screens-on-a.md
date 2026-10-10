@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-09-vein-m1-plan-5-listing-line.md (Task 11)
 acs: [AC-12, AC-11]
 deferred: []
 depends_on: [VEIN-062]
-status: dev
+status: done
 ---
 
 # VEIN-063 — Check the staff screens on a 360 px phone
@@ -64,6 +64,26 @@ This ticket needs `@playwright/test` 1.56.1 as a devDependency, a new package th
   - the previous and next buttons get `shrink-0 whitespace-nowrap`, and the heading between them wraps instead;
   - the calendar's today gets `font-bold ring-2 ring-slate-800 ring-inset`, so it no longer relies on colour alone, which was VEIN-059's finding 2.
 
+### Round 2
+
+**Commit:** `c9e4800` VEIN-063 fix: fit the day and month buttons at 320 px in English, and harden the e2e checks
+
+**Files:** `VeinListScreen.tsx`, `CalendarScreen.tsx`, `e2e/export.ts` and `e2e/phone.spec.ts`.
+
+**What changed:**
+- **B1:** both navs are now a grid. On a phone the heading sits on the left and the two buttons stack on the right. From `sm` up they share one row. The DOM order and the accessible names are unchanged. A heading on its own line fails QA's check that the buttons stay clear of the heading. Eight new tests cover both screens at 320 and 360px in Thai and English, and three of them failed before the fix.
+- **B2:** `serveExport` records unmocked API calls, and an afterEach in `phone.spec.ts` fails a test that made any. QA's spec makes none.
+- **B3:** `settled()` waits for `document.fonts.ready` and then polls the overflow.
+- **B4:** the checks now match exact mocked labels on the calendar, dashboard, both list tabs (including the vacancy) and the detail. The clock is fixed at 3 Nov 2026 in Bangkok.
+- **Ride-along, path:** a path outside `out/` gets a 403.
+- **Ride-along, errors:** only ENOENT counts as not found. A missing `out/index.html` fails with "run `pnpm build`".
+
+**Checks (developer):**
+- typecheck, lint, format:check and build pass.
+- test:json reports 597 passed.
+- test:e2e reports 42 passed, and the run with `--repeat-each=3` reports 126 passed.
+- The coverage check for VEIN-063 passes.
+
 ## QA
 
 ### Round 1 — FAIL
@@ -91,6 +111,15 @@ This ticket needs `@playwright/test` 1.56.1 as a devDependency, a new package th
   - the unit-tab test checks neither the selected tab nor the vacancy.
 - **Checks that held:** each check can fail, as shown in scratch worktrees. `vitest.json` survives the e2e run. The lockfile adds only the approved packages.
 
+### Round 2 — orchestrator verification
+
+Run at `c9e4800`, with `PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers`:
+- typecheck, lint, format:check → exit 0.
+- test:json → exit 0.
+- build → exit 0.
+- `pnpm test:e2e` → 42 passed, including QA's 36 in `qa.spec.ts` at 320 and 360px, in Thai and English.
+- `test-results` keeps `vitest.json`.
+- The coverage check for VEIN-063, with `vitest.json` and `playwright.json` → `Check: PASS`.
 
 ## Feedback
 
@@ -112,3 +141,11 @@ This ticket needs `@playwright/test` 1.56.1 as a devDependency, a new package th
 - `phone.spec.ts:173`: use `nth(i)` rather than the snapshot from `buttons.all()`.
 - The developer's `overflow()` misses inner boxes that scroll sideways. QA covers it.
 
+### Round 2
+
+B1 to B4 and both ride-alongs are fixed, with no blocking items left. Still non-blocking and recorded for the story review:
+- the MIME table in `export.ts` lacks `.map`, `.png`, `.webp`, `.woff` and `.webmanifest`;
+- `lines()` compares rect tops;
+- `qa.spec.ts` has no afterEach for missed calls;
+- the hospital name in the header is cut off with an ellipsis on narrow screens;
+- running `pnpm test:e2e` before `pnpm build` now fails with a clear message.
