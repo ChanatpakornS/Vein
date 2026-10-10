@@ -40,6 +40,8 @@ Listings expire on time without anyone acting (D9).
   (a minute) until its context ends. `vein-api serve` starts it and stops
   it on shutdown.
 
+- Carried from VEIN-087 review 2: the expiry sweep locks in the order org, then shift, then listing (unlocked listing read to find the shift, then lock the shift, then the listing). Test the sweep racing Approve.
+
 ## Implementation
 
 Pending.

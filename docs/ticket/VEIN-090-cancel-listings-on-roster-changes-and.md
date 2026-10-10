@@ -41,6 +41,10 @@ Trades follow changes made elsewhere (D11, D14).
 
 - Carried from VEIN-085 review 1: lock the shift row (FOR UPDATE) before changing its holder or content, so the change serialises with Release.
 
+- Carried from VEIN-087 review 2: lock in the order org, then shift, then listing.
+
+- Carried from VEIN-087 review 9: a roster that goes back to Draft cancels its active and pending listings; otherwise Approve and Reject read the shift as missing and the listing can never be decided. Test it.
+
 ## Implementation
 
 Pending.

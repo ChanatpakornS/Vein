@@ -50,6 +50,10 @@ Seven `permitted` routes for approvers (D3, D16, D17).
 - The 403 sweep gains a case for each route, with a listing to aim at
   (`rbacOrg.listing`).
 
+- Carried from VEIN-087 review 7 and QA: Approve and Reject do not check authority. The handler checks the approver holds Approve Trade at the shift's unit (is among the routed approvers) and is active, and sets `MayOverride` only for a holder of Rule Override (AC-33, AC-37). Test both at the handler.
+
+- Carried from VEIN-087 review 1: use `trade.KeepsWrites(err)` to commit the transaction before reporting an error that carries writes (expiry, AC-53 declines).
+
 ## Implementation
 
 Pending.

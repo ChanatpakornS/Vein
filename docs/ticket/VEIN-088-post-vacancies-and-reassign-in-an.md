@@ -44,6 +44,10 @@ The approver's two other powers (D12, D13).
 
 - Carried from VEIN-085 review 1: lock the shift row (FOR UPDATE) before changing its holder or content, so the change serialises with Release.
 
+- Carried from VEIN-087 review 3: `writeDecision` must write an emergency reassignment (`outcome='reassigned'`, NULL listing and request IDs, reason required, as the 0019 CHECKs demand). Add outcome constants instead of bare strings.
+
+- Carried from VEIN-087 review 2: lock in the order org, then shift, then listing. Find the shift with an unlocked listing read, then lock the shift, then the listing.
+
 ## Implementation
 
 Pending.
