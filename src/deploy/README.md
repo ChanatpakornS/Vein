@@ -206,3 +206,112 @@ scratch directories is written. Its first run on a real systemd is the
 go-live's, on the real server. `TestAC60BuildRelease*` run
 `build-release.sh` with stubbed `go`, `pnpm` and `git`, once with no
 `sha256sum` on `PATH`.
+
+## Hosting
+
+The pilot runs in **AWS Asia Pacific (Thailand), `ap-southeast-7`, in
+Bangkok** (AC-62; Plan 6, D4; the user's choice, recorded in
+`docs/raw/2026-10-10-plan-6-open-questions-defaults.md`, question 1).
+`aws/pilot.json` is the CloudFormation stack `vein-pilot`, the only place
+an organisation's data is stored:
+
+| Resource | Holds | Kept |
+|---|---|---|
+| `Database`: RDS for PostgreSQL 17, `db.t4g.micro`, 20 GiB gp3, encrypted, not public | every organisation's data | point-in-time recovery for `DatabaseBackupDays` (default 14); a final snapshot if the stack is deleted; deletion protection on |
+| `DumpBucket`: S3, encrypted, private, TLS only, versioned | the nightly dumps from `upload-backup.sh` | `DumpRetentionDays` (default 35) |
+| `Server`: EC2 `t4g.small`, Amazon Linux 2023 arm64, encrypted disk, IMDSv2 only, a fixed address | vein-api, the last 7 dumps, the journal, the certificates | while it runs |
+| `OwnerPassword`, `AppPassword`: Secrets Manager | the two roles' passwords; RDS keeps `vein_admin`'s itself | while the stack lives |
+
+The stack's rule `OnlyInThailand` refuses any other region, and
+`TestAC62EveryStoreOfAnOrganisationsDataIsInThailand` fails on a script
+that names another region, an `aws` call without `--region
+ap-southeast-7`, a resource type no one has reviewed, an unencrypted
+store, a public database or bucket, or a copy out of the region. Nothing
+in it replicates across regions. The server takes 80 and 443 from
+anywhere and nothing else: there is no SSH; reach it with Session
+Manager. The database takes 5432 from the server only. Two alarms move
+the server to healthy hardware when its host fails and reboot it when its
+system stops answering (AC-60), which
+`TestAC60TheHostingRecoversFromAFailedServer` checks, with the database's
+deletion protection and at least 7 days of point-in-time recovery. The
+database's backups run at 01:00 and its maintenance on Monday at 02:00,
+Bangkok time.
+
+These are parameters, not yet the user's decisions:
+
+- **Backup retention** (open question 5): `DatabaseBackupDays` (7 to 35,
+  default 14) and `DumpRetentionDays` (default 35). Any PDPA or hospital
+  rule on keeping deleted personal data in backups would shorten them.
+- **Budget** (open question 2): `ServerInstanceType` (default `t4g.small`)
+  and `DatabaseInstanceClass` (default `db.t4g.micro`), single-zone,
+  estimated at about US$40 a month and not yet checked against AWS's
+  prices. The US$60 budget alarm and the alert address belong to the
+  monitoring stack (Plan 6, Task 8), not this one.
+- **Domain** (open question 3): the stack does not name it; the wildcard
+  record `*.<base domain>` points at its `ServerAddress` output.
+
+`upload-backup.sh DUMP` copies one dump to `s3://$VEIN_BACKUP_BUCKET/`
+with `aws s3 cp --region ap-southeast-7`, using the server's role, which
+may put objects in that bucket and do nothing else to it.
+`TestAC62UploadBackupCopiesADumpOnlyToTheBucketInBangkok` runs it with a
+stub `aws` on `PATH`; no test reaches AWS.
+
+**Checks to run by hand.** `cfn-lint`, `shellcheck` and the AWS CLI are
+not installed where these files were written, so nothing has linted the
+template against AWS's own schema yet. Until CI does (VEIN-069), run them
+on a machine that has them; each must exit 0:
+
+```sh
+cfn-lint --regions ap-southeast-7 -- src/deploy/aws/pilot.json
+shellcheck -s sh src/deploy/aws/*.sh
+aws cloudformation validate-template --region ap-southeast-7 \
+  --template-body file://src/deploy/aws/pilot.json
+```
+
+The last one needs credentials, so it is a **(human)** step too.
+
+**(human)** Before anything below, the user approves the AWS services the
+stack uses (open question 4 and 9): EC2, RDS, S3, Secrets Manager,
+CloudWatch and Systems Manager, and names who holds the account.
+
+**(human)** With credentials for the pilot's AWS account, from a machine
+with the AWS CLI v2, pick the VPC and subnets (the region's default VPC is
+enough) and create the stack:
+
+```sh
+aws ec2 describe-subnets --region ap-southeast-7 \
+  --query 'Subnets[].[VpcId,SubnetId,AvailabilityZone,DefaultForAz]' --output table
+src/deploy/aws/deploy-stack.sh VpcId=vpc-… ServerSubnetId=subnet-… \
+  DatabaseSubnetIds=subnet-…,subnet-…
+```
+
+Add `DatabaseBackupDays=…`, `DumpRetentionDays=…`, `ServerInstanceType=…`
+or `DatabaseInstanceClass=…` once the user decides them. The rule, the
+`t4g` types and RDS PostgreSQL `17.10` in `ap-southeast-7` are first
+checked here: if `17.10` is not offered, pass `DatabaseEngineVersion=17.<n>`
+with a version that `aws rds describe-db-engine-versions --engine postgres
+--region ap-southeast-7` lists. Running it again with the same template
+and parameters changes nothing and prints the outputs again.
+
+The outputs give the server's address, its instance ID, the database
+host, the three secrets and the bucket. Then, in a Session Manager shell
+on the server (`aws ssm start-session --region ap-southeast-7 --target
+<id>`):
+
+1. `sudo dnf install -y postgresql17` for psql and pg_dump, and fetch the
+   RDS CA bundle for `ap-southeast-7` to `/etc/vein/database-ca.pem`;
+2. read the three passwords with
+   `aws secretsmanager get-secret-value --region ap-southeast-7 --secret-id <arn>`,
+   into the environment only, never onto the command line or into a file
+   other than the two password files;
+3. run `sql/roles.sql` as `vein_admin` (Database roles);
+4. copy `src/deploy/aws/upload-backup.sh` from the release's checkout to
+   `/usr/local/lib/vein/upload-backup.sh`, owned by root, mode 0755: the
+   release archive does not carry `aws/` yet;
+5. install the release (Install). In `owner.env`, set `VEIN_BACKUP_UPLOAD`
+   to `/usr/local/lib/vein/upload-backup.sh` and add the line
+   `VEIN_BACKUP_BUCKET=<the DumpBucket output>`, which the template does
+   not carry yet;
+6. run `sudo systemctl start vein-backup.service` once and check, with
+   `aws s3 ls --region ap-southeast-7 s3://<DumpBucket>/`, that the dump
+   arrived.
