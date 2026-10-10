@@ -2,14 +2,21 @@
 
 import type { TFunction } from 'i18next';
 import Link from 'next/link';
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSettings, useTracks, useUnits } from '../api/admin';
 import { ApiError } from '../api/client';
-import { useRules, useSetRuleDefaults, type Rule, type RuleProfile } from '../api/rules';
+import {
+  useRules,
+  useSetRuleDefaults,
+  type Rule,
+  type RuleName,
+  type RuleProfile,
+} from '../api/rules';
 import { AdminPage } from '../components/AdminPage';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { UnitSelect } from '../components/UnitSelect';
+import { RuleForm } from './RuleForm';
 import { useQueryParams } from './useQueryParams';
 
 const profiles: RuleProfile[] = ['nursing', 'medicine'];
@@ -20,7 +27,8 @@ const profiles: RuleProfile[] = ['nursing', 'medicine'];
 // a unit above, which may have locked it. Eligibility, overlaps and the
 // trade cutoff are always on; the cutoff is set in Settings, which only an
 // Org Admin of the root may read. The track and the unit are kept in the
-// query string; without them the first track and the root are shown.
+// query string; without them the first track and the root are shown. A
+// rule can be changed at the unit unless a unit above locked it.
 export function RulesScreen() {
   const { t } = useTranslation();
   const tracks = useTracks();
@@ -36,6 +44,9 @@ export function RulesScreen() {
   const unitId = units.data?.some((u) => u.id === params.unit) ? params.unit : rootId;
   const rules = useRules(trackId, unitId);
   const setDefaults = useSetRuleDefaults();
+  // editing is the rule the form changes, at the track and unit shown.
+  const [editing, setEditing] = useState<RuleName | null>(null);
+  const edited = rules.data?.rules.find((r) => r.rule === editing);
   const ids = { track: useId(), defaults: useId() };
   const unitName = new Map(units.data?.map((u) => [u.id, u.name]));
   const noSettings = settings.error instanceof ApiError && settings.error.code === 'forbidden';
@@ -73,6 +84,7 @@ export function RulesScreen() {
             value={trackId}
             className="rounded border border-slate-400 px-3 py-2"
             onChange={(e) => {
+              setEditing(null);
               setParams({ track: e.target.value });
             }}
           >
@@ -87,6 +99,7 @@ export function RulesScreen() {
             units={units.data}
             value={unitId}
             onChange={(unit) => {
+              setEditing(null);
               setParams({ unit });
             }}
           />
@@ -130,6 +143,9 @@ export function RulesScreen() {
                   <th scope="col">{t('rules.value.title')}</th>
                   <th scope="col">{t('rules.severity')}</th>
                   <th scope="col">{t('rules.source.title')}</th>
+                  <th scope="col">
+                    <span className="sr-only">{t('rules.actions')}</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -143,6 +159,7 @@ export function RulesScreen() {
                     <td>
                       {r.name === 'cutoff' ? t('rules.source.settings') : t('rules.source.always')}
                     </td>
+                    <td />
                   </tr>
                 ))}
                 {rules.data.rules.map((r) => (
@@ -153,11 +170,36 @@ export function RulesScreen() {
                     <td>{valueOf(t, r)}</td>
                     <td>{t(`rules.severities.${r.severity ?? 'toggle'}`)}</td>
                     <td>{sourceOf(t, r, unitId, rules.data.defaults, unitName)}</td>
+                    <td>
+                      {!lockedAbove(r, unitId) && (
+                        <button
+                          type="button"
+                          className="rounded border border-slate-400 px-3 py-1"
+                          onClick={() => {
+                            setEditing(r.rule);
+                          }}
+                        >
+                          {t('rules.change')}{' '}
+                          <span className="sr-only">{t(`rules.name.${r.rule}`)}</span>
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          {edited && !lockedAbove(edited, unitId) && (
+            <RuleForm
+              key={`${trackId} ${unitId} ${edited.rule}`}
+              trackId={trackId}
+              unitId={unitId}
+              rule={edited}
+              onDone={() => {
+                setEditing(null);
+              }}
+            />
+          )}
         </>
       )}
       <Link href="/admin/settings" className="self-start underline">
@@ -165,6 +207,12 @@ export function RulesScreen() {
       </Link>
     </AdminPage>
   );
+}
+
+// lockedAbove reports whether a unit above unitId locked rule r, so it
+// cannot be changed at unitId.
+function lockedAbove(r: Rule, unitId: string): boolean {
+  return r.locked && r.from !== undefined && r.from !== unitId;
 }
 
 // hoursOf writes minutes as hours, and minutes when there are any.

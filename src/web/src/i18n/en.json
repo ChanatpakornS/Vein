@@ -364,6 +364,25 @@
       "from": "From {{unit}}",
       "lockedAt": "Locked at {{unit}}",
       "ownUnused": "(this unit's own value is not used)"
+    },
+    "actions": "Change",
+    "change": "Change",
+    "form": {
+      "title": "Change: {{rule}}",
+      "hours": "Hours",
+      "minutes": "Minutes",
+      "days": "Days in a row, at most",
+      "trades": "Trades a month, at most",
+      "quota": "Days a month, at most, for each line of shift codes",
+      "codes": "Shift codes, joined with +, line {{n}}",
+      "max": "Days a month, line {{n}}",
+      "removeLine": "Remove line {{n}}",
+      "addLine": "Add a line",
+      "on": "On",
+      "lock": "Lock it: the units below cannot change it",
+      "save": "Save",
+      "inherit": "Use the value from above",
+      "cancel": "Cancel"
     }
   },
   "settings": {
