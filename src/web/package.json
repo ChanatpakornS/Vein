@@ -17,6 +17,7 @@
     "test": "vitest run",
     "test:json": "vitest run --reporter=default --reporter=json --outputFile.json=test-results/vitest.json",
     "test:e2e": "playwright test",
+    "shots": "playwright test -c playwright.shots.config.ts",
     "gen:api": "node scripts/api-types.mjs",
     "check:api": "node scripts/api-types.mjs --check"
   },

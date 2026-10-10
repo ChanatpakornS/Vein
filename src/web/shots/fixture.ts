@@ -1,0 +1,133 @@
+import type { Api } from '../e2e/export';
+
+// The mocked API the screenshots are taken against: the phone checks'
+// long Thai names (e2e/phone.spec.ts), with the person allowed to manage the
+// organisation so the dashboard and admin home show everything.
+
+const ward = {
+  id: '00000000-0000-4000-8000-000000000003',
+  parentId: '00000000-0000-4000-8000-000000000002',
+  name: 'หอผู้ป่วยอายุรกรรมหญิงชั้นห้าตึกเฉลิมพระเกียรติ',
+  boundary: false,
+};
+const units = [
+  { id: '00000000-0000-4000-8000-000000000001', name: 'โรงพยาบาลวัฒนา', boundary: true },
+  {
+    id: '00000000-0000-4000-8000-000000000002',
+    parentId: '00000000-0000-4000-8000-000000000001',
+    name: 'กลุ่มงานการพยาบาลผู้ป่วยอายุรกรรม',
+    boundary: true,
+  },
+  ward,
+];
+const nursing = {
+  id: '00000000-0000-4000-8000-000000000010',
+  name: 'พยาบาลวิชาชีพ',
+  ranks: [
+    { id: '00000000-0000-4000-8000-000000000012', name: 'พยาบาลวิชาชีพชำนาญการพิเศษ', level: 2 },
+  ],
+};
+const night = {
+  id: '00000000-0000-4000-8000-000000000021',
+  code: 'ด',
+  label: 'เวรดึกต่อเนื่องข้ามวัน',
+  start: '20:00',
+  lengthMinutes: 720,
+  colour: '#1e3a8a',
+  trackId: nursing.id,
+};
+const me = {
+  id: '6f1c2a52-6a0e-4c47-9d1a-0b5f7f2b1e01',
+  staffId: 'A0001',
+  name: 'สมศรีสุดาวรรณ ประเสริฐวงศ์ตระกูลไพบูลย์',
+};
+export const date = '2026-11-03';
+export const shift = {
+  id: '00000000-0000-4000-8000-000000000062',
+  unitId: ward.id,
+  date,
+  shiftTypeId: night.id,
+  trackId: nursing.id,
+  minRankId: nursing.ranks[0]?.id ?? '',
+  startsAt: `${date}T20:00:00+07:00`,
+  endsAt: '2026-11-04T08:00:00+07:00',
+  holder: { id: me.id, name: me.name },
+  status: 'rostered',
+};
+const veins = { timeZone: 'Asia/Bangkok', shifts: [shift] };
+
+export const api: Api = {
+  'GET /api/v1/session': {
+    person: me,
+    passwordSet: true,
+    lineLinked: false,
+    lineAvailable: true,
+    grants: [{ unitId: ward.id, permissions: ['org.manage'] }],
+    units: [ward.id],
+  },
+  'GET /api/v1/org': {
+    name: 'โรงพยาบาลวัฒนาเฉลิมพระเกียรติ',
+    slug: 'wattana',
+    defaultLanguage: 'th',
+    timeZone: 'Asia/Bangkok',
+  },
+  'GET /api/v1/notifications': {
+    unread: 1,
+    notices: [
+      {
+        id: '00000000-0000-4000-8000-000000000071',
+        kind: 'roster.published',
+        createdAt: '2026-10-20T10:00:00+07:00',
+        read: false,
+        roster: {
+          id: '00000000-0000-4000-8000-000000000050',
+          unitId: ward.id,
+          unitName: ward.name,
+          month: '2026-11',
+        },
+      },
+    ],
+  },
+  'GET /api/v1/units': units,
+  'GET /api/v1/tracks': [nursing],
+  'GET /api/v1/shift-types': [night],
+  'GET /api/v1/my-shifts': veins,
+  'GET /api/v1/unit-shifts': {
+    timeZone: 'Asia/Bangkok',
+    shifts: [
+      shift,
+      {
+        ...shift,
+        id: '00000000-0000-4000-8000-000000000064',
+        holder: undefined,
+        status: 'vacancy',
+      },
+    ],
+  },
+  [`GET /api/v1/shifts/${shift.id}`]: {
+    ...shift,
+    rosterStatus: 'published',
+    timeZone: 'Asia/Bangkok',
+    history: [
+      {
+        at: '2026-10-20T09:00:00+07:00',
+        action: 'shift.created',
+        actor: 'รัชนีพรรณ หัวหน้าหอผู้ป่วยอายุรกรรม',
+        changes: [
+          { field: 'date', to: date },
+          { field: 'shiftType', to: night.id },
+          { field: 'holder', to: me.name },
+        ],
+      },
+      {
+        at: '2026-10-20T10:00:00+07:00',
+        action: 'roster.published',
+        actor: 'รัชนีพรรณ',
+        changes: [],
+      },
+    ],
+  },
+};
+
+const steps = ['tree', 'tracks', 'shift_types', 'people', 'roles', 'rules', 'settings'] as const;
+api['GET /api/v1/setup'] = { steps: steps.map((step, i) => ({ step, done: i < 3 })) };

@@ -1,0 +1,33 @@
+import { test } from '@playwright/test';
+import { serveExport } from '../e2e/export';
+import { api, date, shift } from './fixture';
+
+// Screenshots of each screen at a 360 px phone and a 1280 px desktop, in
+// Thai, against the mocked API, for reviewing a visual change: `pnpm shots`
+// writes them to test-results/shots/<width>/<name>.png, a project per width. They assert nothing;
+// the e2e checks do that.
+const screens: [string, string][] = [
+  ['sign-in', '/sign-in'],
+  ['dashboard', '/'],
+  ['calendar', '/calendar?month=2026-11'],
+  ['shifts-mine', `/shifts?date=${date}`],
+  ['shifts-unit', `/shifts?date=${date}&tab=unit`],
+  ['shift-detail', `/shifts/detail?id=${shift.id}`],
+  ['admin', '/admin'],
+];
+
+for (const [name, path] of screens) {
+  test(name, async ({ page }, info) => {
+    await page.clock.setFixedTime(new Date('2026-11-03T09:00:00+07:00'));
+    await serveExport(page, api);
+    await page.goto(path);
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    await page.screenshot({
+      path: `test-results/shots/${info.project.name}/${name}.png`,
+      fullPage: true,
+    });
+  });
+}

@@ -1,0 +1,8 @@
+IBM Plex Sans Thai, Copyright © 2017 IBM Corp. with Reserved Font Name "Plex".
+
+These fonts are licensed under the SIL Open Font License, Version 1.1:
+https://openfontlicense.org/open-font-license-official-text/
+
+The .woff2 files here are the Thai and Latin subsets Google Fonts serves
+(https://fonts.google.com/specimen/IBM+Plex+Sans+Thai), weights 400, 500
+and 600, kept in the repository so `pnpm build` needs no network.
