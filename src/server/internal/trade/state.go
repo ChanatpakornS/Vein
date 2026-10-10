@@ -4,6 +4,17 @@
 // with every M1 rule checked at each step (package rules). Approvers also
 // reassign a shift inside the cutoff. A listing that reaches its cutoff
 // expires.
+//
+// Lock order: the organisation (org.LockOrg), then the shift
+// (roster.LockShift), then the listing. Every action that takes more than
+// one of these takes them in that order, so that no two of them deadlock
+// (D20): Approve takes all three, Reject and Release the shift and then the
+// listing. An action that starts from a listing, such as an expiry sweep or
+// a roster change that cancels listings, reads the listing unlocked to find
+// its shift, locks the shift, and only then locks the listing, as
+// decidable does. Every change of a shift's holder (roster.Hand) holds the
+// organisation's lock first. Actions that lock only the listing, such as
+// Pick, Cancel, Withdraw and MakeRequest, read the shift unlocked.
 package trade
 
 import (

@@ -393,8 +393,8 @@ func eligible(report rules.Report) bool {
 // cutoff has passed (ErrCutoffPassed), and a pick no one could approve
 // (ErrNoApprover), before it writes anything. Requests are then rechecked
 // (Review, AC-53): the request then declined returns ErrNotEligible, and
-// one a rule blocks ErrBlocked with the report (AC-41); the declines stay.
-// It records listing.picked.
+// one a rule blocks ErrBlocked with the report (AC-41); the declines stay,
+// and the caller commits tx (KeepsWrites). It records listing.picked.
 func Pick(ctx context.Context, tx pgx.Tx, holderID, listingID, requestID string, now time.Time) (Listing, rules.Report, error) {
 	l, err := lock(ctx, tx, listingID)
 	if err != nil {

@@ -68,3 +68,9 @@ var ErrMismatch = errMismatch
 func WriteDecision(ctx context.Context, tx pgx.Tx, l Listing, s roster.Shift, r Request, approverID string, at time.Time) error {
 	return writeDecision(ctx, tx, decided{listing: l, shift: s, request: r, outcome: "rejected", by: approverID, at: at})
 }
+
+// Hand runs hand, for the tests: s is taken as read, so a test can pass a
+// shift whose holder has since changed.
+func Hand(ctx context.Context, tx pgx.Tx, s roster.Shift, takerID string, now time.Time) (roster.Shift, error) {
+	return hand(ctx, tx, s, takerID, now)
+}

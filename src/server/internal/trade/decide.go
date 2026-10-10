@@ -36,6 +36,36 @@ var (
 	ErrOverrideNotAllowed = errors.New("an override needs the Rule Override permission")
 )
 
+// KeepsWrites reports whether err is a refusal after which the caller
+// commits tx, because the action wrote what it found on the way, and a
+// rollback would undo it. It is the one place that says which refusals
+// carry writes:
+//
+//   - ErrExpired: Approve and Reject expired the listing at its cutoff,
+//     declined its requests and told everyone involved (AC-55).
+//   - ErrNotEligible: Approve and Pick rechecked the live requests and
+//     declined those no longer eligible, which may reopen the listing
+//     (AC-53).
+//   - ErrBlocked, ErrOverrideRequired, ErrOverrideNotAllowed and
+//     ErrReasonRequired: Approve and Pick refused after that recheck, whose
+//     declines stand (AC-37, AC-38, AC-53).
+//
+// After every other error the caller rolls tx back: the other refusals
+// come before any write, or, as ErrAlreadyDecided when another change came
+// first, must not keep what was written, and an error from the database
+// leaves tx unusable. A refusal that comes before any write, such as MakeRequest's ErrBlocked or
+// Release's ErrReasonRequired, also reports true: committing then keeps
+// nothing, as there is nothing to keep.
+func KeepsWrites(err error) bool {
+	for _, kept := range []error{ErrExpired, ErrNotEligible, ErrBlocked, ErrOverrideRequired, ErrOverrideNotAllowed,
+		ErrReasonRequired} {
+		if errors.Is(err, kept) {
+			return true
+		}
+	}
+	return false
+}
+
 // errMismatch reports a decision whose shift, listing and request do not
 // belong together: a programming error, which the database does not catch.
 var errMismatch = errors.New("trade: the decision's shift, listing and request do not match")
@@ -129,7 +159,7 @@ func writeDecision(ctx context.Context, tx pgx.Tx, d decided) error {
 // listing's lock; a request of another listing (db.ErrNotFound); and an
 // approver who is a party (ErrConflict, AC-34). At or after the cutoff it
 // expires the listing and returns ErrExpired (AC-55): the caller commits
-// tx to keep the expiry. A Draft's shift reads as missing.
+// tx to keep the expiry (KeepsWrites). A Draft's shift reads as missing.
 func decidable(ctx context.Context, tx pgx.Tx, approverID, listingID, requestID string, e Event, now time.Time) (Listing,
 	roster.Shift, Request, error) {
 	if err := db.CheckID(approverID); err != nil {
@@ -188,23 +218,32 @@ func decidable(ctx context.Context, tx pgx.Tx, approverID, listingID, requestID 
 // request of an open vacancy, whose approval is its pick (AC-32). Every
 // check runs again on the live requests as the schedules are now (AC-53);
 // a request no longer eligible is declined, and if it is this one the
-// approval returns ErrNotEligible, the declines kept. A Block failure
-// refuses the approval with ErrBlocked and the report (AC-38); an Override
-// failure needs d.Override, d.MayOverride and a reason
-// (ErrOverrideRequired, ErrOverrideNotAllowed, ErrReasonRequired; AC-37).
+// approval returns ErrNotEligible. A Block failure refuses the approval
+// with ErrBlocked and the report (AC-38); an Override failure needs
+// d.Override, d.MayOverride and a reason (ErrOverrideRequired,
+// ErrOverrideNotAllowed, ErrReasonRequired; AC-37). After each of these
+// refusals, and after ErrExpired, the recheck's declines stand: the caller
+// commits tx (KeepsWrites). A reason that is not valid (ErrInvalidReason)
+// is refused first, before anything is written.
 // Approved, the taker holds the shift, which keeps its track and minimum
 // rank (roster.Hand, AC-15); the listing is APPROVED; the other live
-// requests are declined as taken; and the decision is stored with the rule
-// results. The holder and the taker are told, so are the declined
-// requesters, and, when the taker's home unit is not the shift's, that
-// unit's approvers get an FYI they cannot act on (AC-35). It refuses as
-// decidable does. It takes the organisation's lock first, as every change
+// requests are declined as taken, each with a request.declined record; and
+// the decision is stored with the rule results. The holder and the taker
+// are told, so are the declined requesters and the other approvers the
+// trade was routed to; and, when the taker's home unit is not the shift's,
+// that unit's approvers get an FYI they cannot act on (AC-35). A shift
+// whose holder changed since it was read returns ErrAlreadyDecided. It
+// refuses as decidable does. It takes the organisation's lock first, as every change
 // of a shift's holder does, then the shift's and the listing's, so that no
 // other approval or roster edit changes the taker's schedule between the
 // check and the change. It records listing.approved, with the holder
 // before and after, and any override and its reason (AC-50).
 func Approve(ctx context.Context, tx pgx.Tx, approverID, listingID, requestID string, d Decision, now time.Time) (Listing,
 	rules.Report, error) {
+	reason, err := cleanReason(d.Reason)
+	if err != nil {
+		return Listing{}, rules.Report{}, err
+	}
 	if err := org.LockOrg(ctx, tx); err != nil {
 		return Listing{}, rules.Report{}, err
 	}
@@ -229,7 +268,7 @@ func Approve(ctx context.Context, tx pgx.Tx, approverID, listingID, requestID st
 	if report == nil {
 		return Listing{}, rules.Report{}, ErrNotEligible
 	}
-	override, reason, err := overriding(*report, d)
+	override, reason, err := overriding(*report, d, reason)
 	if err != nil {
 		return Listing{}, *report, err
 	}
@@ -237,7 +276,7 @@ func Approve(ctx context.Context, tx pgx.Tx, approverID, listingID, requestID st
 	if err != nil {
 		return Listing{}, rules.Report{}, err
 	}
-	if _, err := roster.Hand(ctx, tx, s.ID, r.RequesterID, now); err != nil {
+	if _, err := hand(ctx, tx, s, r.RequesterID, now); err != nil {
 		return Listing{}, rules.Report{}, err
 	}
 	if _, err := closeRequest(ctx, tx, r.ID, RequestApproved, "", now); err != nil {
@@ -252,6 +291,11 @@ func Approve(ctx context.Context, tx pgx.Tx, approverID, listingID, requestID st
 			return Listing{}, rules.Report{}, err
 		}
 		declined = append(declined, x.Request.RequesterID)
+		if err := record(ctx, tx, audit.Person(approverID), "request.declined", s,
+			map[string]string{"requestId": x.Request.ID, "state": string(x.Request.State)},
+			map[string]string{"requestId": x.Request.ID, "state": string(RequestDeclined), "reason": DeclinedTaken}); err != nil {
+			return Listing{}, rules.Report{}, err
+		}
 	}
 	before := l.State
 	approved, err := scanListing(tx.QueryRow(ctx, `
@@ -273,7 +317,16 @@ func Approve(ctx context.Context, tx pgx.Tx, approverID, listingID, requestID st
 	if _, err := notice.About(ctx, tx, notice.KindTradeDeclined, s.ID, declined); err != nil {
 		return Listing{}, rules.Report{}, err
 	}
-	if err := tellHomeApprovers(ctx, tx, c.rules.Tree(), s, r.RequesterID, approverID); err != nil {
+	// The approvers the trade was routed to, as Pick and MakeRequest routed
+	// it: those of the shift's unit, but for its holder and the taker.
+	routed, err := Approvers(ctx, tx, c.rules.Tree(), s.UnitID, s.HolderID, r.RequesterID)
+	if err != nil {
+		return Listing{}, rules.Report{}, err
+	}
+	if _, err := notice.About(ctx, tx, notice.KindTradeApproved, s.ID, without(routed, approverID)); err != nil {
+		return Listing{}, rules.Report{}, err
+	}
+	if err := tellHomeApprovers(ctx, tx, c.rules.Tree(), s, r.RequesterID, approverID, routed); err != nil {
 		return Listing{}, rules.Report{}, err
 	}
 	after := map[string]string{"listingId": l.ID, "state": string(to), "holderId": r.RequesterID, "requestId": r.ID,
@@ -288,17 +341,24 @@ func Approve(ctx context.Context, tx pgx.Tx, approverID, listingID, requestID st
 	return approved, *report, nil
 }
 
-// overriding returns whether an approval of a trade with report, as d
-// asks, overrides its checks, and the reason: a Block failure is
-// ErrBlocked (AC-38); an Override failure needs d.Override
-// (ErrOverrideRequired), d.MayOverride (ErrOverrideNotAllowed) and a
-// reason (ErrReasonRequired, AC-37). Without an Override failure there is
-// nothing to override, and a reason given is kept.
-func overriding(report rules.Report, d Decision) (bool, string, error) {
-	reason, err := cleanReason(d.Reason)
-	if err != nil {
-		return false, "", err
+// hand gives shift s, as read under its lock, to takerID at now. A holder
+// changed since s was read returns ErrAlreadyDecided: another decision came
+// first (AC-52).
+func hand(ctx context.Context, tx pgx.Tx, s roster.Shift, takerID string, now time.Time) (roster.Shift, error) {
+	out, err := roster.Hand(ctx, tx, s.ID, s.HolderID, takerID, now)
+	if errors.Is(err, roster.ErrHolderChanged) {
+		return roster.Shift{}, fmt.Errorf("%w: %w", ErrAlreadyDecided, err)
 	}
+	return out, err
+}
+
+// overriding returns whether an approval of a trade with report, as d
+// asks, overrides its checks, and the reason, which is d.Reason cleaned:
+// a Block failure is ErrBlocked (AC-38); an Override failure needs
+// d.Override (ErrOverrideRequired), d.MayOverride (ErrOverrideNotAllowed)
+// and a reason (ErrReasonRequired, AC-37). Without an Override failure
+// there is nothing to override, and a reason given is kept.
+func overriding(report rules.Report, d Decision, reason string) (bool, string, error) {
 	switch report.Outcome() {
 	case rules.Blocked:
 		return false, "", ErrBlocked
@@ -318,9 +378,11 @@ func overriding(report rules.Report, d Decision) (bool, string, error) {
 
 // tellHomeApprovers tells the approvers of taker takerID's home unit that
 // they took shift s, when that unit is not the shift's (AC-35): an FYI,
-// which they cannot act on. The taker and the approver who decided,
-// deciderID, are left out.
-func tellHomeApprovers(ctx context.Context, tx pgx.Tx, tree *org.Tree, s roster.Shift, takerID, deciderID string) error {
+// which they cannot act on. The taker, the approver who decided,
+// deciderID, and the former holder are left out, and so are the approvers
+// the trade was routed to, routed, who were told of the approval.
+func tellHomeApprovers(ctx context.Context, tx pgx.Tx, tree *org.Tree, s roster.Shift, takerID, deciderID string,
+	routed []string) error {
 	taker, err := people.Get(ctx, tx, takerID)
 	if err != nil {
 		return err
@@ -328,9 +390,12 @@ func tellHomeApprovers(ctx context.Context, tx pgx.Tx, tree *org.Tree, s roster.
 	if strings.EqualFold(taker.HomeUnitID, s.UnitID) {
 		return nil
 	}
-	approvers, err := Approvers(ctx, tx, tree, taker.HomeUnitID, takerID, deciderID)
+	approvers, err := Approvers(ctx, tx, tree, taker.HomeUnitID, takerID, deciderID, s.HolderID)
 	if err != nil {
 		return err
+	}
+	for _, id := range routed {
+		approvers = without(approvers, id)
 	}
 	_, err = notice.About(ctx, tx, notice.KindTradeFYI, s.ID, approvers)
 	return err
