@@ -219,15 +219,15 @@ func TestAC43ResolutionAndBoundsOverTheAPI(t *testing.T) {
 	}
 
 	t.Run("AC-43/the nearest unit that sets a rule wins", func(t *testing.T) {
-		qa078Put(o, admin, o.org.RootUnitID, "rest", `{"severity":"block","limit":600}`, http.StatusOK)
-		qa078Put(o, admin, o.surgery.ID, "rest", `{"severity":"block","limit":540}`, http.StatusOK)
+		qa078Put(o, admin, o.org.RootUnitID, "rest", `{"severity":"block","limit":600,"locked":false}`, http.StatusOK)
+		qa078Put(o, admin, o.surgery.ID, "rest", `{"severity":"block","limit":540,"locked":false}`, http.StatusOK)
 		if l, from, _ := limit(qa078Get(o, admin, o.ward.ID), "rest"); l != 540 || from != o.surgery.ID {
 			t.Errorf("ward rest = %d from %s, want Surgery's 540", l, from)
 		}
 		if l, from, _ := limit(qa078Get(o, admin, o.medicine.ID), "rest"); l != 600 || from != o.org.RootUnitID {
 			t.Errorf("Medicine rest = %d from %s, want the root's 600", l, from)
 		}
-		qa078Put(o, admin, o.ward.ID, "rest", `{"severity":"warn","limit":720}`, http.StatusOK)
+		qa078Put(o, admin, o.ward.ID, "rest", `{"severity":"warn","limit":720,"locked":false}`, http.StatusOK)
 		if l, from, _ := limit(qa078Get(o, admin, o.ward.ID), "rest"); l != 720 || from != o.ward.ID {
 			t.Errorf("ward rest = %d from %s, want its own 720", l, from)
 		}
@@ -244,7 +244,7 @@ func TestAC43ResolutionAndBoundsOverTheAPI(t *testing.T) {
 	})
 
 	t.Run("AC-43/a lock above wins over the units below and their own rows", func(t *testing.T) {
-		qa078Put(o, admin, o.ward.ID, "duty", `{"severity":"block","limit":600}`, http.StatusOK)
+		qa078Put(o, admin, o.ward.ID, "duty", `{"severity":"block","limit":600,"locked":false}`, http.StatusOK)
 		qa078Put(o, admin, o.surgery.ID, "duty", `{"severity":"block","limit":720,"locked":true}`, http.StatusOK)
 		s := qa078Get(o, admin, o.ward.ID)
 		if l, from, locked := limit(s, "duty"); l != 720 || from != o.surgery.ID || !locked {
@@ -253,28 +253,36 @@ func TestAC43ResolutionAndBoundsOverTheAPI(t *testing.T) {
 		if own := s.rule(t, "duty").Own; own == nil || own.Limit == nil || *own.Limit != 600 {
 			t.Errorf("ward's own duty = %+v, want its 600 kept but not counting", own)
 		}
-		resp, body := o.do(http.MethodPut, qa078Path(o, o.ward.ID, "duty"), `{"severity":"block","limit":500}`, admin)
+		resp, body := o.do(http.MethodPut, qa078Path(o, o.ward.ID, "duty"), `{"severity":"block","limit":500,"locked":false}`, admin)
 		qaWant(t, resp, body, http.StatusConflict, "rule_locked")
 		// The locking unit itself still changes its value; a sibling is untouched.
 		qa078Put(o, admin, o.surgery.ID, "duty", `{"severity":"block","limit":700,"locked":true}`, http.StatusOK)
 		if l, _, _ := limit(qa078Get(o, admin, o.ward.ID), "duty"); l != 700 {
 			t.Errorf("ward duty = %d, want Surgery's new 700", l)
 		}
-		qa078Put(o, admin, o.medicine.ID, "duty", `{"severity":"block","limit":800}`, http.StatusOK)
+		qa078Put(o, admin, o.medicine.ID, "duty", `{"severity":"block","limit":800,"locked":false}`, http.StatusOK)
 		// A lock at the root holds Surgery's own setting too.
 		qa078Put(o, admin, o.org.RootUnitID, "duty", `{"severity":"block","limit":900,"locked":true}`, http.StatusOK)
 		if l, from, locked := limit(qa078Get(o, admin, o.ward.ID), "duty"); l != 900 || from != o.org.RootUnitID || !locked {
 			t.Errorf("ward duty under the root's lock = %d from %s locked %v, want the root's 900", l, from, locked)
 		}
-		resp, body = o.do(http.MethodPut, qa078Path(o, o.surgery.ID, "duty"), `{"severity":"block","limit":700}`, admin)
+		resp, body = o.do(http.MethodPut, qa078Path(o, o.surgery.ID, "duty"), `{"severity":"block","limit":700,"locked":false}`, admin)
 		qaWant(t, resp, body, http.StatusConflict, "rule_locked")
+		// An edit that leaves locked out is refused and does not lift the lock.
+		resp, body = o.do(http.MethodPut, qa078Path(o, o.org.RootUnitID, "duty"), `{"severity":"block","limit":840}`, admin)
+		qaWant(t, resp, body, http.StatusUnprocessableEntity, "rule_field_invalid")
+		resp, body = o.do(http.MethodPut, qa078Path(o, o.org.RootUnitID, "duty"), `{"severity":"block","limit":840,"locked":null}`, admin)
+		qaWant(t, resp, body, http.StatusUnprocessableEntity, "rule_field_invalid")
+		if l, from, locked := limit(qa078Get(o, admin, o.ward.ID), "duty"); l != 900 || from != o.org.RootUnitID || !locked {
+			t.Errorf("ward duty after a PUT without locked = %d from %s locked %v, want the root's locked 900", l, from, locked)
+		}
 		// Lifting the locks lets the nearest unit win again.
-		qa078Put(o, admin, o.org.RootUnitID, "duty", `{"severity":"block","limit":900}`, http.StatusOK)
-		qa078Put(o, admin, o.surgery.ID, "duty", `{"severity":"block","limit":700}`, http.StatusOK)
+		qa078Put(o, admin, o.org.RootUnitID, "duty", `{"severity":"block","limit":900,"locked":false}`, http.StatusOK)
+		qa078Put(o, admin, o.surgery.ID, "duty", `{"severity":"block","limit":700,"locked":false}`, http.StatusOK)
 		if l, from, locked := limit(qa078Get(o, admin, o.ward.ID), "duty"); l != 600 || from != o.ward.ID || locked {
 			t.Errorf("ward duty after unlocking = %d from %s locked %v, want its own 600", l, from, locked)
 		}
-		qa078Put(o, admin, o.ward.ID, "duty", `{"severity":"block","limit":500}`, http.StatusOK)
+		qa078Put(o, admin, o.ward.ID, "duty", `{"severity":"block","limit":500,"locked":false}`, http.StatusOK)
 	})
 
 	t.Run("AC-43/every limit at and past its bounds", func(t *testing.T) {
@@ -289,7 +297,7 @@ func TestAC43ResolutionAndBoundsOverTheAPI(t *testing.T) {
 			{"days", 0, 422}, {"days", 1, 200}, {"days", 31, 200}, {"days", 32, 422},
 			{"trade_quota", -1, 422}, {"trade_quota", 0, 200}, {"trade_quota", 100, 200}, {"trade_quota", 101, 422},
 		} {
-			body := fmt.Sprintf(`{"severity":"block","limit":%d}`, c.limit)
+			body := fmt.Sprintf(`{"severity":"block","limit":%d,"locked":false}`, c.limit)
 			resp, b := o.do(http.MethodPut, qa078Path(o, o.medicine.ID, c.rule), body, admin)
 			if c.status == 422 {
 				if resp.StatusCode != 422 || !strings.Contains(b, `"rule_limit_invalid"`) {
@@ -313,7 +321,7 @@ func TestAC43ResolutionAndBoundsOverTheAPI(t *testing.T) {
 
 	t.Run("AC-43/every severity and none other", func(t *testing.T) {
 		for _, sev := range []string{"block", "override", "warn", "off"} {
-			b := qa078Put(o, admin, o.medicine.ID, "week", `{"severity":"`+sev+`","limit":600}`, http.StatusOK)
+			b := qa078Put(o, admin, o.medicine.ID, "week", `{"severity":"`+sev+`","limit":600,"locked":false}`, http.StatusOK)
 			var s qa078Settings
 			if err := json.Unmarshal([]byte(b), &s); err != nil {
 				t.Fatal(err)
@@ -323,7 +331,7 @@ func TestAC43ResolutionAndBoundsOverTheAPI(t *testing.T) {
 			}
 		}
 		for _, sev := range []string{"", "Block", "error"} {
-			resp, body := o.do(http.MethodPut, qa078Path(o, o.medicine.ID, "week"), `{"severity":"`+sev+`","limit":600}`, admin)
+			resp, body := o.do(http.MethodPut, qa078Path(o, o.medicine.ID, "week"), `{"severity":"`+sev+`","limit":600,"locked":false}`, admin)
 			qaWant(t, resp, body, http.StatusUnprocessableEntity, "rule_severity_invalid")
 		}
 	})
@@ -355,7 +363,7 @@ func TestAC43ResolutionAndBoundsOverTheAPI(t *testing.T) {
 			{"32 days", line(`"ด"`, 32), false},
 			{"-1 days", line(`"ด"`, -1), false},
 		} {
-			body := `{"severity":"override","quotas":[` + c.quotas + `]}`
+			body := `{"severity":"override","quotas":[` + c.quotas + `],"locked":false}`
 			resp, b := o.do(http.MethodPut, qa078Path(o, o.medicine.ID, "type_quota"), body, admin)
 			if c.ok && resp.StatusCode != http.StatusOK {
 				t.Errorf("%s = %d %s, want 200", c.name, resp.StatusCode, b)
@@ -368,7 +376,7 @@ func TestAC43ResolutionAndBoundsOverTheAPI(t *testing.T) {
 
 	t.Run("AC-43/the rules that are always on or set elsewhere are not settable here", func(t *testing.T) {
 		for _, rule := range []string{"eligibility", "overlap", "cutoff", "REST", "nope"} {
-			resp, body := o.do(http.MethodPut, qa078Path(o, o.ward.ID, rule), `{"severity":"block","limit":60}`, admin)
+			resp, body := o.do(http.MethodPut, qa078Path(o, o.ward.ID, rule), `{"severity":"block","limit":60,"locked":false}`, admin)
 			qaWant(t, resp, body, http.StatusNotFound, "not_found")
 			resp, body = o.do(http.MethodDelete, qa078Path(o, o.ward.ID, rule), "", admin)
 			qaWant(t, resp, body, http.StatusNotFound, "not_found")
@@ -377,9 +385,9 @@ func TestAC43ResolutionAndBoundsOverTheAPI(t *testing.T) {
 
 	t.Run("AC-43/an unknown unit or track is not found", func(t *testing.T) {
 		missing := "00000000-0000-4000-8000-000000000000"
-		resp, body := o.do(http.MethodPut, qa078Path(o, missing, "rest"), `{"severity":"block","limit":600}`, admin)
+		resp, body := o.do(http.MethodPut, qa078Path(o, missing, "rest"), `{"severity":"block","limit":600,"locked":false}`, admin)
 		qaWant(t, resp, body, http.StatusNotFound, "not_found")
-		resp, body = o.do(http.MethodPut, "/api/v1/rules/"+missing+"/"+o.ward.ID+"/rest", `{"severity":"block","limit":600}`, admin)
+		resp, body = o.do(http.MethodPut, "/api/v1/rules/"+missing+"/"+o.ward.ID+"/rest", `{"severity":"block","limit":600,"locked":false}`, admin)
 		qaWant(t, resp, body, http.StatusNotFound, "not_found")
 		resp, body = o.do(http.MethodGet, "/api/v1/rules?trackId="+o.track.ID+"&unitId="+missing, "", admin)
 		qaWant(t, resp, body, http.StatusNotFound, "not_found")
@@ -395,7 +403,7 @@ func TestAC06RuleRoutesFollowTheRoleAtTheUnit(t *testing.T) {
 	o := newRBACOrg(t, pool, url)
 	_, admin := o.with("Admin", o.org.RootUnitID, rbac.RoleRef{Builtin: rbac.OrgAdmin})
 	_, surgeryAdmin := o.with("Sam", o.surgery.ID, rbac.RoleRef{Builtin: rbac.OrgAdmin})
-	rest := `{"severity":"block","limit":600}`
+	rest := `{"severity":"block","limit":600,"locked":false}`
 
 	t.Run("AC-06/built-in roles without org.manage are refused at the root", func(t *testing.T) {
 		for _, role := range []rbac.BuiltinRole{rbac.Staff, rbac.Approver, rbac.RuleOverride, rbac.RosterManager} {
@@ -445,17 +453,17 @@ func TestAC06RuleRoutesFollowTheRoleAtTheUnit(t *testing.T) {
 
 	t.Run("AC-06/only a holder at the locking unit or above lifts a lock", func(t *testing.T) {
 		qa078Put(o, admin, o.org.RootUnitID, "days", `{"severity":"block","limit":6,"locked":true}`, http.StatusOK)
-		resp, body := o.do(http.MethodPut, qa078Path(o, o.org.RootUnitID, "days"), `{"severity":"block","limit":6}`, surgeryAdmin)
+		resp, body := o.do(http.MethodPut, qa078Path(o, o.org.RootUnitID, "days"), `{"severity":"block","limit":6,"locked":false}`, surgeryAdmin)
 		qaWant(t, resp, body, http.StatusForbidden, "forbidden")
 		resp, body = o.do(http.MethodDelete, qa078Path(o, o.org.RootUnitID, "days"), "", surgeryAdmin)
 		qaWant(t, resp, body, http.StatusForbidden, "forbidden")
-		resp, body = o.do(http.MethodPut, qa078Path(o, o.surgery.ID, "days"), `{"severity":"block","limit":7}`, surgeryAdmin)
+		resp, body = o.do(http.MethodPut, qa078Path(o, o.surgery.ID, "days"), `{"severity":"block","limit":7,"locked":false}`, surgeryAdmin)
 		qaWant(t, resp, body, http.StatusConflict, "rule_locked")
 		if r := qa078Get(o, surgeryAdmin, o.ward.ID).rule(t, "days"); !r.Locked || r.Limit == nil || *r.Limit != 6 {
 			t.Errorf("ward days = %+v, want the root's locked 6", r)
 		}
 		qa078Put(o, surgeryAdmin, o.surgery.ID, "week", `{"severity":"block","limit":3000,"locked":true}`, http.StatusOK)
-		qa078Put(o, surgeryAdmin, o.surgery.ID, "week", `{"severity":"block","limit":3000}`, http.StatusOK)
+		qa078Put(o, surgeryAdmin, o.surgery.ID, "week", `{"severity":"block","limit":3000,"locked":false}`, http.StatusOK)
 	})
 }
 
@@ -469,11 +477,11 @@ func TestAC50RuleChangesAreAuditedWithBeforeAndAfter(t *testing.T) {
 	sam, surgeryAdmin := o.with("Sam", o.surgery.ID, rbac.RoleRef{Builtin: rbac.OrgAdmin})
 	start := time.Now().Add(-time.Minute)
 
-	qa078Put(o, surgeryAdmin, o.surgery.ID, "rest", `{"severity":"block","limit":600}`, http.StatusOK)
-	qa078Put(o, surgeryAdmin, o.surgery.ID, "rest", `{"severity":"warn","limit":540}`, http.StatusOK)
+	qa078Put(o, surgeryAdmin, o.surgery.ID, "rest", `{"severity":"block","limit":600,"locked":false}`, http.StatusOK)
+	qa078Put(o, surgeryAdmin, o.surgery.ID, "rest", `{"severity":"warn","limit":540,"locked":false}`, http.StatusOK)
 	qa078Put(o, surgeryAdmin, o.surgery.ID, "rest", `{"severity":"warn","limit":540,"locked":true}`, http.StatusOK)
 	qa078Put(o, surgeryAdmin, o.surgery.ID, "rest", `{"severity":"warn","limit":540,"locked":true}`, http.StatusOK)
-	qa078Put(o, admin, o.ward.ID, "on_top", `{"on":false}`, http.StatusOK)
+	qa078Put(o, admin, o.ward.ID, "on_top", `{"on":false,"locked":false}`, http.StatusOK)
 
 	t.Run("AC-50/rule.set has the actor, target, before, after and time", func(t *testing.T) {
 		evs := qa078Events(o, "rule.set")
@@ -503,14 +511,29 @@ func TestAC50RuleChangesAreAuditedWithBeforeAndAfter(t *testing.T) {
 
 	t.Run("AC-50/refusals write no event", func(t *testing.T) {
 		before := o.auditCount()
-		resp, body := o.do(http.MethodPut, qa078Path(o, o.ward.ID, "rest"), `{"severity":"block","limit":600}`, admin)
+		resp, body := o.do(http.MethodPut, qa078Path(o, o.ward.ID, "rest"), `{"severity":"block","limit":600,"locked":false}`, admin)
 		qaWant(t, resp, body, http.StatusConflict, "rule_locked")
-		resp, body = o.do(http.MethodPut, qa078Path(o, o.ward.ID, "days"), `{"severity":"block","limit":99}`, admin)
+		resp, body = o.do(http.MethodPut, qa078Path(o, o.ward.ID, "days"), `{"severity":"block","limit":99,"locked":false}`, admin)
 		qaWant(t, resp, body, http.StatusUnprocessableEntity, "rule_limit_invalid")
-		resp, body = o.do(http.MethodPut, qa078Path(o, o.org.RootUnitID, "days"), `{"severity":"block","limit":5}`, surgeryAdmin)
+		resp, body = o.do(http.MethodPut, qa078Path(o, o.org.RootUnitID, "days"), `{"severity":"block","limit":5,"locked":false}`, surgeryAdmin)
 		qaWant(t, resp, body, http.StatusForbidden, "forbidden")
 		resp, body = o.do(http.MethodPut, "/api/v1/rules/"+o.track.ID+"/defaults", `{"defaults":"x"}`, admin)
 		qaWant(t, resp, body, http.StatusUnprocessableEntity, "rule_defaults_invalid")
+		resp, body = o.do(http.MethodPut, qa078Path(o, o.surgery.ID, "rest"), `{"severity":"warn","limit":540}`, surgeryAdmin)
+		qaWant(t, resp, body, http.StatusUnprocessableEntity, "rule_field_invalid")
+		resp, body = o.do(http.MethodPut, qa078Path(o, o.ward.ID, "trade_quota"), `{"severity":"block","locked":false}`, admin)
+		qaWant(t, resp, body, http.StatusUnprocessableEntity, "rule_limit_invalid")
+		resp, body = o.do(http.MethodPut, qa078Path(o, o.ward.ID, "reason"), `{"locked":false}`, admin)
+		qaWant(t, resp, body, http.StatusUnprocessableEntity, "rule_field_invalid")
+		resp, body = o.do(http.MethodPut, qa078Path(o, o.ward.ID, "reason"), `{"on":true,"severity":"warn","locked":false}`, admin)
+		qaWant(t, resp, body, http.StatusUnprocessableEntity, "rule_field_invalid")
+		s := qa078Get(o, admin, o.ward.ID)
+		if r := s.rule(t, "trade_quota"); r.From != "" || r.Limit == nil || *r.Limit != 4 {
+			t.Errorf("ward trade quota after a PUT without limit = %+v, want the default 4", r)
+		}
+		if r := s.rule(t, "rest"); !r.Locked || r.From != o.surgery.ID {
+			t.Errorf("ward rest after a PUT without locked = %+v, want Surgery's lock kept", r)
+		}
 		resp, body = o.do(http.MethodDelete, qa078Path(o, o.medicine.ID, "rest"), "", admin)
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("clear with no row = %d %s", resp.StatusCode, body)
@@ -569,7 +592,7 @@ func TestAC58RulesStayInTheirOrganisation(t *testing.T) {
 		if s.Defaults != "nursing" || r.Locked || r.From != "" || r.Limit == nil || *r.Limit != 660 {
 			t.Errorf("A's ward rest = %+v (defaults %s), want Nursing's unlocked 660", r, s.Defaults)
 		}
-		qa078Put(a, adminA, a.ward.ID, "rest", `{"severity":"block","limit":600}`, http.StatusOK)
+		qa078Put(a, adminA, a.ward.ID, "rest", `{"severity":"block","limit":600,"locked":false}`, http.StatusOK)
 	})
 
 	t.Run("AC-58/another organisation's ids answer not found and change nothing", func(t *testing.T) {
@@ -578,8 +601,8 @@ func TestAC58RulesStayInTheirOrganisation(t *testing.T) {
 		for _, r := range []struct{ name, method, path, body string }{
 			{"read B's track at B's unit", http.MethodGet, "/api/v1/rules?trackId=" + b.track.ID + "&unitId=" + b.ward.ID, ""},
 			{"read A's track at B's root", http.MethodGet, "/api/v1/rules?trackId=" + a.track.ID + "&unitId=" + b.org.RootUnitID, ""},
-			{"set B's track at B's root", http.MethodPut, other(b.track.ID, b.org.RootUnitID, "rest"), `{"severity":"off","limit":1}`},
-			{"set A's track at B's root", http.MethodPut, other(a.track.ID, b.org.RootUnitID, "rest"), `{"severity":"off","limit":1}`},
+			{"set B's track at B's root", http.MethodPut, other(b.track.ID, b.org.RootUnitID, "rest"), `{"severity":"off","limit":1,"locked":false}`},
+			{"set A's track at B's root", http.MethodPut, other(a.track.ID, b.org.RootUnitID, "rest"), `{"severity":"off","limit":1,"locked":false}`},
 			{"clear B's track at B's root", http.MethodDelete, other(b.track.ID, b.org.RootUnitID, "rest"), ""},
 			{"switch B's defaults", http.MethodPut, "/api/v1/rules/" + b.track.ID + "/defaults", `{"defaults":"nursing"}`},
 		} {
