@@ -487,3 +487,47 @@ func writeError(err error) error {
 	}
 	return err
 }
+
+// Holder is one assignment that gives a person a permission at a unit and
+// its subtree.
+type Holder struct {
+	PersonID string
+	UnitID   string
+	// OrgAdmin reports that the assignment is the built-in Org Admin role,
+	// which holds every permission and is where a decision goes when no
+	// one else can take it (AC-34).
+	OrgAdmin bool
+}
+
+// HoldersOf returns every assignment of an active person in the
+// organisation tx is scoped to whose role, built-in or custom, holds
+// permission p, by unit, then person, then whether it is Org Admin: who may
+// act on p where (AC-33). A permission no role holds has none.
+func HoldersOf(ctx context.Context, tx pgx.Tx, p Permission) ([]Holder, error) {
+	var builtins []string
+	for _, r := range BuiltinRoles {
+		if slices.Contains(builtinPermissions[r], p) {
+			builtins = append(builtins, string(r))
+		}
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT ra.person_id::text, ra.unit_id::text, coalesce(ra.builtin_role = 'org_admin', false)
+		FROM role_assignments ra
+		JOIN persons pe ON pe.org_id = ra.org_id AND pe.id = ra.person_id AND pe.active
+		WHERE ra.builtin_role = ANY ($1::text[])
+		   OR EXISTS (SELECT 1 FROM role_permissions rp
+		              WHERE rp.org_id = ra.org_id AND rp.role_id = ra.role_id AND rp.permission = $2)
+		ORDER BY ra.unit_id, ra.person_id, 3`, builtins, string(p))
+	if err != nil {
+		return nil, fmt.Errorf("holders of %s: %w", p, err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Holder, error) {
+		var h Holder
+		err := row.Scan(&h.PersonID, &h.UnitID, &h.OrgAdmin)
+		return h, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("holders of %s: %w", p, err)
+	}
+	return out, nil
+}
