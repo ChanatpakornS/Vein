@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-7-rule-engine.md (Task 4)
 acs: [AC-43, AC-44, AC-58]
 deferred: []
 depends_on: [VEIN-075]
-status: todo
+status: dev
 ---
 
 # VEIN-076 — Store rule settings
