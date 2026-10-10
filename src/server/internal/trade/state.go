@@ -55,6 +55,16 @@ const (
 // Live reports whether a request in state s may still become the trade.
 func (s RequestState) Live() bool { return s == RequestActive || s == RequestPicked }
 
+// Closed reports whether s is a state a request ends in: approved,
+// withdrawn, rejected or declined.
+func (s RequestState) Closed() bool {
+	switch s {
+	case RequestApproved, RequestWithdrawn, RequestRejected, RequestDeclined:
+		return true
+	}
+	return false
+}
+
 // Event is what happens to a listing.
 type Event string
 

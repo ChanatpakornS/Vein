@@ -53,3 +53,9 @@ func CloseListing(ctx context.Context, tx pgx.Tx, actor audit.Actor, l Listing, 
 func CloseRequest(ctx context.Context, tx pgx.Tx, id string, state RequestState, reason string, now time.Time) (Request, error) {
 	return closeRequest(ctx, tx, id, state, reason, now)
 }
+
+// ErrNotClosed is errNotClosed, for the tests.
+var ErrNotClosed = errNotClosed
+
+// PickRequest runs pickRequest, for the tests.
+func PickRequest(ctx context.Context, tx pgx.Tx, id string) error { return pickRequest(ctx, tx, id) }
