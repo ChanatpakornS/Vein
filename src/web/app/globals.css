@@ -1,1 +1,83 @@
 @import 'tailwindcss';
+
+/*
+ * Vein's theme. Components use these semantic names (bg-surface,
+ * text-muted-foreground, border-border, bg-primary …), never a raw palette
+ * colour such as bg-slate-800, so the look changes here, in one place.
+ * The names follow shadcn/ui's, so a component copied from it fits.
+ * See .claude/skills/frontend-design/SKILL.md.
+ *
+ * Every text pair meets WCAG AA (4.5:1) on both background and surface;
+ * primary is teal, kept apart from the shift types' own colours, which carry
+ * the roster's meaning. Saturated colour is for meaning only: danger,
+ * warning, success.
+ */
+@theme {
+  --font-sans:
+    var(--font-latin), var(--font-thai), 'Noto Sans Thai', 'Leelawadee UI', Tahoma, system-ui,
+    sans-serif;
+
+  --color-background: #f5f7f8;
+  --color-surface: #ffffff;
+  --color-foreground: #14212b;
+  --color-muted: #eef2f4;
+  --color-muted-foreground: #4b5b68;
+  --color-border: #d5dde3;
+  --color-input: #768794;
+  --color-ring: #0f766e;
+
+  --color-primary: #0f766e;
+  --color-primary-hover: #115e59;
+  --color-primary-foreground: #ffffff;
+  --color-accent: #e6f4f2;
+  --color-accent-foreground: #0d5c56;
+
+  --color-danger: #b42318;
+  --color-danger-soft: #fdf0ee;
+  --color-warning: #8a4b00;
+  --color-warning-soft: #fff6e5;
+  --color-success: #1d6b3a;
+  --color-success-soft: #ecf7ef;
+  --color-info-soft: #edf4fb;
+
+  --radius-control: 0.5rem;
+  --radius-card: 0.75rem;
+
+  --shadow-card: 0 1px 2px rgb(20 33 43 / 0.06), 0 1px 1px rgb(20 33 43 / 0.04);
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  /* Thai stacks marks above and below a letter; 1.65 keeps them clear of
+   * the next line. Never letter-space Thai. */
+  body {
+    @apply bg-background font-sans text-base/[1.65] text-foreground antialiased;
+    touch-action: manipulation;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+
+  a {
+    @apply underline-offset-4;
+  }
+
+  ::selection {
+    @apply bg-accent text-accent-foreground;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

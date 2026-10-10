@@ -7,6 +7,7 @@ import { veinLink, type Vein } from '../api/veins';
 import { formatDate } from '../i18n/format';
 import { ShiftBadge } from './ShiftBadge';
 import { ShiftTimes } from './ShiftTimes';
+import { Chevron } from './ui/MenuLink';
 
 // VeinRow is one shift of a list, a link to the shift (AC-20): its type
 // and times in the organisation's zone, its status, and its unit and
@@ -27,21 +28,27 @@ export function VeinRow({
 }) {
   const { t, i18n } = useTranslation();
   return (
-    <Link href={veinLink(vein.id)} className="flex flex-col gap-1 py-2">
+    <Link
+      href={veinLink(vein.id)}
+      className="relative flex flex-col gap-1 py-3 pr-11 pl-4 transition-colors hover:bg-muted"
+    >
       {withDate && <span className="font-medium">{formatDate(vein.date, i18n.language)}</span>}
-      <span className="flex flex-wrap items-center justify-between gap-x-2">
-        <span className="flex items-center gap-2">
+      <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <span className="flex items-center gap-2 tabular-nums">
           <ShiftBadge type={type} />
           <ShiftTimes shift={vein} zone={zone} />
         </span>
-        <span className="text-sm">{t(`vein.statuses.${vein.status}`)}</span>
+        <span className="rounded-full bg-muted px-2.5 text-sm text-muted-foreground">
+          {t(`vein.statuses.${vein.status}`)}
+        </span>
       </span>
-      <span className="text-sm text-slate-600">
+      <span className="text-sm text-muted-foreground">
         {t('veins.where', {
           unit: unit?.name ?? '',
           holder: vein.holder?.name ?? t('vein.vacancy'),
         })}
       </span>
+      <Chevron className="absolute top-1/2 right-4 -translate-y-1/2" />
     </Link>
   );
 }

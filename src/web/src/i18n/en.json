@@ -19,7 +19,8 @@
     "roster": "Roster",
     "nextWeek": "Your next 7 days",
     "nextWeekNone": "You have no shift in the next 7 days.",
-    "calendar": "My calendar"
+    "calendar": "My calendar",
+    "places": "Menu"
   },
   "notFound": {
     "title": "Page not found",

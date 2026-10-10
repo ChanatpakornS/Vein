@@ -142,7 +142,7 @@ function VeinRows({
     return <p>{empty}</p>;
   }
   return (
-    <ul className="flex flex-col divide-y">
+    <ul className="flex flex-col divide-y divide-border overflow-hidden rounded-card border border-border bg-surface shadow-card">
       {veins.shifts.map((v) => (
         <li key={v.id}>
           <VeinRow

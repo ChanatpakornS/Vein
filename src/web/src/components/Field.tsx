@@ -38,13 +38,13 @@ export function Field({
         aria-invalid={props.invalid ? true : undefined}
         aria-describedby={describedBy || undefined}
         required
-        className="rounded border border-slate-400 px-3 py-2 aria-invalid:border-red-700"
+        className="min-h-11 rounded-control border border-input bg-surface px-3 py-2 text-base aria-invalid:border-2 aria-invalid:border-danger"
         onChange={(e) => {
           props.onChange(e.target.value);
         }}
       />
       {props.hint && (
-        <p id={hintId} className="text-sm text-slate-600">
+        <p id={hintId} className="text-sm text-muted-foreground">
           {props.hint}
         </p>
       )}

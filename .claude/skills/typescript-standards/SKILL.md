@@ -73,8 +73,12 @@ app built as a static export, which vein-api serves on the API's origin.
   `t('error.' + code, params)`, never the raw response.
 - Every input has a visible `<label>`; buttons say what they do; never use
   `dangerouslySetInnerHTML`.
-- Style with Tailwind utility classes. Layouts must work at 360 px wide
-  without horizontal scrolling (AC-12).
+- Style with Tailwind utility classes and the theme's semantic tokens.
+  Layouts must work at 360 px wide without horizontal scrolling (AC-12).
+  Before building a screen or changing how one looks, load the
+  `frontend-design` skill (`.claude/skills/frontend-design/SKILL.md`): the
+  theme, the shared components in `src/components/ui` and the screenshot
+  check.
 - Once a screen needs them: UI components come from shadcn/ui (Base UI),
   copied into `src/components/ui`, and only those a screen uses; list
   filters, the calendar month and paging live in the URL, through `useQueryParams`.

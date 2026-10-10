@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useTranslation } from 'react-i18next';
 import { useSession } from '../api/queries';
+import { Notice } from './ui/Notice';
 
 // LineBanner prompts a person without LINE linked to link it, since Vein
 // can then tell them only in the app (AC-10). It shows only where LINE can
@@ -15,11 +16,11 @@ export function LineBanner() {
     return null;
   }
   return (
-    <p className="rounded bg-green-50 p-3">
+    <Notice>
       {t('notices.lineOnlyHere')}{' '}
-      <Link href="/link-line" className="font-medium underline">
+      <Link href="/link-line" className="font-medium text-primary underline">
         {t('notices.linkLine')}
       </Link>
-    </p>
+    </Notice>
   );
 }
