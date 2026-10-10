@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 3)
 acs: [AC-42, AC-45, AC-59]
 deferred: []
 depends_on: [VEIN-083]
-status: dev
+status: done
 ---
 
 # VEIN-084 — Check trades with pending trades and counts
@@ -85,6 +85,50 @@ VEIN-084 is implemented as plan 8 Task 3 sets it out, with no changes, and commi
 **Not done:** Nothing within the ticket's scope. The unexported `trade.newChecker` and `checker` are used only by the tests' `CheckFor` for now. The later Plan 8 tasks, from Task 4 on, call them from the actions, as the plan intends.
 
 
+### Round 2
+
+I fixed blocking findings 1–3 and ride-along 4 in one commit. The full Go suite passes, QA's tests included. None of the fixes contradicted QA's assertions, so I held nothing back and did not write `vein084_held.diff`.
+
+**Commits:** `73844b4` VEIN-084 fix: validate listing IDs, reset checker caches, list only published pending takes
+
+**Files:**
+- /home/user/Vein/src/server/internal/trade/check.go
+- /home/user/Vein/src/server/internal/rules/check.go
+- /home/user/Vein/src/server/internal/trade/check_reset_test.go (new)
+- /home/user/Vein/src/server/internal/trade/check_test.go
+- /home/user/Vein/src/server/internal/trade/export_test.go
+- /home/user/Vein/src/server/internal/rules/checker_test.go
+
+**Checks** (from `src/server`, Postgres at 127.0.0.1:55432):
+- `gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, all 21 packages ok
+- `check_qa_acceptance_test.go` is unchanged since 84261d9 (checked with `git diff --quiet`).
+
+**Test-first:** I wrote the tests first and added empty `Reset`/`reset` stubs so they would compile. Every new test then failed for the reason it targets:
+- The non-UUID listing ID gave SQLSTATE 22P02, then 25P02 (transaction aborted).
+- The checks after a write read stale data: trades stayed at 1, rest passed, and there was no `ErrOwnShift`.
+- The unpublished pending take was still listed, and the taker's check failed with "not found".
+- The same check with the IDs in upper case took 3 more reads.
+
+After the fixes, all of them pass.
+
+**Feedback addressed:**
+1. **Unvalidated `exceptID`** → a new helper, `listingParam`, runs `db.CheckID` before the query. `Trades` and `PendingTakes` both use it, so a non-UUID listing ID returns an error wrapping `db.ErrNotFound` and the transaction stays usable. Test: `TestAC45AListingIDThatIsNoUUIDIsNotFound` covers `Trades`, `PendingTakes` and an action's check, and confirms the transaction still works after each.
+2. **Stale caches** → I added `func (c *Checker) Reset()` in `rules`. It clears persons, track rules, shifts and schedules, and keeps the tree, zone and cutoff. I added `func (c *checker) reset()` in `trade`, which clears counts and pending takes and then calls `rules.Checker.Reset`. Both type docs now say the cached reads hold only until the transaction's first write, and to call reset after each write. Tests:
+   - `TestAC42AResetCheckerReadsTheShiftsAndSchedulesAgain` (rules): after a reset, a newly held shift shows up in the schedule and a change of holder gives `ErrOwnShift`.
+   - `TestAC42AResetCheckerSeesTheTransactionsWrites` (trade): after a pending trade is written in the same transaction and the checker is reset, trades read 2, rest fails at 480, and a change of holder gives `ErrOwnShift`.
+3. **One unreadable pending take aborts every check** → `PendingTakes` now joins `shifts` and the published `rosters`, so a shift whose roster is not published is never an Add. I left the `rules.Checker.Check` behaviour as it was: an Add that is not found still returns `ErrNotFound`, because the existing test "AC-42/a pending trade of a Draft's shift is not found" asserts that. Test: `TestAC42APendingTakeOfAnUnpublishedShiftIsNotAnAdd`. The pending night is on 30 Nov and its roster is put back to draft. `PendingTakes` then returns none, and Cat's check of a 1 Dec afternoon shift returns a report with rest passing.
+4. **Cache keys** → the count key and the pending-takes key both lowercase the listing ID. Test: `TestAC59AListingIDInAnyCaseIsReadOnce` repeats a check with the IDs in upper case and asserts it takes 0 more reads.
+
+**Plan deviations:**
+- The exported and unexported signatures are unchanged; the only additions are `Reset` and `reset`.
+- I split the body of the `tradeRaw` test helper into `tradeIn(ctx, tx, …)`, so the reset test can write a trade inside its own transaction.
+- I added test-only exports in `export_test.go`: `Checker`, `NewCheckerFor`, `Check` and `Reset`.
+- `rules.Checker.Reset` also clears persons and track rules, which the review did not ask for, to be safe. On a checker that has not been reset, the AC-59 read count does not change.
+
+**Not done:** Calling `reset` after each decision write belongs to VEIN-087, as the ticket says. Nothing calls `reset` outside tests yet. I did not push.
+
 ## QA
 
 ### Round 1
@@ -160,3 +204,9 @@ QA verdict: PASS (84261d9). QA's 6 tests include the org-zone month boundary, wh
 **Non-blocking, recorded for the story review**
 - A shift the taker is giving away in a pending release still counts in their own schedule. This follows D5, but the product owner may want to confirm it.
 
+### Round 2 verification
+
+- Commit 73844b4 fixes the three blocking items and the ride-along. QA's file is unchanged since 84261d9.
+- `gofmt -l .` printed nothing, `go vet ./...` was clean, and `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` passed in all 21 packages. No scratch roles or databases were left.
+- Coverage `--ticket VEIN-084 --check`: Check: PASS.
+- Done in round 2. Calling reset after decision writes is carried to VEIN-087.
