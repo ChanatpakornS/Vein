@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 8)
 acs: [AC-60, AC-62]
 deferred: []
 depends_on: [VEIN-070]
-status: qa
+status: feedback
 ---
 
 # VEIN-071 — Watch the pilot from outside and report its monthly availability
@@ -83,8 +83,66 @@ The ticket is committed and its checks pass. One plan change clashes with QA's r
 
 ## QA
 
-Pending.
+### Round 1
+
+**Verdict:** PASS
+
+I tested the ticket against AC-60, AC-62, Plan 6 Task 8 and D12, over 98e5f76..8991fd3. HEAD was 2cd087f, which only adds the ticket's "status qa" docs commit. Nothing called AWS or used credentials: the tests read monitor.json with Go's `encoding/json`, and they run availability.sh and deploy-monitor.sh with a stub `aws` first on PATH.
+
+**Commands:**
+- `cd src/server && gofmt -l .` → exit 0, prints nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 -cover ./...` → exit 0. All 19 packages with tests pass, and a `-v` run shows 0 skipped.
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-071 --check` → exit 0
+- Leftover check → 0 `vein_scratch_%` roles, 0 such databases, no `dist/`. Postgres was already up on 55432.
+
+**Tests added:** commit `f685fc3` ("VEIN-071 test: acceptance tests for AC-60, AC-62"), in the new file /home/user/Vein/src/server/cmd/vein-api/vein071_qa_acceptance_test.go. Only this file is committed, and nothing was pushed.
+- `TestAC60QA071TheMonitorWatchesFromOutside`: 6 subtests
+- `TestAC60QA071TheMonthlyBudget`: 3 subtests
+- `TestAC62QA071TheMonitorIsPinnedAndHoldsNothing`: 6 subtests
+- `TestAC60QA071TheMonthlyAvailability`: 14 subtests
+- `TestAC60QA071TheMonthlyAvailabilityRefuses`: 2 subtests
+- `TestAC62QA071DeployMonitor`: 3 subtests
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-60 health check | `TestAC60QA071TheMonitorWatchesFromOutside/AC-60/the health check is HTTPS on 443 to /healthz of PilotHost, every 30 s, down after 3 failures` (exact settings, no fixed IP address); the existing `TestAC60TheServiceIsWatchedFromOutside` | pass |
+| AC-60 alarm | `.../the alarm reads the check's own metric, its minimum each minute, below 1 for 2 minutes`, `.../missing data counts as down`, `.../the alarm notifies the Alerts topic on alarm and on recovery` | pass |
+| AC-60 email | `.../the topic emails AlertEmail, which has no default`, `.../the stack outputs HealthCheckId, the check, for availability.sh` | pass |
+| AC-60 / D12 budget | `TestAC60QA071TheMonthlyBudget/AC-60/D12 MonthlyBudgetUSD is a number defaulting to 60`, `.../D12 the budget is a monthly cost budget of MonthlyBudgetUSD in USD`, `.../D12 it emails AlertEmail at 80% actual and at 100% forecast, and nothing else` | pass |
+| AC-60 monthly figure | `TestAC60QA071TheMonthlyAvailability/AC-60/...`: a full January (100.00%); a September with a 3-hour outage (99.58%, exit 0); an October with a 4-hour outage (99.46%, exit 1); a March missing 4 datapoints (99.46%, 740 measured, exit 1); `None` values not counted as measured; an empty answer (0.00%, exit 1); leap Februaries 2028 and 2000 (696 h); February 2100, not a leap year (672 h); December running to 1 January; 99.51% (exit 0); 99.496% (prints 99.50%, exit 1). Each case also checks the exact `aws` call, with the `+07:00` month boundaries. The TZ case checks the boundaries stay the same under TZ=UTC, America/Los_Angeles and Pacific/Kiritimati. | pass |
+| AC-60 refusals | `TestAC60QA071TheMonthlyAvailabilityRefuses/AC-60/a malformed month or argument list exits 2 and asks nothing of aws` (12 inputs, including the wrong number of arguments), `.../a failing aws prints no figure and fails` (also when `aws` printed data before failing) | pass |
+| AC-62 region | `TestAC62QA071TheMonitorIsPinnedAndHoldsNothing/AC-62/the rule refuses any region but us-east-1, and says why`, `.../the template states us-east-1 and names no other region`; the existing `TestAC62TheMonitorsScriptsReachOnlyUSEast1` | pass |
+| AC-62 no data or secrets | `.../the monitor holds exactly the five reviewed resources`, `.../the check does not read the response body`, `.../no secret, key, address or organisation is written into the template`, `.../the scripts are executable in git` | pass |
+| AC-62 deploy-monitor.sh | `TestAC62QA071DeployMonitor/AC-62/with no parameters it passes no overrides, from any directory`, `.../monitor.json is found beside the script`, `.../a failed deploy stops before describe-stacks and fails` | pass |
+
+**Observed behaviour the plan does not define** (reported, not treated as requirements):
+1. **99.5% edge:** in a 744-hour month, 740 hours at 1.0 plus one at 0.25 is 99.496%. The script prints `2026-12: 99.50% available over 744 hours (741 measured); target 99.50%` and exits 1, because it rounds the printed figure but compares the unrounded one. It never overstates. The test pins this behaviour.
+2. **More datapoints than hours:** 721 datapoints in a 720-hour month print `2026-11: 100.14% available over 720 hours (721 measured)` and exit 0. Nothing caps the figure at 100% or rejects extra datapoints. This is logged only, not asserted.
+3. **Exit code when `aws` fails:** if `aws` exits 255, availability.sh also exits 255, so the failure code is passed through rather than mapped to its own value. Stdout is empty, so no figure is printed, as the plan requires.
+
+**Blocking findings:** None
+**Regressions:** None
+**Coverage check:** `Check: PASS` (AC-60: 199 pass, AC-62: 66 pass; skipped 0, missing 0)
+**Line coverage** (reported, not a gate): cmd/vein-api 98.1%, audit 83.3%, auth 84.3%, db 90.5%, eligibility 96.1%, httpapi 87.6%, line 81.8%, names 100.0%, notice 74.3%, org 94.0%, people 91.3%, rbac 79.2%, roster 90.0%, rosterimport 90.1%, sheet 80.6%, shifttype 86.4%, staffimport 100.0%, testdb 74.8%, track 95.2%.
+
+As you decided, the release-archive test (`TestAC60QA068TheReleaseArchive`) is unchanged and passes. No production file was changed.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+QA: PASS. Code review: `code-improver` over 98e5f76..8991fd3 (notes kept outside the repo). Triage by the orchestrator:
+
+**Blocking:**
+1. `deploy-monitor.sh`: `aws cloudformation deploy` fails on an unchanged re-run unless given `--no-fail-on-empty-changeset`, so under `set -e` a routine re-run stops before printing `HealthCheckId`, which availability.sh needs. VEIN-070's `deploy-stack.sh` already carries the flag. Fix: add it.
+2. `monitor.json` and the README: an unconfirmed SNS email subscription silently drops every outage alert, while the stack reports success. Fix: output the `Alerts` topic ARN; make confirming the subscription a required (human) step with a command that shows it is no longer `PendingConfirmation`; add a one-off alarm drill (`aws cloudwatch set-alarm-state ... ALARM`) to the runbook.
+
+**Ride-along:**
+3. README and `AlarmDescription`: detection takes about 4 minutes (3 failed checks, then 2 alarm periods), not 2; the new alarm emails "down" once at creation until Route 53 publishes data; a long outage sends one email, not reminders.
+4. README: Route 53's HTTPS check does not validate the certificate, so an expired certificate stays green; the forecast budget alert needs about 5 weeks of history on a new account.
+5. `monitor.json`: drop the fixed `BudgetName` (or derive it from the stack name), so a second or replacement stack does not fail on "already exists".
+
+**Non-blocking** (recorded for VEIN-072 and the story review): availability.sh does not refuse a month that has not ended (it would count the unelapsed hours as down; QA's tests use future months), counts the hours before the stack existed as down, prints a figure rounded to 2 decimals while comparing the unrounded one (QA pins this), and does not cap extra datapoints at 100%; a failing `aws` passes its own exit code through. The region check in the tests reads only lines that start an `aws` call.
+
