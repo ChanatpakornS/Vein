@@ -32,7 +32,7 @@
       "Type": "String",
       "Default": "17.10",
       "AllowedPattern": "^17\\.[0-9]+$",
-      "Description": "PostgreSQL 17's minor version; aws rds describe-db-engine-versions --engine postgres --region ap-southeast-7 lists the region's. Minor upgrades then come automatically."
+      "Description": "PostgreSQL 17's minor version; aws rds describe-db-engine-versions --engine postgres --region ap-southeast-7 lists the region's. RDS does not upgrade it by itself: a minor upgrade is a deliberate redeploy with a new value (README, Hosting)."
     },
     "DatabaseStorageGiB": {
       "Type": "Number",
@@ -132,6 +132,8 @@
     },
     "OwnerPassword": {
       "Type": "AWS::SecretsManager::Secret",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
       "Properties": {
         "Description": "vein_owner's password, for /etc/vein/owner.pgpass",
         "GenerateSecretString": {
@@ -142,6 +144,8 @@
     },
     "AppPassword": {
       "Type": "AWS::SecretsManager::Secret",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
       "Properties": {
         "Description": "vein_app's password, for /etc/vein/app.pgpass",
         "GenerateSecretString": {
@@ -190,6 +194,9 @@
               },
               "NoncurrentVersionExpiration": {
                 "NoncurrentDays": 7
+              },
+              "AbortIncompleteMultipartUpload": {
+                "DaysAfterInitiation": 1
               }
             }
           ]
@@ -277,7 +284,7 @@
         },
         "PreferredBackupWindow": "18:00-18:30",
         "PreferredMaintenanceWindow": "sun:19:00-sun:19:30",
-        "AutoMinorVersionUpgrade": true,
+        "AutoMinorVersionUpgrade": false,
         "CopyTagsToSnapshot": true,
         "DeletionProtection": true
       }
@@ -373,7 +380,8 @@
           }
         ],
         "MetadataOptions": {
-          "HttpTokens": "required"
+          "HttpTokens": "required",
+          "HttpPutResponseHopLimit": 1
         },
         "BlockDeviceMappings": [
           {

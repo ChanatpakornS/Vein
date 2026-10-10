@@ -220,7 +220,7 @@ an organisation's data is stored:
 | `Database`: RDS for PostgreSQL 17, `db.t4g.micro`, 20 GiB gp3, encrypted, not public | every organisation's data | point-in-time recovery for `DatabaseBackupDays` (default 14); a final snapshot if the stack is deleted; deletion protection on |
 | `DumpBucket`: S3, encrypted, private, TLS only, versioned | the nightly dumps from `upload-backup.sh` | `DumpRetentionDays` (default 35) |
 | `Server`: EC2 `t4g.small`, Amazon Linux 2023 arm64, encrypted disk, IMDSv2 only, a fixed address | vein-api, the last 7 dumps, the journal, the certificates | while it runs |
-| `OwnerPassword`, `AppPassword`: Secrets Manager | the two roles' passwords; RDS keeps `vein_admin`'s itself | while the stack lives |
+| `OwnerPassword`, `AppPassword`: Secrets Manager | the two roles' passwords; RDS keeps `vein_admin`'s itself | kept if the stack is deleted, as the database's final snapshot and the bucket are |
 
 The stack's rule `OnlyInThailand` refuses any other region, and
 `TestAC62EveryStoreOfAnOrganisationsDataIsInThailand` fails on a script
@@ -293,6 +293,16 @@ with a version that `aws rds describe-db-engine-versions --engine postgres
 --region ap-southeast-7` lists. Running it again with the same template
 and parameters changes nothing and prints the outputs again.
 
+**(human)** Minor upgrades of PostgreSQL are deliberate: RDS does not
+apply them by itself (`AutoMinorVersionUpgrade` is off), because the
+template pins `DatabaseEngineVersion` and a stack update would otherwise
+ask RDS to go back to an older version and fail. To upgrade, take a
+version from `aws rds describe-db-engine-versions --engine postgres
+--engine-version 17 --region ap-southeast-7`, run `deploy-stack.sh` with
+the same parameters plus `DatabaseEngineVersion=17.<n>`, and keep passing
+it from then on. The upgrade restarts the database, with some minutes of
+downtime, so do it outside the hospitals' busy hours.
+
 The outputs give the server's address, its instance ID, the database
 host, the three secrets and the bucket. Then, in a Session Manager shell
 on the server (`aws ssm start-session --region ap-southeast-7 --target
@@ -305,13 +315,10 @@ on the server (`aws ssm start-session --region ap-southeast-7 --target
    into the environment only, never onto the command line or into a file
    other than the two password files;
 3. run `sql/roles.sql` as `vein_admin` (Database roles);
-4. copy `src/deploy/aws/upload-backup.sh` from the release's checkout to
-   `/usr/local/lib/vein/upload-backup.sh`, owned by root, mode 0755: the
-   release archive does not carry `aws/` yet;
-5. install the release (Install). In `owner.env`, set `VEIN_BACKUP_UPLOAD`
-   to `/usr/local/lib/vein/upload-backup.sh` and add the line
-   `VEIN_BACKUP_BUCKET=<the DumpBucket output>`, which the template does
-   not carry yet;
-6. run `sudo systemctl start vein-backup.service` once and check, with
+4. install the release (Install). The release carries `deploy/aws/`. In
+   `owner.env`, set `VEIN_BACKUP_UPLOAD` to
+   `/opt/vein/current/deploy/aws/upload-backup.sh` and
+   `VEIN_BACKUP_BUCKET` to the `DumpBucket` output;
+5. run `sudo systemctl start vein-backup.service` once and check, with
    `aws s3 ls --region ap-southeast-7 s3://<DumpBucket>/`, that the dump
    arrived.

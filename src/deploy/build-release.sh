@@ -1,8 +1,8 @@
 #!/bin/sh
 # Builds a release of Vein for a Linux server: the app's static export, the
-# vein-api binary for GOARCH, and this directory's scripts and units, in
-# dist/vein-<version>-linux-<arch>.tar.gz with its SHA-256 beside it. The
-# version is git describe's. (Plan 6, Task 5.)
+# vein-api binary for GOARCH, and this directory's scripts, units and
+# hosting (aws/), in dist/vein-<version>-linux-<arch>.tar.gz with its
+# SHA-256 beside it. The version is git describe's. (Plan 6, Tasks 5 and 7.)
 #
 # Usage: src/deploy/build-release.sh amd64|arm64
 # Needs: Go, Node 22 with pnpm (corepack enable), git, and sha256sum or,
@@ -50,10 +50,11 @@ cp -R "$root/src/web/out" "$stage/web"
 
 cp "$root/src/deploy/backup.sh" "$root/src/deploy/restore.sh" "$root/src/deploy/install.sh" \
 	"$root/src/deploy/vein.env.example" "$root/src/deploy/owner.env.example" "$root/src/deploy/README.md" "$stage/deploy/"
-cp -R "$root/src/deploy/sql" "$root/src/deploy/systemd" "$stage/deploy/"
+cp -R "$root/src/deploy/sql" "$root/src/deploy/systemd" "$root/src/deploy/aws" "$stage/deploy/"
 # Readable by all, and the programs executable, whatever git checked out.
 chmod -R u+rwX,go+rX,go-w "$stage"
-chmod 0755 "$stage/bin/vein-api" "$stage/deploy/backup.sh" "$stage/deploy/restore.sh" "$stage/deploy/install.sh"
+chmod 0755 "$stage/bin/vein-api" "$stage/deploy/backup.sh" "$stage/deploy/restore.sh" "$stage/deploy/install.sh" \
+	"$stage/deploy/aws/deploy-stack.sh" "$stage/deploy/aws/upload-backup.sh"
 echo "$version" > "$stage/VERSION"
 
 # COPYFILE_DISABLE keeps macOS's tar from adding ._ resource-fork files.

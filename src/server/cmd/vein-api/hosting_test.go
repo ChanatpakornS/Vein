@@ -211,6 +211,72 @@ func TestAC62UploadBackupCopiesADumpOnlyToTheBucketInBangkok(t *testing.T) {
 	}
 }
 
+// readResources reads pilot.json's resources whole, attributes such as
+// DeletionPolicy included, which template does not carry.
+func readResources(t *testing.T) map[string]map[string]any {
+	t.Helper()
+	_, raw := readTemplate(t, "pilot.json")
+	var doc struct{ Resources map[string]map[string]any }
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc.Resources
+}
+
+// AC-60: a routine redeploy of the stack does not fail on a version RDS
+// moved, and deleting the stack leaves the passwords of the database it
+// keeps.
+func TestAC60TheStackSurvivesARoutineRedeploy(t *testing.T) {
+	res := readResources(t)
+
+	t.Run("AC-60/RDS does not upgrade the minor version behind the template's back", func(t *testing.T) {
+		db, _ := res["Database"]["Properties"].(map[string]any)
+		if db["AutoMinorVersionUpgrade"] != false {
+			t.Errorf("AutoMinorVersionUpgrade = %v, want false: DatabaseEngineVersion pins the minor version", db["AutoMinorVersionUpgrade"])
+		}
+	})
+
+	t.Run("AC-60/the roles' passwords outlive the stack, as the database and bucket do", func(t *testing.T) {
+		for _, name := range []string{"OwnerPassword", "AppPassword"} {
+			if res[name]["DeletionPolicy"] != "Retain" || res[name]["UpdateReplacePolicy"] != "Retain" {
+				t.Errorf("%s: DeletionPolicy %v, UpdateReplacePolicy %v; want Retain", name, res[name]["DeletionPolicy"], res[name]["UpdateReplacePolicy"])
+			}
+		}
+	})
+}
+
+// AC-62: the bucket drops the parts of an upload that never finished, and
+// only the server itself, not a container on it, reaches its role's
+// credentials.
+func TestAC62TheBucketAndTheServerKeepNothingStray(t *testing.T) {
+	res := readResources(t)
+
+	t.Run("AC-62/the bucket aborts an incomplete upload after a day", func(t *testing.T) {
+		b, _ := res["DumpBucket"]["Properties"].(map[string]any)
+		lc, _ := b["LifecycleConfiguration"].(map[string]any)
+		rules, _ := lc["Rules"].([]any)
+		found := false
+		for _, r := range rules {
+			rule, _ := r.(map[string]any)
+			abort, _ := rule["AbortIncompleteMultipartUpload"].(map[string]any)
+			if rule["Status"] == "Enabled" && abort["DaysAfterInitiation"] == float64(1) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("no enabled rule aborts an incomplete multipart upload after 1 day: %v", rules)
+		}
+	})
+
+	t.Run("AC-62/the instance metadata answers one hop only", func(t *testing.T) {
+		s, _ := res["Server"]["Properties"].(map[string]any)
+		m, _ := s["MetadataOptions"].(map[string]any)
+		if m["HttpTokens"] != "required" || m["HttpPutResponseHopLimit"] != float64(1) {
+			t.Errorf("MetadataOptions = %v, want HttpTokens required and HttpPutResponseHopLimit 1", m)
+		}
+	})
+}
+
 // AC-60: AWS moves the server to healthy hardware when its host fails, and
 // reboots it when its system stops answering; the database keeps at least a
 // week of point-in-time recovery and cannot be deleted by accident.
