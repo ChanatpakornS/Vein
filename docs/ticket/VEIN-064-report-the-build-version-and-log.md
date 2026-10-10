@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 1)
 acs: []
 deferred: []
 depends_on: [VEIN-063]
-status: qa
+status: dev
 ---
 
 # VEIN-064 — Report the build version and log as JSON
@@ -54,8 +54,34 @@ The binary reports its build version, and logs as JSON, so a release and its log
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Go:** `gofmt` and `go vet` are clean. `go test -race ./...` passes, with 0 skipped.
+- **Coverage:** the check passes (0 ACs, an enabler).
+- **Built binary:**
+  - `version` prints the ldflags version.
+  - A bad format exits 1 without echoing the value.
+  - Serving in JSON logs exactly one start-up object with the version and address.
+  - A wrong DB password exits without showing the password or the URL.
+- **New QA tests:** QA added them in `cmd/vein-api/vein064_qa_acceptance_test.go` (commit `4b9272a`), running `main` in a child process:
+  - **Version command:** `version` in each format, its argument errors, and a URL argument never shown.
+  - **Invalid format:** an invalid `VEIN_LOG_FORMAT` (including `JSON` and `Text`) stops main before any command runs; ` json ` with spaces is accepted.
+  - **Start-up line:** one start-up line in JSON and in text, with no secret in stderr.
+- **Notes:**
+  - The README and `ops.go` mention `src/deploy/build-release.sh`, which VEIN-068 creates.
+  - With `VEIN_LOG_FORMAT=json`, the fatal error is still a plain text line, though the README says every line is JSON.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+**Blocking:**
+- **B1** (code-improver 2, QA note 2): `main.go:83`. In JSON mode the fatal error is written as plain text with `fmt.Fprintln`, while the README and the doc comment promise one JSON object per line. A journal reader expecting JSON (VEIN-072) would miss the one failure it most needs. Once the logger is built, log the fatal error through it. The case where the logger itself could not be built stays plain text.
+
+**Not taken:** code-improver 1 (build the logger only for commands that log) and 3 (accept `JSON` in capitals). QA's tests pin the plan's fail-fast behaviour for both, so it stays.
+
+**Covered by QA:** code-improver 4 (the start-up line and the bad-format exit).
+
+**Non-blocking (left):** the `build-release.sh` reference becomes true in VEIN-068.
+
