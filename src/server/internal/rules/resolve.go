@@ -1,12 +1,18 @@
 package rules
 
 import (
+	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 )
+
+// ErrUnknownProfile reports a profile that is not one of Profiles.
+var ErrUnknownProfile = errors.New("unknown profile")
 
 // Row is one rule an Org Admin set at one unit, for one track.
 type Row struct {
@@ -32,15 +38,33 @@ type Resolved struct {
 // or above unitID whose row sets it wins, unless a unit above that one
 // locked it: then the highest lock wins. Without a row, the profile's
 // default applies. Rows of units off the path from the root to unitID, and
-// of rules that are not settable, do not count. A unit tree does not hold
-// returns an error wrapping org.ErrUnknownUnit.
+// of rules that are not settable, do not count. Every setting returned is
+// a copy, sharing no slice with rows.
+//
+// Resolve returns an error wrapping ErrUnknownProfile for a profile that is
+// not one of Profiles, org.ErrUnknownUnit for a unit the tree does not hold
+// or whose path to the root is broken, and ErrInvalidSetting, naming the
+// unit and the rule, for a row that counts with a bad value (validRow).
 func Resolve(tree *org.Tree, p Profile, rows []Row, unitID string) (map[Rule]Resolved, error) {
+	if !p.Valid() {
+		return nil, fmt.Errorf("rules: %w: %q", ErrUnknownProfile, p)
+	}
 	path, err := pathTo(tree, unitID)
 	if err != nil {
 		return nil, err
 	}
+	onPath := map[string]bool{}
+	for _, u := range path {
+		onPath[u] = true
+	}
 	at := map[string]map[Rule]Row{}
 	for _, r := range rows {
+		if !onPath[r.UnitID] || !r.Rule.Known() {
+			continue
+		}
+		if err := validRow(r); err != nil {
+			return nil, err
+		}
 		if at[r.UnitID] == nil {
 			at[r.UnitID] = map[Rule]Row{}
 		}
@@ -55,7 +79,7 @@ func Resolve(tree *org.Tree, p Profile, rows []Row, unitID string) (map[Rule]Res
 			if !ok {
 				continue
 			}
-			res = Resolved{Setting: r.Setting, From: u, Locked: r.Locked}
+			res = Resolved{Setting: r.Setting.clone(), From: u, Locked: r.Locked}
 			if r.Locked {
 				break
 			}
@@ -65,15 +89,70 @@ func Resolve(tree *org.Tree, p Profile, rows []Row, unitID string) (map[Rule]Res
 	return out, nil
 }
 
+// validRow returns an error wrapping ErrInvalidSetting, naming r's unit and
+// rule, when r's setting is not one Evaluate can judge with: a check whose
+// severity is not one of Severities, or whose limit, or a quota's maximum,
+// is negative or too large to measure; or a toggle with a severity.
+func validRow(r Row) error {
+	bad := func(what string, v any) error {
+		return fmt.Errorf("rules: unit %q: %s: %s %v: %w", r.UnitID, r.Rule, what, v, ErrInvalidSetting)
+	}
+	s := r.Setting
+	if r.Rule.Toggle() {
+		if s.Severity != "" {
+			return bad("severity", fmt.Sprintf("%q", s.Severity))
+		}
+		return nil
+	}
+	if !s.Severity.Valid() {
+		return bad("severity", fmt.Sprintf("%q", s.Severity))
+	}
+	if !measurable(s.Limit) {
+		return bad("limit", s.Limit)
+	}
+	for _, q := range s.Quotas {
+		if !measurable(q.Max) {
+			return bad("quota maximum", q.Max)
+		}
+	}
+	return nil
+}
+
+// measurable reports whether n is a limit Evaluate can measure: not
+// negative, and not too large to hold in minutes.
+func measurable(n int) bool { return n >= 0 && int64(n) <= math.MaxInt64/int64(time.Minute) }
+
+// clone returns s with its own copy of Quotas and their Codes.
+func (s Setting) clone() Setting {
+	if s.Quotas != nil {
+		qs := make([]Quota, len(s.Quotas))
+		for i, q := range s.Quotas {
+			qs[i] = Quota{Codes: slices.Clone(q.Codes), Max: q.Max}
+		}
+		s.Quotas = qs
+	}
+	return s
+}
+
 // pathTo returns the units from the root down to unitID.
 func pathTo(tree *org.Tree, unitID string) ([]string, error) {
-	u, ok := tree.Unit(unitID)
+	return walk(tree.Unit, unitID)
+}
+
+// walk returns the units from the root down to unitID, looking each up with
+// unit: an error wrapping org.ErrUnknownUnit when unitID or a parent on the
+// way up is missing.
+func walk(unit func(string) (org.Unit, bool), unitID string) ([]string, error) {
+	u, ok := unit(unitID)
 	if !ok {
 		return nil, fmt.Errorf("rules: %w: %q", org.ErrUnknownUnit, unitID)
 	}
 	path := []string{u.ID}
 	for u.ParentID != "" {
-		u, _ = tree.Unit(u.ParentID)
+		parent := u.ParentID
+		if u, ok = unit(parent); !ok {
+			return nil, fmt.Errorf("rules: %w: parent %q of %q", org.ErrUnknownUnit, parent, path[len(path)-1])
+		}
 		path = append(path, u.ID)
 	}
 	slices.Reverse(path)
@@ -110,18 +189,19 @@ func severityRank(s Severity) int { return len(Severities) - slices.Index(Severi
 // quota every entry of either, with the lower maximum where both have the
 // same codes. A toggle is a release setting, which only the shift's unit
 // decides, so it takes a's. A rule only one of them has keeps its setting.
+// Every setting returned is a copy, sharing no slice with a or b.
 func Stricter(a, b Settings) Settings {
 	out := Settings{}
 	for rule, s := range b {
-		out[rule] = s
+		out[rule] = s.clone()
 	}
 	for rule, x := range a {
 		y, ok := b[rule]
 		switch {
 		case !ok || rule.Toggle() || y.Severity == Off:
-			out[rule] = x
+			out[rule] = x.clone()
 		case x.Severity == Off:
-			out[rule] = y
+			out[rule] = y.clone()
 		default:
 			out[rule] = stricter(rule, x, y)
 		}

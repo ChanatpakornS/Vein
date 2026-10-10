@@ -255,7 +255,7 @@ func setting(settings Settings, rule Rule) (Setting, error) {
 	if !set.Severity.Valid() {
 		return Setting{}, fmt.Errorf("%s: severity %q: %w", rule, set.Severity, ErrInvalidSetting)
 	}
-	if set.Severity != Off && (set.Limit < 0 || int64(set.Limit) > math.MaxInt64/int64(time.Minute)) {
+	if set.Severity != Off && !measurable(set.Limit) {
 		return Setting{}, fmt.Errorf("%s: limit %d: %w", rule, set.Limit, ErrInvalidSetting)
 	}
 	return set, nil

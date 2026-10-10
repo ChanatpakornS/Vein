@@ -2,6 +2,9 @@ package rules_test
 
 import (
 	"errors"
+	"math"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
@@ -144,5 +147,136 @@ func TestAC43TheStricterValueApplies(t *testing.T) {
 		if len(got) != len(rules.Settable) {
 			t.Errorf("ForParty gave %d rules, want %d", len(got), len(rules.Settable))
 		}
+	})
+}
+
+// AC-43: a stored row that counts, a settable rule on the path, is checked
+// when it is resolved, so a bad value is an error that names its unit and
+// rule rather than a value that outranks Block.
+func TestAC43ResolveRejectsAnInvalidRow(t *testing.T) {
+	q := func(max int) rules.Setting {
+		return rules.Setting{Severity: rules.Block, Quotas: []rules.Quota{{Codes: []string{"ช"}, Max: max}}}
+	}
+	for _, c := range []struct {
+		name string
+		row  rules.Row
+	}{
+		{"AC-43/an unknown severity", rules.Row{UnitID: "surgery", Rule: rules.Rest, Setting: rules.Setting{Severity: "strict", Limit: 60}}},
+		{"AC-43/an empty severity on a check", rules.Row{UnitID: "surgery", Rule: rules.Duty, Setting: rules.Setting{Limit: 60}}},
+		{"AC-43/a negative limit", rules.Row{UnitID: "surgery", Rule: rules.Week, Setting: rules.Setting{Severity: rules.Warn, Limit: -1}}},
+		{"AC-43/a negative limit on a check that is Off", rules.Row{UnitID: "surgery", Rule: rules.Days, Setting: rules.Setting{Severity: rules.Off, Limit: -1}}},
+		{"AC-43/a limit too large to measure", rules.Row{UnitID: "surgery", Rule: rules.Rest, Setting: rules.Setting{Severity: rules.Block, Limit: math.MaxInt}}},
+		{"AC-43/a negative quota maximum", rules.Row{UnitID: "surgery", Rule: rules.TypeQuota, Setting: q(-1)}},
+		{"AC-43/a severity on a toggle", rules.Row{UnitID: "surgery", Rule: rules.Reason, Setting: rules.Setting{Severity: rules.Block, On: true}}},
+		{"AC-43/a row below a lock still counts", rules.Row{UnitID: "surgery", Rule: rules.TradeQuota, Setting: rules.Setting{Severity: "x", Limit: 4}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rows := []rules.Row{c.row,
+				{UnitID: "hospital", Rule: rules.TradeQuota, Setting: rules.Setting{Severity: rules.Block, Limit: 2}, Locked: true}}
+			_, err := rules.Resolve(tree, rules.Nursing, rows, "5a")
+			if !errors.Is(err, rules.ErrInvalidSetting) {
+				t.Fatalf("err = %v, want ErrInvalidSetting", err)
+			}
+			if msg := err.Error(); !strings.Contains(msg, `"surgery"`) || !strings.Contains(msg, string(c.row.Rule)) {
+				t.Errorf("err = %q, want it to name unit surgery and rule %s", msg, c.row.Rule)
+			}
+			if _, err := rules.ForParty(tree, rules.Nursing, rows, "3a", "5a"); !errors.Is(err, rules.ErrInvalidSetting) {
+				t.Errorf("ForParty err = %v, want ErrInvalidSetting", err)
+			}
+		})
+	}
+	t.Run("AC-43/an invalid row off the path does not count", func(t *testing.T) {
+		rows := []rules.Row{{UnitID: "3a", Rule: rules.Rest, Setting: rules.Setting{Severity: "strict", Limit: -1}}}
+		if _, err := rules.Resolve(tree, rules.Nursing, rows, "5a"); err != nil {
+			t.Errorf("err = %v, want none for a row of another branch", err)
+		}
+	})
+	t.Run("AC-43/an invalid row of a rule that is not settable does not count", func(t *testing.T) {
+		rows := []rules.Row{{UnitID: "5a", Rule: rules.Cutoff, Setting: rules.Setting{Severity: "strict", Limit: -1}}}
+		if _, err := rules.Resolve(tree, rules.Nursing, rows, "5a"); err != nil {
+			t.Errorf("err = %v, want none for a rule that is not settable", err)
+		}
+	})
+	t.Run("AC-43/valid rows of every kind resolve", func(t *testing.T) {
+		rows := []rules.Row{
+			{UnitID: "5a", Rule: rules.Days, Setting: rules.Setting{Severity: rules.Off}},
+			{UnitID: "5a", Rule: rules.TypeQuota, Setting: q(0)},
+			{UnitID: "5a", Rule: rules.OnTop, Setting: rules.Setting{On: false}},
+			{UnitID: "5a", Rule: rules.Rest, Setting: rules.Setting{Severity: rules.Warn, Limit: 0}},
+		}
+		if _, err := rules.Resolve(tree, rules.Nursing, rows, "5a"); err != nil {
+			t.Errorf("err = %v, want none", err)
+		}
+	})
+}
+
+// AC-43: a track starts from a profile of AC-44; any other profile is an
+// error rather than Nursing's defaults.
+func TestAC43ResolveRejectsAnUnknownProfile(t *testing.T) {
+	for _, p := range []rules.Profile{"", "surgery", "Nursing"} {
+		t.Run("AC-43/profile "+string(p), func(t *testing.T) {
+			if _, err := rules.Resolve(tree, p, nil, "5a"); !errors.Is(err, rules.ErrUnknownProfile) {
+				t.Errorf("Resolve err = %v, want ErrUnknownProfile", err)
+			}
+			if _, err := rules.ForParty(tree, p, nil, "5a", "3a"); !errors.Is(err, rules.ErrUnknownProfile) {
+				t.Errorf("ForParty err = %v, want ErrUnknownProfile", err)
+			}
+		})
+	}
+}
+
+// AC-43: a resolved or stricter setting shares no slice with its inputs, so
+// a caller that changes it changes nothing else.
+func TestAC43ResolvedSettingsShareNothingWithTheirInputs(t *testing.T) {
+	quota := func(sev rules.Severity) rules.Setting {
+		return rules.Setting{Severity: sev, Quotas: []rules.Quota{{Codes: []string{"ช", "บ"}, Max: 3}}}
+	}
+	scribble := func(s rules.Setting) {
+		s.Quotas[0].Max = 42
+		s.Quotas[0].Codes[0] = "x"
+	}
+	unchanged := func(t *testing.T, name string, s rules.Setting) {
+		t.Helper()
+		if q := s.Quotas[0]; q.Max != 3 || !slices.Equal(q.Codes, []string{"ช", "บ"}) {
+			t.Errorf("%s changed: %+v", name, q)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		a, b rules.Settings
+	}{
+		{"AC-43/the other side is Off", rules.Settings{rules.TypeQuota: quota(rules.Warn)},
+			rules.Settings{rules.TypeQuota: quota(rules.Off)}},
+		{"AC-43/this side is Off", rules.Settings{rules.TypeQuota: quota(rules.Off)},
+			rules.Settings{rules.TypeQuota: quota(rules.Warn)}},
+		{"AC-43/the rule is on the first side only", rules.Settings{rules.TypeQuota: quota(rules.Warn)}, rules.Settings{}},
+		{"AC-43/the rule is on the second side only", rules.Settings{}, rules.Settings{rules.TypeQuota: quota(rules.Warn)}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			scribble(rules.Stricter(c.a, c.b)[rules.TypeQuota])
+			for name, in := range map[string]rules.Settings{"a": c.a, "b": c.b} {
+				if s, ok := in[rules.TypeQuota]; ok {
+					unchanged(t, name, s)
+				}
+			}
+		})
+	}
+	t.Run("AC-43/a resolved row", func(t *testing.T) {
+		rows := []rules.Row{{UnitID: "surgery", Rule: rules.TypeQuota, Setting: quota(rules.Block)}}
+		got, err := rules.Resolve(tree, rules.Nursing, rows, "5a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		scribble(got[rules.TypeQuota].Setting)
+		unchanged(t, "the row", rows[0].Setting)
+	})
+	t.Run("AC-43/a party's settings from one unit", func(t *testing.T) {
+		rows := []rules.Row{{UnitID: "surgery", Rule: rules.TypeQuota, Setting: quota(rules.Off)}}
+		got, err := rules.ForParty(tree, rules.Nursing, rows, "5a", "5a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		scribble(got[rules.TypeQuota])
+		unchanged(t, "the row", rows[0].Setting)
 	})
 }
