@@ -425,7 +425,7 @@ export interface paths {
       cookie?: never;
     };
     get?: never;
-    /** Set a rule of a track at a unit, for the unit and its subtree, locked or not (AC-43). A check takes severity and limit, or for type_quota severity and quotas; a toggle takes on. Needs org.manage at the unit. A unit below a lock answers 409 rule_locked; a value out of bounds 422 rule_severity_invalid, rule_limit_invalid or rule_quota_invalid; an unknown rule 404. */
+    /** Set a rule of a track at a unit, for the unit and its subtree, locked or not (AC-43). The body replaces the unit's row, so it carries every field the rule uses and no other, and always locked: a check takes severity and limit, or for type_quota severity and quotas; a toggle takes on. Needs org.manage at the unit. A unit below a lock answers 409 rule_locked; a value that is missing or out of bounds 422 rule_severity_invalid, rule_limit_invalid or rule_quota_invalid; a missing on or locked, or a field the rule does not use, 422 rule_field_invalid with the field in params.field; an unknown rule 404. */
     put: operations['setRule'];
     post?: never;
     /** Remove a unit's own row for a rule, so the unit inherits it again (AC-43); needs org.manage at the unit. */
@@ -937,12 +937,13 @@ export interface components {
       defaults: components['schemas']['RuleProfile'];
       rules: components['schemas']['Rule'][];
     };
+    /** @description A rule's whole row at a unit. severity and limit for rest, duty, week, days and trade_quota; severity and quotas for type_quota; on for reason and on_top. locked is always required. A field the rule does not use is refused. */
     RuleChange: {
       severity?: components['schemas']['RuleSeverity'];
       limit?: number;
       quotas?: components['schemas']['Quota'][];
       on?: boolean;
-      locked?: boolean;
+      locked: boolean;
     };
     RuleDefaults: {
       defaults: components['schemas']['RuleProfile'];

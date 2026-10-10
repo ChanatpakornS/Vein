@@ -55,26 +55,73 @@ type ruleSettingsBody struct {
 	Rules    []ruleBody    `json:"rules"`
 }
 
-// ruleChangeBody sets a rule at a unit; which fields count depends on the
-// rule, as ruleValueBody's do.
+// ruleChangeBody sets a rule at a unit. It replaces the unit's whole row,
+// so it carries every field the rule uses and no other, as ruleValueBody
+// shows them, and always locked. The fields are pointers, and quotas a
+// slice, so that a field left out reads as missing, not as 0 or false.
 type ruleChangeBody struct {
-	Severity rules.Severity `json:"severity"`
-	Limit    int            `json:"limit"`
-	Quotas   []quotaBody    `json:"quotas"`
-	On       bool           `json:"on"`
-	Locked   bool           `json:"locked"`
+	Severity *rules.Severity `json:"severity"`
+	Limit    *int            `json:"limit"`
+	Quotas   []quotaBody     `json:"quotas"`
+	On       *bool           `json:"on"`
+	Locked   *bool           `json:"locked"`
 }
 
 type ruleDefaultsBody struct {
 	Defaults rules.Profile `json:"defaults"`
 }
 
-func (b ruleChangeBody) setting() rules.Setting {
-	s := rules.Setting{Severity: b.Severity, Limit: b.Limit, On: b.On}
+// errRuleField answers a rule change that leaves out a field the rule
+// needs, or names one the rule does not use.
+func errRuleField(field string) *apiError {
+	return &apiError{status: http.StatusUnprocessableEntity, code: "rule_field_invalid",
+		params: map[string]any{"field": field}}
+}
+
+// setting returns b as rule's setting, unvalidated. A field rule does not
+// use, a toggle without on, and a missing locked answer rule_field_invalid;
+// a check without severity reads as "" and one without its limit answers
+// rules.ErrInvalidLimit, as a value out of range does, so the caller's
+// rules.Validate refuses them with the rule's own code. A rule that is not
+// settable is not checked here: rules.Validate answers it 404.
+func (b ruleChangeBody) setting(rule rules.Rule) (rules.Setting, error) {
+	if !rule.Known() {
+		return rules.Setting{}, nil
+	}
+	toggle, quota := rule.Toggle(), rule == rules.TypeQuota
+	for _, f := range []struct {
+		name         string
+		given, takes bool
+	}{
+		{"severity", b.Severity != nil, !toggle},
+		{"limit", b.Limit != nil, !toggle && !quota},
+		{"quotas", b.Quotas != nil, quota},
+		{"on", b.On != nil, toggle},
+	} {
+		if f.given && !f.takes {
+			return rules.Setting{}, errRuleField(f.name)
+		}
+	}
+	var s rules.Setting
+	switch {
+	case toggle:
+		if b.On == nil {
+			return rules.Setting{}, errRuleField("on")
+		}
+		s.On = *b.On
+	case b.Severity != nil:
+		s.Severity = *b.Severity
+	}
+	if !toggle && !quota {
+		if b.Limit == nil {
+			return rules.Setting{}, fmt.Errorf("%s: no limit: %w", rule, rules.ErrInvalidLimit)
+		}
+		s.Limit = *b.Limit
+	}
 	for _, q := range b.Quotas {
 		s.Quotas = append(s.Quotas, rules.Quota{Codes: q.Codes, Max: q.Max})
 	}
-	return s
+	return s, nil
 }
 
 // valueOf returns rule's setting s as the API shows it.
@@ -179,7 +226,9 @@ func getRules(c *call) (int, any, error) {
 // setRule sets a rule of a track at a unit, for its subtree, locked or not
 // (AC-43). It needs org.manage at the unit, so only someone who holds it
 // there or above can change or lift a lock. A unit below a lock is
-// refused; a change that changes nothing records no event.
+// refused; a change that changes nothing records no event. The body
+// replaces the unit's row, so a field it leaves out is refused (422), never
+// read as 0 or false: a missing locked would otherwise lift a lock.
 //
 // It takes the organisation's lock (lockTree) before it reads the tree it
 // authorises against and gives rules.Set, which takes the same lock, so no
@@ -198,15 +247,21 @@ func setRule(c *call) (int, any, error) {
 		return 0, nil, err
 	}
 	rule := rules.Rule(c.r.PathValue("rule"))
-	set, err := rules.Validate(rule, in.setting())
+	set, err := in.setting(rule)
 	if err != nil {
 		return 0, nil, err
+	}
+	if set, err = rules.Validate(rule, set); err != nil {
+		return 0, nil, err
+	}
+	if in.Locked == nil {
+		return 0, nil, errRuleField("locked")
 	}
 	tree, err := c.loadTree()
 	if err != nil {
 		return 0, nil, err
 	}
-	after := rules.Row{UnitID: unitID, Rule: rule, Setting: set, Locked: in.Locked}
+	after := rules.Row{UnitID: unitID, Rule: rule, Setting: set, Locked: *in.Locked}
 	before, err := rules.Set(c.ctx, c.tx, tree, t.ID, after)
 	if err != nil {
 		return 0, nil, err

@@ -241,6 +241,7 @@
     "rule_quota_invalid": "A quota has 1 to {{entries}} lines, each of 1 to {{codes}} different codes and at most {{days}} days.",
     "rule_defaults_invalid": "Pick the Nursing or the Medicine defaults.",
     "rule_locked": "A unit above has locked this rule, so it cannot be changed here.",
+    "rule_field_invalid": "The rule's {{field}} is missing, or this rule does not take it.",
     "line_channel_invalid": "Check the channel ID (6 to 20 digits), the secret (32 characters, 0 to 9 and a to f) and the access token, as LINE shows them."
   },
   "admin": {
