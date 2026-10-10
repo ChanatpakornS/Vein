@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 4)
 acs: [AC-26, AC-27, AC-30, AC-14]
 deferred: []
 depends_on: [VEIN-084]
-status: todo
+status: dev
 ---
 
 # VEIN-085 — Release and cancel a shift
