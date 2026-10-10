@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-7-rule-engine.md (Task 2)
 acs: [AC-41, AC-42, AC-44, AC-45, AC-46]
 deferred: []
 depends_on: [VEIN-073]
-status: dev
+status: done
 ---
 
 # VEIN-074 — Evaluate the M1 rules
@@ -68,6 +68,48 @@ The pure function `rules.Evaluate` checks a trade on the taker's whole schedule 
 
 **Not done:** Nothing in scope is left. QA's files and measure.go are untouched, and no packages were added (go.mod and go.sum unchanged).
 
+
+### Round 2
+
+I committed fixes 1, 2, 4 and 5 and all four ride-alongs. Fix 3 (Days) is written and tested, but I left it uncommitted: it contradicts one of QA's assertions. The committed HEAD passes every check.
+
+**Commits:** `cb1b0e1` VEIN-074 fix: reject invalid settings and input, judge rest and duty only where the trade adds, count quotas by Start (not pushed)
+
+**Files:**
+- /home/user/Vein/src/server/internal/rules/evaluate.go
+- /home/user/Vein/src/server/internal/rules/evaluate_test.go
+- /tmp/claude-0/-home-user-Vein/7106330e-5570-5329-9fb0-e141f6421103/scratchpad/vein074_held.diff (fix 3, held)
+
+**Checks** (run on the tree that became `cb1b0e1`, from src/server):
+- `pg_isready -h 127.0.0.1 -p 55432` → accepting connections
+- `gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, all 20 packages ok
+- Test first: the new tests did not build until the two new errors existed. Once they did, each new test failed for the reason expected (wrong result, or no error) before its fix, and passes after it.
+- With fix 3 in the working tree: `go test ./internal/rules/` → FAIL, only on QA's `TestAC42QAFailsOnlyWhereTheTradeAdds/AC-42/setup:_the_schedule_really_breaks_the_rules_where_it_is` (Days passes with Actual 9; QA wants a failure).
+
+**Feedback addressed:**
+1. **Invalid severity** → a new helper `setting()` runs where the missing-setting check was, for every taker check and for the holder's TradeQuota. It returns the new `ErrInvalidSetting` for an empty or unknown severity, and also for a negative or overflowing limit on a check that is not Off. Test: `TestAC41AnInvalidSeverityIsAnError`, with the severities `""`, `"maybe"` and `"Block"`.
+2. **Rest** → `restAdded` judges each side of the duty that holds S. A side counts only when its gap is new, or shorter than the gap was without S. A failure needs a counted side under the limit. Actual is the shortest counted gap, or the shortest gap when no side counts. Test: `TestAC42RestCountsOnlyTheGapsTheTradeShortens` (4 cases).
+3. **Days** → held. See Not done.
+4. **Duty** → `dutyAdded` fails only when the duty that holds S is over the limit and is new, or longer than every duty it takes in from before S. Test: `TestAC42DutyFailsOnlyWhenTheTradeLengthensIt`, covering a shift inside a duty, one that lengthens it, and one that joins two duties.
+5. **Quota month** → the type quota now takes each shift's day and month from its Start in the org zone, with a nil zone meaning UTC. Test: `TestAC45TheQuotaMonthComesFromTheStartInTheZone`, which includes a UTC-versus-Bangkok month edge.
+- **Ride-alongs:**
+  - A zero Now, a negative CutoffHours or an overflowing CutoffHours returns the new `ErrInvalidInput` (`TestAC42InvalidInputIsAnError`).
+  - A traded shift with no ID now removes only identical shifts from the schedule, not every shift with no ID (`TestAC42AShiftWithNoIDDropsOnlyItself`).
+  - typeQuotas skips shifts with no time (a subtest in the AC-45 test above).
+  - The Party.Schedule comment now says published shifts only, with Plan 8 adding approved and pending trades (D9).
+
+**Plan deviations:**
+- I removed `Shift.Date`. Nothing outside the rules package uses it, so the quotas can only read Start and there is one source for every shift. The test helper `shift` in evaluate_test.go no longer sets it. QA's file is untouched.
+- Two new exported errors: `ErrInvalidSetting` and `ErrInvalidInput`.
+- measure.go is unchanged. The new with-and-without-S logic lives in evaluate.go, so `RestAround` and `DutyAround` keep VEIN-073's behaviour.
+
+**Not done:**
+- **Fix 3 (Days) is held, uncommitted, in the working tree and in vein074_held.diff.** It adds `newDay()`, so Days passes when every day of S was already worked, plus the test `TestAC42DaysPassWhenTheTradeAddsNoDay`. It contradicts QA's setup subtest in `TestAC42QAFailsOnlyWhereTheTradeAdds`. That subtest places a shift on day 5 at 16:30–19:00, inside a 9-day run, where day 5 is already worked. QA expects Days to fail there, but default 6 as the finding states it says Days must pass. So round 1's note that fixes 2–4 agree with that QA test is wrong for Days; fixes 2 and 4 do agree. Either QA's subtest has to drop or change its Days expectation, or the finding has to be withdrawn. Until then, the working tree fails that one QA subtest and HEAD is green.
+- Nothing else is left. No packages were added, and nothing was pushed.
+
+**Orchestrator note:** the held Days fix matched vein074_held.diff exactly and was committed as 666aed0, after QA changed its setup subtest in e676bcd.
 
 ## QA
 
@@ -190,3 +232,10 @@ QA verdict: PASS (693645a, 118 subtests). Code review: 8 findings. Five block, b
 
 Fixes 2–4 only make a check pass where the trade adds nothing, so they agree with QA's `TestAC42QAFailsOnlyWhereTheTradeAdds`.
 
+### Round 2 verification
+
+- Commits: cb1b0e1 (fixes 1, 2, 4, 5 and the ride-alongs), e676bcd (QA's Days setup subtest), 666aed0 (fix 3, Days).
+- Fix 3 conflicted with QA's setup subtest, which expected Days to fail for a trade on a day already worked. That subtest now leaves Days out. The next subtest still proves a Days failure at 10 for a trade that lengthens the run. The reading of default 6 is recorded in docs/raw/2026-10-10-plan-7-open-questions-defaults.md.
+- `gofmt -l .`: printed nothing. `go vet ./...`: passed. `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...`: all 20 packages ok.
+- Coverage `--ticket VEIN-074 --check`: pass 5, Check: PASS. No scratch roles or databases were left behind.
+- Every blocking item is resolved, so the ticket is done in round 2.
