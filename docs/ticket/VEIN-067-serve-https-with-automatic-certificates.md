@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 4)
 acs: []
 deferred: []
 depends_on: [VEIN-066]
-status: feedback
+status: dev
 ---
 
 # VEIN-067 — Serve HTTPS with automatic certificates
