@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
-import type { Locator } from '@playwright/test';
-import { overflow, serveExport, type Api } from './export';
+import type { Locator, Page } from '@playwright/test';
+import { missedCalls, overflow, serveExport, type Api } from './export';
 
 // AC-12: the staff screens fit a 360 px phone in Thai, the longer of the
 // two languages, with long names: no page scrolls sideways. AC-11: the
@@ -131,22 +131,91 @@ const api: Api = {
   },
 };
 
-// Each page, the Thai text it must show, and the long name it must wrap.
-const pages: [string, string, RegExp, string][] = [
-  ['the dashboard', '/', /เวร 7 วันข้างหน้า/, ward.name],
-  ['the calendar', '/calendar?month=2026-11', /พฤศจิกายน 2569/, 'ด'],
-  ['the vein list', `/shifts?date=${date}`, /3 พฤศจิกายน พ\.ศ\. 2569/, me.name],
-  ['the unit’s vein list', `/shifts?date=${date}&tab=unit`, /3 พฤศจิกายน พ\.ศ\. 2569/, me.name],
-  ['the shift', `/shifts/detail?id=${shift.id}`, /3 พ\.ย\. 2569/, nursing.ranks[0]?.name ?? ''],
+// A call the mocks do not answer gets a 599, so a screen could pass these
+// checks on its error state: fail the test instead.
+test.afterEach(({ page }) => {
+  expect(missedCalls(page)).toEqual([]);
+});
+
+// The phone's clock reads 3 November 2026 in Bangkok, so the dashboard's
+// next seven days and the calendar's today include the shift.
+async function open(page: Page, path: string) {
+  await page.clock.setFixedTime(new Date('2026-11-03T09:00:00+07:00'));
+  await serveExport(page, api);
+  await page.goto(path);
+}
+
+// settled waits for the web fonts, then for the page to stop being wider
+// than the screen: a font that loads late can widen a line after the first
+// text shows.
+async function settled(page: Page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+  await expect.poll(() => overflow(page)).toBe(0);
+}
+
+// Each page, the Thai date it must show, and a check that the mocked data,
+// long names and all, rendered.
+const pages: [string, string, RegExp, (page: Page) => Promise<void>][] = [
+  [
+    'the dashboard',
+    '/',
+    /3 พ\.ย\. 2569/,
+    async (page) => {
+      const row = page
+        .getByRole('list')
+        .getByRole('link')
+        .filter({ hasText: '3 พ.ย. 2569' })
+        .filter({ hasText: ward.name })
+        .filter({ hasText: me.name });
+      await expect(row).toHaveCount(1);
+      await expect(row).toContainText(night.code);
+    },
+  ],
+  [
+    'the calendar',
+    '/calendar?month=2026-11',
+    /พฤศจิกายน 2569/,
+    async (page) => {
+      await expect(page.getByRole('link', { name: /^\S+ 3 พ\.ย\. 2569: ด$/ })).toBeVisible();
+    },
+  ],
+  [
+    'the vein list',
+    `/shifts?date=${date}`,
+    /3 พฤศจิกายน พ\.ศ\. 2569/,
+    async (page) => {
+      await expect(page.getByText(`${ward.name} · ${me.name}`, { exact: true })).toBeVisible();
+    },
+  ],
+  [
+    'the unit’s vein list',
+    `/shifts?date=${date}&tab=unit`,
+    /3 พฤศจิกายน พ\.ศ\. 2569/,
+    async (page) => {
+      await expect(page.getByText(`${ward.name} · ${me.name}`, { exact: true })).toBeVisible();
+      await expect(page.getByText(`${ward.name} · เวรว่าง`, { exact: true })).toBeVisible();
+    },
+  ],
+  [
+    'the shift',
+    `/shifts/detail?id=${shift.id}`,
+    /3 พ\.ย\. 2569/,
+    async (page) => {
+      await expect(page.getByText(nursing.ranks[0]?.name ?? '', { exact: true })).toBeVisible();
+      await expect(page.getByText(me.name, { exact: true }).first()).toBeVisible();
+      await expect(page.getByText(night.label).first()).toBeVisible();
+    },
+  ],
 ];
 
-for (const [name, path, thai, long] of pages) {
+for (const [name, path, thai, rendered] of pages) {
   test(`AC-12 ${name} fits a 360 px phone in Thai (AC-11)`, async ({ page }) => {
-    await serveExport(page, api);
-    await page.goto(path);
+    await open(page, path);
     await expect(page.getByText(thai).first()).toBeVisible();
-    await expect(page.getByText(long).first()).toBeVisible();
-    expect(await overflow(page)).toBe(0);
+    await rendered(page);
+    await settled(page);
   });
 }
 
@@ -160,29 +229,49 @@ async function lines(button: Locator): Promise<number> {
 }
 
 // A button that breaks its label across two lines splits a Thai phrase, as
-// "วัน / ก่อน" does, which reads badly on a phone (AC-12).
-for (const [name, path, nav] of [
-  ['the vein list', `/shifts?date=${date}`, 'วัน'],
-  ['the calendar', '/calendar?month=2026-11', 'เดือน'],
-] as const) {
-  test(`AC-12 the buttons of ${name} keep their Thai labels on one line`, async ({ page }) => {
-    await serveExport(page, api);
-    await page.goto(path);
-    const buttons = page.getByRole('navigation', { name: nav, exact: true }).getByRole('button');
-    await expect(buttons).toHaveCount(2);
-    for (const button of await buttons.all()) {
-      expect(await lines(button)).toBe(1);
+// "วัน / ก่อน" does, which reads badly on a phone; a button that keeps its
+// label on one line must still fit the screen, in English too, whose labels
+// are longer (AC-12, AC-11).
+for (const width of [320, 360]) {
+  for (const english of [false, true]) {
+    for (const [name, path, nav, heading] of [
+      ['the vein list', `/shifts?date=${date}`, english ? 'Days' : 'วัน', /3/],
+      ['the calendar', '/calendar?month=2026-11', english ? 'Months' : 'เดือน', /2569|2026/],
+    ] as const) {
+      const language = english ? 'English' : 'Thai';
+      test(`AC-12 the buttons of ${name} fit ${String(width)} px on one line in ${language}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 640 });
+        await open(page, path);
+        if (english) {
+          await expect(page.getByText(/2569/).first()).toBeVisible();
+          await page.getByRole('button', { name: 'English', exact: true }).tap();
+          await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+        }
+        const bar = page.getByRole('navigation', { name: nav, exact: true });
+        await expect(bar.getByRole('heading')).toHaveText(heading);
+        const buttons = bar.getByRole('button');
+        await expect(buttons).toHaveCount(2);
+        await settled(page);
+        for (let i = 0; i < 2; i++) {
+          const button = buttons.nth(i);
+          await expect.poll(() => lines(button)).toBe(1);
+          const box = await button.boundingBox();
+          expect(box).not.toBeNull();
+          if (!box) return;
+          expect(box.x).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width).toBeLessThanOrEqual(width);
+        }
+      });
     }
-    expect(await overflow(page)).toBe(0);
-  });
+  }
 }
 
 // A phone's screen in sunlight washes out a pale background, so the
 // calendar marks today in a way that does not rest on colour alone (AC-12).
 test('AC-12 the calendar marks today in bold, not by colour alone', async ({ page }) => {
-  await page.clock.setFixedTime(new Date('2026-11-03T09:00:00+07:00'));
-  await serveExport(page, api);
-  await page.goto('/calendar?month=2026-11');
+  await open(page, '/calendar?month=2026-11');
   const today = page.locator('a[aria-current="date"]');
   await expect(today).toHaveCount(1);
   const weight = await today.evaluate((el) => Number(getComputedStyle(el).fontWeight));

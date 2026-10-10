@@ -46,22 +46,30 @@ export function VeinListScreen() {
       </Link>
       <h1 className="text-xl font-semibold">{t('veins.title')}</h1>
       {date && (
-        <nav aria-label={t('veins.days')} className="flex items-center justify-between gap-2">
+        // On a phone the heading sits on the left and the two buttons stack on
+        // the right, so each label stays whole on one line at 320 px, in
+        // English too; from sm up they share one row (AC-12).
+        <nav
+          aria-label={t('veins.days')}
+          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 sm:grid-cols-[auto_minmax(0,1fr)_auto]"
+        >
           <button
             type="button"
             disabled={!isDate(addDays(date, -1))}
-            className="shrink-0 rounded border border-slate-400 px-3 py-1 whitespace-nowrap disabled:opacity-50"
+            className="col-start-2 row-start-1 rounded border border-slate-400 px-3 py-1 whitespace-nowrap disabled:opacity-50 sm:col-start-1"
             onClick={() => {
               setParams({ date: addDays(date, -1) });
             }}
           >
             {t('veins.previous')}
           </button>
-          <h2 className="text-center font-semibold">{formatLongDate(date, i18n.language)}</h2>
+          <h2 className="col-start-1 row-span-2 row-start-1 font-semibold sm:col-start-2 sm:row-span-1 sm:text-center">
+            {formatLongDate(date, i18n.language)}
+          </h2>
           <button
             type="button"
             disabled={!isDate(addDays(date, 1))}
-            className="shrink-0 rounded border border-slate-400 px-3 py-1 whitespace-nowrap disabled:opacity-50"
+            className="col-start-2 row-start-2 rounded border border-slate-400 px-3 py-1 whitespace-nowrap disabled:opacity-50 sm:col-start-3 sm:row-start-1"
             onClick={() => {
               setParams({ date: addDays(date, 1) });
             }}
