@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-7-rule-engine.md (Task 8)
 acs: [AC-43]
 deferred: []
 depends_on: [VEIN-079]
-status: todo
+status: dev
 ---
 
 # VEIN-080 — Change, lock and clear rules in the browser
