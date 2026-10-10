@@ -45,7 +45,10 @@ From another terminal, `curl localhost:8080/healthz` answers
 it, as `src/deploy/build-release.sh` does); it refuses any other command.
 Every command logs to stderr, as text lines, or as one JSON object per
 line with `VEIN_LOG_FORMAT=json`; serving logs its version and address
-when it starts. Serving never migrates. It connects through
+when it starts. The error a command exits 1 on is, with
+`VEIN_LOG_FORMAT=json`, one JSON object at level `ERROR` with the error
+in `err`; with text logs, and for an invalid `VEIN_LOG_FORMAT`, it is a
+plain `vein-api: <error>` line. Serving never migrates. It connects through
 `db.OpenApp`, which refuses a role that row-level security does not
 restrict: a superuser, a role with `BYPASSRLS`, the owner of any table
 with row-level security, forced or not, or a role that is a member of one

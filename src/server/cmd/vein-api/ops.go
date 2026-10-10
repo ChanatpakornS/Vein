@@ -32,3 +32,9 @@ func newLogger(getenv func(string) string, w io.Writer) (*slog.Logger, error) {
 	}
 	return nil, errors.New(`VEIN_LOG_FORMAT must be "text" or "json"`)
 }
+
+// jsonLogs reports whether VEIN_LOG_FORMAT asks for JSON logs, as newLogger
+// reads it.
+func jsonLogs(getenv func(string) string) bool {
+	return strings.TrimSpace(getenv("VEIN_LOG_FORMAT")) == "json"
+}

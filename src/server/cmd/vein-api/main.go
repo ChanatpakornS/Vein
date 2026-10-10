@@ -28,7 +28,10 @@
 // restrict, and a database that has not been migrated (see db.OpenApp).
 //
 // Logs go to stderr, as text lines or, with VEIN_LOG_FORMAT=json, one JSON
-// object per line.
+// object per line. The error vein-api exits 1 on is, with
+// VEIN_LOG_FORMAT=json, one JSON object at level ERROR with the error in
+// "err"; otherwise, and for an invalid VEIN_LOG_FORMAT, a plain
+// "vein-api: <error>" line.
 //
 // On SIGINT or SIGTERM the server stops accepting connections and waits up
 // to 10 seconds for requests in flight. A second signal ends it at once.
@@ -78,9 +81,15 @@ func main() {
 	err = run(ctx, os.Args[1:], os.Getenv)
 	stop()
 	if err != nil {
-		// If stderr cannot be written, the exit status still reports the
+		// With VEIN_LOG_FORMAT=json, through the logger, so the failure is
+		// one JSON object like every other line; as text, a plain line. If
+		// stderr cannot be written, the exit status still reports the
 		// failure.
-		_, _ = fmt.Fprintln(os.Stderr, "vein-api:", err)
+		if jsonLogs(os.Getenv) {
+			logger.Error("vein-api: exiting", "err", err.Error())
+		} else {
+			_, _ = fmt.Fprintln(os.Stderr, "vein-api:", err)
+		}
 		os.Exit(1)
 	}
 }

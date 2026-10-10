@@ -53,3 +53,33 @@ func TestTheLogFormatIsTextOrJSON(t *testing.T) {
 		t.Error(`VEIN_LOG_FORMAT=xml was accepted`)
 	}
 }
+
+// In JSON mode, the error main exits on is one JSON object at level ERROR,
+// like every other line, and does not show the database URL or password.
+func TestAFailedServeInJSONModeLogsItsFatalErrorAsOneJSONObject(t *testing.T) {
+	const password = "s3cretpw"
+	stdout, stderr, code := runVein064Process(t, nil, map[string]string{
+		"VEIN_LOG_FORMAT":   "json",
+		"VEIN_DATABASE_URL": "postgres://vein:" + password + "@127.0.0.1:1/vein?connect_timeout=5",
+		"VEIN_ADDR":         "127.0.0.1:0",
+	})
+	if code != 1 || stdout != "" {
+		t.Errorf("exit %d, stdout %q; want exit 1, no stdout", code, stdout)
+	}
+	if strings.Count(stderr, "\n") != 1 || !strings.HasSuffix(stderr, "\n") {
+		t.Fatalf("stderr = %q, want one line", stderr)
+	}
+	var line map[string]any
+	if err := json.Unmarshal([]byte(stderr), &line); err != nil {
+		t.Fatalf("stderr %q is not a JSON object: %v", stderr, err)
+	}
+	if line["level"] != "ERROR" || line["msg"] != "vein-api: exiting" {
+		t.Errorf("fatal line = %v, want level ERROR, msg %q", line, "vein-api: exiting")
+	}
+	if e, _ := line["err"].(string); e == "" {
+		t.Errorf("fatal line = %v, want the error in err", line)
+	}
+	if strings.Contains(stderr, password) || strings.Contains(stderr, "postgres://") {
+		t.Errorf("fatal line shows the database URL or password: %q", stderr)
+	}
+}
