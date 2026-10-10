@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 2)
 acs: [AC-58]
 deferred: []
 depends_on: [VEIN-064]
-status: todo
+status: dev
 ---
 
 # VEIN-065 — Create the production database roles without a superuser
