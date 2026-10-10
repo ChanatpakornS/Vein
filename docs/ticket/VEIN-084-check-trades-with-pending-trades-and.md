@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 3)
 acs: [AC-42, AC-45, AC-59]
 deferred: []
 depends_on: [VEIN-083]
-status: qa
+status: feedback
 ---
 
 # VEIN-084 — Check trades with pending trades and counts
@@ -87,8 +87,76 @@ VEIN-084 is implemented as plan 8 Task 3 sets it out, with no changes, and commi
 
 ## QA
 
-Pending.
+### Round 1
+
+**Verdict:** PASS
+
+The ticket meets AC-42, AC-45 and AC-59 for Task 3 of plan 8. I found no blocking defects. I added 6 acceptance tests and they pass. The full Go suite passes with no skipped tests, and the coverage check passes.
+
+**Commands:**
+- `cd src/server && gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 -cover ./...` → exit 0, all 21 packages ok
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-084 --check --list-tests` → exit 0
+- Count of leftover `vein_scratch_%` roles and databases in `pg_roles` / `pg_database` → 0 roles, 0 databases
+
+**Tests added:** 6 tests in `/home/user/Vein/src/server/internal/trade/check_qa_acceptance_test.go` (package `trade_test`, black-box), commit `84261d9`:
+- `TestAC45QAOnlyApprovedAndPendingReleasesAreTrades`
+- `TestAC45QATradeQuotaMonthIsTheOrganisationsZone`
+- `TestAC45QATradeQuotaExactLimit`
+- `TestAC42QAThePendingTradeBeingDecidedCountsOnce`
+- `TestAC45QATypeQuotaCountsPendingTakesOfTheMonth`
+- `TestAC42QAAnotherOrganisationSeesNoTrades`
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-42 | `TestAC42PendingTradesCountInTheTakersSchedule` (3 subtests, developer's) | pass |
+| AC-42 | `TestAC42AnActionsCheckCountsTradesAndPendingTakes` (developer's) | pass |
+| AC-42 | `TestAC42QAThePendingTradeBeingDecidedCountsOnce`: checking the pending listing itself gives taker 1, holder 1, no overlap | pass |
+| AC-42 | `TestAC42QAAnotherOrganisationSeesNoTrades`: another org's transaction sees 0 trades and no pending takes | pass |
+| AC-42 | `TestAC45QAOnlyApprovedAndPendingReleasesAreTrades/AC-42/none of them is a pending take` | pass |
+| AC-45 | `TestAC45TradesAreCountedGivenAndTaken` (7 subtests, developer's) | pass |
+| AC-45 | `TestAC45QAOnlyApprovedAndPendingReleasesAreTrades`: a reassignment, a rejected, a cancelled, an expired and an open-with-request listing count for neither the taker nor the holder (D7) | pass |
+| AC-45 | `TestAC45QATradeQuotaMonthIsTheOrganisationsZone`: a trade at 00:30 Bangkok on 1 Dec (30 Nov in UTC) counts in December, not November | pass |
+| AC-45 | `TestAC45QATradeQuotaExactLimit`: limit 2 with 2 trades passes; 3 trades (given, pending taken, this one) fails | pass |
+| AC-45 | `TestAC45QATypeQuotaCountsPendingTakesOfTheMonth`: a pending ช take on 5 Nov counts; a pending take on 1 Dec does not (actual 2) | pass |
+| AC-59 | `TestAC59ACheckerReadsWhatChecksShareOnce` (developer's): 30 checks give the same reports as `Check`, within len+12 reads | pass |
+
+**Regressions:** None
+
+**Coverage check:** `Check: PASS` (pass 3 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0)
+
+**Line coverage:** `trade` 88.6%, `rules` 92.6%. The other packages: vein-api 98.1, audit 83.3, auth 84.3, db 90.5, eligibility 96.1, httpapi 87.9, line 81.8, names 100, notice 74.3, org 94.0, people 91.3, rbac 74.8, roster 84.5, rosterimport 90.1, sheet 80.6, shifttype 86.4, staffimport 100, testdb 74.2, track 95.2.
+
+**Not blocking:**
+- Shifts the taker is giving away in a pending release still count in their own schedule. Only pending takes are added. This is what plan D5 says, so I did not treat it as a defect. It is stricter than a literal reading of "the taker's whole schedule after the trade", and the product owner may want to confirm it.
+- The trades and pending-take counts are only reachable through the test helper `CheckFor` for now; the actions start using them from Task 4.
+- AC-59's under-1-second load target for Open for me is not tested here. The ticket hands it to Task 12, and the 5,000-staff scale is open question 10.
+
+I committed only the test file; nothing was pushed and no packages were added.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+QA verdict: PASS (84261d9). QA's 6 tests include the org-zone month boundary, which covers review finding 5. The code review raised 5 findings, and 3 of them are blocking.
+
+**Blocking**
+1. Review 1: `exceptID` is never validated. A non-UUID listing ID raises 22P02 and aborts the transaction. Check it with `db.CheckID` in both `Trades` and `PendingTakes`.
+2. Review 2: the checker caches are never reset, so a check that runs after a write in the same transaction reads stale holders, schedules and counts. Do two things:
+   - Document that the caches are valid only until the first write.
+   - Add `reset()` on `trade.checker` and `Reset()` on `rules.Checker`.
+
+   Test both.
+3. Review 3: one unreadable pending-take shift aborts every check for that taker with `ErrNotFound`. Two examples are a Draft shift and one from another organisation. Join published rosters in `PendingTakes` so that such a shift never becomes an Add, and test it.
+
+**Ride-along**
+4. Review 4: lowercase `exceptID` and `listingID` in the cache keys.
+
+**Carried**
+- To VEIN-087: call the checker's reset after each decision write, if a later check in the same transaction reuses the checker.
+
+**Non-blocking, recorded for the story review**
+- A shift the taker is giving away in a pending release still counts in their own schedule. This follows D5, but the product owner may want to confirm it.
+
