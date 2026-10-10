@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 4)
 acs: [AC-26, AC-27, AC-30, AC-14]
 deferred: []
 depends_on: [VEIN-084]
-status: dev
+status: done
 ---
 
 # VEIN-085 — Release and cancel a shift
@@ -81,6 +81,46 @@ Release and cancel are in and committed, and every check passed. Nothing was pus
 **Not done:** None. The API and screen parts of these ACs are deferred to Tasks 10 and 13, as the ticket says.
 
 
+### Round 2
+
+Fixes 1, 3, 4 and 5 are committed, and the full suite passed on exactly the tree I committed. Fix 2 works but is held uncommitted, as you asked: it fails only the QA assertion you named.
+
+**Commits:** `3d61bf8` VEIN-085 fix: lock the shift on release, guard closeListing and empty holders, audit the cancel reason
+
+**Files:**
+- /home/user/Vein/src/server/internal/roster/store.go: adds `LockShift`. `GetShift` keeps its signature. Both go through a private `getShift(..., forUpdate bool)`, so there is no free-form SQL suffix.
+- /home/user/Vein/src/server/internal/roster/store_test.go: `LockShift` reads the same shift as `GetShift`. A removed shift, an ID that is not a UUID, and another organisation's shift (AC-58) each read as not found.
+- /home/user/Vein/src/server/internal/trade/release.go
+- /home/user/Vein/src/server/internal/trade/export_test.go: adds a `CloseListing` test hook.
+- /home/user/Vein/src/server/internal/trade/release_round2_test.go (new)
+
+**Checks** (run from `src/server`, Postgres at 127.0.0.1:55432, on the tree that became `3d61bf8`):
+- `gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, all 21 packages ok
+- Each new trade test failed first for the expected reason, then passed: the release did not wait, `person: malformed or nil ID` instead of `ErrNotHolder`, `nil` instead of `ErrAlreadyDecided`, and no `reason` in `after`. The roster test failed to compile until `LockShift` existed (`undefined: roster.LockShift`).
+- After the change, a `-race -v` run of the new tests passed, and so did QA's `TestAC27QAConcurrentReleasesListOnce`. The second release now waits on the shift lock instead of the unique index, and is still refused with `ErrAlreadyListed`.
+
+**Feedback addressed:**
+1. Unlocked holder check in `Release` → `Release` now reads the shift through a new `lockPublishedShift`, which uses `roster.LockShift` (`FOR UPDATE`). Regression test: `TestAC26ReleaseWaitsForAChangeOfHolder`. A transaction moves the shift to Cat; Ann's release waits for it, then gets `ErrNotHolder`, and no listing is left.
+2. `Cancel` checked the holder before the state → **HELD, not committed.** `Cancel` now checks the kind, then the transition (`Next`), then the holder. Its test is `TestAC52CancelAfterAnApprovalIsAlreadyDecided`, appended to `release_test.go`. With the fix applied, the only failure in the trade package is QA's `TestAC30QAOnlyOpenOrPendingReleasesAreCancelled/AC-30/an_approved_listing_cannot_be_cancelled_by_the_old_holder` (release_qa_acceptance_test.go:323), which gets `ErrAlreadyDecided` where it expects `ErrNotHolder`. I left QA's file alone. The diff is at /tmp/claude-0/-home-user-Vein/7106330e-5570-5329-9fb0-e141f6421103/scratchpad/vein085_held.diff (release.go +11/-2, release_test.go +22), taken against `3d61bf8`. Both files are still modified in the working tree.
+3. `closeListing` updated by id alone → the listing `UPDATE` now also requires `state = <state read>` and runs before the requests are declined. Zero rows (`pgx.ErrNoRows`) returns `ErrAlreadyDecided`. Regression test: `TestAC52ClosingAStaleListingChangesNothing`. A listing read as pending but since approved is not cancelled: its pick and approved request stay, and no notice or audit row is written.
+4. An empty `holderID` passed the check on a vacant shift → a new `isHolder(s, id)` helper says an empty ID is never the holder. `Release` and `Cancel` both use it. Regression test: `TestAC26AnEmptyHolderIsNotTheHolderOfAVacancy`, covering both release and cancel.
+5. Decline reason missing from the audit row (ride-along) → the `listing.<state>` audit row's `after` now includes `"reason": declineReason`. Test: `TestAC30TheCancelledAuditRowHasItsReason`.
+
+No fix other than fix 2 breaks a QA assertion.
+
+**Plan deviations:**
+- Later tasks (Task 8's `urgentShift`, plan line ~5239) call `publishedShift(ctx, tx, id)` with three arguments. To keep them working, `publishedShift` keeps that signature and stays unlocked. I added `lockPublishedShift` beside it.
+- `lock(...)`, `closeListing`'s signature and `roster.GetShift` are unchanged, so their planned callers still work.
+- `closeListing` now declines requests after updating the listing, not before. Its doc comment also says that a caller holding an unlocked, stale listing gets `ErrAlreadyDecided` and nothing changes.
+
+**Not done:**
+- Committing fix 2, held as you asked. To land it, QA's assertion at release_qa_acceptance_test.go:323 has to expect `ErrAlreadyDecided`. As a side effect, a non-holder cancelling an approved listing would also get `ErrAlreadyDecided` rather than `ErrNotHolder`.
+- `Cancel` still reads the shift with plain `GetShift` after locking the listing. Release locks the shift first, then inserts into listings, so this order seemed safe, but I did not test for deadlocks.
+- Reassign and roster edits (VEIN-088, VEIN-090) must lock the shift as well, as the carried note says. That is outside this ticket.
+- Nothing pushed, no packages added.
+
 ## QA
 
 ### Round 1
@@ -145,3 +185,10 @@ QA verdict: PASS (da439dd). The code review raised 5 findings. Four are blocking
 **Carried**
 - VEIN-088 (reassign) and VEIN-090 (roster edits) lock the shift row too, so they serialise with `Release`.
 
+### Round 2 verification
+
+- Commit 3d61bf8 fixes blocking items 1, 3 and 4 and the ride-along.
+- Fix 2 conflicted with one QA assertion. QA changed that case to expect `ErrAlreadyDecided` (e4e01c7). The held change matched vein085_held.diff exactly and was committed as d22db60.
+- `gofmt -l .` printed nothing, `go vet ./...` was clean, and `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` passed in all 21 packages. No scratch roles or databases were left.
+- Coverage `--ticket VEIN-085 --check`: Check: PASS.
+- Done in round 2. Shift locking in reassign and in roster edits is carried to VEIN-088 and VEIN-090.
