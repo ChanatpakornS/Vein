@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-7-rule-engine.md (Task 2)
 acs: [AC-41, AC-42, AC-44, AC-45, AC-46]
 deferred: []
 depends_on: [VEIN-073]
-status: todo
+status: dev
 ---
 
 # VEIN-074 — Evaluate the M1 rules
