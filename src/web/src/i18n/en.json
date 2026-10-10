@@ -344,7 +344,8 @@
       "alwaysOn": "Always on",
       "on": "On",
       "off": "Off",
-      "inSettings": "Set in Settings"
+      "inSettings": "Set in Settings",
+      "none": "—"
     },
     "severities": {
       "block": "Blocks",

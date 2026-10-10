@@ -27,8 +27,13 @@ export function RulesScreen() {
   const units = useUnits();
   const settings = useSettings();
   const [params, setParams] = useQueryParams(['track', 'unit'] as const);
-  const trackId = params.track || (tracks.data?.[0]?.id ?? '');
-  const unitId = params.unit || (units.data?.[0]?.id ?? '');
+  // A track or unit the URL names counts only when it is listed, so a stale
+  // or edited link opens the first track and the root instead of an error.
+  const trackId = tracks.data?.some((tr) => tr.id === params.track)
+    ? params.track
+    : (tracks.data?.[0]?.id ?? '');
+  const rootId = units.data?.[0]?.id ?? '';
+  const unitId = units.data?.some((u) => u.id === params.unit) ? params.unit : rootId;
   const rules = useRules(trackId, unitId);
   const setDefaults = useSetRuleDefaults();
   const ids = { track: useId(), defaults: useId() };
@@ -47,6 +52,7 @@ export function RulesScreen() {
   return (
     <AdminPage title={t('rules.title')}>
       <p>{t('rules.intro')}</p>
+      {(tracks.isPending || units.isPending || rules.isLoading) && <p>{t('app.loading')}</p>}
       <ErrorMessage error={tracks.error ?? units.error ?? rules.error} />
       {!noSettings && <ErrorMessage error={settings.error} />}
       {tracks.data?.length === 0 && (
@@ -88,28 +94,34 @@ export function RulesScreen() {
       )}
       {rules.data && (
         <>
-          <label htmlFor={ids.defaults} className="font-medium">
-            {t('rules.defaults')}
-          </label>
-          <select
-            id={ids.defaults}
-            value={rules.data.defaults}
-            disabled={setDefaults.isPending}
-            className="rounded border border-slate-400 px-3 py-2"
-            onChange={(e) => {
-              const defaults = profiles.find((p) => p === e.target.value);
-              if (defaults) {
-                setDefaults.mutate({ trackId, defaults });
-              }
-            }}
-          >
-            {profiles.map((p) => (
-              <option key={p} value={p}>
-                {t(`rules.profiles.${p}`)}
-              </option>
-            ))}
-          </select>
-          <ErrorMessage error={setDefaults.error} />
+          {/* The defaults belong to the whole track, and the server lets
+              them change only at the root. */}
+          {unitId === rootId && (
+            <>
+              <label htmlFor={ids.defaults} className="font-medium">
+                {t('rules.defaults')}
+              </label>
+              <select
+                id={ids.defaults}
+                value={rules.data.defaults}
+                disabled={setDefaults.isPending}
+                className="rounded border border-slate-400 px-3 py-2"
+                onChange={(e) => {
+                  const defaults = profiles.find((p) => p === e.target.value);
+                  if (defaults) {
+                    setDefaults.mutate({ trackId, defaults });
+                  }
+                }}
+              >
+                {profiles.map((p) => (
+                  <option key={p} value={p}>
+                    {t(`rules.profiles.${p}`)}
+                  </option>
+                ))}
+              </select>
+              <ErrorMessage error={setDefaults.error} />
+            </>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-left">
               <thead>
@@ -164,17 +176,22 @@ function hoursOf(t: TFunction, minutes: number): string {
     : t('rules.value.hoursMinutes', { hours, minutes: rest });
 }
 
-// valueOf is a rule's value as the table shows it.
+// valueOf is a rule's value as the table shows it; a limit the API did not
+// send is a dash, never a plausible-looking 0.
 function valueOf(t: TFunction, r: Pick<Rule, 'rule' | 'limit' | 'quotas' | 'on'>): string {
   switch (r.rule) {
     case 'rest':
     case 'duty':
     case 'week':
-      return hoursOf(t, r.limit ?? 0);
+      return r.limit === undefined ? t('rules.value.none') : hoursOf(t, r.limit);
     case 'days':
-      return t('rules.value.days', { count: r.limit ?? 0 });
+      return r.limit === undefined
+        ? t('rules.value.none')
+        : t('rules.value.days', { count: r.limit });
     case 'trade_quota':
-      return t('rules.value.trades', { count: r.limit ?? 0 });
+      return r.limit === undefined
+        ? t('rules.value.none')
+        : t('rules.value.trades', { count: r.limit });
     case 'type_quota':
       return (r.quotas ?? [])
         .map((q) => t('rules.value.quota', { codes: q.codes.join('+'), max: q.max }))
@@ -201,7 +218,7 @@ function sourceOf(
   } else if (r.from === unitId) {
     text = t(r.locked ? 'rules.source.hereLocked' : 'rules.source.here');
   } else {
-    const unit = unitName.get(r.from) ?? '';
+    const unit = unitName.get(r.from) ?? r.from;
     text = t(r.locked ? 'rules.source.lockedAt' : 'rules.source.from', { unit });
   }
   return r.own && r.from !== unitId ? `${text} ${t('rules.source.ownUnused')}` : text;

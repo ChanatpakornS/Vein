@@ -341,7 +341,8 @@
       "alwaysOn": "เปิดเสมอ",
       "on": "เปิด",
       "off": "ปิด",
-      "inSettings": "ตั้งที่การตั้งค่า"
+      "inSettings": "ตั้งที่การตั้งค่า",
+      "none": "—"
     },
     "severities": {
       "block": "ห้าม",

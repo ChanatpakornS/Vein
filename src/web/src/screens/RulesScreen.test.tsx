@@ -214,3 +214,75 @@ describe('AC-07 the rules step', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
   });
 });
+
+describe('AC-43 the rules step with links and units that do not fit', () => {
+  beforeEach(() => {
+    setLanguage('en');
+  });
+
+  it('AC-43 falls back to the first track and the root for a track or unit that is not listed', async () => {
+    const { asked } = serveRules((unit) => defaultRules(unit));
+    renderAt(<RulesScreen />, '/admin/rules?track=00000000-0000-4000-8000-0000000000ff&unit=abc');
+    expect(await row('Minimum rest between shifts')).toHaveTextContent(
+      '11 hBlocksNursing defaults',
+    );
+    expect(screen.getByLabelText('Track')).toHaveValue(nursing.id);
+    expect(screen.getByLabelText('Unit')).toHaveValue(root.id);
+    expect(asked).toEqual([`${nursing.id} ${root.id}`]);
+  });
+
+  it('AC-43 shows that the rules are loading while another unit is asked for', async () => {
+    let release = () => {};
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    serveRules((unit) => defaultRules(unit), {
+      'GET /api/v1/rules': async (request: Request) => {
+        const unit = new URL(request.url).searchParams.get('unitId') ?? '';
+        if (unit === ward.id) {
+          await slow;
+        }
+        return json(defaultRules(unit));
+      },
+    });
+    renderAt(<RulesScreen />, '/admin/rules');
+    expect(await row('Minimum rest between shifts')).toHaveTextContent('11 h');
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Unit'), ward.id);
+    expect(await screen.findByText('Loading…')).toBeInTheDocument();
+    release();
+    expect(await row('Minimum rest between shifts')).toHaveTextContent('11 h');
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+  });
+
+  it('AC-44 offers to switch the defaults only at the root', async () => {
+    const { seen } = serveRules((unit) => defaultRules(unit));
+    renderAt(<RulesScreen />, `/admin/rules?unit=${ward.id}`);
+    expect(await row('Minimum rest between shifts')).toHaveTextContent('11 h');
+    expect(screen.queryByLabelText('Defaults this track starts from')).not.toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Unit'), root.id);
+    expect(await screen.findByLabelText('Defaults this track starts from')).toHaveValue('nursing');
+    expect(seen.filter((r) => r.method === 'PUT')).toEqual([]);
+  });
+
+  it('AC-43 shows a dash for a missing limit and the id of a unit not listed', async () => {
+    const gone = '00000000-0000-4000-8000-0000000000ee';
+    serveRules((unit) => {
+      const b = defaultRules(unit);
+      b.rules = b.rules.map((r) => {
+        switch (r.rule) {
+          case 'rest':
+            return { rule: 'rest', severity: 'block', locked: false };
+          case 'week':
+            return { ...r, from: gone };
+          default:
+            return r;
+        }
+      });
+      return b;
+    });
+    renderAt(<RulesScreen />, '/admin/rules');
+    expect(await row('Minimum rest between shifts')).toHaveTextContent('—Blocks');
+    expect(await row('Maximum hours in any 7 days')).toHaveTextContent(`From ${gone}`);
+  });
+});
