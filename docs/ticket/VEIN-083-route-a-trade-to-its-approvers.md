@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 2)
 acs: [AC-33, AC-34]
 deferred: []
 depends_on: [VEIN-082]
-status: dev
+status: done
 ---
 
 # VEIN-083 — Route a trade to its approvers
@@ -61,6 +61,40 @@ I implemented VEIN-083 test-first from plan 8, Task 2, and committed it. All che
 
 **Not done:** None. The decision notices (Task 5) and the approvals queue (Task 11) are deferred by the ticket.
 
+
+### Round 2
+
+I fixed both Round 1 items and committed once. All checks pass, and `Route` and `Approvers` keep their signatures.
+
+**Commits:** `51f641b` VEIN-083 fix: return tree errors from Route other than an unknown unit
+**Files:**
+- /home/user/Vein/src/server/internal/trade/route.go
+- /home/user/Vein/src/server/internal/trade/route_test.go
+- /home/user/Vein/src/server/internal/trade/route_internal_test.go (new)
+
+**Checks** (all run this round, from `src/server`, Postgres at 127.0.0.1:55432):
+- Red step: the new tests failed for the expected reasons. The missing-parent case returned no error instead of `ErrInvalidTree`, and the other-tree-error case returned no error instead of that error.
+- `gofmt -l .` → exit 0, printed nothing.
+- `go vet ./...` → exit 0.
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, all 21 packages ok.
+- `go test -race -count=1 -run AC33 -v ./internal/trade` → exit 0. The new test, both original developer tests and QA's test all pass.
+
+**Feedback addressed:**
+1. Blocking, `tree.Contains` errors and the ignored `ok`:
+   - In the Org Admin fallback, `Route` now skips only `org.ErrUnknownUnit` (an Org Admin assignment at a unit the tree does not hold).
+   - Any other error from `Contains` is returned, wrapped as `route: assignment of <person> at <unit>: %w`.
+   - The parent lookup no longer ignores `ok`. A missing parent returns an error wrapping `org.ErrInvalidTree`. I used that rather than `ErrUnknownUnit` so callers don't mistake it for a bad unitID.
+   - Tests:
+     - New public subtest `AC-34/an Org Admin assignment at a unit the tree does not hold covers nothing` in `route_test.go`.
+     - New `TestAC33RouteReportsATreeItCannotUse` in `route_internal_test.go`, with three subtests: a parent the tree does not hold is an error; an error other than an unknown unit is returned; an unknown unit is skipped.
+2. Ride-along, docs: the doc comments on `Route` and `Approvers` now say that an empty result with a nil error means nobody can decide, and that the caller must refuse or flag the action rather than treat it as routed. The `Route` comment also describes the error behaviour.
+
+**Plan deviations:**
+- Neither of the blocking item's two error paths can happen through a real `*org.Tree`. `org.NewTree` rejects a unit whose parent is missing, and today `Contains` only fails with `ErrUnknownUnit`.
+- To test them, `Route(*org.Tree, ...)` now passes its arguments straight to an unexported `route(unitTree, ...)`. `unitTree` is an unexported interface holding the two methods it uses, `Unit` and `Contains`. The internal test (`package trade`) uses a fake tree.
+- The exported signatures are unchanged. No packages were added.
+
+**Not done:** None. I did not touch `route_qa_acceptance_test.go`; the commit changes only the three files above. Making a pick fail when the route is empty is still carried to VEIN-086, as the feedback says. Nothing was pushed.
 
 ## QA
 
@@ -141,3 +175,9 @@ QA verdict: PASS (4f32492). QA's tests cover review findings 3 and 4: an inactiv
 **Carried to VEIN-086**
 - Review 2: when the decision route is empty, a pick must be refused with a clear error. An example is a sole Org Admin who is also the holder. It must not leave the listing pending with nobody told. The notice-only callers (home-unit approvers) may still accept an empty result.
 
+### Round 2 verification
+
+- Commit 51f641b fixes the blocking item and the ride-along. QA's file is unchanged since 4f32492.
+- `gofmt -l .` printed nothing, `go vet ./...` was clean, and `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` passed in all 21 packages. No scratch roles or databases were left.
+- Coverage `--ticket VEIN-083 --check`: Check: PASS.
+- Done in round 2. The empty-route refusal is carried to VEIN-086.
