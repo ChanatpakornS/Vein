@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 9)
 acs: [AC-60, AC-62]
 deferred: []
 depends_on: [VEIN-071]
-status: dev
+status: done
 ---
 
 # VEIN-072 — Write the pilot's go-live runbook
@@ -94,6 +94,58 @@ The go-live runbook is written and committed, and every check passed. No change 
   - `availability.sh` refusing a month that has not ended (the runbook covers it with an instruction);
   - the RDS maintenance window sitting next to the 02:30 dump (the runbook says to avoid 02:00 to 03:00 Bangkok time).
 
+
+### Round 2
+
+All 10 feedback items are fixed and committed. The three failing QA tests now pass, every other QA file (vein065 to vein072) still passes, and no QA file was edited. Nothing was pushed.
+
+**Commits:** `c1c8b8f` VEIN-072 fix: migrate the drill database, list the bucket off the server, region every aws command, order a fresh server's setup (with both required trailers)
+
+**Files:**
+- /home/user/Vein/src/deploy/README.md
+- /home/user/Vein/src/server/cmd/vein-api/deploy_test.go
+
+**Held change:** None, and no diff was saved to the scratchpad. Item 1 does clash with a QA assertion if written literally; I fixed it without breaking the assertion (Plan deviations, item 1).
+
+**Checks** (all run this round; Postgres was already up):
+- `gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, all 19 packages ok
+- `ac_coverage.py ... --ticket VEIN-072 --check` → exit 0, Check: PASS (AC-60: 246 tests pass; AC-62: 72 tests pass)
+- A `-v` run of the three target tests: `TestAC62QAEveryAwsCommandInTheRunbookNamesItsRegion` passes, `TestAC62QAWhatTheServerRunsItsRoleAllows` passes with its subtest, and `TestAC60QATheRunbooksSystemdRunCommandsGetTheEnvironmentTheySay` passes with 5 subtests.
+- Mutation check: I put the old migrate line back. Both QA's `.../AC-60/vein-api_migrate` and my new test failed, then I restored the file.
+- Clean-up: 0 `vein_scratch_%` roles and 0 databases (counted as `vein` on `vein_test`), and no `dist/` directory.
+
+**Feedback addressed:**
+1. **The drill migrated production** → The drill now runs migrate as `sudo -u vein-owner env PGPASSFILE=/etc/vein/owner.pgpass VEIN_MIGRATE_URL="$url" /opt/vein/current/bin/vein-api migrate`. This is in step 8 and the monthly drill, and "When it goes wrong" points to it. The runbook explains why `owner.env` must not be loaded for it.
+2. **The bucket was listed from the server** → In Hosting's server steps and Go live step 8, `aws s3 ls` now runs on the operator's own machine with their own credentials. The local check is `sudo ls -l /var/backups/vein`.
+3. **Four aws commands had no `--region`** → Fixed:
+   - step 1: `get-region-opt-status --region us-east-1 --region-name ap-southeast-7`;
+   - the termination-protection decision is now two full commands, one per stack, with their regions;
+   - step 9 has the full `list-subscriptions-by-topic` and `set-alarm-state` commands with `--region us-east-1`.
+4. **Step 4's order failed on a fresh server** → The order is now: unpack, `install.sh` (its first run stops by design), the CA bundle, the password files, `sudoedit` of the env files, `roles.sql`, unset the passwords, `install.sh` again. The passwords are read with a heredoc into `read`, and each password file is created empty with `install -m 0600 /dev/null`, then filled with `printf ... | sudo tee`. No password reaches argv, and the shell history holds only variable names. Hosting's server steps are renumbered 1 to 7 in the same order.
+5. **Presigned links** → Both now use `--expires-in 900`. The link is read with echo off (`stty -echo; read -r link`) and handed to `curl -K -` on stdin, then unset. The release is checked with `echo '<the .sha256 line>' | sha256sum -c -` inside a `mktemp -d` folder.
+6. **The monthly dump** → The drill is now spelled out in full. `vein-owner` fetches the dump with `umask 077` to `/var/backups/vein/drill.dump`, a name outside backup.sh's globs. The drill runs the restore, migrate, count and drop, then `sudo rm -f` removes the file. Both step 8 and the monthly drill say to drop `vein_restore` first if a drill stopped part way.
+7. **The second `owner.pgpass` line** → Given exactly: `<DatabaseHost>:5432:vein_restore:vein_owner:<owner password>`, along with the other two lines.
+8. **Point-in-time restore** → The subnet group and security group are looked up with `describe-stack-resource`. The restore passes `--db-subnet-group-name`, `--vpc-security-group-ids`, `--no-publicly-accessible` and `--deletion-protection`, plus `--no-auto-minor-version-upgrade`, `--copy-tags-to-snapshot` and `--db-instance-class`. The runbook says the new instance is outside the stack and that step 2's region evidence must be redone.
+9. **deploy_test.go** →
+   - `runbookSection` now uses a new fence-aware `markdownSection`, with its own unit test.
+   - The steps are checked by title and order.
+   - Each marker is checked inside its own decision or step, with whitespace normalised.
+   - A new test, `TestAC60TheGoLiveRunbookRunsOnAFreshServer`, adds regressions for items 1 and 4 to 8, in 7 subtests named AC-60 or AC-62.
+10. **First-backup wording** → It now says "before the ward imports its roster (step 10)".
+
+**Plan deviations:**
+1. **Item 1 is not done literally.** The literal fix (no `EnvironmentFile=` on any drill command) would fail QA's `TestAC60QATheRunbooksSystemdRunCommandsGetTheEnvironmentTheySay`, which fails on any `systemd-run` command without a unit's env file and wants at least 4 of them.
+   - So `restore.sh` and the psql count keep `-p EnvironmentFile=/etc/vein/owner.env`. QA confirmed this is safe: owner.env sets neither `VEIN_RESTORE_URL` nor the psql URL.
+   - Only migrate leaves `systemd-run`.
+   - Because migrate no longer uses `systemd-run`, the subtest `.../AC-60/vein-api_migrate` no longer exists rather than passing. Its parent test passes with 5 subtests: create-org, plus restore and count in both step 8 and the monthly drill.
+2. **Hosting's server steps** (from VEIN-070) were reordered and renumbered from 5 to 7 to fix item 4 there too. Go live step 4 refers to them as steps 1 to 6.
+3. **The drills now pass `-v ON_ERROR_STOP=1` to `roles.sql`.** Step 8 also says to read the two passwords into the shell again, because `roles.sql` refuses to run without them.
+
+**Not done:**
+- Nothing can be checked here against AWS or a real systemd. That includes the PITR flag set, `--region us-east-1` for the Account API, and `sudo -u` with stdin on Amazon Linux 2023. The runbook still asks the operator to check the CA bundle URL against AWS's documentation.
+- Earlier follow-ups are still open: a reproducible archive, and `build-release.sh` and `availability.sh` refusing to run when they should.
 
 ## QA
 
@@ -215,3 +267,6 @@ QA: FAIL. Code review: `code-improver` over 0937adc..7aed3ff (notes kept outside
 
 **Non-blocking:** none new.
 
+### Round 2
+
+Verified by the orchestrator on c1c8b8f: `gofmt -l .` clean, `go vet ./...` exit 0, `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` every package ok (QA's three failing tests now pass; no QA file edited), the coverage check for VEIN-072 passes (AC-60 and AC-62 pass), no `vein_scratch_%` roles or databases left. Read the drill's migrate lines (README step 8 and the monthly drill): they now run as `vein-owner` with only `PGPASSFILE` and the drill's `VEIN_MIGRATE_URL`, so `owner.env` can no longer point them at production. Blocking items 1 to 8 and ride-alongs 9 and 10 are fixed. No blocking items remain.
