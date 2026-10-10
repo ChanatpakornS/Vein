@@ -15,9 +15,8 @@
       "Description": "Two or more subnets of the VPC in different zones, for the database."
     },
     "ServerImageId": {
-      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
-      "Default": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64",
-      "Description": "Amazon Linux 2023 for arm64."
+      "Type": "AWS::EC2::Image::Id",
+      "Description": "Amazon Linux 2023 for arm64: an image ID looked up once in ap-southeast-7 and passed on every deploy (README, Hosting). A new ID replaces the server and its disk."
     },
     "ServerInstanceType": {
       "Type": "String",
@@ -331,12 +330,6 @@
                     },
                     {
                       "Ref": "AppPassword"
-                    },
-                    {
-                      "Fn::GetAtt": [
-                        "Database",
-                        "MasterUserSecret.SecretArn"
-                      ]
                     }
                   ]
                 }
@@ -497,7 +490,7 @@
       }
     },
     "DatabaseAdminSecret": {
-      "Description": "vein_admin's password, kept by RDS; for running sql/roles.sql",
+      "Description": "vein_admin's password, kept by RDS; an operator reads it with their own credentials to run sql/roles.sql. The server's role cannot.",
       "Value": {
         "Fn::GetAtt": [
           "Database",

@@ -276,14 +276,25 @@ CloudWatch and Systems Manager, and names who holds the account.
 
 **(human)** With credentials for the pilot's AWS account, from a machine
 with the AWS CLI v2, pick the VPC and subnets (the region's default VPC is
-enough) and create the stack:
+enough), look up the current Amazon Linux 2023 arm64 image in
+`ap-southeast-7` once, and create the stack:
 
 ```sh
 aws ec2 describe-subnets --region ap-southeast-7 \
   --query 'Subnets[].[VpcId,SubnetId,AvailabilityZone,DefaultForAz]' --output table
+aws ssm get-parameter --region ap-southeast-7 \
+  --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64 \
+  --query Parameter.Value --output text
 src/deploy/aws/deploy-stack.sh VpcId=vpc-… ServerSubnetId=subnet-… \
-  DatabaseSubnetIds=subnet-…,subnet-…
+  DatabaseSubnetIds=subnet-…,subnet-… ServerImageId=ami-…
 ```
+
+Record the image ID beside the other parameters and pass the same
+`ServerImageId` on every later deploy. The stack takes it as a plain image
+ID, not AWS's "latest" parameter, because a new image ID replaces the
+server, and with it its disk: the local dumps, the certificates and
+`/etc/vein`. Keep the server's packages current with `sudo dnf upgrade`
+instead; move to a new image only as a planned rebuild.
 
 Add `DatabaseBackupDays=…`, `DumpRetentionDays=…`, `ServerInstanceType=…`
 or `DatabaseInstanceClass=…` once the user decides them. The rule, the
@@ -299,22 +310,35 @@ template pins `DatabaseEngineVersion` and a stack update would otherwise
 ask RDS to go back to an older version and fail. To upgrade, take a
 version from `aws rds describe-db-engine-versions --engine postgres
 --engine-version 17 --region ap-southeast-7`, run `deploy-stack.sh` with
-the same parameters plus `DatabaseEngineVersion=17.<n>`, and keep passing
+the same parameters, `ServerImageId` included, plus
+`DatabaseEngineVersion=17.<n>`, and keep passing
 it from then on. The upgrade restarts the database, with some minutes of
 downtime, so do it outside the hospitals' busy hours.
 
 The outputs give the server's address, its instance ID, the database
-host, the three secrets and the bucket. Then, in a Session Manager shell
+host, the three secrets and the bucket. The server's role reads only the
+two roles' passwords; `vein_admin`'s is for operators. Then, in a Session
+Manager shell
 on the server (`aws ssm start-session --region ap-southeast-7 --target
 <id>`):
 
 1. `sudo dnf install -y postgresql17` for psql and pg_dump, and fetch the
    RDS CA bundle for `ap-southeast-7` to `/etc/vein/database-ca.pem`;
-2. read the three passwords with
+2. read the two roles' passwords (`OwnerPasswordSecret`,
+   `AppPasswordSecret`) with
    `aws secretsmanager get-secret-value --region ap-southeast-7 --secret-id <arn>`,
    into the environment only, never onto the command line or into a file
    other than the two password files;
-3. run `sql/roles.sql` as `vein_admin` (Database roles);
+3. **(human)** run `sql/roles.sql` as `vein_admin` (Database roles) with an
+   operator's own credentials. The server's role cannot read
+   `vein_admin`'s password: anything on the server that could would
+   bypass row-level security. On the operator's own machine, with their
+   own AWS credentials, read it with
+   `aws secretsmanager get-secret-value --region ap-southeast-7 --secret-id <DatabaseAdminSecret> --query SecretString --output text`
+   (its `password` field). In the Session Manager shell, run the Database
+   roles command with no admin password in the URL or the environment, so
+   psql asks for it, and paste it at the prompt. Store it nowhere on the
+   server;
 4. install the release (Install). The release carries `deploy/aws/`. In
    `owner.env`, set `VEIN_BACKUP_UPLOAD` to
    `/opt/vein/current/deploy/aws/upload-backup.sh` and

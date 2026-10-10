@@ -4,7 +4,10 @@
 # its resources; pass the parameters as Key=Value:
 #
 #   src/deploy/aws/deploy-stack.sh VpcId=vpc-… ServerSubnetId=subnet-… \
-#     DatabaseSubnetIds=subnet-…,subnet-…
+#     DatabaseSubnetIds=subnet-…,subnet-… ServerImageId=ami-…
+#
+# Pass the same ServerImageId on every run: a new one replaces the server
+# and its disk.
 #
 # Re-running it with nothing changed succeeds and prints the outputs again.
 # (Plan 6, Task 7.)

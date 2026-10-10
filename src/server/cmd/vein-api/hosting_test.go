@@ -223,9 +223,9 @@ func readResources(t *testing.T) map[string]map[string]any {
 	return doc.Resources
 }
 
-// AC-60: a routine redeploy of the stack does not fail on a version RDS
-// moved, and deleting the stack leaves the passwords of the database it
-// keeps.
+// AC-60: a routine redeploy of the stack neither replaces the only server
+// nor fails on a version RDS moved, and deleting the stack leaves the
+// passwords of the database it keeps.
 func TestAC60TheStackSurvivesARoutineRedeploy(t *testing.T) {
 	res := readResources(t)
 
@@ -233,6 +233,21 @@ func TestAC60TheStackSurvivesARoutineRedeploy(t *testing.T) {
 		db, _ := res["Database"]["Properties"].(map[string]any)
 		if db["AutoMinorVersionUpgrade"] != false {
 			t.Errorf("AutoMinorVersionUpgrade = %v, want false: DatabaseEngineVersion pins the minor version", db["AutoMinorVersionUpgrade"])
+		}
+	})
+
+	t.Run("AC-60/the server's image is a fixed ID the human passes, so a redeploy does not replace the server", func(t *testing.T) {
+		_, raw := readTemplate(t, "pilot.json")
+		var doc struct{ Parameters map[string]map[string]any }
+		if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+			t.Fatal(err)
+		}
+		p := doc.Parameters["ServerImageId"]
+		if p["Type"] != "AWS::EC2::Image::Id" {
+			t.Errorf("ServerImageId is of type %v, want AWS::EC2::Image::Id: an SSM parameter re-resolves to the newest image on every update", p["Type"])
+		}
+		if d, ok := p["Default"]; ok {
+			t.Errorf("ServerImageId defaults to %v, want no default", d)
 		}
 	})
 
@@ -245,9 +260,10 @@ func TestAC60TheStackSurvivesARoutineRedeploy(t *testing.T) {
 	})
 }
 
-// AC-62: the bucket drops the parts of an upload that never finished, and
-// only the server itself, not a container on it, reaches its role's
-// credentials.
+// AC-62: the bucket drops the parts of an upload that never finished; the
+// server's role cannot read the admin's password, which bypasses row-level
+// security; and only the server itself, not a container on it, reaches the
+// role's credentials.
 func TestAC62TheBucketAndTheServerKeepNothingStray(t *testing.T) {
 	res := readResources(t)
 
@@ -265,6 +281,17 @@ func TestAC62TheBucketAndTheServerKeepNothingStray(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("no enabled rule aborts an incomplete multipart upload after 1 day: %v", rules)
+		}
+	})
+
+	t.Run("AC-62/the server's role cannot read the database admin's password", func(t *testing.T) {
+		role, _ := res["ServerRole"]["Properties"].(map[string]any)
+		policies, err := json.Marshal(role["Policies"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(policies), "MasterUserSecret") {
+			t.Errorf("ServerRole's policies name the RDS master secret: %s", policies)
 		}
 	})
 
