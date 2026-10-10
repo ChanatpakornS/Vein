@@ -40,8 +40,12 @@ From another terminal, `curl localhost:8080/healthz` answers
 
 `vein-api` with no argument serves, `vein-api migrate` migrates, and
 `vein-api create-org` creates an organisation (see
-[Organisations and sign-in](#organisations-and-sign-in)); it refuses any
-other command. Serving never migrates. It connects through
+[Organisations and sign-in](#organisations-and-sign-in)), and
+`vein-api version` prints the build's version (`dev` unless the build set
+it, as `src/deploy/build-release.sh` does); it refuses any other command.
+Every command logs to stderr, as text lines, or as one JSON object per
+line with `VEIN_LOG_FORMAT=json`; serving logs its version and address
+when it starts. Serving never migrates. It connects through
 `db.OpenApp`, which refuses a role that row-level security does not
 restrict: a superuser, a role with `BYPASSRLS`, the owner of any table
 with row-level security, forced or not, or a role that is a member of one

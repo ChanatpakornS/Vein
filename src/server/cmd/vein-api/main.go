@@ -17,6 +17,7 @@
 //	                  loopback address and defaults to 127.0.0.1:8080
 //	vein-api migrate  apply the database migrations, connecting as the
 //	                  schema owner from VEIN_MIGRATE_URL
+//	vein-api version  print the build's version
 //	vein-api create-org -name N -slug S -admin-staff-id ID -admin-name A [-track T] [-rank R]
 //	                  create an organisation at <S>.<VEIN_BASE_DOMAIN> with its
 //	                  first Org Admin, and print their one-time code; connects
@@ -26,6 +27,9 @@
 // the schema. Serving refuses a role that row-level security does not
 // restrict, and a database that has not been migrated (see db.OpenApp).
 //
+// Logs go to stderr, as text lines or, with VEIN_LOG_FORMAT=json, one JSON
+// object per line.
+//
 // On SIGINT or SIGTERM the server stops accepting connections and waits up
 // to 10 seconds for requests in flight. A second signal ends it at once.
 package main
@@ -34,6 +38,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -63,8 +68,14 @@ const defaultAddr = ":8080"
 const defaultDevAddr = "127.0.0.1:8080"
 
 func main() {
+	logger, err := newLogger(os.Getenv, os.Stderr)
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "vein-api:", err)
+		os.Exit(1)
+	}
+	slog.SetDefault(logger)
 	ctx, stop := notifyContext()
-	err := run(ctx, os.Args[1:], os.Getenv)
+	err = run(ctx, os.Args[1:], os.Getenv)
 	stop()
 	if err != nil {
 		// If stderr cannot be written, the exit status still reports the
@@ -113,8 +124,9 @@ func notifyContextWith(sigc chan os.Signal, release func(chan<- os.Signal)) (con
 
 // run runs the command args names, reading its settings with getenv. No
 // argument serves; "migrate" migrates; "create-org" creates an organisation
-// (see createOrg). It refuses any other command, and any argument after
-// "migrate", before it reads a setting.
+// (see createOrg); "version" prints the build's version. It refuses any
+// other command, and any argument after "migrate" or "version", before it
+// reads a setting.
 func run(ctx context.Context, args []string, getenv func(string) string) error {
 	if len(args) == 0 {
 		return serve(ctx, getenv, new(net.ListenConfig).Listen, nil)
@@ -122,11 +134,14 @@ func run(ctx context.Context, args []string, getenv func(string) string) error {
 	if args[0] == "create-org" {
 		return createOrg(ctx, args[1:], getenv, os.Stdout, time.Now())
 	}
-	if args[0] != "migrate" {
+	if args[0] != "migrate" && args[0] != "version" {
 		return fmt.Errorf("unknown command %s", shown(args[0]))
 	}
 	if len(args) > 1 {
-		return fmt.Errorf("unexpected argument %s after migrate", shown(args[1]))
+		return fmt.Errorf("unexpected argument %s after %s", shown(args[1]), args[0])
+	}
+	if args[0] == "version" {
+		return printVersion(os.Stdout)
 	}
 	return migrate(ctx, getenv)
 }
@@ -208,6 +223,7 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 	if ready != nil {
 		ready(ln.Addr().String())
 	}
+	slog.InfoContext(ctx, "vein-api: serving", "version", version, "addr", ln.Addr().String())
 	return serveOn(ctx, ln, httpapi.NewServer(deps), shutdownTimeout)
 }
 

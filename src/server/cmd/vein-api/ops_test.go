@@ -1,0 +1,55 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestVersionPrintsTheBuildsVersion(t *testing.T) {
+	old := version
+	t.Cleanup(func() { version = old })
+	version = "v0.6.0-3-gabc1234"
+	var out bytes.Buffer
+	if err := printVersion(&out); err != nil || out.String() != "vein-api v0.6.0-3-gabc1234\n" {
+		t.Errorf("printVersion = %q, %v; want the version line", out.String(), err)
+	}
+	if err := runBounded(t, []string{"version", "now"}, noEnv(t)); err == nil ||
+		err.Error() != `unexpected argument "now" after version` {
+		t.Errorf("run(version now) = %v, want the extra argument refused", err)
+	}
+}
+
+func TestTheLogFormatIsTextOrJSON(t *testing.T) {
+	for _, tc := range []struct{ format, want string }{
+		{"", "level=INFO msg=hello n=1\n"},
+		{"text", "level=INFO msg=hello n=1\n"},
+		{"json", `{"level":"INFO","msg":"hello","n":1}` + "\n"},
+	} {
+		var out bytes.Buffer
+		logger, err := newLogger(envOf(map[string]string{"VEIN_LOG_FORMAT": tc.format}), &out)
+		if err != nil {
+			t.Fatalf("VEIN_LOG_FORMAT=%q: %v", tc.format, err)
+		}
+		logger.Info("hello", "n", 1)
+		got := out.String()
+		if tc.format == "json" {
+			var line map[string]any
+			if err := json.Unmarshal([]byte(got), &line); err != nil {
+				t.Fatalf("json line %q: %v", got, err)
+			}
+			delete(line, "time")
+			b, _ := json.Marshal(line) // a map of plain values always marshals
+			got = string(b) + "\n"
+		} else {
+			_, got, _ = strings.Cut(got, " ") // drop time=…
+		}
+		if got != tc.want {
+			t.Errorf("VEIN_LOG_FORMAT=%q logs %q, want %q", tc.format, got, tc.want)
+		}
+	}
+	if _, err := newLogger(envOf(map[string]string{"VEIN_LOG_FORMAT": "xml"}), &bytes.Buffer{}); err == nil {
+		t.Error(`VEIN_LOG_FORMAT=xml was accepted`)
+	}
+}
