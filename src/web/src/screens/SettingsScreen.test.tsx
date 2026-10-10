@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { newQueryClient } from '../api/queries';
 import { Frame } from '../components/Frame';
@@ -10,7 +10,6 @@ import th from '../i18n/th.json';
 import { apiError, json } from '../test/fetch';
 import { renderAt } from '../test/render';
 import { serve } from '../test/session';
-import { RulesScreen } from './RulesScreen';
 import { SettingsScreen } from './SettingsScreen';
 
 const defaults = { tradeCutoffHours: 24, defaultLanguage: 'th', line: { connected: false } };
@@ -316,47 +315,5 @@ describe('AC-08 settings', () => {
       expect(en.error).toHaveProperty(code);
       expect(th.error).toHaveProperty(code);
     }
-  });
-});
-
-describe('AC-07 the rules step', () => {
-  beforeEach(() => {
-    setLanguage('en');
-  });
-
-  it("AC-07 shows a new organisation's rules read-only, with the cutoff from the settings", async () => {
-    serve({ 'GET /api/v1/settings': () => json({ ...defaults, tradeCutoffHours: 36 }) });
-    renderAt(<RulesScreen />, '/admin/rules');
-    const cutoff = (await screen.findByText('Trade cutoff before the shift starts')).closest('tr');
-    await waitFor(() => {
-      expect(cutoff).toHaveTextContent('36 h36 hBlocks');
-    });
-    expect(screen.getByText('Minimum rest between shifts').closest('tr')).toHaveTextContent(
-      '11 h8 hBlocks',
-    );
-    expect(screen.getByText('Maximum hours in any 7 days').closest('tr')).toHaveTextContent(
-      '60 h80 hNeeds an override',
-    );
-    expect(screen.getAllByRole('row')).toHaveLength(12);
-    expect(screen.getAllByRole('columnheader')).toHaveLength(4);
-    expect(screen.getAllByRole('rowheader')).toHaveLength(11);
-    expect(screen.getByRole('rowheader', { name: 'Monthly trade quota' })).toBeInTheDocument();
-    const table = screen.getByRole('table');
-    expect(within(table).queryByRole('textbox')).not.toBeInTheDocument();
-    expect(within(table).queryByRole('button')).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Set the trade cutoff in Settings' })).toHaveAttribute(
-      'href',
-      '/admin/settings',
-    );
-  });
-
-  it('AC-07 points to Settings for the cutoff when the settings cannot be read', async () => {
-    serve({ 'GET /api/v1/settings': () => apiError(403, 'forbidden') });
-    renderAt(<RulesScreen />, '/admin/rules');
-    const cutoff = (await screen.findByText('Trade cutoff before the shift starts')).closest('tr');
-    await waitFor(() => {
-      expect(cutoff).toHaveTextContent('Set in SettingsSet in SettingsBlocks');
-    });
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

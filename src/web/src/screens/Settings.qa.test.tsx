@@ -12,17 +12,16 @@ import { apiError, json, type Reply } from '../test/fetch';
 import { goTo, location } from '../test/navigation';
 import { renderAt } from '../test/render';
 import { serve, session } from '../test/session';
-import { RulesScreen } from './RulesScreen';
 import { SettingsScreen } from './SettingsScreen';
 
-// QA acceptance tests for AC-07 and AC-08 as VEIN-040 scopes them: the rules
-// step shows a new organisation's rules read-only; settings set the trade
-// cutoff (1 to 720 hours, 24 by default) and the default language (Thai by
-// default), and connect, change and disconnect LINE, never showing the secret
-// or token back. A fake API keeps the settings, the channel and the staff's
-// LINE links and applies the real API's rules: bounds, the root-only
-// org.manage check, and links cleared when the login channel ID changes
-// (product default 6).
+// QA acceptance tests for AC-08 as VEIN-040 scopes them; its read-only
+// rules step gave way to Plan 7's rule settings (RulesScreen.test.tsx).
+// Settings set the trade cutoff (1 to 720 hours, 24 by default) and the
+// default language (Thai by default), and connect, change and disconnect
+// LINE, never showing the secret or token back. A fake API keeps the
+// settings, the channel and the staff's LINE links and applies the real
+// API's rules: bounds, the root-only org.manage check, and links cleared
+// when the login channel ID changes (product default 6).
 
 const ROOT = '7a1c2a52-6a0e-4c47-9d1a-0b5f7f2b1e01';
 const CHILD = '7a1c2a52-6a0e-4c47-9d1a-0b5f7f2b1e02';
@@ -162,66 +161,6 @@ function leaks(...secrets: string[]): string[] {
   }
   return found;
 }
-
-describe('AC-07 the rules step (QA)', () => {
-  it('AC-07/rules in Thai: the eleven defaults, nothing on the page can edit them', async () => {
-    serve(rootAdmin().replies);
-    renderAt(<RulesScreen />, '/admin/rules');
-    const table = await screen.findByRole('table');
-    await waitFor(() => {
-      expect(within(table).getAllByRole('row')).toHaveLength(12);
-    });
-    // The cutoff comes from the settings once they arrive.
-    await waitFor(() => {
-      expect(table).toHaveTextContent(/24/);
-    });
-    const main = screen.getByRole('main');
-    expect(main.querySelectorAll('input, select, textarea, [contenteditable=true]')).toHaveLength(
-      0,
-    );
-    expect(within(main).queryByRole('button')).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'ตั้งเวลาปิดการแลกเวรที่การตั้งค่า' })).toHaveAttribute(
-      'href',
-      '/admin/settings',
-    );
-  });
-
-  it('AC-07/rules show each AC-44 default for Nursing and Medicine, and its severity', async () => {
-    setLanguage('en');
-    serve(rootAdmin().replies);
-    renderAt(<RulesScreen />, '/admin/rules');
-    const row = async (name: string) =>
-      (await screen.findByText(name)).closest('tr') as HTMLTableRowElement;
-    await waitFor(async () => {
-      expect(await row('Trade cutoff before the shift starts')).toHaveTextContent('24 h24 hBlocks');
-    });
-    expect(await row('Minimum rest between shifts')).toHaveTextContent('11 h8 hBlocks');
-    expect(await row('Maximum hours in any 7 days')).toHaveTextContent('60 h80 hNeeds an override');
-    const text = screen.getByRole('table').textContent;
-    // continuous duty 12/24 block, 7 consecutive days block, trade quota 4 override
-    expect(text).toMatch(/12 h24 hBlocks/);
-    expect(text).toMatch(/77Blocks/);
-    expect(text).toMatch(/44Needs an override/);
-  });
-
-  it('AC-07/the rules show the cutoff the admin saved in settings, not a fixed 24', async () => {
-    setLanguage('en');
-    const api = rootAdmin();
-    serve(api.replies);
-    renderAt(<SettingsScreen />, '/admin/settings');
-    await setCutoff('48');
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => {
-      expect(screen.getByRole('status')).toHaveTextContent('Saved.');
-    });
-    cleanup();
-    renderAt(<RulesScreen />, '/admin/rules');
-    const cutoff = (await screen.findByText('Trade cutoff before the shift starts')).closest('tr');
-    await waitFor(() => {
-      expect(cutoff).toHaveTextContent('48 h48 hBlocks');
-    });
-  });
-});
 
 describe('AC-08 settings: cutoff and language (QA)', () => {
   it('AC-08/a new organisation shows 24 hours and Thai, in Thai', async () => {
@@ -500,19 +439,13 @@ describe('AC-08 settings: who may change them (QA)', () => {
     expect(seen.filter((r) => r.method !== 'GET')).toEqual([]);
   });
 
-  it('AC-08/org.manage below the root: the note in English, and the rules point to Settings', async () => {
+  it('AC-08/org.manage below the root: the note in English', async () => {
     setLanguage('en');
     serve(fakeApi([CHILD]).replies);
     renderAt(gated(<SettingsScreen />), '/admin/settings');
     expect(
       await screen.findByText('Only an Org Admin of the whole organisation can change settings.'),
     ).toBeInTheDocument();
-    cleanup();
-    renderAt(gated(<RulesScreen />), '/admin/rules');
-    const cutoff = (await screen.findByText('Trade cutoff before the shift starts')).closest('tr');
-    await waitFor(() => {
-      expect(cutoff).toHaveTextContent('Set in SettingsSet in SettingsBlocks');
-    });
   });
 
   it('AC-08/a visitor without a session is sent to sign in, and back to settings', async () => {

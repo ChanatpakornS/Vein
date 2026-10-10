@@ -306,12 +306,19 @@
   },
   "rules": {
     "title": "Rules",
-    "intro": "A new organisation starts with these rules. Changing them comes in a later release; the trade cutoff is set in Settings.",
+    "intro": "Rules are set for each track. A unit has the rules of the units above it unless it sets its own, and a rule a unit locks cannot be changed below it. The trade cutoff is set in Settings.",
+    "track": "Track",
+    "unit": "Unit",
+    "defaults": "Defaults this track starts from",
+    "noTracks": "There are no tracks yet.",
+    "addTrackFirst": "Add a track first",
     "rule": "Rule",
-    "nursing": "Nursing",
-    "medicine": "Medicine",
     "severity": "When broken",
     "cutoffLink": "Set the trade cutoff in Settings",
+    "profiles": {
+      "nursing": "Nursing",
+      "medicine": "Medicine"
+    },
     "name": {
       "eligibility": "Eligibility",
       "overlap": "No overlapping shifts",
@@ -320,23 +327,42 @@
       "duty": "Maximum continuous duty",
       "week": "Maximum hours in any 7 days",
       "days": "Maximum consecutive working days",
-      "typeQuota": "Monthly quota per shift type",
-      "tradeQuota": "Monthly trade quota",
+      "type_quota": "Monthly quota per shift type",
+      "trade_quota": "Monthly trade quota",
       "reason": "Reason required on release",
-      "onTop": "On-top field visible"
+      "on_top": "On-top field visible"
     },
     "value": {
+      "title": "Value",
       "hours": "{{hours}} h",
+      "hoursMinutes": "{{hours}} h {{minutes}} min",
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days",
+      "trades_one": "{{count}} trade",
+      "trades_other": "{{count}} trades",
+      "quota": "{{codes}} at most {{max}}",
       "alwaysOn": "Always on",
       "on": "On",
       "off": "Off",
-      "typeQuota": "ชบ at most 2",
       "inSettings": "Set in Settings"
     },
     "severities": {
       "block": "Blocks",
       "override": "Needs an override",
+      "warn": "Warns",
+      "off": "Not checked",
       "toggle": "On or off"
+    },
+    "source": {
+      "title": "Comes from",
+      "always": "Always",
+      "settings": "Settings",
+      "default": "{{profile}} defaults",
+      "here": "Set here",
+      "hereLocked": "Set here, locked for the units below",
+      "from": "From {{unit}}",
+      "lockedAt": "Locked at {{unit}}",
+      "ownUnused": "(this unit's own value is not used)"
     }
   },
   "settings": {

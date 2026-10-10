@@ -1,105 +1,208 @@
 'use client';
 
+import type { TFunction } from 'i18next';
 import Link from 'next/link';
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useSettings } from '../api/admin';
+import { useSettings, useTracks, useUnits } from '../api/admin';
 import { ApiError } from '../api/client';
+import { useRules, useSetRuleDefaults, type Rule, type RuleProfile } from '../api/rules';
 import { AdminPage } from '../components/AdminPage';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { UnitSelect } from '../components/UnitSelect';
+import { useQueryParams } from './useQueryParams';
 
-// A Value is a rule's default: hours, a count, a word, or the trade cutoff,
-// which the settings hold.
-type Value =
-  | { hours: number }
-  | { count: number }
-  | { text: 'alwaysOn' | 'on' | 'off' | 'typeQuota' }
-  | 'cutoff';
+const profiles: RuleProfile[] = ['nursing', 'medicine'];
 
-type Severity = 'block' | 'override' | 'toggle';
-
-// rules are the rules a new organisation starts with (AC-44): each rule's
-// default for Nursing and for Medicine, and what happens when it is broken.
-const rules: { rule: string; nursing: Value; medicine: Value; severity: Severity }[] = [
-  {
-    rule: 'eligibility',
-    nursing: { text: 'alwaysOn' },
-    medicine: { text: 'alwaysOn' },
-    severity: 'block',
-  },
-  {
-    rule: 'overlap',
-    nursing: { text: 'alwaysOn' },
-    medicine: { text: 'alwaysOn' },
-    severity: 'block',
-  },
-  { rule: 'cutoff', nursing: 'cutoff', medicine: 'cutoff', severity: 'block' },
-  { rule: 'rest', nursing: { hours: 11 }, medicine: { hours: 8 }, severity: 'block' },
-  { rule: 'duty', nursing: { hours: 12 }, medicine: { hours: 24 }, severity: 'block' },
-  { rule: 'week', nursing: { hours: 60 }, medicine: { hours: 80 }, severity: 'override' },
-  { rule: 'days', nursing: { count: 7 }, medicine: { count: 7 }, severity: 'block' },
-  {
-    rule: 'typeQuota',
-    nursing: { text: 'typeQuota' },
-    medicine: { text: 'typeQuota' },
-    severity: 'override',
-  },
-  { rule: 'tradeQuota', nursing: { count: 4 }, medicine: { count: 4 }, severity: 'override' },
-  { rule: 'reason', nursing: { text: 'off' }, medicine: { text: 'off' }, severity: 'toggle' },
-  { rule: 'onTop', nursing: { text: 'on' }, medicine: { text: 'on' }, severity: 'toggle' },
-];
-
-// RulesScreen is the rules step of the setup checklist (AC-07): the rules a
-// new organisation starts with, read-only, the trade cutoff as the settings
-// hold it. Editing rules is Plan 7's rule engine; until then the Org Admin
-// checks them and marks the step done. Without the settings, which only an
-// Org Admin of the root may read, the cutoff points to Settings.
+// RulesScreen is the rules step of the setup checklist (AC-07): a track's
+// rules at a unit (AC-43, AC-44), each with its value, what breaking it
+// does, and where it comes from: the track's defaults, the unit itself, or
+// a unit above, which may have locked it. Eligibility, overlaps and the
+// trade cutoff are always on; the cutoff is set in Settings, which only an
+// Org Admin of the root may read. The track and the unit are kept in the
+// query string; without them the first track and the root are shown.
 export function RulesScreen() {
   const { t } = useTranslation();
+  const tracks = useTracks();
+  const units = useUnits();
   const settings = useSettings();
-  const forbidden = settings.error instanceof ApiError && settings.error.code === 'forbidden';
-  const value = (v: Value) => {
-    if (v === 'cutoff') {
-      if (settings.data) {
-        return t('rules.value.hours', { hours: settings.data.tradeCutoffHours });
-      }
-      return settings.isPending ? t('app.loading') : t('rules.value.inSettings');
-    }
-    if ('hours' in v) {
-      return t('rules.value.hours', { hours: v.hours });
-    }
-    return 'count' in v ? String(v.count) : t(`rules.value.${v.text}`);
-  };
+  const [params, setParams] = useQueryParams(['track', 'unit'] as const);
+  const trackId = params.track || (tracks.data?.[0]?.id ?? '');
+  const unitId = params.unit || (units.data?.[0]?.id ?? '');
+  const rules = useRules(trackId, unitId);
+  const setDefaults = useSetRuleDefaults();
+  const ids = { track: useId(), defaults: useId() };
+  const unitName = new Map(units.data?.map((u) => [u.id, u.name]));
+  const noSettings = settings.error instanceof ApiError && settings.error.code === 'forbidden';
+  const cutoff = settings.data
+    ? t('rules.value.hours', { hours: settings.data.tradeCutoffHours })
+    : settings.isPending
+      ? t('app.loading')
+      : t('rules.value.inSettings');
+  const always = [
+    { name: 'eligibility', value: t('rules.value.alwaysOn') },
+    { name: 'overlap', value: t('rules.value.alwaysOn') },
+    { name: 'cutoff', value: cutoff },
+  ];
   return (
     <AdminPage title={t('rules.title')}>
       <p>{t('rules.intro')}</p>
-      {!forbidden && <ErrorMessage error={settings.error} />}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left">
-          <thead>
-            <tr>
-              <th scope="col">{t('rules.rule')}</th>
-              <th scope="col">{t('rules.nursing')}</th>
-              <th scope="col">{t('rules.medicine')}</th>
-              <th scope="col">{t('rules.severity')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rules.map((r) => (
-              <tr key={r.rule}>
-                <th scope="row" className="font-normal">
-                  {t(`rules.name.${r.rule}`)}
-                </th>
-                <td>{value(r.nursing)}</td>
-                <td>{value(r.medicine)}</td>
-                <td>{t(`rules.severities.${r.severity}`)}</td>
-              </tr>
+      <ErrorMessage error={tracks.error ?? units.error ?? rules.error} />
+      {!noSettings && <ErrorMessage error={settings.error} />}
+      {tracks.data?.length === 0 && (
+        <p>
+          {t('rules.noTracks')}{' '}
+          <Link href="/admin/tracks" className="underline">
+            {t('rules.addTrackFirst')}
+          </Link>
+        </p>
+      )}
+      {tracks.data && tracks.data.length > 0 && units.data && (
+        <div className="flex flex-col gap-3">
+          <label htmlFor={ids.track} className="font-medium">
+            {t('rules.track')}
+          </label>
+          <select
+            id={ids.track}
+            value={trackId}
+            className="rounded border border-slate-400 px-3 py-2"
+            onChange={(e) => {
+              setParams({ track: e.target.value });
+            }}
+          >
+            {tracks.data.map((tr) => (
+              <option key={tr.id} value={tr.id}>
+                {tr.name}
+              </option>
             ))}
-          </tbody>
-        </table>
-      </div>
+          </select>
+          <UnitSelect
+            label={t('rules.unit')}
+            units={units.data}
+            value={unitId}
+            onChange={(unit) => {
+              setParams({ unit });
+            }}
+          />
+        </div>
+      )}
+      {rules.data && (
+        <>
+          <label htmlFor={ids.defaults} className="font-medium">
+            {t('rules.defaults')}
+          </label>
+          <select
+            id={ids.defaults}
+            value={rules.data.defaults}
+            disabled={setDefaults.isPending}
+            className="rounded border border-slate-400 px-3 py-2"
+            onChange={(e) => {
+              const defaults = profiles.find((p) => p === e.target.value);
+              if (defaults) {
+                setDefaults.mutate({ trackId, defaults });
+              }
+            }}
+          >
+            {profiles.map((p) => (
+              <option key={p} value={p}>
+                {t(`rules.profiles.${p}`)}
+              </option>
+            ))}
+          </select>
+          <ErrorMessage error={setDefaults.error} />
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead>
+                <tr>
+                  <th scope="col">{t('rules.rule')}</th>
+                  <th scope="col">{t('rules.value.title')}</th>
+                  <th scope="col">{t('rules.severity')}</th>
+                  <th scope="col">{t('rules.source.title')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {always.map((r) => (
+                  <tr key={r.name}>
+                    <th scope="row" className="font-normal">
+                      {t(`rules.name.${r.name}`)}
+                    </th>
+                    <td>{r.value}</td>
+                    <td>{t('rules.severities.block')}</td>
+                    <td>
+                      {r.name === 'cutoff' ? t('rules.source.settings') : t('rules.source.always')}
+                    </td>
+                  </tr>
+                ))}
+                {rules.data.rules.map((r) => (
+                  <tr key={r.rule}>
+                    <th scope="row" className="font-normal">
+                      {t(`rules.name.${r.rule}`)}
+                    </th>
+                    <td>{valueOf(t, r)}</td>
+                    <td>{t(`rules.severities.${r.severity ?? 'toggle'}`)}</td>
+                    <td>{sourceOf(t, r, unitId, rules.data.defaults, unitName)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
       <Link href="/admin/settings" className="self-start underline">
         {t('rules.cutoffLink')}
       </Link>
     </AdminPage>
   );
+}
+
+// hoursOf writes minutes as hours, and minutes when there are any.
+function hoursOf(t: TFunction, minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0
+    ? t('rules.value.hours', { hours })
+    : t('rules.value.hoursMinutes', { hours, minutes: rest });
+}
+
+// valueOf is a rule's value as the table shows it.
+function valueOf(t: TFunction, r: Pick<Rule, 'rule' | 'limit' | 'quotas' | 'on'>): string {
+  switch (r.rule) {
+    case 'rest':
+    case 'duty':
+    case 'week':
+      return hoursOf(t, r.limit ?? 0);
+    case 'days':
+      return t('rules.value.days', { count: r.limit ?? 0 });
+    case 'trade_quota':
+      return t('rules.value.trades', { count: r.limit ?? 0 });
+    case 'type_quota':
+      return (r.quotas ?? [])
+        .map((q) => t('rules.value.quota', { codes: q.codes.join('+'), max: q.max }))
+        .join(', ');
+    case 'reason':
+    case 'on_top':
+      return t(r.on ? 'rules.value.on' : 'rules.value.off');
+  }
+}
+
+// sourceOf says where the rule at unitId comes from: the track's defaults,
+// the unit itself, or a unit above, locked or not; and when the unit's own
+// row does not count, because a unit above locked the rule.
+function sourceOf(
+  t: TFunction,
+  r: Rule,
+  unitId: string,
+  defaults: RuleProfile,
+  unitName: Map<string, string>,
+): string {
+  let text: string;
+  if (!r.from) {
+    text = t('rules.source.default', { profile: t(`rules.profiles.${defaults}`) });
+  } else if (r.from === unitId) {
+    text = t(r.locked ? 'rules.source.hereLocked' : 'rules.source.here');
+  } else {
+    const unit = unitName.get(r.from) ?? '';
+    text = t(r.locked ? 'rules.source.lockedAt' : 'rules.source.from', { unit });
+  }
+  return r.own && r.from !== unitId ? `${text} ${t('rules.source.ownUnused')}` : text;
 }
