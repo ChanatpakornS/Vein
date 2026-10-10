@@ -2,7 +2,7 @@
 
 Date: 2026-10-09. The orchestrator recorded these from the system designer's open questions. The Plan 5 design gate is waived (see the M1 gate waiver), and none of these has a product-owner answer yet. Plan 5 ([`2026-10-09-vein-m1-plan-5-listing-line.md`](../plans/2026-10-09-vein-m1-plan-5-listing-line.md)) is built on each default below.
 
-1. **`@playwright/test` 1.56.1 as a devDependency (VEIN-063).** This is a new package, so it is **not** taken under the waiver: it waits for the user's word. VEIN-053 to VEIN-062 do not need it. If the user declines, VEIN-063 closes as won't do, QA checks the pages by hand at 360 px, and AC-12 stays partial.
+1. **`@playwright/test` 1.56.1 as a devDependency (VEIN-063).** **Approved by the user on 2026-10-10**, on the decision card in the project thread, as a dev-only package. VEIN-063 runs as planned.
 2. **Staff see a shift's history with the actors' names (D5).** Yes. Anyone who can see the shift sees its own events and its roster's publishing.
 3. **Calendar weeks start on Sunday (D8).** Yes, as Thai wall calendars do.
 4. **The LINE banner shows only where LINE can be linked (D11).** Yes. It is hidden when neither the hospital nor the server has a LINE channel.
