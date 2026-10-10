@@ -50,6 +50,8 @@ Six `member` routes that check `trade.participate` themselves (D16).
   `rejected_before`, `trade_blocked`, `not_eligible`, `already_decided`,
   `wrong_kind`, each with Thai and English texts.
 
+- Carried from VEIN-086 review 4: Pick and Review write AC-53 declines then return ErrNotEligible; confirm keepDeclines commits them for every such route and test it at the handler.
+
 ## Implementation
 
 Pending.
