@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-7-rule-engine.md (Task 5)
 acs: [AC-42, AC-43]
 deferred: []
 depends_on: [VEIN-076]
-status: qa
+status: feedback
 ---
 
 # VEIN-077 — Check a trade on PostgreSQL
@@ -66,8 +66,88 @@ VEIN-077 is in one commit and all checks pass. `rules.Check(ctx, tx, Request)` n
 
 ## QA
 
-Pending.
+### Round 1
+
+**Verdict:** PASS
+
+Both ACs pass. The full suite passes with no skipped tests, and the coverage check passes. Default 7 (draft shifts do not count) is now proven at the `rules.Check` layer, which VEIN-074's QA could not do.
+
+**Commands:**
+- `cd src/server && gofmt -l .` → exit 0 (printed nothing)
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 -cover ./...` → exit 0 (all 20 packages ok)
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-077 --check --list-tests` → exit 0
+- Leftover check as `vein` at 127.0.0.1:55432, looking for `vein_scratch_%` databases and roles → none found
+
+**Tests added:** in `/home/user/Vein/src/server/internal/rules/vein077_qa_acceptance_test.go`, commit `fbb515d`:
+- `TestAC42QATakersScheduleSpansEveryUnit`
+- `TestAC42QADraftShiftsDoNotCount`
+- `TestAC42QAResultsAndQuotas`
+- `TestAC43QAHolderSettingsTakeTheStricterUnit`
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-42 | Developer's tests: `TestAC42ATradeIsCheckedOnTheTakersPublishedSchedule/AC-42/*` (7 subtests: pass with an empty schedule, Draft 1 Dec not counted, home-unit shift breaks rest, holder trade quota, cutoff, a Draft's shift is not found, ErrOwnShift) | pass |
+| AC-42 | `TestAC42QATakersScheduleSpansEveryUnit/AC-42/a published shift in a secondary unit overlaps the trade` (a unit outside the shift's branch is counted) | pass |
+| AC-42 (default 7) | `TestAC42QADraftShiftsDoNotCount/AC-42/*` (4 subtests: a Draft shift at the same time is no overlap; a Draft night ending an hour before does not break rest; Drafts add no days or duty; the outcome is Pass) | pass |
+| AC-42 | `TestAC42QAResultsAndQuotas/AC-42/*` (every result has a rule, a limit and an actual value; the holder gets only the trade quota, per default 4, at 4 of 4; the taker's trade quota passes at 4 and fails at 5 with Override) | pass |
+| AC-43 | Developer's tests: `TestAC42ATradeIsCheckedOnTheTakersPublishedSchedule/AC-43/*` (3 subtests: home unit's stricter default, per-part stricter value, department lock) | pass |
+| AC-43 | `TestAC43QAHolderSettingsTakeTheStricterUnit/AC-43/*` (taker gets the lower quota of their home unit; holder at home in the shift's unit gets that unit's quota) | pass |
+
+**Regressions:** None
+
+**Coverage check:** `Check: PASS` (AC-42: 72 pass, AC-43: 243 pass; skipped 0, fail 0)
+
+**Line coverage:** (reported, not a gate)
+
+| Package | Coverage |
+|---|---|
+| cmd/vein-api | 98.1% |
+| audit | 83.3% |
+| auth | 84.3% |
+| db | 90.5% |
+| eligibility | 96.1% |
+| httpapi | 87.6% |
+| line | 81.8% |
+| names | 100.0% |
+| notice | 74.3% |
+| org | 94.0% |
+| people | 91.3% |
+| rbac | 79.2% |
+| roster | 84.5% |
+| rosterimport | 90.1% |
+| rules | 94.2% |
+| sheet | 80.6% |
+| shifttype | 86.4% |
+| staffimport | 100.0% |
+| testdb | 74.8% |
+| track | 95.2% |
+
+`roster/schedule.go` has no tests in its own package. It is only exercised through `rules`, so the roster figure does not include it.
+
+**Not blocking, for the orchestrator:**
+- The developer's "Not done" items are still untested: no test covers a vacancy (a shift with no holder), and Check never reads whether the taker is active. The plan leaves both to Plan 8, and AC-42/AC-43 do not require them here.
+- In the developer's fixture, Cat (home Ward 5B) passes eligibility for a Ward 5A shift. That belongs to AC-22, outside this ticket, so I did not test it.
+
+Nothing pushed, no packages added, no production files edited.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+QA verdict: PASS (fbb515d). Default 7 is proven at the `Check` layer. The code review raised 7 findings. Two are blocking, because they misreport the seam that Plan 8 calls.
+
+**Blocking**
+1. A vacancy with an empty `TakerID` returns `ErrOwnShift`. Validate `TakerID` and `Now` before any query, and run the own-shift test only when the shift has a holder. Add a test for a vacancy (`holder_id` NULL) that expects no Holder result, plus the empty-taker case.
+2. A person with no home unit gets an opaque "unknown unit" error. If the schema allows it, add an explicit guard that returns a clear error. If the schema forbids it, record why no guard is needed.
+
+**Ride-along**
+3. The `Check` doc comment states that the caller checks whether each party is active. Plan 8 owns that guard.
+4. Add a test that pins `Lookaround`: a published shift about 60 days away still counts. Add a test for a shift near midnight UTC, whose Bangkok day and month are the ones used.
+5. In check_test.go, fail on the error instead of discarding it with `r, _ :=`.
+6. Check whether an org's time zone can change after rosters exist. Then document the choice of `Start` in the zone over `shift_date`.
+
+**Non-blocking, recorded**
+- Eligibility of a secondary-unit taker belongs to AC-22, and QA left it out of scope.
+
