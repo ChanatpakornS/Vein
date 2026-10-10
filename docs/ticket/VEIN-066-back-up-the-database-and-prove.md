@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 3)
 acs: [AC-60]
 deferred: []
 depends_on: [VEIN-065]
-status: todo
+status: dev
 ---
 
 # VEIN-066 — Back up the database and prove a restore
