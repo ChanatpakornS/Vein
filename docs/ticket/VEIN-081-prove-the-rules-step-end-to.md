@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-7-rule-engine.md (Task 9)
 acs: [AC-07, AC-43, AC-44]
 deferred: []
 depends_on: [VEIN-080]
-status: todo
+status: dev
 ---
 
 # VEIN-081 — Prove the rules step end to end
