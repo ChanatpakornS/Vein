@@ -168,6 +168,13 @@ func TestAC43ResolveRejectsAnInvalidRow(t *testing.T) {
 		{"AC-43/a limit too large to measure", rules.Row{UnitID: "surgery", Rule: rules.Rest, Setting: rules.Setting{Severity: rules.Block, Limit: math.MaxInt}}},
 		{"AC-43/a negative quota maximum", rules.Row{UnitID: "surgery", Rule: rules.TypeQuota, Setting: q(-1)}},
 		{"AC-43/a severity on a toggle", rules.Row{UnitID: "surgery", Rule: rules.Reason, Setting: rules.Setting{Severity: rules.Block, On: true}}},
+		{"AC-43/a quota entry with no codes", rules.Row{UnitID: "surgery", Rule: rules.TypeQuota, Setting: rules.Setting{Severity: rules.Block,
+			Quotas: []rules.Quota{{Codes: []string{}, Max: 2}}}}},
+		{"AC-43/a quota entry with nil codes", rules.Row{UnitID: "surgery", Rule: rules.TypeQuota, Setting: rules.Setting{Severity: rules.Block,
+			Quotas: []rules.Quota{{Codes: []string{"ช"}, Max: 2}, {Max: 2}}}}},
+		{"AC-43/a limit on the type quota", rules.Row{UnitID: "surgery", Rule: rules.TypeQuota, Setting: rules.Setting{Severity: rules.Block,
+			Limit: 5, Quotas: []rules.Quota{{Codes: []string{"ช"}, Max: 2}}}}},
+		{"AC-43/a limit on a toggle", rules.Row{UnitID: "surgery", Rule: rules.OnTop, Setting: rules.Setting{Limit: 1, On: true}}},
 		{"AC-43/a row below a lock still counts", rules.Row{UnitID: "surgery", Rule: rules.TradeQuota, Setting: rules.Setting{Severity: "x", Limit: 4}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
