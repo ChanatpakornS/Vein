@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 9)
 acs: [AC-60, AC-62]
 deferred: []
 depends_on: [VEIN-071]
-status: todo
+status: dev
 ---
 
 # VEIN-072 — Write the pilot's go-live runbook
