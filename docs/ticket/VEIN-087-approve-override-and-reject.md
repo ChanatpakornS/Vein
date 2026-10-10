@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 6)
 acs: [AC-15, AC-35, AC-36, AC-37, AC-38, AC-39, AC-52, AC-55]
 deferred: []
 depends_on: [VEIN-086]
-status: dev
+status: qa
 ---
 
 # VEIN-087 — Approve, override and reject
@@ -56,7 +56,42 @@ The approver's decision (D3, D4, D8, D20).
 
 ## Implementation
 
-Pending.
+### Round 1
+
+**Commits:** `b4af0eb` VEIN-087 feat: approve, override and reject
+**Files:**
+- /home/user/Vein/src/server/internal/trade/decide.go (new)
+- /home/user/Vein/src/server/internal/trade/decide_test.go (new)
+- /home/user/Vein/src/server/internal/roster/store.go (adds `roster.Hand`)
+- /home/user/Vein/src/server/internal/trade/export_test.go (adds `ErrMismatch` and `WriteDecision` test hooks)
+- /home/user/Vein/src/server/internal/trade/request.go (doc comment on `reopen` only)
+
+**Checks** (all run from src/server in this round):
+- `gofmt -l .` → exit 0, printed nothing.
+- `go vet ./...` → exit 0.
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, 21 of 21 packages ok, no FAIL or SKIP.
+- `vein_scratch_%` roles and databases left over → 0 and 0.
+
+**Plan deviations:**
+- **Lock order (VEIN-086 review note).** Approve takes `org.LockOrg`, then the shift, then the listing. It reads the listing unlocked first to learn its shift ID, which never changes, then calls `lockPublishedShift`, then `lock`. That is the order Release uses (shift, then listing), so the two cannot deadlock. Reject uses the same `decidable` path, so it locks in the same order. A regression test, `TestAC52ApproveLocksTheShiftBeforeTheListing`, holds the shift lock in one transaction and starts Approve in another. While Approve waits, the first transaction locks the listing with `FOR UPDATE NOWAIT`, and that succeeds.
+- **Published shifts only.** `decidable` uses `lockPublishedShift` rather than the plan's `roster.GetShift`, so a shift in a Draft roster reads as missing, as it does in Release and Pick.
+- **Request check (VEIN-082 carried note).** Under the listing lock, a release's request must equal `picked_request_id` and be in state picked; a vacancy's must be active. Otherwise the call returns `ErrAlreadyDecided`. A request that belongs to another listing returns `db.ErrNotFound`.
+- **Decision check in Go (VEIN-082 carried note).** `writeDecision` now takes the listing, shift and request themselves. It takes the holder from the shift as it was before the hand-over and the taker from the request. It returns `errMismatch` and writes nothing when the shift is not the listing's or the request is another listing's (`TestWriteDecisionChecksItsParts`). It also sets `decided_at` to `now` instead of the database default, and returns a JSON error instead of ignoring it.
+- **Listing updates are guarded.** Approve's update to approved has `AND state = <state read>` and returns `ErrAlreadyDecided` when no row changes. Reject uses the existing `unpick` (guarded) instead of the plan's raw UPDATE. The `reopen` doc comment now says Reject unpicks itself and records `listing.rejected`; before, it claimed every path back to open goes through `reopen`.
+- **Who gets notices.**
+  - Reject also tells the other approvers the pick was routed to, leaving out the one who rejected.
+  - The AC-35 FYI leaves out the approver who decided, as well as the taker.
+- **Checker reset (VEIN-084 note).** No `reset()` call was needed: Approve does not reuse the checker after any write. `recheck` already resets after each decline.
+- **Tests beyond the plan's:**
+  - Reject: a party gets `ErrConflict`; a request that is not the picked one gets `ErrAlreadyDecided`; a reject with no reason stores none.
+  - AC-55: a Reject after the cutoff also expires the listing.
+  - AC-52: an approval racing a rejection.
+  - AC-53: an approval whose taker is no longer active gets `ErrNotEligible` and the listing reopens.
+  - AC-35: a taker from the shift's own unit sends no FYI.
+  - AC-32: the vacancy test uses the existing `f.vacancy` helper and also checks that the other request is declined as taken.
+
+**Not done:** None. `roster.Hand` has no test of its own in the roster package; the trade tests cover it (AC-15, AC-36 and AC-32 check the holder, traded flag, rostered holder, track and minimum rank).
+
 
 ## QA
 
