@@ -7,13 +7,15 @@
 #   src/deploy/aws/deploy-monitor.sh PilotHost=wattana.vein.example \
 #     AlertEmail=ops@vein.example MonthlyBudgetUSD=60
 #
-# Then confirm the subscription from the email AWS sends. (Plan 6, Task 8.)
+# Re-running it with nothing changed succeeds and prints the outputs
+# again. Then confirm the subscription and drill the alarm, as the README
+# says. (Plan 6, Task 8.)
 set -eu
 cd "$(dirname "$0")"
 if [ $# -gt 0 ]; then
 	set -- --parameter-overrides "$@"
 fi
 aws cloudformation deploy --region us-east-1 --stack-name vein-pilot-monitor \
-	--template-file monitor.json "$@"
+	--template-file monitor.json --no-fail-on-empty-changeset "$@"
 aws cloudformation describe-stacks --region us-east-1 --stack-name vein-pilot-monitor \
 	--query 'Stacks[0].Outputs' --output table
