@@ -382,7 +382,17 @@
       "lock": "Lock it: the units below cannot change it",
       "save": "Save",
       "inherit": "Use the value from above",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "limit": "Limit, in hours and minutes",
+      "limitRange": "This value is outside the rule's range. It goes from {{min}} to {{max}}.",
+      "minutesRange": "Minutes go from 0 to 59.",
+      "required": "Enter a value.",
+      "noLines": "Add at least one line.",
+      "codesInvalid": "Line {{n}}: enter 1 to {{codes}} different shift codes, joined with +.",
+      "daysInvalid": "Line {{n}}: enter 0 to {{days}} days.",
+      "clearLocked": "This removes the unit's own value and its lock, so the units below can change this rule again.",
+      "clearYes": "Remove the value and the lock",
+      "clearNo": "Keep it"
     }
   },
   "settings": {
