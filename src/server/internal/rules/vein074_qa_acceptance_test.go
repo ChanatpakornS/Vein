@@ -385,9 +385,12 @@ func TestAC42QAFailsOnlyWhereTheTradeAdds(t *testing.T) {
 		})
 	}
 	t.Run("AC-42/setup: the schedule really breaks the rules where it is", func(t *testing.T) {
-		// A trade inside the bad stretch, on day 5, which would fail each.
+		// A trade inside the bad stretch, on day 5, which adds to the duty,
+		// the window and the day's double shift. Day 5 is already worked, so
+		// it adds no day and Days is not probed here: the next subtest proves
+		// the run's breach with day 10, a day the trade adds.
 		near := shift("n", "บ", at(5, 16, 30), 2*h+30*q74Min)
-		for _, rule := range []rules.Rule{rules.Duty, rules.Week, rules.Days, rules.TypeQuota} {
+		for _, rule := range []rules.Rule{rules.Duty, rules.Week, rules.TypeQuota} {
 			got := result(t, evaluate(t, trade(near, bad, only(rule, nursing[rule]))), rule, rules.Taker)
 			if got.Passed {
 				t.Errorf("%s = %+v, want a failure where the trade joins the stretch", rule, got)
