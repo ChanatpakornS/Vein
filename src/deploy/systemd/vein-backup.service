@@ -10,8 +10,18 @@ User=vein-owner
 Group=vein-owner
 EnvironmentFile=/etc/vein/owner.env
 ExecStart=/opt/vein/current/deploy/backup.sh
+# A dump that hangs is stopped, so it cannot block the nights after.
+TimeoutStartSec=2h
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+# It needs no capability, no device and none of the kernel's settings.
+CapabilityBoundingSet=
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0077
 ReadWritePaths=/var/backups/vein

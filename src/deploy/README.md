@@ -127,6 +127,11 @@ export and a static `vein-api` for Linux, stamped with `git describe`'s
 version, into `dist/vein-<version>-linux-<arch>.tar.gz`, with its SHA-256
 beside it. The archive holds `bin/vein-api`, `web/` (the export), `deploy/`
 (these scripts, the units and the templates) and `VERSION`.
+It writes the checksum with `sha256sum`, or `shasum -a 256` where that is
+missing, as on stock macOS; both write the line `sha256sum -c` reads. The
+files in the archive are readable by all and the programs executable,
+whatever the checkout's modes or the umask, and a failed build leaves
+nothing in `dist/`.
 
 ## Install
 
@@ -151,23 +156,37 @@ owned by its user, one line `host:5432:vein:<role>:<password>`), put the
 database's CA certificate at `/etc/vein/database-ca.pem`, and run it
 again. Until the user approves Let's Encrypt, keep `VEIN_TLS_CACHE_DIR`
 and `VEIN_ACME_EMAIL` commented out in `vein.env` and follow HTTPS above
-once they do; set `VEIN_BACKUP_KEEP` in `owner.env` as Backups says. It
-then:
+once they do; set `VEIN_BACKUP_KEEP` in `owner.env` as Backups says. On
+every run it sets both env files back to root's, mode 0600, and stops,
+changing nothing, while a line that is not a comment still holds a
+`<...>` placeholder, or while a password file they name is missing, not
+its user's, or readable by its group or others (libpq would skip it
+without a word). It then:
 
-1. points `/opt/vein/current` at the release;
-2. runs `vein-migrate.service` (`vein-api migrate` as the owner) and stops
-   if it fails;
-3. enables `vein-backup.timer`, every night at 02:30 Bangkok time;
-4. enables and restarts `vein-api.service`.
+1. copies the release to `/opt/vein/releases/<version>`, readable by all
+   whatever root's umask; a release of the same version already there is
+   moved aside and removed only once migrate succeeds, and a release run
+   from where it is installed is not copied;
+2. points `/opt/vein/current` at the release;
+3. runs `vein-migrate.service` (`vein-api migrate` as the owner, stopped
+   after 15 minutes); if it fails, it points `/opt/vein/current` back at
+   the release it pointed at before, so a restart or a reboot does not
+   run the new code on the old schema, and stops;
+4. enables `vein-backup.timer`, every night at 02:30 Bangkok time (each
+   backup is stopped after 2 hours);
+5. enables and restarts `vein-api.service`, and fails unless it is still
+   active 3 seconds later.
 
 `vein-api.service` restarts vein-api 2 seconds after it stops, for any
 reason, with no limit on restarts, and gives it 20 seconds to finish its
 requests on a stop (AC-60). Check it with `systemctl status vein-api` and
 `journalctl -u vein-api`.
 
-**Roll back** by pointing `/opt/vein/current` at the previous release and
-restarting: `sudo ln -sfn /opt/vein/releases/<previous> /opt/vein/current
-&& sudo systemctl restart vein-api`. Migrations are forward-only, so roll
+**Roll back** by running the previous release's own script, `sudo
+/opt/vein/releases/<previous>/deploy/install.sh`, or by pointing
+`/opt/vein/current` at it and restarting: `sudo ln -sfn
+/opt/vein/releases/<previous> /opt/vein/current && sudo systemctl restart
+vein-api`. Migrations are forward-only, so roll
 back only to a release whose code runs on the migrated schema; when a
 release adds a migration, its ticket says whether the previous one still
 does.
@@ -177,6 +196,13 @@ does.
 `TestAC60TheShippedSettingsStartTheServer` read the units and the
 templates as systemd and `vein-api` do. Where `systemd-analyze` is
 installed, `systemd-analyze verify --root=<scratch root>` checks the units
-without installing them (the plan, Task 5, step 4). No test runs
-`install.sh`: it creates users and writes `/opt`, `/etc` and systemd's
-units, so its first run is the go-live's, on the real server.
+without installing them (the plan, Task 5, step 4).
+`TestAC60InstallSh*` run the real `install.sh`, as root on Linux, in a
+private mount namespace where `/opt` and `/var/backups` are scratch
+directories and `/etc` is an overlay whose writes land in a scratch
+directory, with `systemctl`, `useradd` and `sleep` stubbed on `PATH`: no
+user is added, no unit installed or started, and nothing outside the
+scratch directories is written. Its first run on a real systemd is the
+go-live's, on the real server. `TestAC60BuildRelease*` run
+`build-release.sh` with stubbed `go`, `pnpm` and `git`, once with no
+`sha256sum` on `PATH`.
