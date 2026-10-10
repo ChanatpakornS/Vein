@@ -22,12 +22,19 @@ fi
 psql=${VEIN_PG_BIN:+$VEIN_PG_BIN/}psql
 pg_restore=${VEIN_PG_BIN:+$VEIN_PG_BIN/}pg_restore
 
-# A restore never merges into a database that holds anything.
+# A restore never merges into a database that holds anything: no relation,
+# function, type or extension outside the system schemas, and no schema but
+# those and public. (An empty public is what CREATE DATABASE makes.)
 objects=$("$psql" -X -At --no-password --dbname="$VEIN_RESTORE_URL" -c "
-	SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-	WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'")
+	WITH sys AS (SELECT oid FROM pg_namespace
+		WHERE nspname IN ('pg_catalog', 'information_schema') OR nspname LIKE 'pg\_toast%' OR nspname LIKE 'pg\_temp\_%')
+	SELECT (SELECT count(*) FROM pg_class WHERE relnamespace NOT IN (SELECT oid FROM sys))
+	     + (SELECT count(*) FROM pg_proc WHERE pronamespace NOT IN (SELECT oid FROM sys))
+	     + (SELECT count(*) FROM pg_type WHERE typnamespace NOT IN (SELECT oid FROM sys))
+	     + (SELECT count(*) FROM pg_extension WHERE extname <> 'plpgsql')
+	     + (SELECT count(*) FROM pg_namespace WHERE oid NOT IN (SELECT oid FROM sys) AND nspname <> 'public')")
 if [ "$objects" != 0 ]; then
 	echo "restore: the database is not empty; restore into a new one" >&2
 	exit 1
 fi
-"$pg_restore" --exit-on-error --single-transaction --no-password --dbname="$VEIN_RESTORE_URL" "$1"
+"$pg_restore" --exit-on-error --single-transaction --no-password --dbname="$VEIN_RESTORE_URL" -- "$1"

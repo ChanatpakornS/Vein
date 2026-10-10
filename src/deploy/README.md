@@ -56,7 +56,13 @@ custom format, readable only by its owner. It keeps the newest
 `VEIN_BACKUP_KEEP` (default 7) and hands each new dump to the program
 `VEIN_BACKUP_UPLOAD` names, if set, which copies it to storage in the same
 region (AC-62). A failed dump leaves no file and exits non-zero, so the
-timer's unit fails and the failure shows in the journal.
+timer's unit fails and the failure shows in the journal. A dump counts
+toward the kept ones only once `pg_restore --list` reads it, so a broken
+dump never pushes a good one out. A run that is stopped (SIGTERM, SIGINT,
+SIGHUP) removes its `.partial` file, and each run first removes any
+`vein-*.dump.partial` an earlier, killed run left. When the upload fails,
+`backup.sh` exits with the upload's code and names the dump it kept.
+`VEIN_BACKUP_KEEP` is a whole number of at least 1, with no leading zero.
 
 The retention is a parameter, not yet the user's decision (open question 5
 in `docs/raw/2026-10-10-plan-6-open-questions-defaults.md`): 7 dumps on the
@@ -65,7 +71,9 @@ deleted personal data in backups would shorten it. **(human)** Once the
 user answers, set `VEIN_BACKUP_KEEP` to the agreed count on the server.
 
 `restore.sh DUMP` restores a dump into an empty database, as the role that
-owned the dumped one; it refuses a database that holds anything. Then run
+owned the dumped one; it refuses a database that holds anything: a
+relation, function, type or extension outside the system schemas, or a
+schema other than an empty `public`. Then run
 `vein-api migrate` on it, in case the dump is older than the release.
 
 Passwords never go in a URL here: libpq and pgx both read them from the
