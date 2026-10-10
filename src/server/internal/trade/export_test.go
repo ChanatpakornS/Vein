@@ -66,11 +66,19 @@ var ErrMismatch = errMismatch
 // WriteDecision writes a rejection by approverID of request r of listing
 // l, of shift s, at at, for the tests.
 func WriteDecision(ctx context.Context, tx pgx.Tx, l Listing, s roster.Shift, r Request, approverID string, at time.Time) error {
-	return writeDecision(ctx, tx, decided{listing: l, shift: s, request: r, outcome: "rejected", by: approverID, at: at})
+	return writeDecision(ctx, tx, decided{listing: l, shift: s, request: r, outcome: outcomeRejected, by: approverID, at: at})
 }
 
 // Hand runs hand, for the tests: s is taken as read, so a test can pass a
 // shift whose holder has since changed.
 func Hand(ctx context.Context, tx pgx.Tx, s roster.Shift, takerID string, now time.Time) (roster.Shift, error) {
 	return hand(ctx, tx, s, takerID, now)
+}
+
+// WriteReassignment writes a reassignment by approverID of shift s, with
+// listing l (zero for none), to takerID, at at, for the tests.
+func WriteReassignment(ctx context.Context, tx pgx.Tx, s roster.Shift, l Listing, takerID, approverID, reason string,
+	at time.Time) error {
+	return writeDecision(ctx, tx, decided{listing: l, shift: s, outcome: outcomeReassigned, by: approverID, taker: takerID,
+		reason: reason, at: at})
 }

@@ -109,14 +109,34 @@ func resultsJSON(report rules.Report) ([]byte, error) {
 	return b, nil
 }
 
+// outcome is what a stored decision did, as trade_decisions_outcome_check
+// names it.
+type outcome string
+
+// The outcomes of a decision.
+const (
+	// outcomeApproved is an approved trade: the requester took the shift
+	// (AC-36).
+	outcomeApproved outcome = "approved"
+	// outcomeRejected is a rejected pick (AC-39).
+	outcomeRejected outcome = "rejected"
+	// outcomeReassigned is an emergency reassignment, with no listing or
+	// request and with a reason (AC-40).
+	outcomeReassigned outcome = "reassigned"
+)
+
 // decided is a decision to write: about request of listing, of shift as
-// it was before the decision.
+// it was before the decision; or, for a reassignment, about shift alone,
+// given to taker.
 type decided struct {
-	listing  Listing
-	shift    roster.Shift
-	request  Request
-	outcome  string
-	by       string
+	listing Listing
+	shift   roster.Shift
+	request Request
+	outcome outcome
+	by      string
+	// taker is who a reassignment gives the shift to; empty for a decision
+	// about a request, whose requester is the taker.
+	taker    string
 	reason   string
 	override bool
 	report   rules.Report
@@ -124,14 +144,39 @@ type decided struct {
 }
 
 // writeDecision stores d, decided at d.at, with the shift's holder before
-// it as the holder and the requester as the taker. The database keeps the
-// request on the listing, but not the listing on the shift, so it checks
-// both here: parts that do not belong together return errMismatch and
-// write nothing.
+// it as the holder. The taker is the requester, or d.taker for a
+// reassignment. The database keeps the request on the listing, but not the
+// listing on the shift, so it checks both here: parts that do not belong
+// together return errMismatch and write nothing. A reassignment has no
+// listing or request, and a taker (else errMismatch), and a reason (else
+// ErrReasonRequired), as trade_decisions' checks demand. The reason is
+// cleaned as cleanReason does.
 func writeDecision(ctx context.Context, tx pgx.Tx, d decided) error {
-	if !strings.EqualFold(d.shift.ID, d.listing.ShiftID) || !strings.EqualFold(d.request.ListingID, d.listing.ID) {
-		return fmt.Errorf("write decision: shift %q, listing %q of shift %q, request %q of listing %q: %w",
-			d.shift.ID, d.listing.ID, d.listing.ShiftID, d.request.ID, d.request.ListingID, errMismatch)
+	reason, err := cleanReason(d.reason)
+	if err != nil {
+		return err
+	}
+	var listingID, requestID *string
+	taker := d.request.RequesterID
+	switch d.outcome {
+	case outcomeReassigned:
+		if d.listing.ID != "" || d.request.ID != "" || d.taker == "" {
+			return fmt.Errorf("write decision: reassignment of shift %q with listing %q, request %q and taker %q: %w",
+				d.shift.ID, d.listing.ID, d.request.ID, d.taker, errMismatch)
+		}
+		if reason == "" {
+			return ErrReasonRequired
+		}
+		taker = d.taker
+	case outcomeApproved, outcomeRejected:
+		if d.taker != "" || !strings.EqualFold(d.shift.ID, d.listing.ShiftID) ||
+			!strings.EqualFold(d.request.ListingID, d.listing.ID) {
+			return fmt.Errorf("write decision: shift %q, listing %q of shift %q, request %q of listing %q: %w",
+				d.shift.ID, d.listing.ID, d.listing.ShiftID, d.request.ID, d.request.ListingID, errMismatch)
+		}
+		listingID, requestID = &d.listing.ID, &d.request.ID
+	default:
+		return fmt.Errorf("write decision: outcome %q: %w", d.outcome, errMismatch)
 	}
 	results, err := resultsJSON(d.report)
 	if err != nil {
@@ -141,7 +186,7 @@ func writeDecision(ctx context.Context, tx pgx.Tx, d decided) error {
 		INSERT INTO trade_decisions (shift_id, listing_id, request_id, outcome, decided_by, holder_id, taker_id, reason,
 		                             override, results, decided_at)
 		VALUES ($1, $2, $3, $4, $5, NULLIF($6, '')::uuid, $7, NULLIF($8, ''), $9, $10, $11)`,
-		d.shift.ID, d.listing.ID, d.request.ID, d.outcome, d.by, d.shift.HolderID, d.request.RequesterID, d.reason,
+		d.shift.ID, listingID, requestID, d.outcome, d.by, d.shift.HolderID, taker, reason,
 		d.override, results, d.at)
 	if err != nil {
 		return fmt.Errorf("write decision: %w", err)
@@ -307,7 +352,7 @@ func Approve(ctx context.Context, tx pgx.Tx, approverID, listingID, requestID st
 	if err != nil {
 		return Listing{}, rules.Report{}, fmt.Errorf("approve: %w", err)
 	}
-	if err := writeDecision(ctx, tx, decided{listing: l, shift: s, request: r, outcome: "approved", by: approverID,
+	if err := writeDecision(ctx, tx, decided{listing: l, shift: s, request: r, outcome: outcomeApproved, by: approverID,
 		reason: reason, override: override, report: *report, at: now}); err != nil {
 		return Listing{}, rules.Report{}, err
 	}
@@ -426,7 +471,7 @@ func Reject(ctx context.Context, tx pgx.Tx, approverID, listingID, requestID, re
 	if err != nil {
 		return Listing{}, err
 	}
-	if err := writeDecision(ctx, tx, decided{listing: l, shift: s, request: r, outcome: "rejected", by: approverID,
+	if err := writeDecision(ctx, tx, decided{listing: l, shift: s, request: r, outcome: outcomeRejected, by: approverID,
 		reason: reason, at: now}); err != nil {
 		return Listing{}, err
 	}

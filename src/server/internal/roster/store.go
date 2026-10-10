@@ -414,6 +414,42 @@ func Hand(ctx context.Context, tx pgx.Tx, id, fromID, holderID string, at time.T
 	return out, nil
 }
 
+// errVacancyHolder reports a vacancy given a holder: a programming error.
+var errVacancyHolder = errors.New("a vacancy has no holder")
+
+// AddVacancy adds s to roster r with no holder: a vacancy an approver
+// posts (AC-32), which a trade fills. s.HolderID must be empty. A date
+// outside r's month returns ErrInvalidDate, and a minimum rank of another
+// track ErrRankNotInTrack. With no holder there is nothing to overlap. It
+// writes in a savepoint, so a refusal leaves tx usable.
+func AddVacancy(ctx context.Context, tx pgx.Tx, r Roster, s NewShift) (Shift, error) {
+	if s.HolderID != "" {
+		return Shift{}, fmt.Errorf("add vacancy: %w", errVacancyHolder)
+	}
+	for _, id := range []string{s.TypeID, s.TrackID, s.MinRankID} {
+		if err := db.CheckID(id); err != nil {
+			return Shift{}, fmt.Errorf("add vacancy: %w", err)
+		}
+	}
+	if _, err := r.Month.Day(s.Date); err != nil {
+		return Shift{}, fmt.Errorf("add vacancy: %w", err)
+	}
+	var out Shift
+	err := db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		var err error
+		out, err = scanShift(sp.QueryRow(ctx, `
+			INSERT INTO shifts (roster_id, unit_id, month, shift_date, shift_type_id, track_id, min_rank_id, starts_at, ends_at)
+			VALUES ($1, $2, $3::date, $4::date, $5, $6, $7, $8, $9)
+			RETURNING `+shiftColumns,
+			r.ID, r.UnitID, r.Month.First(), s.Date, s.TypeID, s.TrackID, s.MinRankID, s.StartsAt, s.EndsAt))
+		return writeError(err)
+	})
+	if err != nil {
+		return Shift{}, fmt.Errorf("add vacancy: %w", err)
+	}
+	return out, nil
+}
+
 // overlapWithin returns an error wrapping ErrOverlap if two of shifts of
 // one holder share a moment. Sorted by holder, then start, a shift overlaps
 // an earlier one of its holder exactly when it starts before the latest end

@@ -8,8 +8,8 @@
 // Lock order: the organisation (org.LockOrg), then the shift
 // (roster.LockShift), then the listing. Every action that takes more than
 // one of these takes them in that order, so that no two of them deadlock
-// (D20): Approve takes all three, Reject and Release the shift and then the
-// listing. An action that starts from a listing, such as an expiry sweep or
+// (D20): Approve and Reassign take all three, Reject and Release the shift
+// and then the listing. An action that starts from a listing, such as an expiry sweep or
 // a roster change that cancels listings, reads the listing unlocked to find
 // its shift, locks the shift, and only then locks the listing, as
 // decidable does. Every change of a shift's holder (roster.Hand) holds the
