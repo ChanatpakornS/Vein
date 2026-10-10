@@ -121,7 +121,6 @@ QA: PASS. Code review: `code-improver` over c908cd4..a16bd7d (notes kept outside
 4. `pgtools_test.go`: strip any inherited `VEIN_OWNER_PASSWORD` / `VEIN_APP_PASSWORD` from the child environment, so a developer's shell cannot turn the "without a password" tests into false failures.
 5. `pgtools_test.go`: pass the admin password through `PGPASSWORD`, not in psql's argv.
 6. `src/deploy/README.md` and the `roles.sql` header: require a PostgreSQL 16 or newer server as well as psql 16, and say that a server logging DDL (`log_statement = ddl` or `all`) writes the passwords to its log.
-7. `roles.sql`: revoke the admin's membership in the owner at the end when the script granted it, so the admin keeps no standing `SET ROLE` into the owner.
 
-**Non-blocking** (recorded): `-v ON_ERROR_STOP=1` on the README command line repeats the script's own `\set ON_ERROR_STOP on`.
+**Non-blocking** (recorded): the admin keeps its `SET ROLE` membership in the owner after the run; revoking it would contradict QA's test that pins the membership (inherit false, set true), so it is left for the go-live runbook to decide. `-v ON_ERROR_STOP=1` on the README command line repeats the script's own `\set ON_ERROR_STOP on`.
 
