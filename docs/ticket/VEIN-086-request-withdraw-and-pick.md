@@ -48,6 +48,8 @@ The requester's and the holder's actions, each with the rules (D4).
 
 - Carried from VEIN-082 reviews 2, 4 and 9: refuse a rejected requester (ErrRejectedBefore); withdraw under the listing lock so a pick/withdraw race leaves no pending listing with a withdrawn pick; decline requires a reason.
 
+- Carried from VEIN-083 review 2: when Approvers for the decision is empty (e.g. the sole Org Admin is the holder), Pick refuses with a clear error instead of leaving the listing pending with nobody told.
+
 ## Implementation
 
 Pending.
