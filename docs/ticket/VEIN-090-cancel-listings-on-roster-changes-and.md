@@ -39,6 +39,8 @@ Trades follow changes made elsewhere (D11, D14).
   (`shift.flagged`, AC-54). `PUT /people/{id}/active` calls it when it
   deactivates.
 
+- Carried from VEIN-085 review 1: lock the shift row (FOR UPDATE) before changing its holder or content, so the change serialises with Release.
+
 ## Implementation
 
 Pending.

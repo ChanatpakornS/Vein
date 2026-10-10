@@ -42,6 +42,8 @@ The approver's two other powers (D12, D13).
   new holders and both home units' approvers are told; the approver is
   not.
 
+- Carried from VEIN-085 review 1: lock the shift row (FOR UPDATE) before changing its holder or content, so the change serialises with Release.
+
 ## Implementation
 
 Pending.
