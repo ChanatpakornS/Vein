@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 1)
 acs: []
 deferred: []
 depends_on: [VEIN-063]
-status: todo
+status: dev
 ---
 
 # VEIN-064 — Report the build version and log as JSON
