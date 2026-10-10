@@ -323,14 +323,24 @@ Manager shell
 on the server (`aws ssm start-session --region ap-southeast-7 --target
 <id>`):
 
-1. `sudo dnf install -y postgresql17` for psql and pg_dump, and fetch the
-   RDS CA bundle for `ap-southeast-7` to `/etc/vein/database-ca.pem`;
-2. read the two roles' passwords (`OwnerPasswordSecret`,
+1. `sudo dnf install -y postgresql17` for psql and pg_dump; then copy the
+   release over, unpack it and run its `install.sh` once (Install). On a
+   fresh server, that first run creates the users `vein` and `vein-owner`,
+   `/etc/vein` and `/var/backups/vein`, copies the env templates into
+   `/etc/vein`, and stops, as it should: nothing below has anywhere to go
+   before it;
+2. fetch the RDS CA bundle for `ap-southeast-7` to
+   `/etc/vein/database-ca.pem`;
+3. read the two roles' passwords (`OwnerPasswordSecret`,
    `AppPasswordSecret`) with
-   `aws secretsmanager get-secret-value --region ap-southeast-7 --secret-id <arn>`,
-   into the environment only, never onto the command line or into a file
-   other than the two password files;
-3. **(human)** run `sql/roles.sql` as `vein_admin` (Database roles) with an
+   `aws secretsmanager get-secret-value --region ap-southeast-7 --secret-id <arn>`
+   into the shell only, never onto a command line or into a file other
+   than the two password files, and write those two files from them;
+4. fill in `/etc/vein/vein.env` and `/etc/vein/owner.env`. The release
+   carries `deploy/aws/`: in `owner.env`, set `VEIN_BACKUP_UPLOAD` to
+   `/opt/vein/current/deploy/aws/upload-backup.sh` and
+   `VEIN_BACKUP_BUCKET` to the `DumpBucket` output;
+5. **(human)** run `sql/roles.sql` as `vein_admin` (Database roles) with an
    operator's own credentials. The server's role cannot read
    `vein_admin`'s password: anything on the server that could would
    bypass row-level security. On the operator's own machine, with their
@@ -340,13 +350,15 @@ on the server (`aws ssm start-session --region ap-southeast-7 --target
    roles command with no admin password in the URL or the environment, so
    psql asks for it, and paste it at the prompt. Store it nowhere on the
    server;
-4. install the release (Install). The release carries `deploy/aws/`. In
-   `owner.env`, set `VEIN_BACKUP_UPLOAD` to
-   `/opt/vein/current/deploy/aws/upload-backup.sh` and
-   `VEIN_BACKUP_BUCKET` to the `DumpBucket` output;
-5. run `sudo systemctl start vein-backup.service` once and check, with
-   `aws s3 ls --region ap-southeast-7 s3://<DumpBucket>/`, that the dump
-   arrived.
+6. run `install.sh` again (Install), which now installs the release;
+7. run `sudo systemctl start vein-backup.service` once, and check with
+   `sudo ls -l /var/backups/vein` (mode 0700, `vein-owner`'s) that the dump
+   is there. The server's role may put objects in the bucket but not list
+   it, so check that the dump arrived from the operator's own machine,
+   with their own AWS credentials:
+   `aws s3 ls --region ap-southeast-7 s3://<DumpBucket>/`.
+
+Go live, step 4, gives the commands for steps 1 to 6.
 
 ## Monitoring
 
@@ -578,12 +590,14 @@ The earlier tickets left these to go-live. Each is settled here:
   Decision: the pilot never serves that way. Step 4 starts on Let's
   Encrypt's staging directory, so go-live waits for open question 8.
 - **Termination protection** (VEIN-070). `deploy-stack.sh` does not set it.
-  Decision: steps 2 and 9 turn it on with
-  `aws cloudformation update-termination-protection --enable-termination-protection`
-  for both stacks and check it.
+  Decision: steps 2 and 9 turn it on for both stacks and check it, with
+  `aws cloudformation update-termination-protection --region ap-southeast-7 --enable-termination-protection --stack-name vein-pilot`
+  and
+  `aws cloudformation update-termination-protection --region us-east-1 --enable-termination-protection --stack-name vein-pilot-monitor`.
 - **The first backup** (VEIN-068). The timer's first run is up to a day
   after install. Decision: step 8 runs `sudo systemctl start vein-backup`
-  at once, before the ward has data, and drills a restore of it.
+  at once, before the ward imports its roster (step 10), and drills a
+  restore of it.
 - **RDS minor upgrades** (VEIN-070). `AutoMinorVersionUpgrade` is off.
   Decision: each month, check for a newer 17 minor version and apply it as
   Hosting says, `DatabaseEngineVersion=17.<n>` with the same parameters,
@@ -609,8 +623,9 @@ The earlier tickets left these to go-live. Each is settled here:
 1. **Account (human).** In the pilot's AWS account, enable Asia Pacific
    (Thailand), which is opt-in, from the console's AWS Regions page, and
    check that
-   `aws account get-region-opt-status --region-name ap-southeast-7`
-   prints `ENABLED`. Give the operator who deploys their own IAM
+   `aws account get-region-opt-status --region us-east-1 --region-name ap-southeast-7`
+   prints `ENABLED` (the Account API answers in `us-east-1`, whether or not
+   Bangkok is enabled yet). Give the operator who deploys their own IAM
    credentials, limited to `ap-southeast-7` and `us-east-1` (the monitor).
    The root account stays with its holder (Credentials, above).
 2. **Hosting (human).** Run the hand checks, then create `vein-pilot` as
@@ -646,33 +661,99 @@ The earlier tickets left these to go-live. Each is settled here:
    Monitoring), then `src/deploy/build-release.sh arm64` (the `t4g` server
    is arm64). Check that the version in the archive's name has no
    `-dirty`. The server has no SSH and its role cannot read the bucket, so
-   hand it the archive through a short-lived link:
+   hand it the archive through a link that expires in 15 minutes. On the
+   operator's machine:
 
    ```sh
    aws s3 cp --region ap-southeast-7 dist/vein-<version>-linux-arm64.tar.gz s3://<DumpBucket>/releases/
    aws s3 presign --region ap-southeast-7 \
      s3://<DumpBucket>/releases/vein-<version>-linux-arm64.tar.gz --expires-in 900
+   cat dist/vein-<version>-linux-arm64.tar.gz.sha256
    ```
 
-   In a Session Manager shell on the server, fetch it with
-   `curl -fsSo vein-<version>-linux-arm64.tar.gz '<presigned URL>'`, and
-   compare `sha256sum vein-<version>-linux-arm64.tar.gz` with the
-   `.sha256` line on the operator's machine. The link is a bearer
-   credential for 15 minutes: paste it nowhere else, and record neither it
-   nor the session. The bucket's lifecycle expires the copy with the dumps.
-   Then follow Hosting's server steps 1 to 4 in order: psql 17 and the CA
-   bundle (`https://truststore.pki.rds.amazonaws.com/ap-southeast-7/ap-southeast-7-bundle.pem`,
-   checked against AWS's RDS documentation); the two roles' passwords into
-   the environment only; `sql/roles.sql` as `vein_admin`, with the
-   operator's own credentials and the admin password pasted at psql's
-   prompt; and Install, which runs `install.sh`. psql and pg_dump from
-   `dnf` are on `PATH`, so `VEIN_PG_BIN` stays unset. In `owner.pgpass`,
-   add a second line for `vein_restore` with the owner's password, for the
-   restore drills. In `vein.env`, keep `VEIN_TLS_CACHE_DIR` and set
-   `VEIN_ACME_EMAIL` and
+   The link is a bearer credential until it expires: paste it only at the
+   silent prompt below, and record neither it nor the session. The
+   bucket's lifecycle expires the copy with the dumps. In a Session
+   Manager shell on the server, in a new folder only you can read, fetch
+   it. `read` takes the link with echo off, and `printf`, a shell
+   builtin, hands it to `curl` as a config on its standard input, so it is
+   on no command line, in no `ps` listing and in no history. Then check
+   the archive against the `.sha256` line printed above:
+
+   ```sh
+   cd "$(mktemp -d)"
+   stty -echo; read -r link; stty echo
+   printf 'url = "%s"\n' "$link" | curl -fsSo vein-<version>-linux-arm64.tar.gz -K -
+   unset link
+   echo '<the .sha256 line>' | sha256sum -c -
+   tar -xzf vein-<version>-linux-arm64.tar.gz
+   ```
+
+   Then set the server up in this order, Hosting's server steps 1 to 6.
+   The first run of `install.sh` must come first: it creates `/etc/vein`
+   and the users `vein` and `vein-owner`, which the CA bundle and the
+   password files need, copies the env templates there, and stops, as it
+   should. The CA bundle's address is checked against AWS's RDS
+   documentation:
+
+   ```sh
+   sudo dnf install -y postgresql17
+   sudo vein-<version>-linux-arm64/deploy/install.sh
+   sudo curl -fsSo /etc/vein/database-ca.pem \
+     https://truststore.pki.rds.amazonaws.com/ap-southeast-7/ap-southeast-7-bundle.pem
+   ```
+
+   Read the two roles' passwords from Secrets Manager into the shell, not
+   onto a command line, and write the password files from them, each
+   empty and its user's, mode 0600, before the password goes in.
+   `owner.pgpass` gets two lines,
+   `<DatabaseHost>:5432:vein:vein_owner:<owner password>` and, for the
+   restore drills, `<DatabaseHost>:5432:vein_restore:vein_owner:<owner password>`;
+   `app.pgpass` gets one, `<DatabaseHost>:5432:vein:vein_app:<app password>`.
+   The history keeps only the variables' names:
+
+   ```sh
+   secret() {
+     aws secretsmanager get-secret-value --region ap-southeast-7 \
+       --secret-id "$1" --query SecretString --output text
+   }
+   read -r VEIN_OWNER_PASSWORD <<EOF
+   $(secret <OwnerPasswordSecret>)
+   EOF
+   read -r VEIN_APP_PASSWORD <<EOF
+   $(secret <AppPasswordSecret>)
+   EOF
+   export VEIN_OWNER_PASSWORD VEIN_APP_PASSWORD
+   sudo install -m 0600 -o vein-owner -g vein-owner /dev/null /etc/vein/owner.pgpass
+   sudo install -m 0600 -o vein -g vein /dev/null /etc/vein/app.pgpass
+   printf '%s:5432:vein:vein_owner:%s\n%s:5432:vein_restore:vein_owner:%s\n' \
+     '<DatabaseHost>' "$VEIN_OWNER_PASSWORD" '<DatabaseHost>' "$VEIN_OWNER_PASSWORD" | sudo tee /etc/vein/owner.pgpass > /dev/null
+   printf '%s:5432:vein:vein_app:%s\n' \
+     '<DatabaseHost>' "$VEIN_APP_PASSWORD" | sudo tee /etc/vein/app.pgpass > /dev/null
+   sudoedit /etc/vein/vein.env /etc/vein/owner.env
+   ```
+
+   In the two env files, replace each `<database host>` with the
+   `DatabaseHost` output and `<base domain>` with the domain; in
+   `owner.env`, set `VEIN_BACKUP_UPLOAD`, `VEIN_BACKUP_BUCKET` and
+   `VEIN_BACKUP_KEEP` (Hosting, Backups). psql and pg_dump from `dnf` are
+   on `PATH`, so `VEIN_PG_BIN` stays unset. In `vein.env`, keep
+   `VEIN_TLS_CACHE_DIR` and set `VEIN_ACME_EMAIL` and
    `VEIN_ACME_DIRECTORY=https://acme-staging-v02.api.letsencrypt.org/directory`
-   (HTTPS, step 1), only once the user has approved Let's Encrypt. Record
-   the release's version and checksum.
+   (HTTPS, step 1), only once the user has approved Let's Encrypt. Then
+   run `sql/roles.sql` as `vein_admin`, with the operator's own
+   credentials: read its password on the operator's own machine (Hosting's
+   server step 5) and paste it at psql's prompt. Drop the two passwords
+   from the shell, and run `install.sh` again:
+
+   ```sh
+   psql "postgres://vein_admin@<DatabaseHost>:5432/postgres?sslmode=verify-full&sslrootcert=/etc/vein/database-ca.pem" \
+     -v ON_ERROR_STOP=1 -f vein-<version>-linux-arm64/deploy/sql/roles.sql
+   unset VEIN_OWNER_PASSWORD VEIN_APP_PASSWORD
+   sudo vein-<version>-linux-arm64/deploy/install.sh
+   ```
+
+   Record the release's version and checksum.
 5. **Organisation (human).** Create the pilot organisation as `vein`, with
    `vein.env` loaded as the service loads it:
 
@@ -700,21 +781,28 @@ The earlier tickets left these to go-live. Each is settled here:
    account from the app: the first live LINE check (AC-09, VEIN-024's
    carry-over). Record that it linked, not the account.
 8. **Backups (human).** Run `sudo systemctl start vein-backup` at once, so
-   the first dump does not wait for 02:30, and check that it is in
-   `/var/backups/vein` and that
-   `aws s3 ls --region ap-southeast-7 s3://<DumpBucket>/` lists it. Then
-   drill a restore of it, timed:
+   the first dump does not wait for 02:30, and check with
+   `sudo ls -l /var/backups/vein` (mode 0700, `vein-owner`'s) that it is
+   there. The server's role may put objects in the bucket but not list it,
+   so check on the operator's own machine, with their own AWS credentials,
+   that `aws s3 ls --region ap-southeast-7 s3://<DumpBucket>/` lists it.
+   Then drill a restore of it, timed. In the Session Manager shell, read
+   the two roles' passwords into the shell again with step 4's `secret`
+   and `read` commands (`roles.sql` refuses to run without them, though it
+   changes neither existing role), then:
 
    ```sh
-   # as vein_admin, the passwords in the environment as in step 4
+   cd /
+   # as vein_admin; psql asks for its password
    psql "postgres://vein_admin@<DatabaseHost>:5432/postgres?sslmode=verify-full&sslrootcert=/etc/vein/database-ca.pem" \
-     -v database=vein_restore -f /opt/vein/current/deploy/sql/roles.sql
-   # as the owner
+     -v ON_ERROR_STOP=1 -v database=vein_restore -f /opt/vein/current/deploy/sql/roles.sql
+   unset VEIN_OWNER_PASSWORD VEIN_APP_PASSWORD
+   # as the owner, through the vein_restore line of owner.pgpass
    url='postgres://vein_owner@<DatabaseHost>:5432/vein_restore?sslmode=verify-full&sslrootcert=/etc/vein/database-ca.pem'
    time sudo systemd-run --pipe --wait -p User=vein-owner -p EnvironmentFile=/etc/vein/owner.env \
      -E VEIN_RESTORE_URL="$url" /opt/vein/current/deploy/restore.sh /var/backups/vein/<newest>.dump
-   sudo systemd-run --pipe --wait -p User=vein-owner -p EnvironmentFile=/etc/vein/owner.env \
-     -E VEIN_MIGRATE_URL="$url" /opt/vein/current/bin/vein-api migrate
+   sudo -u vein-owner env PGPASSFILE=/etc/vein/owner.pgpass VEIN_MIGRATE_URL="$url" \
+     /opt/vein/current/bin/vein-api migrate
    sudo systemd-run --pipe --wait -p User=vein-owner -p EnvironmentFile=/etc/vein/owner.env \
      /usr/bin/psql "$url" -X -At -c 'SELECT count(*) FROM orgs'
    # as vein_admin again, through its SET ROLE membership
@@ -722,8 +810,17 @@ The earlier tickets left these to go-live. Each is settled here:
      -c 'SET ROLE vein_owner' -c 'DROP DATABASE vein_restore'
    ```
 
-   The count must be 1, the pilot organisation. Record how long the
-   restore took.
+   The migrate gets only the owner's password file and the drill's URL,
+   never `owner.env`: that file sets `VEIN_MIGRATE_URL` to the live
+   database, and systemd lets a setting from `EnvironmentFile=` override
+   one from `-E` (systemd.exec(5)), so it would migrate the live database
+   and leave `vein_restore` alone. `restore.sh` and psql may load
+   `owner.env` for its `PGPASSFILE`: it sets no `VEIN_RESTORE_URL`, and
+   psql takes the URL as its argument. The count must be 1, the pilot
+   organisation. Record how long the restore took. If a drill stopped part
+   way, `vein_restore` is still there, `roles.sql` keeps it and
+   `restore.sh` refuses it as not empty: drop `vein_restore` first, with
+   the last command above, then drill again.
 9. **Monitoring (human).** Create `vein-pilot-monitor` with
    `deploy-monitor.sh`, as Monitoring says, and record its three outputs.
    Expect one "down" email and its recovery minutes later, from the new
@@ -736,10 +833,19 @@ The earlier tickets left these to go-live. Each is settled here:
      --query 'Stacks[0].EnableTerminationProtection'
    ```
 
-   Confirm the email subscription until `aws sns list-subscriptions-by-topic`
-   prints an ARN, not `PendingConfirmation`, and drill the alarm with
-   `aws cloudwatch set-alarm-state --state-value ALARM` (both in
-   Monitoring). Then take the pilot down once on purpose, before the ward
+   Confirm the email subscription, as Monitoring says, until this prints
+   an ARN, not `PendingConfirmation`, then drill the alarm:
+
+   ```sh
+   aws sns list-subscriptions-by-topic --region us-east-1 \
+     --topic-arn <AlertsTopicArn output> \
+     --query 'Subscriptions[].SubscriptionArn' --output text
+   aws cloudwatch set-alarm-state --region us-east-1 \
+     --alarm-name <PilotDownAlarmName output> \
+     --state-value ALARM --state-reason "go-live alarm drill"
+   ```
+
+   Then take the pilot down once on purpose, before the ward
    uses it: `sudo systemctl stop vein-api` for 6 minutes (the alarm needs
    about 4), then `sudo systemctl start vein-api`. Record the time of each
    email. The 6 minutes count against the month (Every month).
@@ -765,11 +871,47 @@ The earlier tickets left these to go-live. Each is settled here:
   not validate it, and record it in the same file. vein-api renews 30 days
   before expiry, so fewer than 30 days left means renewal is failing: see
   `journalctl -u vein-api`.
-- **A restore drill**, as in step 8, from the newest dump in the bucket,
-  not the server: the operator presigns it with
-  `aws s3 presign --region ap-southeast-7` and the server fetches it with
-  `curl`, as in step 4. This is the check that a dump is whole, which
-  `backup.sh`'s `pg_restore --list` is not. Record the time it took.
+- **A restore drill**, as in step 8, but from the newest dump in the
+  bucket, not the server. This is the check that a dump is whole, which
+  `backup.sh`'s `pg_restore --list` is not. On the operator's own
+  machine, with their own AWS credentials, find the newest dump and
+  presign it for 15 minutes:
+
+  ```sh
+  aws s3 ls --region ap-southeast-7 s3://<DumpBucket>/
+  aws s3 presign --region ap-southeast-7 s3://<DumpBucket>/<newest>.dump --expires-in 900
+  ```
+
+  The dump holds every organisation's data, so in the Session Manager
+  shell `vein-owner` fetches it, with `umask 077`, into its own
+  `/var/backups/vein` as `drill.dump`, a name `backup.sh` neither counts
+  nor removes. The link is read and handed to `curl` as in step 4. Read
+  the two roles' passwords into the shell as in step 4, then:
+
+  ```sh
+  cd /
+  stty -echo; read -r link; stty echo
+  printf 'url = "%s"\n' "$link" |
+    sudo -u vein-owner sh -c 'umask 077 && exec curl -fsSo /var/backups/vein/drill.dump -K -'
+  unset link
+  psql "postgres://vein_admin@<DatabaseHost>:5432/postgres?sslmode=verify-full&sslrootcert=/etc/vein/database-ca.pem" \
+    -v ON_ERROR_STOP=1 -v database=vein_restore -f /opt/vein/current/deploy/sql/roles.sql
+  unset VEIN_OWNER_PASSWORD VEIN_APP_PASSWORD
+  url='postgres://vein_owner@<DatabaseHost>:5432/vein_restore?sslmode=verify-full&sslrootcert=/etc/vein/database-ca.pem'
+  time sudo systemd-run --pipe --wait -p User=vein-owner -p EnvironmentFile=/etc/vein/owner.env \
+    -E VEIN_RESTORE_URL="$url" /opt/vein/current/deploy/restore.sh /var/backups/vein/drill.dump
+  sudo -u vein-owner env PGPASSFILE=/etc/vein/owner.pgpass VEIN_MIGRATE_URL="$url" \
+    /opt/vein/current/bin/vein-api migrate
+  sudo systemd-run --pipe --wait -p User=vein-owner -p EnvironmentFile=/etc/vein/owner.env \
+    /usr/bin/psql "$url" -X -At -c 'SELECT count(*) FROM orgs'
+  psql "postgres://vein_admin@<DatabaseHost>:5432/postgres?sslmode=verify-full&sslrootcert=/etc/vein/database-ca.pem" \
+    -c 'SET ROLE vein_owner' -c 'DROP DATABASE vein_restore'
+  sudo rm -f /var/backups/vein/drill.dump
+  ```
+
+  The count must be 1. Record the time the restore took. If the last
+  month's drill stopped part way, drop `vein_restore` first, with the
+  `DROP DATABASE` command above, and remove any `drill.dump` left behind.
 - **Security updates.** `sudo dnf upgrade --security -y && sudo reboot` in
   a quiet hour, outside 02:00 to 03:00; the minutes it takes count against
   the month.
@@ -791,12 +933,34 @@ month's availability file.
   hardware with the same address and disk, or reboot it. If it does not
   come back, rebuild it from the same `ServerImageId` and redo step 4.
 - **The database is lost or damaged:** restore RDS to a point in time into
-  a new instance with
-  `aws rds restore-db-instance-to-point-in-time --region ap-southeast-7 …`,
-  point `VEIN_DATABASE_URL`, `VEIN_MIGRATE_URL` and both password files at
-  its host, and restart `vein-api`. If RDS's own backups are gone, restore
-  the newest dump from the bucket into a new database with `restore.sh`,
-  as in step 8.
+  a new instance. Without network arguments RDS would put it in the
+  default VPC, where it can be public, so give it the stack's database
+  subnet group and security group, keep it private and protect it from
+  deletion. On the operator's own machine, look the two up, then restore:
+
+  ```sh
+  aws cloudformation describe-stack-resource --region ap-southeast-7 --stack-name vein-pilot \
+    --logical-resource-id DatabaseSubnetGroup --query StackResourceDetail.PhysicalResourceId --output text
+  aws cloudformation describe-stack-resource --region ap-southeast-7 --stack-name vein-pilot \
+    --logical-resource-id DatabaseSecurityGroup --query StackResourceDetail.PhysicalResourceId --output text
+  aws rds restore-db-instance-to-point-in-time --region ap-southeast-7 \
+    --source-db-instance-identifier <DBInstanceIdentifier> \
+    --target-db-instance-identifier <new instance name> --restore-time <UTC time> \
+    --db-subnet-group-name <DatabaseSubnetGroup> --vpc-security-group-ids <DatabaseSecurityGroup> \
+    --db-instance-class <DatabaseInstanceClass> --no-publicly-accessible --deletion-protection \
+    --no-auto-minor-version-upgrade --copy-tags-to-snapshot
+  ```
+
+  The new instance is outside the stack: CloudFormation neither manages
+  nor watches it, and the stack's `Database` is still the old one, so
+  record it in the incident and bring it under the stack as a planned
+  change. Redo step 2's region evidence for it (`aws rds
+  describe-db-instances --region ap-southeast-7`) and record it (AC-62).
+  Then point `VEIN_DATABASE_URL`, `VEIN_MIGRATE_URL` and both password
+  files at its host, and restart `vein-api`. If RDS's own backups are
+  gone, restore the newest dump from the bucket into a new database as
+  the monthly restore drill does, and migrate it with step 8's migrate
+  command, never with `owner.env` loaded, which names the live database.
 - **A release is bad:** roll back (Install).
 - **No alert email came for an outage:** check the subscription again
   (Monitoring); a new `AlertEmail` needs its own confirmation.
