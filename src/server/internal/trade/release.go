@@ -111,7 +111,23 @@ func cleanReason(reason string) (string, error) {
 // shift reads as missing, as it does to everyone but its Roster Managers
 // (Plan 4, D14).
 func publishedShift(ctx context.Context, tx pgx.Tx, id string) (roster.Shift, error) {
-	s, err := roster.GetShift(ctx, tx, id)
+	return readPublishedShift(ctx, tx, id, noLock)
+}
+
+// lockPublishedShift returns what publishedShift does, with the shift
+// locked until tx ends, so that a change of its holder or content waits
+// for tx, or tx waits for it and then sees it (D20).
+func lockPublishedShift(ctx context.Context, tx pgx.Tx, id string) (roster.Shift, error) {
+	return readPublishedShift(ctx, tx, id, forUpdate)
+}
+
+// readPublishedShift returns published shift id, read as mode says.
+func readPublishedShift(ctx context.Context, tx pgx.Tx, id string, mode lockMode) (roster.Shift, error) {
+	get := roster.GetShift
+	if mode == forUpdate {
+		get = roster.LockShift
+	}
+	s, err := get(ctx, tx, id)
 	if err != nil {
 		return roster.Shift{}, err
 	}
@@ -159,14 +175,15 @@ func active(ctx context.Context, tx pgx.Tx, id string) (people.Person, error) {
 // amount where the field is off (ErrOnTopOff) or out of bounds
 // (ErrInvalidOnTop), and a missing reason where one is required
 // (ErrReasonRequired) or a bad one (ErrInvalidReason). A Draft's shift, and
-// another organisation's, read as missing (AC-14). It writes in a
-// savepoint, so a refusal leaves tx usable, and records listing.released.
+// another organisation's, read as missing (AC-14). It locks the shift, so
+// a change of its holder waits for tx or is seen by it (D20). It writes in
+// a savepoint, so a refusal leaves tx usable, and records listing.released.
 func Release(ctx context.Context, tx pgx.Tx, holderID, shiftID string, offer Offer, now time.Time) (Listing, error) {
-	s, err := publishedShift(ctx, tx, shiftID)
+	s, err := lockPublishedShift(ctx, tx, shiftID)
 	if err != nil {
 		return Listing{}, err
 	}
-	if !strings.EqualFold(s.HolderID, holderID) {
+	if !isHolder(s, holderID) {
 		return Listing{}, ErrNotHolder
 	}
 	if _, err := active(ctx, tx, holderID); err != nil {
@@ -254,17 +271,19 @@ func Cancel(ctx context.Context, tx pgx.Tx, holderID, listingID string, now time
 	if err != nil {
 		return Listing{}, err
 	}
-	if l.Kind != KindRelease || !strings.EqualFold(s.HolderID, holderID) {
+	if l.Kind != KindRelease || !isHolder(s, holderID) {
 		return Listing{}, ErrNotHolder
 	}
 	return closeListing(ctx, tx, audit.Person(holderID), l, s, EventCancel, "listing_cancelled", now)
 }
 
-// closeListing moves listing l, of shift s, locked, to the state event e
-// leads to, cancelled or expired; declines its live requests with
-// declineReason; tells everyone involved but the actor; and records
-// listing.<state> as actor did it. A listing no longer active returns
-// ErrAlreadyDecided.
+// closeListing moves listing l, of shift s, to the state event e leads
+// to, cancelled or expired; declines its live requests with declineReason;
+// tells everyone involved but the actor; and records listing.<state> as
+// actor did it, with declineReason. A listing no longer active, or no
+// longer in the state l was read in, returns ErrAlreadyDecided and changes
+// nothing, so a caller that read l without lock cannot undo what another
+// action did since (AC-52).
 func closeListing(ctx context.Context, tx pgx.Tx, actor audit.Actor, l Listing, s roster.Shift, e Event, declineReason string,
 	now time.Time) (Listing, error) {
 	to, err := Next(l.Kind, l.State, e)
@@ -275,16 +294,20 @@ func closeListing(ctx context.Context, tx pgx.Tx, actor audit.Actor, l Listing, 
 	if err != nil {
 		return Listing{}, err
 	}
+	before := l.State
+	l, err = scanListing(tx.QueryRow(ctx, `
+		UPDATE listings SET state = $2, picked_request_id = NULL, closed_at = $3 WHERE id = $1 AND state = $4
+		RETURNING `+listingColumns, l.ID, to, now, before))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Listing{}, ErrAlreadyDecided
+	}
+	if err != nil {
+		return Listing{}, fmt.Errorf("close listing: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE trade_requests SET state = 'declined', reason = $2, closed_at = $3
 		WHERE listing_id = $1 AND state IN ('active', 'picked')`, l.ID, declineReason, now); err != nil {
 		return Listing{}, fmt.Errorf("decline requests: %w", err)
-	}
-	before := l.State
-	if l, err = scanListing(tx.QueryRow(ctx, `
-		UPDATE listings SET state = $2, picked_request_id = NULL, closed_at = $3 WHERE id = $1
-		RETURNING `+listingColumns, l.ID, to, now)); err != nil {
-		return Listing{}, fmt.Errorf("close listing: %w", err)
 	}
 	kind := notice.KindTradeCancelled
 	if to == Expired {
@@ -294,11 +317,17 @@ func closeListing(ctx context.Context, tx pgx.Tx, actor audit.Actor, l Listing, 
 		return Listing{}, err
 	}
 	err = record(ctx, tx, actor, "listing."+string(to), s, map[string]string{"listingId": l.ID, "state": string(before)},
-		map[string]string{"listingId": l.ID, "state": string(to)})
+		map[string]string{"listingId": l.ID, "state": string(to), "reason": declineReason})
 	if err != nil {
 		return Listing{}, err
 	}
 	return l, nil
+}
+
+// isHolder reports whether personID holds shift s: no one holds a vacancy,
+// so an empty ID never does.
+func isHolder(s roster.Shift, personID string) bool {
+	return personID != "" && strings.EqualFold(s.HolderID, personID)
 }
 
 // involvedIn returns everyone involved in listing l of shift s: its holder,

@@ -132,11 +132,19 @@ func TestAC15RostersAndShiftsAreStored(t *testing.T) {
 		if err != nil || changed.TypeID != f.night.ID || changed.Date != "2026-11-03" {
 			t.Errorf("Change = %+v, %v", changed, err)
 		}
+		if locked, err := roster.LockShift(ctx, tx, added[1].ID); err != nil || locked != changed {
+			t.Errorf("LockShift = %+v, %v; want %+v", locked, err, changed)
+		}
 		if err := roster.Remove(ctx, tx, []string{added[1].ID}); err != nil {
 			return err
 		}
 		if _, err := roster.GetShift(ctx, tx, added[1].ID); !errors.Is(err, db.ErrNotFound) {
 			t.Errorf("a removed shift = %v, want ErrNotFound", err)
+		}
+		for _, id := range []string{added[1].ID, "not-a-uuid"} {
+			if _, err := roster.LockShift(ctx, tx, id); !errors.Is(err, db.ErrNotFound) {
+				t.Errorf("LockShift(%q) = %v, want ErrNotFound", id, err)
+			}
 		}
 		if err := roster.Remove(ctx, tx, []string{added[1].ID}); !errors.Is(err, db.ErrNotFound) {
 			t.Errorf("removing it again = %v, want ErrNotFound", err)
@@ -261,6 +269,9 @@ func TestAC58AnotherOrganisationsRostersAreNotFound(t *testing.T) {
 		}
 		if _, err := roster.GetShift(ctx, tx, theirShift.ID); !errors.Is(err, db.ErrNotFound) {
 			t.Errorf("GetShift of another organisation = %v, want ErrNotFound", err)
+		}
+		if _, err := roster.LockShift(ctx, tx, theirShift.ID); !errors.Is(err, db.ErrNotFound) {
+			t.Errorf("LockShift of another organisation = %v, want ErrNotFound", err)
 		}
 		if err := roster.Remove(ctx, tx, []string{theirShift.ID}); !errors.Is(err, db.ErrNotFound) {
 			t.Errorf("Remove another organisation's shift = %v, want ErrNotFound", err)

@@ -232,10 +232,27 @@ func Shifts(ctx context.Context, tx pgx.Tx, rosterID string) ([]Shift, error) {
 
 // GetShift returns shift id, or an error wrapping db.ErrNotFound.
 func GetShift(ctx context.Context, tx pgx.Tx, id string) (Shift, error) {
+	return getShift(ctx, tx, id, false)
+}
+
+// LockShift returns shift id locked until tx ends, or an error wrapping
+// db.ErrNotFound. Whoever changes a shift's holder or content locks it
+// first, so a trade action that locks it sees what such a change did
+// (Plan 8, D20).
+func LockShift(ctx context.Context, tx pgx.Tx, id string) (Shift, error) {
+	return getShift(ctx, tx, id, true)
+}
+
+// getShift returns shift id, locked until tx ends when forUpdate is true.
+func getShift(ctx context.Context, tx pgx.Tx, id string, forUpdate bool) (Shift, error) {
 	if err := db.CheckID(id); err != nil {
 		return Shift{}, fmt.Errorf("shift: %w", err)
 	}
-	s, err := scanShift(tx.QueryRow(ctx, "SELECT "+shiftColumns+" FROM shifts WHERE id = $1", id))
+	q := "SELECT " + shiftColumns + " FROM shifts WHERE id = $1"
+	if forUpdate {
+		q += " FOR UPDATE"
+	}
+	s, err := scanShift(tx.QueryRow(ctx, q, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Shift{}, fmt.Errorf("shift %q: %w", id, db.ErrNotFound)
 	}

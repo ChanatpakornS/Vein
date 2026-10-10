@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ChanatpakornS/Vein/src/server/internal/audit"
 	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rules"
 )
@@ -40,3 +41,10 @@ func (c *Checker) Check(ctx context.Context, s roster.Shift, takerID, listingID 
 
 // Reset forgets what the checker has read.
 func (c *Checker) Reset() { c.c.reset() }
+
+// CloseListing runs closeListing, for the tests: l is taken as read, so a
+// test can pass a listing whose state has since moved.
+func CloseListing(ctx context.Context, tx pgx.Tx, actor audit.Actor, l Listing, s roster.Shift, e Event, declineReason string,
+	now time.Time) (Listing, error) {
+	return closeListing(ctx, tx, actor, l, s, e, declineReason, now)
+}
