@@ -383,6 +383,58 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/rules': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A track's rules at a unit, the root without unitId (AC-43, AC-44): for each settable rule the value that applies there, the unit it comes from (absent for the track's defaults) and whether that unit locked it, the bounds of its limit, and the unit's own row, if it has one. Needs org.manage at the unit; an unknown track or unit answers 404. */
+    get: operations['getRules'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/rules/{trackId}/defaults': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Start a track from the Nursing or the Medicine defaults of AC-44; needs org.manage at the root. Answers the track's rules at the root. */
+    put: operations['setRuleDefaults'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/rules/{trackId}/{unitId}/{rule}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Set a rule of a track at a unit, for the unit and its subtree, locked or not (AC-43). A check takes severity and limit, or for type_quota severity and quotas; a toggle takes on. Needs org.manage at the unit. A unit below a lock answers 409 rule_locked; a value out of bounds 422 rule_severity_invalid, rule_limit_invalid or rule_quota_invalid; an unknown rule 404. */
+    put: operations['setRule'];
+    post?: never;
+    /** Remove a unit's own row for a rule, so the unit inherits it again (AC-43); needs org.manage at the unit. */
+    delete: operations['clearRule'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/units/{id}/rosters/{month}': {
     parameters: {
       query?: never;
@@ -847,6 +899,53 @@ export interface components {
     };
     StepChange: {
       done: boolean;
+    };
+    /** @enum {string} */
+    RuleName:
+      'rest' | 'duty' | 'week' | 'days' | 'type_quota' | 'trade_quota' | 'reason' | 'on_top';
+    /** @enum {string} */
+    RuleSeverity: 'block' | 'override' | 'warn' | 'off';
+    /** @enum {string} */
+    RuleProfile: 'nursing' | 'medicine';
+    Quota: {
+      codes: string[];
+      max: number;
+    };
+    /** @description A check has severity and limit (minutes for rest, duty and week; days for days; trades for trade_quota), or for type_quota severity and quotas; a toggle has on. */
+    RuleValue: {
+      severity?: components['schemas']['RuleSeverity'];
+      limit?: number;
+      quotas?: components['schemas']['Quota'][];
+      on?: boolean;
+    };
+    Rule: components['schemas']['RuleValue'] & {
+      rule: components['schemas']['RuleName'];
+      /** Format: uuid */
+      from?: string;
+      locked: boolean;
+      min?: number;
+      max?: number;
+      own?: components['schemas']['RuleValue'] & {
+        locked: boolean;
+      };
+    };
+    RuleSettings: {
+      /** Format: uuid */
+      trackId: string;
+      /** Format: uuid */
+      unitId: string;
+      defaults: components['schemas']['RuleProfile'];
+      rules: components['schemas']['Rule'][];
+    };
+    RuleChange: {
+      severity?: components['schemas']['RuleSeverity'];
+      limit?: number;
+      quotas?: components['schemas']['Quota'][];
+      on?: boolean;
+      locked?: boolean;
+    };
+    RuleDefaults: {
+      defaults: components['schemas']['RuleProfile'];
     };
     /** @enum {string} */
     RosterStatus: 'none' | 'draft' | 'published';
@@ -1925,6 +2024,126 @@ export interface operations {
       403: components['responses']['Error'];
       404: components['responses']['Error'];
       413: components['responses']['Error'];
+    };
+  };
+  getRules: {
+    parameters: {
+      query: {
+        trackId: string;
+        unitId?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The rules */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RuleSettings'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+    };
+  };
+  setRuleDefaults: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        trackId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RuleDefaults'];
+      };
+    };
+    responses: {
+      /** @description The rules at the root */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RuleSettings'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  setRule: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        trackId: string;
+        unitId: string;
+        rule: components['schemas']['RuleName'];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RuleChange'];
+      };
+    };
+    responses: {
+      /** @description The rules at the unit */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RuleSettings'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  clearRule: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        trackId: string;
+        unitId: string;
+        rule: components['schemas']['RuleName'];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The rules at the unit */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RuleSettings'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
     };
   };
   getRoster: {

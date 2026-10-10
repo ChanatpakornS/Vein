@@ -236,6 +236,11 @@
     "assignee_inactive": "This person is switched off. Switch them back on before giving a role.",
     "cutoff_invalid": "The trade cutoff is 1 to {{max}} hours.",
     "language_invalid": "Pick Thai or English.",
+    "rule_severity_invalid": "Pick Block, Override, Warn or Off.",
+    "rule_limit_invalid": "This value is outside the rule's range.",
+    "rule_quota_invalid": "A quota has 1 to {{entries}} lines, each of 1 to {{codes}} different codes and at most {{days}} days.",
+    "rule_defaults_invalid": "Pick the Nursing or the Medicine defaults.",
+    "rule_locked": "A unit above has locked this rule, so it cannot be changed here.",
     "line_channel_invalid": "Check the channel ID (6 to 20 digits), the secret (32 characters, 0 to 9 and a to f) and the access token, as LINE shows them."
   },
   "admin": {

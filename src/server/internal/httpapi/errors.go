@@ -15,6 +15,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rosterimport"
+	"github.com/ChanatpakornS/Vein/src/server/internal/rules"
 	"github.com/ChanatpakornS/Vein/src/server/internal/shifttype"
 	"github.com/ChanatpakornS/Vein/src/server/internal/staffimport"
 	"github.com/ChanatpakornS/Vein/src/server/internal/track"
@@ -114,6 +115,13 @@ var refusals = []refusal{
 	{org.ErrInvalidCutoff, &apiError{status: http.StatusUnprocessableEntity, code: "cutoff_invalid",
 		params: map[string]any{"max": org.MaxTradeCutoffHours}}},
 	{org.ErrInvalidLanguage, &apiError{status: http.StatusUnprocessableEntity, code: "language_invalid"}},
+	{rules.ErrUnknownRule, errNotFound},
+	{rules.ErrInvalidSeverity, &apiError{status: http.StatusUnprocessableEntity, code: "rule_severity_invalid"}},
+	{rules.ErrInvalidLimit, &apiError{status: http.StatusUnprocessableEntity, code: "rule_limit_invalid"}},
+	{rules.ErrInvalidQuota, &apiError{status: http.StatusUnprocessableEntity, code: "rule_quota_invalid",
+		params: map[string]any{"entries": rules.MaxQuotas, "codes": rules.MaxQuotaCodes, "days": rules.MaxQuotaDays}}},
+	{rules.ErrInvalidProfile, &apiError{status: http.StatusUnprocessableEntity, code: "rule_defaults_invalid"}},
+	{rules.ErrLockedAbove, &apiError{status: http.StatusConflict, code: "rule_locked"}},
 	{line.ErrInvalidChannel, &apiError{status: http.StatusUnprocessableEntity, code: "line_channel_invalid"}},
 	{names.ErrEmpty, &apiError{status: http.StatusUnprocessableEntity, code: "name_required"}},
 	{names.ErrInvalid, &apiError{status: http.StatusUnprocessableEntity, code: "name_invalid"}},

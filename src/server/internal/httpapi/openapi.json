@@ -476,6 +476,84 @@
         }
       }
     },
+    "/rules": {
+      "get": {
+        "operationId": "getRules",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "A track's rules at a unit, the root without unitId (AC-43, AC-44): for each settable rule the value that applies there, the unit it comes from (absent for the track's defaults) and whether that unit locked it, the bounds of its limit, and the unit's own row, if it has one. Needs org.manage at the unit; an unknown track or unit answers 404.",
+        "parameters": [
+          { "name": "trackId", "in": "query", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "unitId", "in": "query", "required": false, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "The rules", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RuleSettings" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/rules/{trackId}/defaults": {
+      "put": {
+        "operationId": "setRuleDefaults",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Start a track from the Nursing or the Medicine defaults of AC-44; needs org.manage at the root. Answers the track's rules at the root.",
+        "parameters": [{ "name": "trackId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RuleDefaults" } } } },
+        "responses": {
+          "200": { "description": "The rules at the root", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RuleSettings" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/rules/{trackId}/{unitId}/{rule}": {
+      "put": {
+        "operationId": "setRule",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Set a rule of a track at a unit, for the unit and its subtree, locked or not (AC-43). A check takes severity and limit, or for type_quota severity and quotas; a toggle takes on. Needs org.manage at the unit. A unit below a lock answers 409 rule_locked; a value out of bounds 422 rule_severity_invalid, rule_limit_invalid or rule_quota_invalid; an unknown rule 404.",
+        "parameters": [
+          { "name": "trackId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "unitId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "rule", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/RuleName" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RuleChange" } } } },
+        "responses": {
+          "200": { "description": "The rules at the unit", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RuleSettings" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "delete": {
+        "operationId": "clearRule",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Remove a unit's own row for a rule, so the unit inherits it again (AC-43); needs org.manage at the unit.",
+        "parameters": [
+          { "name": "trackId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "unitId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "rule", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/RuleName" } }
+        ],
+        "responses": {
+          "200": { "description": "The rules at the unit", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RuleSettings" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/units/{id}/rosters/{month}": {
       "get": {
         "operationId": "getRoster",
@@ -1030,6 +1108,77 @@
         "required": ["done"],
         "additionalProperties": false,
         "properties": { "done": { "type": "boolean" } }
+      },
+      "RuleName": { "type": "string", "enum": ["rest", "duty", "week", "days", "type_quota", "trade_quota", "reason", "on_top"] },
+      "RuleSeverity": { "type": "string", "enum": ["block", "override", "warn", "off"] },
+      "RuleProfile": { "type": "string", "enum": ["nursing", "medicine"] },
+      "Quota": {
+        "type": "object",
+        "required": ["codes", "max"],
+        "additionalProperties": false,
+        "properties": {
+          "codes": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 4 },
+          "max": { "type": "integer", "minimum": 0, "maximum": 31 }
+        }
+      },
+      "RuleValue": {
+        "type": "object",
+        "description": "A check has severity and limit (minutes for rest, duty and week; days for days; trades for trade_quota), or for type_quota severity and quotas; a toggle has on.",
+        "properties": {
+          "severity": { "$ref": "#/components/schemas/RuleSeverity" },
+          "limit": { "type": "integer" },
+          "quotas": { "type": "array", "items": { "$ref": "#/components/schemas/Quota" } },
+          "on": { "type": "boolean" }
+        }
+      },
+      "Rule": {
+        "allOf": [
+          { "$ref": "#/components/schemas/RuleValue" },
+          {
+            "type": "object",
+            "required": ["rule", "locked"],
+            "properties": {
+              "rule": { "$ref": "#/components/schemas/RuleName" },
+              "from": { "type": "string", "format": "uuid" },
+              "locked": { "type": "boolean" },
+              "min": { "type": "integer" },
+              "max": { "type": "integer" },
+              "own": {
+                "allOf": [
+                  { "$ref": "#/components/schemas/RuleValue" },
+                  { "type": "object", "required": ["locked"], "properties": { "locked": { "type": "boolean" } } }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "RuleSettings": {
+        "type": "object",
+        "required": ["trackId", "unitId", "defaults", "rules"],
+        "properties": {
+          "trackId": { "type": "string", "format": "uuid" },
+          "unitId": { "type": "string", "format": "uuid" },
+          "defaults": { "$ref": "#/components/schemas/RuleProfile" },
+          "rules": { "type": "array", "items": { "$ref": "#/components/schemas/Rule" } }
+        }
+      },
+      "RuleChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "severity": { "$ref": "#/components/schemas/RuleSeverity" },
+          "limit": { "type": "integer" },
+          "quotas": { "type": "array", "items": { "$ref": "#/components/schemas/Quota" } },
+          "on": { "type": "boolean" },
+          "locked": { "type": "boolean" }
+        }
+      },
+      "RuleDefaults": {
+        "type": "object",
+        "required": ["defaults"],
+        "additionalProperties": false,
+        "properties": { "defaults": { "$ref": "#/components/schemas/RuleProfile" } }
       },
       "RosterStatus": { "type": "string", "enum": ["none", "draft", "published"] },
       "Roster": {
