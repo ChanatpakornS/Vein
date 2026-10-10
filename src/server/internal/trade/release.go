@@ -283,7 +283,7 @@ func Cancel(ctx context.Context, tx pgx.Tx, holderID, listingID string, now time
 	if !isHolder(s, holderID) {
 		return Listing{}, ErrNotHolder
 	}
-	return closeListing(ctx, tx, audit.Person(holderID), l, s, EventCancel, "listing_cancelled", now)
+	return closeListing(ctx, tx, audit.Person(holderID), l, s, EventCancel, DeclinedCancelled, now)
 }
 
 // closeListing moves listing l, of shift s, to the state event e leads
@@ -292,12 +292,19 @@ func Cancel(ctx context.Context, tx pgx.Tx, holderID, listingID string, now time
 // actor did it, with declineReason. A listing no longer active, or no
 // longer in the state l was read in, returns ErrAlreadyDecided and changes
 // nothing, so a caller that read l without lock cannot undo what another
-// action did since (AC-52).
+// action did since (AC-52). Requests are declined only with a reason: an
+// empty declineReason returns ErrReasonRequired and changes nothing.
 func closeListing(ctx context.Context, tx pgx.Tx, actor audit.Actor, l Listing, s roster.Shift, e Event, declineReason string,
 	now time.Time) (Listing, error) {
 	to, err := Next(l.Kind, l.State, e)
 	if err != nil {
 		return Listing{}, err
+	}
+	if declineReason, err = cleanReason(declineReason); err != nil {
+		return Listing{}, err
+	}
+	if declineReason == "" {
+		return Listing{}, ErrReasonRequired
 	}
 	involved, err := involvedIn(ctx, tx, l, s)
 	if err != nil {

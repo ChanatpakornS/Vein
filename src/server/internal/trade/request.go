@@ -1,0 +1,413 @@
+package trade
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ChanatpakornS/Vein/src/server/internal/audit"
+	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/notice"
+	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
+	"github.com/ChanatpakornS/Vein/src/server/internal/rules"
+)
+
+// Errors of requests and picks.
+var (
+	// ErrOwnShift reports a holder requesting their own shift.
+	ErrOwnShift = errors.New("the person holds the shift")
+	// ErrAlreadyRequested reports a person with a live request for the
+	// listing already (AC-28).
+	ErrAlreadyRequested = errors.New("the person already has a request for this listing")
+	// ErrRejectedBefore reports a person whose request for the listing an
+	// approver rejected: they cannot request it again (AC-39).
+	ErrRejectedBefore = errors.New("the person's request for this listing was rejected")
+	// ErrNotRequester reports someone withdrawing a request that is not
+	// theirs.
+	ErrNotRequester = errors.New("only the requester may withdraw a request")
+	// ErrBlocked reports a trade a check fails at Block: it cannot be
+	// requested, picked or approved (AC-38, AC-41).
+	ErrBlocked = errors.New("a rule blocks the trade")
+	// ErrNotEligible reports a request declined because its requester is
+	// no longer eligible for the shift (AC-53).
+	ErrNotEligible = errors.New("the requester is no longer eligible")
+	// ErrNoApprover reports a pick no one could decide: no approver is
+	// left at the shift's unit or above it once the holder and the picked
+	// requester are left out, and no Org Admin covering it is left either
+	// (AC-33, AC-34).
+	ErrNoApprover = errors.New("no one can approve this trade")
+)
+
+// The reasons Vein declines a request with (RequestDeclined), which the app
+// translates.
+const (
+	DeclinedCancelled   = "listing_cancelled"  // the listing was cancelled (AC-17, AC-30, AC-54)
+	DeclinedExpired     = "listing_expired"    // the cutoff came first (AC-31)
+	DeclinedTaken       = "listing_taken"      // another request was approved (AC-36)
+	DeclinedNotEligible = "not_eligible"       // the requester no longer passes AC-22 (AC-53)
+	DeclinedInactive    = "requester_inactive" // the requester was deactivated (AC-54)
+)
+
+// Reviewed is a live request with the rules' results for it now (AC-29).
+type Reviewed struct {
+	Request Request
+	Report  rules.Report
+}
+
+// MakeRequest asks for listing listingID for requesterID at now (AC-28),
+// after checking the trade: the rules run on the requester's whole
+// schedule after it (AC-42), and a Block failure refuses the request with
+// ErrBlocked and the report (AC-41). It returns the request and the
+// report. It refuses a listing no longer open (ErrAlreadyDecided), the
+// holder (ErrOwnShift), a person who is not active (ErrInactive), a shift
+// whose cutoff has passed (ErrCutoffPassed), a person an approver rejected
+// for it (ErrRejectedBefore, AC-39) and a second live request
+// (ErrAlreadyRequested). It holds the listing's lock (AC-52). The holder,
+// or a vacancy's approvers, are told; it records request.created.
+func MakeRequest(ctx context.Context, tx pgx.Tx, requesterID, listingID string, now time.Time) (Request, rules.Report, error) {
+	l, err := lock(ctx, tx, listingID)
+	if err != nil {
+		return Request{}, rules.Report{}, err
+	}
+	if l.State != Open {
+		return Request{}, rules.Report{}, ErrAlreadyDecided
+	}
+	s, err := publishedShift(ctx, tx, l.ShiftID)
+	if err != nil {
+		return Request{}, rules.Report{}, err
+	}
+	if isHolder(s, requesterID) {
+		return Request{}, rules.Report{}, ErrOwnShift
+	}
+	if _, err := active(ctx, tx, requesterID); err != nil {
+		return Request{}, rules.Report{}, err
+	}
+	if err := beforeCutoff(ctx, tx, s, now); err != nil {
+		return Request{}, rules.Report{}, err
+	}
+	var rejected, live bool
+	if err := tx.QueryRow(ctx, `
+		SELECT coalesce(bool_or(state = 'rejected'), false), coalesce(bool_or(state IN ('active', 'picked')), false)
+		FROM trade_requests WHERE listing_id = $1 AND requester_id = $2`, l.ID, requesterID).Scan(&rejected, &live); err != nil {
+		return Request{}, rules.Report{}, fmt.Errorf("make request: %w", err)
+	}
+	switch {
+	case rejected:
+		return Request{}, rules.Report{}, ErrRejectedBefore
+	case live:
+		return Request{}, rules.Report{}, ErrAlreadyRequested
+	}
+	c, err := newChecker(ctx, tx, now)
+	if err != nil {
+		return Request{}, rules.Report{}, err
+	}
+	report, err := c.check(ctx, s, requesterID, l.ID)
+	if err != nil {
+		return Request{}, rules.Report{}, err
+	}
+	if !report.CanRequest() {
+		return Request{}, report, ErrBlocked
+	}
+	r, err := scanRequest(tx.QueryRow(ctx, `
+		INSERT INTO trade_requests (listing_id, requester_id) VALUES ($1, $2) RETURNING `+requestColumns,
+		l.ID, requesterID))
+	if err != nil {
+		return Request{}, rules.Report{}, fmt.Errorf("make request: %w", err)
+	}
+	tell := []string{s.HolderID}
+	if l.Kind == KindVacancy {
+		if tell, err = Approvers(ctx, tx, c.rules.Tree(), s.UnitID, requesterID); err != nil {
+			return Request{}, rules.Report{}, err
+		}
+	}
+	if _, err := notice.About(ctx, tx, notice.KindTradeRequested, s.ID, nonEmpty(tell)); err != nil {
+		return Request{}, rules.Report{}, err
+	}
+	if err := record(ctx, tx, audit.Person(requesterID), "request.created", s, nil,
+		map[string]string{"listingId": l.ID, "requestId": r.ID, "requesterId": requesterID}); err != nil {
+		return Request{}, rules.Report{}, err
+	}
+	return r, report, nil
+}
+
+// nonEmpty returns ids without the empty ones, in a new slice.
+func nonEmpty(ids []string) []string { return without(ids, "") }
+
+// Withdraw withdraws request requestID for its requester, requesterID, at
+// now, before an approver decides it (AC-28): a picked request's listing
+// returns to OPEN. The holder is told, in the app only (AC-48). It refuses
+// someone else's request (ErrNotRequester) and one no longer live
+// (ErrAlreadyDecided, AC-52). It reads the request again under the
+// listing's lock, so a pick it races either waits for it or is seen by it:
+// no listing is left pending with a withdrawn pick. It records
+// request.withdrawn.
+func Withdraw(ctx context.Context, tx pgx.Tx, requesterID, requestID string, now time.Time) (Request, error) {
+	r, err := GetRequest(ctx, tx, requestID)
+	if err != nil {
+		return Request{}, err
+	}
+	l, err := lock(ctx, tx, r.ListingID)
+	if err != nil {
+		return Request{}, err
+	}
+	// Every change to a listing's requests holds the listing's lock, so
+	// this read sees the last one.
+	if r, err = GetRequest(ctx, tx, requestID); err != nil {
+		return Request{}, err
+	}
+	if requesterID == "" || !strings.EqualFold(r.RequesterID, requesterID) {
+		return Request{}, ErrNotRequester
+	}
+	if !r.State.Live() {
+		return Request{}, ErrAlreadyDecided
+	}
+	s, err := roster.GetShift(ctx, tx, l.ShiftID)
+	if err != nil {
+		return Request{}, err
+	}
+	before := r.State
+	if r.State == RequestPicked {
+		if err := unpick(ctx, tx, l, r.ID); err != nil {
+			return Request{}, err
+		}
+	}
+	if r, err = closeRequest(ctx, tx, r.ID, RequestWithdrawn, "", now); err != nil {
+		return Request{}, err
+	}
+	if _, err := notice.About(ctx, tx, notice.KindTradeWithdrawn, s.ID, nonEmpty([]string{s.HolderID})); err != nil {
+		return Request{}, err
+	}
+	if err := record(ctx, tx, audit.Person(requesterID), "request.withdrawn", s,
+		map[string]string{"requestId": r.ID, "state": string(before)},
+		map[string]string{"requestId": r.ID, "state": string(r.State)}); err != nil {
+		return Request{}, err
+	}
+	return r, nil
+}
+
+// unpick returns pending listing l, locked, whose picked request is
+// requestID, to OPEN, its pick dropped. A listing no longer in that state
+// returns ErrAlreadyDecided and changes nothing.
+func unpick(ctx context.Context, tx pgx.Tx, l Listing, requestID string) error {
+	to, err := Next(l.Kind, l.State, EventDrop)
+	if err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE listings SET state = $2, picked_request_id = NULL
+		WHERE id = $1 AND state = $3 AND picked_request_id = $4`, l.ID, to, l.State, requestID)
+	if err != nil {
+		return fmt.Errorf("unpick: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrAlreadyDecided
+	}
+	return nil
+}
+
+// closeRequest moves request id to state, a closed one, with reason, at
+// now, and returns it. A decline needs a reason (AC-53): one with none
+// returns ErrReasonRequired, and one that is not a valid reason
+// ErrInvalidReason, and changes nothing.
+func closeRequest(ctx context.Context, tx pgx.Tx, id string, state RequestState, reason string, now time.Time) (Request, error) {
+	reason, err := cleanReason(reason)
+	if err != nil {
+		return Request{}, err
+	}
+	if state == RequestDeclined && reason == "" {
+		return Request{}, ErrReasonRequired
+	}
+	r, err := scanRequest(tx.QueryRow(ctx, `
+		UPDATE trade_requests SET state = $2, reason = NULLIF($3, ''), closed_at = $4 WHERE id = $1
+		RETURNING `+requestColumns, id, state, reason, now))
+	if err != nil {
+		return Request{}, fmt.Errorf("close request: %w", err)
+	}
+	return r, nil
+}
+
+// Review returns listing listingID's live requests, oldest first, each
+// with the rules' results for it at now (AC-29), for its holder or an
+// approver to choose from. It first declines, with the reason, every
+// request whose requester is no longer active or eligible (AC-53, AC-54),
+// so it writes, and takes the listing's lock. A listing no longer active
+// has no live requests.
+func Review(ctx context.Context, tx pgx.Tx, listingID string, now time.Time) ([]Reviewed, error) {
+	l, err := lock(ctx, tx, listingID)
+	if err != nil {
+		return nil, err
+	}
+	s, err := roster.GetShift(ctx, tx, l.ShiftID)
+	if err != nil {
+		return nil, err
+	}
+	c, err := newChecker(ctx, tx, now)
+	if err != nil {
+		return nil, err
+	}
+	_, reviewed, err := recheck(ctx, tx, c, l, s)
+	return reviewed, err
+}
+
+// recheck runs the rules for every live request of listing l, locked, of
+// shift s, at c's time (AC-53): a request whose requester is no longer
+// active, or no longer passes AC-22's checks, is declined with the reason,
+// and its requester told; a picked one so declined returns the listing to
+// OPEN. It returns the listing as it now is and the requests still live,
+// with their reports. Rule failures other than eligibility leave a request
+// live: the holder or approver sees them (AC-29, AC-38). After each
+// decline it resets c, since it wrote.
+func recheck(ctx context.Context, tx pgx.Tx, c *checker, l Listing, s roster.Shift) (Listing, []Reviewed, error) {
+	requests, err := Requests(ctx, tx, l.ID)
+	if err != nil {
+		return Listing{}, nil, err
+	}
+	var out []Reviewed
+	for _, r := range requests {
+		if !r.State.Live() {
+			continue
+		}
+		reason := ""
+		var report rules.Report
+		if _, err := active(ctx, tx, r.RequesterID); errors.Is(err, ErrInactive) {
+			reason = DeclinedInactive
+		} else if err != nil {
+			return Listing{}, nil, err
+		} else if report, err = c.check(ctx, s, r.RequesterID, l.ID); err != nil {
+			return Listing{}, nil, err
+		} else if !eligible(report) {
+			reason = DeclinedNotEligible
+		}
+		if reason == "" {
+			out = append(out, Reviewed{Request: r, Report: report})
+			continue
+		}
+		if r.State == RequestPicked {
+			if err := unpick(ctx, tx, l, r.ID); err != nil {
+				return Listing{}, nil, err
+			}
+			l.State, l.PickedRequestID = Open, ""
+		}
+		if _, err := closeRequest(ctx, tx, r.ID, RequestDeclined, reason, c.now); err != nil {
+			return Listing{}, nil, err
+		}
+		c.reset()
+		if _, err := notice.About(ctx, tx, notice.KindTradeDeclined, s.ID, []string{r.RequesterID}); err != nil {
+			return Listing{}, nil, err
+		}
+		if err := record(ctx, tx, vein, "request.declined", s,
+			map[string]string{"requestId": r.ID, "state": string(r.State)},
+			map[string]string{"requestId": r.ID, "state": string(RequestDeclined), "reason": reason}); err != nil {
+			return Listing{}, nil, err
+		}
+	}
+	return l, out, nil
+}
+
+// eligible reports whether report has no failing eligibility result: the
+// taker passes AC-22's checks 1 to 3.
+func eligible(report rules.Report) bool {
+	for _, r := range report.Results {
+		if r.Rule == rules.Eligibility && !r.Passed {
+			return false
+		}
+	}
+	return true
+}
+
+// Pick picks request requestID of listing listingID for the shift's
+// holder, holderID, at now (AC-29): the listing moves to PENDING, and the
+// picked requester and the approvers it is routed to are told (AC-33,
+// AC-34). It refuses a vacancy (ErrWrongKind), a listing no longer open
+// (ErrAlreadyDecided, AC-52), which it checks before the holder, someone
+// who is not the holder (ErrNotHolder), a request of another listing
+// (db.ErrNotFound) or no longer active (ErrAlreadyDecided), a shift whose
+// cutoff has passed (ErrCutoffPassed), and a pick no one could approve
+// (ErrNoApprover), before it writes anything. Requests are then rechecked
+// (Review, AC-53): the request then declined returns ErrNotEligible, and
+// one a rule blocks ErrBlocked with the report (AC-41); the declines stay.
+// It records listing.picked.
+func Pick(ctx context.Context, tx pgx.Tx, holderID, listingID, requestID string, now time.Time) (Listing, rules.Report, error) {
+	l, err := lock(ctx, tx, listingID)
+	if err != nil {
+		return Listing{}, rules.Report{}, err
+	}
+	// The kind and the state first: when an approval has moved the shift
+	// on, the old holder's pick is the second action (AC-52).
+	to, err := Next(l.Kind, l.State, EventPick)
+	if err != nil {
+		return Listing{}, rules.Report{}, err
+	}
+	s, err := publishedShift(ctx, tx, l.ShiftID)
+	if err != nil {
+		return Listing{}, rules.Report{}, err
+	}
+	if !isHolder(s, holderID) {
+		return Listing{}, rules.Report{}, ErrNotHolder
+	}
+	r, err := GetRequest(ctx, tx, requestID)
+	if err != nil {
+		return Listing{}, rules.Report{}, err
+	}
+	if r.ListingID != l.ID {
+		return Listing{}, rules.Report{}, fmt.Errorf("request %q of listing %q: %w", requestID, listingID, db.ErrNotFound)
+	}
+	if r.State != RequestActive {
+		return Listing{}, rules.Report{}, ErrAlreadyDecided
+	}
+	if err := beforeCutoff(ctx, tx, s, now); err != nil {
+		return Listing{}, rules.Report{}, err
+	}
+	c, err := newChecker(ctx, tx, now)
+	if err != nil {
+		return Listing{}, rules.Report{}, err
+	}
+	approvers, err := Approvers(ctx, tx, c.rules.Tree(), s.UnitID, s.HolderID, r.RequesterID)
+	if err != nil {
+		return Listing{}, rules.Report{}, err
+	}
+	if len(approvers) == 0 {
+		return Listing{}, rules.Report{}, ErrNoApprover
+	}
+	_, live, err := recheck(ctx, tx, c, l, s)
+	if err != nil {
+		return Listing{}, rules.Report{}, err
+	}
+	var report *rules.Report
+	for i := range live {
+		if live[i].Request.ID == r.ID {
+			report = &live[i].Report
+		}
+	}
+	if report == nil {
+		return Listing{}, rules.Report{}, ErrNotEligible
+	}
+	if !report.CanRequest() {
+		return Listing{}, *report, ErrBlocked
+	}
+	if _, err := tx.Exec(ctx, "UPDATE trade_requests SET state = 'picked' WHERE id = $1", r.ID); err != nil {
+		return Listing{}, rules.Report{}, fmt.Errorf("pick: %w", err)
+	}
+	if l, err = scanListing(tx.QueryRow(ctx, `
+		UPDATE listings SET state = $2, picked_request_id = $3 WHERE id = $1 RETURNING `+listingColumns,
+		l.ID, to, r.ID)); err != nil {
+		return Listing{}, rules.Report{}, fmt.Errorf("pick: %w", err)
+	}
+	if _, err := notice.About(ctx, tx, notice.KindTradePicked, s.ID, append(approvers, r.RequesterID)); err != nil {
+		return Listing{}, rules.Report{}, err
+	}
+	if err := record(ctx, tx, audit.Person(holderID), "listing.picked", s,
+		map[string]string{"listingId": l.ID, "state": string(Open)},
+		map[string]string{"listingId": l.ID, "state": string(to), "requestId": r.ID, "takerId": r.RequesterID}); err != nil {
+		return Listing{}, rules.Report{}, err
+	}
+	return l, *report, nil
+}
+
+// vein is the actor of what Vein does by itself: declining a request no
+// longer eligible (AC-53) and expiring a listing (AC-31).
+var vein = audit.Actor{Kind: audit.ActorSystem, Name: "Vein"}

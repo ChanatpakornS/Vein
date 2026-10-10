@@ -48,3 +48,8 @@ func CloseListing(ctx context.Context, tx pgx.Tx, actor audit.Actor, l Listing, 
 	now time.Time) (Listing, error) {
 	return closeListing(ctx, tx, actor, l, s, e, declineReason, now)
 }
+
+// CloseRequest runs closeRequest, for the tests.
+func CloseRequest(ctx context.Context, tx pgx.Tx, id string, state RequestState, reason string, now time.Time) (Request, error) {
+	return closeRequest(ctx, tx, id, state, reason, now)
+}
