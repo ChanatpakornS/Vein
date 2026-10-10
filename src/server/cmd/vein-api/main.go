@@ -14,7 +14,12 @@
 //	                  rebuild) or, in development, proxied to the Next dev
 //	                  server on this machine at VEIN_WEB_DEV_URL, if either
 //	                  is set; with the dev proxy, VEIN_ADDR must be a
-//	                  loopback address and defaults to 127.0.0.1:8080
+//	                  loopback address and defaults to 127.0.0.1:8080;
+//	                  with VEIN_TLS_CACHE_DIR set, it serves HTTPS on
+//	                  VEIN_HTTPS_ADDR (default :443) with Let's Encrypt
+//	                  certificates for each organisation's address, and
+//	                  VEIN_ADDR (default :80) only answers the certificate
+//	                  challenges and redirects to HTTPS
 //	vein-api migrate  apply the database migrations, connecting as the
 //	                  schema owner from VEIN_MIGRATE_URL
 //	vein-api version  print the build's version
@@ -57,6 +62,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/httpapi"
 	"github.com/ChanatpakornS/Vein/src/server/internal/line"
+	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 )
 
 // shutdownTimeout bounds how long serve waits for requests in flight once
@@ -208,6 +214,10 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
+	tlsOn, err := readTLSSettings(getenv, deps.BaseDomain)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
 	addr, err := listenAddr(getenv)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
@@ -225,6 +235,9 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 	// waits for requests using it.
 	defer pool.Close()
 
+	if tlsOn != nil {
+		return serveTLS(ctx, tlsOn, deps, listen, ready)
+	}
 	ln, err := listen(ctx, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
@@ -234,6 +247,31 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 	}
 	slog.InfoContext(ctx, "vein-api: serving", "version", version, "addr", ln.Addr().String())
 	return serveOn(ctx, ln, httpapi.NewServer(deps), shutdownTimeout)
+}
+
+// serveTLS serves deps over HTTPS on s's addresses, with certificates for
+// each organisation's address (see hostPolicy), until ctx ends. ready, if
+// not nil, gets the HTTPS address.
+func serveTLS(ctx context.Context, s *tlsSettings, deps httpapi.Deps, listen listenFunc, ready func(addr string)) error {
+	m := s.manager(hostPolicy(deps.BaseDomain, func(ctx context.Context, slug string) error {
+		_, err := org.IDBySlug(ctx, deps.Pool, slug)
+		return err
+	}))
+	httpsLn, err := listen(ctx, "tcp", s.httpsAddr)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	httpLn, err := listen(ctx, "tcp", s.httpAddr)
+	if err != nil {
+		_ = httpsLn.Close() // never served; the listen error is the one to report
+		return fmt.Errorf("serve: %w", err)
+	}
+	if ready != nil {
+		ready(httpsLn.Addr().String())
+	}
+	slog.InfoContext(ctx, "vein-api: serving", "version", version,
+		"https", httpsLn.Addr().String(), "http", httpLn.Addr().String())
+	return serveTLSOn(ctx, httpLn, httpsLn, m.HTTPHandler(nil), httpapi.NewServer(deps), m.TLSConfig(), shutdownTimeout)
 }
 
 // serverDeps returns the server's settings: the pool, the base domain from

@@ -82,3 +82,40 @@ file `PGPASSFILE` names (`host:port:database:user:password`, mode 0600).
 `TestAC60ABackupRestoresIntoAnEmptyDatabase` makes a production-shaped
 database with `sql/roles.sql`, backs it up, restores it into a second one,
 and serves that as `vein_app`.
+
+## HTTPS
+
+`vein-api` terminates TLS itself, with no proxy in front: with
+`VEIN_TLS_CACHE_DIR` set it gets a Let's Encrypt certificate for each
+organisation's address, `<slug>.<base domain>`, the first time someone
+opens it, and renews it before it expires. It listens on `:443` for HTTPS
+and on `:80` for Let's Encrypt's challenges, sending every other request
+to HTTPS. A name that is not an organisation's address gets no
+certificate, so wildcard DNS cannot make it spend the domain's quota.
+Every HTTPS answer carries `Strict-Transport-Security: max-age=63072000`.
+
+DNS needs one wildcard record, `*.<base domain>`, pointing at the server
+(see Hosting). A new organisation needs no DNS or certificate step:
+`vein-api create-org`, then open its address.
+
+Let's Encrypt is not yet the user's decision (open question 8 in
+`docs/raw/2026-10-10-plan-6-open-questions-defaults.md`). Until it is,
+leave `VEIN_TLS_CACHE_DIR` unset on any real server.
+
+**(human)** Once the user approves Let's Encrypt, turn HTTPS on:
+
+1. Set `VEIN_TLS_CACHE_DIR` to a directory that survives restarts and only
+   the serving user can read, `VEIN_ACME_EMAIL` to the operator's address,
+   and `VEIN_ACME_DIRECTORY` to Let's Encrypt's staging directory,
+   `https://acme-staging-v02.api.letsencrypt.org/directory`. Restart, and
+   check that `curl -k https://<slug>.<base domain>/healthz` answers.
+2. Unset `VEIN_ACME_DIRECTORY`, delete the cache directory's contents and
+   restart. Check that `https://<slug>.<base domain>/healthz` answers with
+   no `-k`, and record the date of the approval and of this step in the
+   go-live record.
+
+`TestServeTLSOnServesHTTPSWithHSTSAndSendsHTTPThere` serves a self-signed
+certificate and checks HSTS and the redirect;
+`TestServeOverHTTPSRefusesACertificateForAnUnknownAddress` checks that a
+name with no organisation fails the handshake before any certificate
+authority is asked. No test contacts Let's Encrypt.
