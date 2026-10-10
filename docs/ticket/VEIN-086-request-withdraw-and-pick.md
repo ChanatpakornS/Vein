@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 5)
 acs: [AC-28, AC-29, AC-41, AC-52, AC-53]
 deferred: []
 depends_on: [VEIN-085]
-status: dev
+status: done
 ---
 
 # VEIN-086 — Request, withdraw and pick
@@ -98,6 +98,47 @@ All four review notes are in and tested, the checks below pass, and the work is 
 **Not done:** None. No packages added; nothing pushed.
 
 
+### Round 2
+
+I fixed all three blocking items and committed them in one commit. None of the fixes conflicts with QA's tests: QA's file is untouched and passes, so nothing was held back and there is no held diff.
+
+**Commits:** `9ffecbf` VEIN-086 fix: refuse undecidable vacancy requests, tell approvers on reopen, guard request state
+
+**Files:**
+- /home/user/Vein/src/server/internal/trade/request.go
+- /home/user/Vein/src/server/internal/trade/state.go
+- /home/user/Vein/src/server/internal/trade/export_test.go
+- /home/user/Vein/src/server/internal/trade/request_round2_test.go (new)
+
+**Checks** (run in `src/server`, this round):
+- `gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, all 21 packages ok (trade 14.1s)
+- Query of `pg_roles` and `pg_database` for `vein_scratch_%` → exit 0, no rows
+- Each new test failed for the expected reason before its fix. I then removed each guard in turn: the empty-approver check in MakeRequest, the live-state guard in closeRequest, the active-state guard on the update to picked, and the reopen notice and audit record. Every removal made the new tests fail. `request.go` is back to the committed version.
+
+**Feedback addressed:**
+- **1. A vacancy request nobody can decide is accepted.** MakeRequest now works out a vacancy's approvers before the rule check and the insert, and returns `ErrNoApprover` when there are none.
+  - Test: `TestAC28AVacancyRequestNobodyCanDecideIsRefused`. Oli requests a Ward 3A vacancy, gets `ErrNoApprover`, and no request row is stored.
+- **2. No one is told when a pending listing reopens.** There is a new helper, `reopen(ctx, tx, actor, tree, l, s, r, kind)`. It calls `unpick`, tells the routed approvers (`Approvers(tree, s.UnitID, s.HolderID, r.RequesterID)`), and records `listing.reopened` with before `{state: pending, requestId}` and after `{state: open}`.
+  - Withdraw uses it with `KindTradeWithdrawn` and the requester as actor. recheck uses it with `KindTradeDeclined` and actor `vein`.
+  - Withdrawing a vacancy request now tells the vacancy's approvers instead of the empty holder.
+  - Tests: `TestAC28APendingListingReopensWithItsApproversTold` covers withdraw, recheck decline, and an unpicked withdrawal that reopens nothing. `TestAC28AVacancyWithdrawalTellsTheApprovers` covers the vacancy case.
+- **3. closeRequest and the update to picked have no state guard.**
+  - closeRequest returns a wrapped `errNotClosed` for a target that is not a closed state; there is a new `RequestState.Closed()` in state.go.
+  - Its UPDATE now has `AND state IN ('active','picked')`, and no rows maps to `ErrAlreadyDecided`.
+  - The update to picked moved into `pickRequest`, with `AND state = 'active'` and a RowsAffected check that returns `ErrAlreadyDecided`.
+  - Test: `TestAC52ARequestIsClosedOnlyWhileLive`. Rejecting a withdrawn request is refused, the request stays withdrawn, and Cat may still request again. Closing into active, picked or an unknown state is refused. Picking a withdrawn request is refused.
+
+**Plan deviations:**
+- `unpick` now returns `(State, error)`, so `reopen` can record the state it moved to. Only `reopen` calls it. The signatures you asked me to keep (lock, closeListing, closeRequest, publishedShift) are unchanged.
+- In Withdraw and recheck, the request is now closed before the listing is reopened, so the audit order is `request.withdrawn` or `request.declined`, then `listing.reopened`. In recheck, `c.reset()` now runs after the reopen, which is the last write.
+- There is no notice kind for "reopened", and adding one would need a migration. So approvers get the existing `trade.withdrawn` or `trade.declined` kind.
+- export_test.go gains two hooks so the tests can reach the unexported code: `ErrNotClosed` (an alias of `errNotClosed`) and `PickRequest`.
+- In MakeRequest, a vacancy with no approver returns `ErrNoApprover` before the rule check. A request that is both blocked and undecidable therefore gets `ErrNoApprover`, not `ErrBlocked` with the report. Pick does the same: it finds the approvers before the recheck.
+
+**Not done:** Review 4 (Pick's declines and committing on error) was carried to VEIN-091, as instructed. No packages added; nothing pushed.
+
 ## QA
 
 ### Round 1
@@ -173,3 +214,12 @@ QA verdict: PASS (8b00208, 11 tests). All four carried review items are covered.
 **Non-blocking, recorded**
 - A request declined as not eligible may be made again. The story says nothing about this.
 
+### Round 2
+
+Verified by the orchestrator at `9ffecbf`. All three blocking items are fixed, with tests, and QA's acceptance file is unchanged and passes.
+
+- `gofmt -l .` printed nothing, `go vet ./...` exit 0, `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` all 21 packages ok
+- `ac_coverage.py --ticket VEIN-086 --check`: pass 5, fail 0, Check: PASS
+- No `vein_scratch_%` roles or databases left
+
+No blocking items remain. Recorded for the story review: approvers of a reopened listing get the existing `trade.withdrawn` or `trade.declined` notice kind, since no "reopened" kind exists.
