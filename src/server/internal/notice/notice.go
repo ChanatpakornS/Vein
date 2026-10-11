@@ -1,11 +1,17 @@
-// Package notice keeps the in-app notices Vein gives a person: that a
-// roster of one of their units was published (AC-14), and what happened to
-// a trade they are part of (Plan 8). Plan 9 sends them over LINE as well.
+// Package notice keeps the notices Vein gives a person: that a roster of
+// one of their units was published (AC-14), what happened to a trade they
+// are part of (Plan 8), that a trade waits on them before its cutoff, and
+// their daily digest (AC-47, AC-49). Every notice is in the app; each kind
+// LINE carries also waits, as an outbox row, for internal/notify to send it
+// to the person's linked LINE account.
 package notice
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -53,7 +59,30 @@ const (
 	// KindShiftFlagged tells a Roster Manager that a rostered shift's
 	// holder was deactivated (AC-54).
 	KindShiftFlagged Kind = "shift.flagged"
+	// KindTradeReminder tells the holder, or the routed approvers, that a
+	// trade waiting on them reaches its cutoff in 12 hours (AC-47).
+	KindTradeReminder Kind = "trade.reminder"
 )
+
+// KindDigest is a person's daily digest of the new listings and vacancies
+// they can book (AC-49). It names no shift; Digest lists them.
+const KindDigest Kind = "digest.daily"
+
+// inAppOnly are the kinds LINE never carries: a withdrawn request (AC-48)
+// and a Roster Manager's flag, which AC-47 does not list.
+var inAppOnly = []Kind{KindTradeWithdrawn, KindShiftFlagged}
+
+// ByLINE reports whether LINE carries notices of kind k, besides the app.
+func (k Kind) ByLINE() bool { return !slices.Contains(inAppOnly, k) }
+
+// pushState is the push_state a new notice of kind k starts in: pending
+// for LINE, none for the app alone (migration 0021).
+func pushState(k Kind) string {
+	if k.ByLINE() {
+		return "pending"
+	}
+	return "none"
+}
 
 // Notice is one notice to one person.
 type Notice struct {
@@ -66,7 +95,9 @@ type Notice struct {
 	Month    string
 	// ShiftID is the shift a notice about a trade is about; empty once the
 	// shift is deleted.
-	ShiftID   string
+	ShiftID string
+	// Count is how many listings a digest names; 0 for other kinds.
+	Count     int
 	CreatedAt time.Time
 	// ReadAt is when the person read the notice; zero while it is unread.
 	ReadAt time.Time
@@ -84,12 +115,12 @@ func RosterPublished(ctx context.Context, tx pgx.Tx, rosterID string) (int, erro
 		return 0, fmt.Errorf("notify roster published: %w", err)
 	}
 	tag, err := tx.Exec(ctx, `
-		INSERT INTO notifications (person_id, kind, roster_id)
-		SELECT DISTINCT p.id, $2, r.id
+		INSERT INTO notifications (person_id, kind, roster_id, push_state)
+		SELECT DISTINCT p.id, $2, r.id, $3
 		FROM rosters r
 		JOIN memberships m ON m.org_id = r.org_id AND m.unit_id = r.unit_id
 		JOIN persons p ON p.org_id = m.org_id AND p.id = m.person_id AND p.active
-		WHERE r.id = $1`, rosterID, string(KindRosterPublished))
+		WHERE r.id = $1`, rosterID, string(KindRosterPublished), pushState(KindRosterPublished))
 	if err != nil {
 		return 0, fmt.Errorf("notify roster published: %w", err)
 	}
@@ -113,14 +144,76 @@ func About(ctx context.Context, tx pgx.Tx, kind Kind, shiftID string, personIDs 
 		return 0, nil
 	}
 	tag, err := tx.Exec(ctx, `
-		INSERT INTO notifications (person_id, kind, shift_id)
-		SELECT p.id, $2, s.id
+		INSERT INTO notifications (person_id, kind, shift_id, push_state)
+		SELECT p.id, $2, s.id, $4
 		FROM persons p JOIN shifts s ON s.org_id = p.org_id AND s.id = $1
-		WHERE p.id = ANY ($3::uuid[]) AND p.active`, shiftID, string(kind), personIDs)
+		WHERE p.id = ANY ($3::uuid[]) AND p.active`, shiftID, string(kind), personIDs, pushState(kind))
 	if err != nil {
 		return 0, fmt.Errorf("notify %s: %w", kind, err)
 	}
 	return int(tag.RowsAffected()), nil
+}
+
+// MaxDigested is the most listings one digest names; Digest counts the
+// rest.
+const MaxDigested = 10
+
+// digestPayload is a digest's payload column (migration 0021).
+type digestPayload struct {
+	ShiftIDs []string `json:"shiftIds"`
+	Total    int      `json:"total"`
+}
+
+// Digest gives active person personID their daily digest (AC-49): the
+// first MaxDigested of shiftIDs, the shifts of the listings they can book,
+// soonest first, and how many there are in all. It reports whether it gave
+// one: an empty shiftIDs or an inactive person gives none. An ID that is
+// not a UUID returns an error wrapping db.ErrNotFound.
+func Digest(ctx context.Context, tx pgx.Tx, personID string, shiftIDs []string) (bool, error) {
+	if err := db.CheckID(personID); err != nil {
+		return false, fmt.Errorf("notify digest: %w", err)
+	}
+	for _, id := range shiftIDs {
+		if err := db.CheckID(id); err != nil {
+			return false, fmt.Errorf("notify digest: shift: %w", err)
+		}
+	}
+	if len(shiftIDs) == 0 {
+		return false, nil
+	}
+	// The error is ignored because a struct of strings and an int always
+	// marshals.
+	payload, _ := json.Marshal(digestPayload{ShiftIDs: shiftIDs[:min(len(shiftIDs), MaxDigested)], Total: len(shiftIDs)})
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO notifications (person_id, kind, payload, push_state)
+		SELECT p.id, $2, $3, $4 FROM persons p WHERE p.id = $1 AND p.active`,
+		personID, string(KindDigest), payload, pushState(KindDigest))
+	if err != nil {
+		return false, fmt.Errorf("notify digest: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// DigestShifts returns the shift IDs digest notice id names, in its order,
+// and how many listings it counted. A notice that is not a digest, or not
+// the organisation's, names none.
+func DigestShifts(ctx context.Context, tx pgx.Tx, id string) (shiftIDs []string, total int, err error) {
+	if db.CheckID(id) != nil {
+		return nil, 0, nil
+	}
+	var raw []byte
+	err = tx.QueryRow(ctx, "SELECT payload FROM notifications WHERE id = $1 AND kind = $2", id, string(KindDigest)).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, 0, nil
+	}
+	if err != nil {
+		return nil, 0, fmt.Errorf("read digest: %w", err)
+	}
+	var p digestPayload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, 0, fmt.Errorf("read digest: %w", err)
+	}
+	return p.ShiftIDs, p.Total, nil
 }
 
 // List returns MaxListed of person personID's notices, unread first, then
@@ -133,7 +226,8 @@ func List(ctx context.Context, tx pgx.Tx, personID string) (list []Notice, unrea
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT n.id::text, n.kind, coalesce(n.roster_id::text, ''), coalesce(r.unit_id::text, ''),
-		       coalesce(to_char(r.month, 'YYYY-MM'), ''), coalesce(n.shift_id::text, ''), n.created_at, n.read_at
+		       coalesce(to_char(r.month, 'YYYY-MM'), ''), coalesce(n.shift_id::text, ''),
+		       coalesce((n.payload->>'total')::int, 0), n.created_at, n.read_at
 		FROM notifications n
 		LEFT JOIN rosters r ON r.org_id = n.org_id AND r.id = n.roster_id
 		WHERE n.person_id = $1
@@ -145,7 +239,7 @@ func List(ctx context.Context, tx pgx.Tx, personID string) (list []Notice, unrea
 	list, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Notice, error) {
 		var n Notice
 		var read *time.Time
-		err := row.Scan(&n.ID, &n.Kind, &n.RosterID, &n.UnitID, &n.Month, &n.ShiftID, &n.CreatedAt, &read)
+		err := row.Scan(&n.ID, &n.Kind, &n.RosterID, &n.UnitID, &n.Month, &n.ShiftID, &n.Count, &n.CreatedAt, &read)
 		if read != nil {
 			n.ReadAt = *read
 		}

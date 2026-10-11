@@ -140,6 +140,21 @@ var reviewedDefiners = map[string]definer{
 			"l.org_id AND s.id = l.shift_id JOIN public.orgs o ON o.id = l.org_id WHERE l.state IN ('open', 'pending') AND " +
 			"s.starts_at - make_interval(hours => o.trade_cutoff_hours) <= p_now ",
 		returns: "uuid[]"},
+	// The organisations with a notice to push, a listing to remind about
+	// or a digest due, for the notifier; only their IDs, in an array
+	// (migration 0021).
+	"public.orgs_with_notice_work(timestamp with time zone)": {
+		source: " SELECT coalesce(array_agg(DISTINCT w.org_id), '{}') FROM (SELECT n.org_id FROM public.notifications n WHERE " +
+			"n.push_state IN ('pending', 'sending') AND coalesce(n.push_after, '-infinity') <= p_now UNION ALL SELECT " +
+			"l.org_id FROM public.listings l JOIN public.shifts s ON s.org_id = l.org_id AND s.id = l.shift_id JOIN " +
+			"public.orgs o ON o.id = l.org_id WHERE l.state IN ('open', 'pending') AND l.reminded_at IS NULL AND " +
+			"s.starts_at - make_interval(hours => o.trade_cutoff_hours + 12) <= p_now AND s.starts_at - " +
+			"make_interval(hours => o.trade_cutoff_hours) > p_now AND (l.state = 'pending' OR EXISTS (SELECT 1 FROM " +
+			"public.trade_requests r WHERE r.org_id = l.org_id AND r.listing_id = l.id AND r.state = 'active')) UNION ALL " +
+			"SELECT d.org_id FROM public.digest_subscriptions d JOIN public.orgs o ON o.id = d.org_id WHERE (p_now AT TIME " +
+			"ZONE o.time_zone)::time >= d.send_at AND (d.last_sent_on IS NULL OR d.last_sent_on < (p_now AT TIME ZONE " +
+			"o.time_zone)::date)) w ",
+		returns: "uuid[]"},
 }
 
 // appendOnlyTables are the tenant tables whose rows are never changed or
