@@ -533,3 +533,37 @@ func lockableOrg(t *testing.T, pool *db.AppPool) string {
 	}
 	return o.ID
 }
+
+// Scratch gives a test a migrated database of its own, as the schema owner,
+// so a test that changes the schema locks none of the shared database's
+// tables; the database is dropped when the test ends.
+func TestScratchIsAMigratedDatabaseDroppedAtTheEnd(t *testing.T) {
+	ctx := context.Background()
+	var name string
+	t.Run("a migrated database of its own", func(t *testing.T) {
+		pool := testdb.Scratch(t)
+		if err := pool.QueryRow(ctx, "SELECT current_database()").Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(name, "vein_scratch_") {
+			t.Errorf("database = %q, want a vein_scratch_ database", name)
+		}
+		var applied, want int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&applied); err != nil {
+			t.Fatal(err)
+		}
+		if err := testdb.Admin(t).QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&want); err != nil {
+			t.Fatal(err)
+		}
+		if applied != want || applied == 0 {
+			t.Errorf("%d migrations applied, want %d", applied, want)
+		}
+	})
+	var left bool
+	if err := testdb.Admin(t).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left {
+		t.Errorf("scratch database %s left after its test", name)
+	}
+}
