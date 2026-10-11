@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 7)
 acs: [AC-32, AC-40]
 deferred: []
 depends_on: [VEIN-087]
-status: dev
+status: done
 ---
 
 # VEIN-088 — Post vacancies and reassign in an emergency
@@ -105,6 +105,72 @@ VEIN-088 is in, test-first, in one commit. All checks pass and no `vein_scratch_
 - Over the API → Task 11; screens → Task 14.
 
 
+### Round 2
+
+Both blocking items and all three ride-along items are fixed, test first. Everything except blocking item 2 is committed. Item 2 is held uncommitted because it breaks QA's file until QA changes 5 lines, listed below. With those 5 lines applied as a scratch edit, the full suite passed. I then reverted the scratch edit.
+
+**Commits:** `7912f40` VEIN-088 fix: reassigner not told of the expiry, declines recorded, vacancy touches roster
+
+**Held, not committed:** /tmp/claude-0/-home-user-Vein/7106330e-5570-5329-9fb0-e141f6421103/scratchpad/vein088_held.diff
+- It is blocking item 2: `Candidates` gains `approverID`.
+- It touches only `src/server/internal/trade/reassign.go` and `reassign_test.go`, and is still in the working tree.
+
+**Files:**
+- /home/user/Vein/src/server/internal/trade/reassign.go
+- /home/user/Vein/src/server/internal/trade/vacancy.go
+- /home/user/Vein/src/server/internal/trade/export_test.go
+- /home/user/Vein/src/server/internal/trade/reassign_round2_test.go (new)
+- /home/user/Vein/src/server/internal/trade/reassign_test.go (held diff only)
+
+**Checks** (from src/server; Postgres was already up):
+- For 7912f40, run before committing it:
+  - `gofmt -l .` → exit 0, prints nothing
+  - `go vet ./...` → exit 0
+  - `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → 21 of 21 packages ok
+- With the held diff plus the scratch edit of QA's file:
+  - `gofmt -l .` → exit 0, prints nothing
+  - `go vet ./...` → exit 0
+  - `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, 21 of 21 packages ok
+- psql query for `vein_scratch_%` roles and databases → exit 0, none left
+
+**Saw red first:**
+- The 4 new tests in `reassign_round2_test.go` each failed for the expected reason:
+  - Pat went from 1 to 2 notices about the shift, and `listing.expired` was recorded by `system`.
+  - There were no `request.declined` rows.
+  - `RollbackOnly` (a stub at that point) returned nil.
+  - The revision stayed 2 instead of 3, and `Touch` at the old revision succeeded.
+- The `Candidates` test stopped at compile on the old signature.
+
+**Feedback addressed:**
+1. **Blocking 1:** Reassign now expires the listing as `audit.Person(approverID)`, through a new `expireFor` helper, instead of the `vein` system actor. `TestAC40TheReassignerIsNotToldOfTheExpiry` covers two cases:
+   - A vacancy listing with a request from Dee, routed to Pat: Pat gets no new notice of any kind about the shift, and `listing.expired` is recorded by Pat.
+   - A pending release (Ann picked Cat): Pat gets no new notice.
+2. **Blocking 2 (held):** the signature is now `Candidates(ctx, tx, approverID, shiftID, now)`. It checks `approverID` and leaves that person out.
+   - `TestAC40AnApproverReassignsAShift` now has a table covering both sides: Pat's list is Cat, Dee, Oli, Sam, and Sam's list is Cat, Dee, Oli, Pat.
+   - The fixture helper `candidates(t, shiftID, now)` keeps its signature and now asks as Pat. A new `candidatesFor(t, approver, …)` takes any approver. Because of this, QA's lines 165 and 170 need no change.
+3. **Ride-along 3:** every error after Reassign's first write goes through a new `rollbackOnly(op, err)`.
+   - An error that `KeepsWrites` would keep is wrapped with `%v`, with a comment saying why. Any other error is wrapped with `%w`, so `ErrAlreadyDecided` and database errors keep their identity.
+   - Covered by `TestReassignErrorsAfterAWriteAreNeverKept`, through the export hook `RollbackOnly`.
+4. **Ride-along 4:** PostVacancy calls `roster.Touch(ctx, tx, r.ID, r.Revision)` after `AddVacancy`. `TestAC32PostVacancyTouchesTheRoster` shows the revision goes up by one and a Touch at the old revision returns `ErrStaleRoster`.
+5. **Ride-along 5:** `expireFor` records `request.declined` by the approver, with reason `listing_expired`, for each request that was live before the expiry. `TestAC40ReassignRecordsEachDeclinedRequest` covers it with two requests.
+
+**QA lines that must change** in /home/user/Vein/src/server/internal/trade/vacancy_reassign_qa_acceptance_test.go (all 5 confirmed passing as a scratch edit):
+- Line 29: `trade.Candidates(ctx, tx, shiftID, now)` → `trade.Candidates(ctx, tx, f.pat.ID, shiftID, now)`. This is the new argument; Pat is the approver QA's tests reassign with.
+- Line 147: `trade.Candidates(ctx, tx, shift, urgent)` → `trade.Candidates(ctx, tx, f.pat.ID, shift, urgent)`
+- Line 241: the expected list changes because the approver is now left out: `want := []string{"Cat", "Oli", "Pat", "Sam", "Dee"}` → `want := []string{"Cat", "Oli", "Sam", "Dee"}`
+- Line 251: `cs[3]` → `cs[2]` (Sam, NeedOverride)
+- Line 254: `cs[4]` → `cs[3]` (Dee, Blocked)
+- Lines 165 and 170 use the developer helper `f.candidates`, which is unchanged, so they stay as they are.
+
+**Plan deviations:**
+- The review's `%v` wrap for ride-along 3 would also hide `ErrAlreadyDecided`, so `rollbackOnly` uses `%v` only for errors `KeepsWrites` would keep.
+- The `request.declined` rows give reason `listing_expired`, to match the reason stored on the requests.
+
+**Not done:**
+- The held diff (blocking 2) is uncommitted until QA updates the 5 lines above.
+- The old holder still gets both `trade.expired` and `shift.reassigned` (the review mentions this; it is not in the feedback list).
+- The Carried items are left as instructed.
+
 ## QA
 
 ### Round 1
@@ -190,3 +256,13 @@ QA verdict: PASS (d9054d3, 9 tests). The code review found 5 items: 2 block this
 - PostVacancy tells no one; the story asks for no notice.
 - Warn failures pass a reassignment without an override, per plan decision D13.
 
+### Round 2
+
+Verified by the orchestrator at `0d3db16`. Both blocking items and all three ride-along items are fixed, with tests.
+
+- Blocking item 2 changed Candidates' signature and leaves the approver out, which contradicted QA's expected candidate list. It was held as a diff; QA updated its file (`ded2502`), `git diff` was identical to the held diff, the full suite passed, and the change was committed as `0d3db16`.
+- `gofmt -l .` printed nothing, `go vet ./...` exit 0, `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` all 21 packages ok
+- `ac_coverage.py --ticket VEIN-088 --check`: pass 2, fail 0, Check: PASS
+- No `vein_scratch_%` roles or databases left
+
+No blocking items remain. Recorded for the story review: the old holder of a reassigned shift with an active listing gets both `trade.expired` and `shift.reassigned`.
