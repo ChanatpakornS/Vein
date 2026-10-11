@@ -86,6 +86,8 @@ var routes = []route{
 	{method: http.MethodPost, path: "/api/v1/shifts/{id}/reassign", access: permitted, perm: rbac.ReassignShift,
 		body: bodyOf[reassignBody], handle: reassignShift},
 	{method: http.MethodGet, path: "/api/v1/my-shifts", access: member, handle: listMyShifts},
+	{method: http.MethodGet, path: "/api/v1/open-shifts", access: member, handle: listOpenShifts},
+	{method: http.MethodGet, path: "/api/v1/my-trades", access: member, handle: listMyTrades},
 	{method: http.MethodGet, path: "/api/v1/unit-shifts", access: member, handle: listUnitShifts},
 	{method: http.MethodGet, path: "/api/v1/notifications", access: member, handle: listNotices},
 	{method: http.MethodPost, path: "/api/v1/notifications/read", access: member, body: bodyOf[readNoticesBody], handle: readNotices},

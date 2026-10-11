@@ -49,3 +49,28 @@ func TestAC21AboutReadsAThingsEvents(t *testing.T) {
 		return nil
 	})
 }
+
+// AC-21: a history names who acted by ID, so a view can tell a person
+// their own words; an event by the operator names no one.
+func TestAC21AboutNamesTheActor(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	o, ann := newOrgWithPerson(t, pool)
+	testdb.InOrg(t, pool, o.ID, func(tx pgx.Tx) error {
+		if err := audit.Record(ctx, tx, audit.Person(ann.ID), audit.Event{Action: "shift.created", TargetType: "shift",
+			TargetID: ann.ID}); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Operator, audit.Event{Action: "shift.updated", TargetType: "shift", TargetID: ann.ID})
+	})
+	testdb.InOrg(t, pool, o.ID, func(tx pgx.Tx) error {
+		got, err := audit.About(ctx, tx, "shift", ann.ID)
+		if err != nil {
+			return err
+		}
+		if len(got) != 2 || got[0].ActorID != ann.ID || got[1].ActorID != "" {
+			t.Errorf("About = %+v, want Ann's ID, then none", got)
+		}
+		return nil
+	})
+}

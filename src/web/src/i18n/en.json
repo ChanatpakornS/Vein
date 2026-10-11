@@ -568,7 +568,9 @@
     "statuses": {
       "rostered": "As rostered",
       "traded": "Traded",
-      "vacancy": "Vacancy"
+      "vacancy": "Vacancy",
+      "open": "Open for trade",
+      "pending": "Waiting for approval"
     },
     "draft": "Draft, not published yet",
     "history": "History",
@@ -582,7 +584,10 @@
       "date": "Date",
       "shiftType": "Type",
       "holder": "Holder",
-      "minRank": "Minimum rank"
+      "minRank": "Minimum rank",
+      "state": "State",
+      "onTop": "On top (baht)",
+      "reason": "Reason"
     },
     "change": "{{field}}: {{from}} → {{to}}"
   },

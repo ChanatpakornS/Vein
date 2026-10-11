@@ -13,6 +13,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/notice"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
+	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rules"
 )
@@ -147,25 +148,51 @@ func requestable(ctx context.Context, tx pgx.Tx, personID string, l Listing, now
 	if isHolder(s, personID) {
 		return roster.Shift{}, ErrOwnShift
 	}
-	if _, err := active(ctx, tx, personID); err != nil {
+	p, err := people.Get(ctx, tx, personID)
+	if err != nil {
 		return roster.Shift{}, err
 	}
-	if err := beforeCutoff(ctx, tx, s, now); err != nil {
+	settings, err := org.GetSettings(ctx, tx)
+	if err != nil {
 		return roster.Shift{}, err
 	}
-	var rejected, live bool
+	var asked asked
 	if err := tx.QueryRow(ctx, `
 		SELECT coalesce(bool_or(state = 'rejected'), false), coalesce(bool_or(state IN ('active', 'picked')), false)
-		FROM trade_requests WHERE listing_id = $1 AND requester_id = $2`, l.ID, personID).Scan(&rejected, &live); err != nil {
+		FROM trade_requests WHERE listing_id = $1 AND requester_id = $2`, l.ID, personID).Scan(&asked.rejected, &asked.live); err != nil {
 		return roster.Shift{}, fmt.Errorf("requestable: %w", err)
 	}
-	switch {
-	case rejected:
-		return roster.Shift{}, ErrRejectedBefore
-	case live:
-		return roster.Shift{}, ErrAlreadyRequested
+	if err := refusal(l, s, p, settings.TradeCutoffHours, now, asked); err != nil {
+		return roster.Shift{}, err
 	}
 	return s, nil
+}
+
+// asked is whether a person has asked for a listing: whether an approver
+// rejected a request of theirs for it, and whether they have a live one.
+type asked struct{ rejected, live bool }
+
+// refusal returns why person p may not ask for listing l, of published
+// shift s, at now, with the organisation's trade cutoff of cutoffHours and
+// what p has asked for l before, as far as the checks before the rules go;
+// nil if they may. It is requestable's order, read from what its callers
+// have read: requestable for one listing, OpenFor for many (AC-20, AC-28).
+func refusal(l Listing, s roster.Shift, p people.Person, cutoffHours int, now time.Time, a asked) error {
+	switch {
+	case l.State != Open:
+		return ErrAlreadyDecided
+	case isHolder(s, p.ID):
+		return ErrOwnShift
+	case !p.Active:
+		return ErrInactive
+	case cutoffPassed(s, cutoffHours, now):
+		return ErrCutoffPassed
+	case a.rejected:
+		return ErrRejectedBefore
+	case a.live:
+		return ErrAlreadyRequested
+	}
+	return nil
 }
 
 // RequestRefused reports whether err is one of the refusals MakeRequest and

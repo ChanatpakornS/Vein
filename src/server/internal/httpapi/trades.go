@@ -163,32 +163,12 @@ func (c *call) withinReach(me people.Person, unitID string) (bool, error) {
 }
 
 // reachTree is what inReach reads of the unit tree.
-type reachTree interface {
-	NearestBoundary(id string) (string, error)
-	Contains(ancestorID, id string) (bool, error)
-}
+type reachTree = trade.ReachTree
 
-// inReach reports whether unit unitID is inside the nearest trading
-// boundary of one of units. A unit tree does not know (org.ErrUnknownUnit)
-// is out of reach; any other error from tree is returned.
+// inReach is trade.InReach: whether unit unitID is inside the nearest
+// trading boundary of one of units, as Open for me decides it too.
 func inReach(tree reachTree, units []string, unitID string) (bool, error) {
-	for _, u := range units {
-		b, err := tree.NearestBoundary(u)
-		if errors.Is(err, org.ErrUnknownUnit) {
-			continue
-		}
-		if err != nil {
-			return false, err
-		}
-		in, err := tree.Contains(b, unitID)
-		if err != nil && !errors.Is(err, org.ErrUnknownUnit) {
-			return false, err
-		}
-		if in {
-			return true, nil
-		}
-	}
-	return false, nil
+	return trade.InReach(tree, units, unitID)
 }
 
 // tradeShift returns shift id of a published roster, with its active

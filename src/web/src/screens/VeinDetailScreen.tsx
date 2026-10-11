@@ -150,6 +150,9 @@ function valueOf(
     case 'minRank':
       return tracks.flatMap((tr) => tr.ranks).find((r) => r.id === value)?.name ?? '?';
     case 'holder':
+    case 'state':
+    case 'onTop':
+    case 'reason':
       return value;
   }
 }

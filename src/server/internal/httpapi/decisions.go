@@ -34,7 +34,7 @@ type approvalsBody struct {
 }
 
 // listShift returns shift s as the listing views show it, with its
-// holder's name.
+// holder's name and its active listing.
 func (c *call) listShift(s roster.Shift, loc *time.Location) (veinBody, error) {
 	name := ""
 	if s.HolderID != "" {
@@ -44,7 +44,11 @@ func (c *call) listShift(s roster.Shift, loc *time.Location) (veinBody, error) {
 		}
 		name = p.Name
 	}
-	return veinOf(roster.Listed{Shift: s, HolderName: name}, loc), nil
+	list, err := c.listedVeins([]roster.Listed{{Shift: s, HolderName: name}}, loc)
+	if err != nil {
+		return veinBody{}, err
+	}
+	return list[0], nil
 }
 
 // listApprovals answers the listings routed to the caller for a decision

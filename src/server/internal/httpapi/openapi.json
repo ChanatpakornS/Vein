@@ -641,7 +641,7 @@
       "get": {
         "operationId": "getShift",
         "x-vein-access": "member",
-        "summary": "One shift with its history (AC-21): where and when it is, its track and minimum rank, its holder, its status, its roster's status, and the events about it and its roster's publishing, oldest first, each with when, what, who, and the fields it changed. A published shift is its holder's, its unit's members' and whoever holds roster.view or roster.manage at its unit; a Draft's, only whoever holds roster.manage there. Any other shift, one that does not exist and a malformed ID answer 404 not_found. Times are in the organisation's time zone (AC-57).",
+        "summary": "One shift with its history (AC-21): where and when it is, its track and minimum rank, its holder, its status, its active listing, its roster's status, and the events about it, its trades' included, and its roster's publishing, oldest first, each with when, what, who, and the fields it changed. A reason someone wrote (on a release, an approval, a rejection or a reassignment) is shown only to its author and to those the trade views show it to: a release's to its holder, its picked requester and, while it is pending, the approvers it is routed to; a rejection's to the rejected requester and the holder; an approval's or a reassignment's to the holders before and after it. Vein's own reasons, such as listing_cancelled, show to anyone. A published shift is its holder's, its unit's members' and whoever holds roster.view or roster.manage at its unit; a Draft's, only whoever holds roster.manage there. Any other shift, one that does not exist and a malformed ID answer 404 not_found. Times are in the organisation's time zone (AC-57).",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
         "responses": {
           "200": { "description": "The shift", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VeinDetail" } } } },
@@ -936,6 +936,35 @@
           "401": { "$ref": "#/components/responses/Error" },
           "403": { "$ref": "#/components/responses/Error" },
           "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/open-shifts": {
+      "get": {
+        "operationId": "listOpenShifts",
+        "x-vein-access": "member",
+        "summary": "Open for me (AC-20, AC-25, decision D15): the open listings of shifts dated from from to to, both inclusive, in published rosters, of the caller's track, not their own, whose unit is inside the nearest trading boundary of one of the caller's units, eligible or not, by start: the dashboard's soonest five (AC-18), the calendar's counts (AC-19) and the vein list's tab (AC-20). A pending listing is not shown. Each shift carries its listing, without its reason; the caller's rule results, their own and the holder's failing ones; whether they have a live request (requested); and whether they may request it now (canRequest): they hold trade.participate at some unit, are active, have no live request and were not rejected for it, its cutoff is ahead, and no check blocks them. One check serves the range (AC-59). Dates are checked as listMyShifts checks them (422 date_invalid, 422 range_invalid). Times are in the organisation's time zone (AC-57).",
+        "parameters": [
+          { "name": "from", "in": "query", "required": true, "schema": { "type": "string", "format": "date" } },
+          { "name": "to", "in": "query", "required": true, "schema": { "type": "string", "format": "date" } }
+        ],
+        "responses": {
+          "200": { "description": "Open for me", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OpenShifts" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/my-trades": {
+      "get": {
+        "operationId": "listMyTrades",
+        "x-vein-access": "member",
+        "summary": "The caller's trades in progress (AC-18): the active listings of the shifts they hold, each with its shift and how many live requests it has, and their live requests, each with its shift and the shift's listing, without its reason; each of a published roster, soonest shift first. Times are in the organisation's time zone (AC-57).",
+        "responses": {
+          "200": { "description": "The caller's trades", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MyTrades" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -1475,8 +1504,8 @@
       },
       "VeinStatus": {
         "type": "string",
-        "enum": ["rostered", "traded", "vacancy"],
-        "description": "rostered: held by the person the roster gave it to; traded: by someone a trade or reassignment gave it to; vacancy: by no one. Plan 8 adds a listing's states."
+        "enum": ["rostered", "traded", "vacancy", "open", "pending"],
+        "description": "rostered: held by the person the roster gave it to; traded: by someone a trade or reassignment gave it to; vacancy: by no one; open: listed, whoever holds it (AC-26, AC-32); pending: listed, and its holder has picked a request (AC-29)"
       },
       "Holder": {
         "type": "object",
@@ -1496,7 +1525,19 @@
           "startsAt": { "type": "string", "format": "date-time", "description": "With the organisation's offset" },
           "endsAt": { "type": "string", "format": "date-time" },
           "holder": { "$ref": "#/components/schemas/Holder", "description": "Absent for a vacancy" },
-          "status": { "$ref": "#/components/schemas/VeinStatus" }
+          "status": { "$ref": "#/components/schemas/VeinStatus" },
+          "listing": { "$ref": "#/components/schemas/VeinListing", "description": "The shift's active listing; absent for none" }
+        }
+      },
+      "VeinListing": {
+        "type": "object",
+        "required": ["id", "kind", "state"],
+        "description": "A shift's active listing as the listing views show it (AC-20, AC-21): no reason",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "kind": { "$ref": "#/components/schemas/ListingKind" },
+          "state": { "$ref": "#/components/schemas/ListingState" },
+          "onTop": { "type": "integer", "minimum": 1, "maximum": 100000, "description": "Baht on top of the shift's pay; absent for none" }
         }
       },
       "Veins": {
@@ -1511,8 +1552,8 @@
         "type": "object",
         "required": ["field"],
         "properties": {
-          "field": { "type": "string", "enum": ["date", "shiftType", "holder", "minRank"] },
-          "from": { "type": "string", "description": "Absent when there was none. A date is YYYY-MM-DD, a holder a name, a shift type and a minimum rank their IDs." },
+          "field": { "type": "string", "enum": ["date", "shiftType", "holder", "minRank", "state", "onTop", "reason"] },
+          "from": { "type": "string", "description": "Absent when there was none. A date is YYYY-MM-DD, a holder a name, a shift type and a minimum rank their IDs, a state a listing's or a request's, an on-top amount whole baht." },
           "to": { "type": "string", "description": "Absent when there is none" }
         }
       },
@@ -1521,7 +1562,7 @@
         "required": ["at", "action", "actor", "changes"],
         "properties": {
           "at": { "type": "string", "format": "date-time", "description": "With the organisation's offset" },
-          "action": { "type": "string", "description": "shift.created, shift.updated or roster.published; Plan 8 adds a trade's" },
+          "action": { "type": "string", "description": "shift.created, shift.updated, roster.published, or a trade's: listing.released, listing.picked, listing.reopened, listing.approved, listing.rejected, listing.cancelled, listing.expired, request.created, request.withdrawn, request.declined, vacancy.posted or shift.reassigned" },
           "actor": { "type": "string", "description": "The actor's name as it was" },
           "changes": { "type": "array", "items": { "$ref": "#/components/schemas/VeinChange" } }
         }
@@ -1739,12 +1780,57 @@
         "required": ["shift", "report"],
         "properties": { "shift": { "$ref": "#/components/schemas/Vein" }, "report": { "$ref": "#/components/schemas/Report" } }
       },
+      "OpenShift": {
+        "type": "object",
+        "required": ["shift", "report", "canRequest", "requested"],
+        "properties": {
+          "shift": { "$ref": "#/components/schemas/Vein" },
+          "report": { "$ref": "#/components/schemas/Report" },
+          "canRequest": { "type": "boolean" },
+          "requested": { "type": "boolean" }
+        }
+      },
+      "OpenShifts": {
+        "type": "object",
+        "required": ["timeZone", "shifts"],
+        "properties": {
+          "timeZone": { "type": "string" },
+          "shifts": { "type": "array", "items": { "$ref": "#/components/schemas/OpenShift" } }
+        }
+      },
+      "MyListing": {
+        "type": "object",
+        "required": ["listing", "shift", "requests"],
+        "properties": {
+          "listing": { "$ref": "#/components/schemas/Listing" },
+          "shift": { "$ref": "#/components/schemas/Vein" },
+          "requests": { "type": "integer", "description": "How many live requests it has" }
+        }
+      },
+      "MyRequest": {
+        "type": "object",
+        "required": ["request", "shift"],
+        "properties": { "request": { "$ref": "#/components/schemas/TradeRequest" }, "shift": { "$ref": "#/components/schemas/Vein" } }
+      },
+      "MyTrades": {
+        "type": "object",
+        "required": ["timeZone", "listings", "requests"],
+        "properties": {
+          "timeZone": { "type": "string" },
+          "listings": { "type": "array", "items": { "$ref": "#/components/schemas/MyListing" } },
+          "requests": { "type": "array", "items": { "$ref": "#/components/schemas/MyRequest" } }
+        }
+      },
       "Notification": {
         "type": "object",
         "required": ["id", "kind", "createdAt", "read"],
         "properties": {
           "id": { "type": "string", "format": "uuid" },
-          "kind": { "type": "string", "enum": ["roster.published"] },
+          "kind": {
+            "type": "string",
+            "enum": ["roster.published", "trade.requested", "trade.withdrawn", "trade.picked", "trade.approved", "trade.rejected", "trade.declined",
+              "trade.cancelled", "trade.expired", "trade.fyi", "shift.reassigned", "shift.flagged"]
+          },
           "createdAt": { "type": "string", "format": "date-time" },
           "read": { "type": "boolean" },
           "roster": {
@@ -1756,7 +1842,8 @@
               "unitName": { "type": "string" },
               "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" }
             }
-          }
+          },
+          "shiftId": { "type": "string", "format": "uuid", "description": "The shift a trade notice is about; absent once the shift is removed" }
         }
       },
       "Notifications": {

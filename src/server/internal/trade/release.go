@@ -148,10 +148,16 @@ func beforeCutoff(ctx context.Context, tx pgx.Tx, s roster.Shift, now time.Time)
 	if err != nil {
 		return err
 	}
-	if s.StartsAt.Sub(now) <= time.Duration(settings.TradeCutoffHours)*time.Hour {
+	if cutoffPassed(s, settings.TradeCutoffHours, now) {
 		return ErrCutoffPassed
 	}
 	return nil
+}
+
+// cutoffPassed reports whether shift s is cutoffHours or fewer from
+// starting at now: whether its trade cutoff has been reached.
+func cutoffPassed(s roster.Shift, cutoffHours int, now time.Time) bool {
+	return s.StartsAt.Sub(now) <= time.Duration(cutoffHours)*time.Hour
 }
 
 // active returns person id, or ErrInactive unless they are active.

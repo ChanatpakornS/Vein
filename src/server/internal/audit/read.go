@@ -14,6 +14,8 @@ import (
 type Recorded struct {
 	ID string
 	At time.Time
+	// ActorID is the person who acted; empty when Vein or the system did.
+	ActorID string
 	// ActorName is the actor's name as it was when the event was recorded.
 	ActorName string
 	Action    string
@@ -31,7 +33,7 @@ func About(ctx context.Context, tx pgx.Tx, targetType, targetID string) ([]Recor
 		return nil, nil
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT id::text, occurred_at, actor_name, action, coalesce(before, '{}'), coalesce(after, '{}')
+		SELECT id::text, occurred_at, coalesce(actor_person_id::text, ''), actor_name, action, coalesce(before, '{}'), coalesce(after, '{}')
 		FROM audit_events
 		WHERE target_type = $1 AND target_id = $2
 		ORDER BY occurred_at, id`, targetType, targetID)
@@ -40,7 +42,7 @@ func About(ctx context.Context, tx pgx.Tx, targetType, targetID string) ([]Recor
 	}
 	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Recorded, error) {
 		var r Recorded
-		err := row.Scan(&r.ID, &r.At, &r.ActorName, &r.Action, &r.Before, &r.After)
+		err := row.Scan(&r.ID, &r.At, &r.ActorID, &r.ActorName, &r.Action, &r.Before, &r.After)
 		return r, err
 	})
 	if err != nil {

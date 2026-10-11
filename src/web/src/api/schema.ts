@@ -510,7 +510,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** One shift with its history (AC-21): where and when it is, its track and minimum rank, its holder, its status, its roster's status, and the events about it and its roster's publishing, oldest first, each with when, what, who, and the fields it changed. A published shift is its holder's, its unit's members' and whoever holds roster.view or roster.manage at its unit; a Draft's, only whoever holds roster.manage there. Any other shift, one that does not exist and a malformed ID answer 404 not_found. Times are in the organisation's time zone (AC-57). */
+    /** One shift with its history (AC-21): where and when it is, its track and minimum rank, its holder, its status, its active listing, its roster's status, and the events about it, its trades' included, and its roster's publishing, oldest first, each with when, what, who, and the fields it changed. A reason someone wrote (on a release, an approval, a rejection or a reassignment) is shown only to its author and to those the trade views show it to: a release's to its holder, its picked requester and, while it is pending, the approvers it is routed to; a rejection's to the rejected requester and the holder; an approval's or a reassignment's to the holders before and after it. Vein's own reasons, such as listing_cancelled, show to anyone. A published shift is its holder's, its unit's members' and whoever holds roster.view or roster.manage at its unit; a Draft's, only whoever holds roster.manage there. Any other shift, one that does not exist and a malformed ID answer 404 not_found. Times are in the organisation's time zone (AC-57). */
     get: operations['getShift'];
     /** Change every field of a shift (AC-14): its date in its roster's month, its type, its holder and its minimum rank, the holder's rank when left out (AC-15). Needs roster.manage at the shift's unit (403 forbidden). Checked as addShift checks a new one: a missing or malformed holderId or shiftTypeId, or a malformed minRankId, answers 400 bad_request; a shift, holder or type that does not exist, 404 not_found; an inactive holder, 409 holder_inactive; one who is not a member of the unit, 422 not_member; a type of another track, 422 shift_type_wrong_track, or one that does not apply at the unit, 422 shift_type_not_here; a date outside the roster's month, 422 date_invalid; a minimum rank not of the type's track, 422 rank_not_in_track; and a shift that shares a moment with another of the holder's, in any roster, 409 shift_overlap (AC-13). A change that changes nothing neither counts a revision nor records an audit event. */
     put: operations['changeShift'];
@@ -769,6 +769,40 @@ export interface paths {
     };
     /** The caller's own shifts in published rosters, of any unit, dated from from to to, both inclusive, by start: the dashboard's next seven days (AC-18) and the calendar's month (AC-19). A Draft's shifts are left out, the caller's own included. A missing or malformed date, or one outside 2000 to 2099, answers 422 date_invalid; a range that ends before it starts or covers more than 42 days, 422 range_invalid with maxDays. Times are in the organisation's time zone (AC-57). */
     get: operations['listMyShifts'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/open-shifts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Open for me (AC-20, AC-25, decision D15): the open listings of shifts dated from from to to, both inclusive, in published rosters, of the caller's track, not their own, whose unit is inside the nearest trading boundary of one of the caller's units, eligible or not, by start: the dashboard's soonest five (AC-18), the calendar's counts (AC-19) and the vein list's tab (AC-20). A pending listing is not shown. Each shift carries its listing, without its reason; the caller's rule results, their own and the holder's failing ones; whether they have a live request (requested); and whether they may request it now (canRequest): they hold trade.participate at some unit, are active, have no live request and were not rejected for it, its cutoff is ahead, and no check blocks them. One check serves the range (AC-59). Dates are checked as listMyShifts checks them (422 date_invalid, 422 range_invalid). Times are in the organisation's time zone (AC-57). */
+    get: operations['listOpenShifts'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/my-trades': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The caller's trades in progress (AC-18): the active listings of the shifts they hold, each with its shift and how many live requests it has, and their live requests, each with its shift and the shift's listing, without its reason; each of a published roster, soonest shift first. Times are in the organisation's time zone (AC-57). */
+    get: operations['listMyTrades'];
     put?: never;
     post?: never;
     delete?: never;
@@ -1260,10 +1294,10 @@ export interface components {
       notified: number;
     };
     /**
-     * @description rostered: held by the person the roster gave it to; traded: by someone a trade or reassignment gave it to; vacancy: by no one. Plan 8 adds a listing's states.
+     * @description rostered: held by the person the roster gave it to; traded: by someone a trade or reassignment gave it to; vacancy: by no one; open: listed, whoever holds it (AC-26, AC-32); pending: listed, and its holder has picked a request (AC-29)
      * @enum {string}
      */
-    VeinStatus: 'rostered' | 'traded' | 'vacancy';
+    VeinStatus: 'rostered' | 'traded' | 'vacancy' | 'open' | 'pending';
     Holder: {
       /** Format: uuid */
       id: string;
@@ -1295,6 +1329,17 @@ export interface components {
       /** @description Absent for a vacancy */
       holder?: components['schemas']['Holder'];
       status: components['schemas']['VeinStatus'];
+      /** @description The shift's active listing; absent for none */
+      listing?: components['schemas']['VeinListing'];
+    };
+    /** @description A shift's active listing as the listing views show it (AC-20, AC-21): no reason */
+    VeinListing: {
+      /** Format: uuid */
+      id: string;
+      kind: components['schemas']['ListingKind'];
+      state: components['schemas']['ListingState'];
+      /** @description Baht on top of the shift's pay; absent for none */
+      onTop?: number;
     };
     Veins: {
       /** @description The organisation's time zone, such as Asia/Bangkok (AC-57) */
@@ -1303,8 +1348,8 @@ export interface components {
     };
     VeinChange: {
       /** @enum {string} */
-      field: 'date' | 'shiftType' | 'holder' | 'minRank';
-      /** @description Absent when there was none. A date is YYYY-MM-DD, a holder a name, a shift type and a minimum rank their IDs. */
+      field: 'date' | 'shiftType' | 'holder' | 'minRank' | 'state' | 'onTop' | 'reason';
+      /** @description Absent when there was none. A date is YYYY-MM-DD, a holder a name, a shift type and a minimum rank their IDs, a state a listing's or a request's, an on-top amount whole baht. */
       from?: string;
       /** @description Absent when there is none */
       to?: string;
@@ -1315,7 +1360,7 @@ export interface components {
        * @description With the organisation's offset
        */
       at: string;
-      /** @description shift.created, shift.updated or roster.published; Plan 8 adds a trade's */
+      /** @description shift.created, shift.updated, roster.published, or a trade's: listing.released, listing.picked, listing.reopened, listing.approved, listing.rejected, listing.cancelled, listing.expired, request.created, request.withdrawn, request.declined, vacancy.posted or shift.reassigned */
       action: string;
       /** @description The actor's name as it was */
       actor: string;
@@ -1488,11 +1533,48 @@ export interface components {
       shift: components['schemas']['Vein'];
       report: components['schemas']['Report'];
     };
+    OpenShift: {
+      shift: components['schemas']['Vein'];
+      report: components['schemas']['Report'];
+      canRequest: boolean;
+      requested: boolean;
+    };
+    OpenShifts: {
+      timeZone: string;
+      shifts: components['schemas']['OpenShift'][];
+    };
+    MyListing: {
+      listing: components['schemas']['Listing'];
+      shift: components['schemas']['Vein'];
+      /** @description How many live requests it has */
+      requests: number;
+    };
+    MyRequest: {
+      request: components['schemas']['TradeRequest'];
+      shift: components['schemas']['Vein'];
+    };
+    MyTrades: {
+      timeZone: string;
+      listings: components['schemas']['MyListing'][];
+      requests: components['schemas']['MyRequest'][];
+    };
     Notification: {
       /** Format: uuid */
       id: string;
       /** @enum {string} */
-      kind: 'roster.published';
+      kind:
+        | 'roster.published'
+        | 'trade.requested'
+        | 'trade.withdrawn'
+        | 'trade.picked'
+        | 'trade.approved'
+        | 'trade.rejected'
+        | 'trade.declined'
+        | 'trade.cancelled'
+        | 'trade.expired'
+        | 'trade.fyi'
+        | 'shift.reassigned'
+        | 'shift.flagged';
       /** Format: date-time */
       createdAt: string;
       read: boolean;
@@ -1504,6 +1586,11 @@ export interface components {
         unitName: string;
         month: string;
       };
+      /**
+       * Format: uuid
+       * @description The shift a trade notice is about; absent once the shift is removed
+       */
+      shiftId?: string;
     };
     Notifications: {
       unread: number;
@@ -3162,6 +3249,54 @@ export interface operations {
       401: components['responses']['Error'];
       403: components['responses']['Error'];
       422: components['responses']['Error'];
+    };
+  };
+  listOpenShifts: {
+    parameters: {
+      query: {
+        from: string;
+        to: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Open for me */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['OpenShifts'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  listMyTrades: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The caller's trades */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MyTrades'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
     };
   };
   listUnitShifts: {
