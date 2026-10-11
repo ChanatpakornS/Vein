@@ -26,7 +26,7 @@ func (f fixture) qaCandidates(t *testing.T, shiftID string, now time.Time) []tra
 	var out []trade.Candidate
 	f.in(t, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		out, err = trade.Candidates(ctx, tx, shiftID, now)
+		out, err = trade.Candidates(ctx, tx, f.pat.ID, shiftID, now)
 		return err
 	})
 	return out
@@ -144,7 +144,7 @@ func TestAC40QAAnotherOrganisationFindsNothing(t *testing.T) {
 			TypeID: f.morning.ID}, at(1, 0)); err == nil {
 			t.Errorf("AC-32/another org's PostVacancy on Ward 5A succeeded")
 		}
-		if _, err := trade.Candidates(ctx, tx, shift, urgent); !errors.Is(err, db.ErrNotFound) {
+		if _, err := trade.Candidates(ctx, tx, f.pat.ID, shift, urgent); !errors.Is(err, db.ErrNotFound) {
 			t.Errorf("AC-40/another org's Candidates = %v, want db.ErrNotFound", err)
 		}
 		if _, _, err := trade.Reassign(ctx, tx, f.pat.ID, shift, f.cat.ID, trade.Decision{Reason: "x"}, urgent); !errors.Is(err, db.ErrNotFound) {
@@ -238,7 +238,7 @@ func TestAC40QACandidatesAreShownWithTheirResults(t *testing.T) {
 			}
 		}
 	}
-	want := []string{"Cat", "Oli", "Pat", "Sam", "Dee"}
+	want := []string{"Cat", "Oli", "Sam", "Dee"}
 	if len(names) != len(want) {
 		t.Fatalf("AC-40/Candidates = %v, want %v", names, want)
 	}
@@ -248,10 +248,10 @@ func TestAC40QACandidatesAreShownWithTheirResults(t *testing.T) {
 			break
 		}
 	}
-	if o := cs[3].Report.Outcome(); o != rules.NeedOverride {
+	if o := cs[2].Report.Outcome(); o != rules.NeedOverride {
 		t.Errorf("AC-40/Sam's outcome = %s, want %s", o, rules.NeedOverride)
 	}
-	if o := cs[4].Report.Outcome(); o != rules.Blocked {
+	if o := cs[3].Report.Outcome(); o != rules.Blocked {
 		t.Errorf("AC-40/Dee's outcome = %s, want %s", o, rules.Blocked)
 	}
 	t.Run("AC-40/another track's person cannot be chosen, even with an override", func(t *testing.T) {
