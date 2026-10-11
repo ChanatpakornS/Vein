@@ -641,6 +641,125 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/approvals': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The caller's approvals queue (AC-18, AC-33, AC-34): each pending release whose routing, leaving out its holder and its picked requester, reaches the caller, and each open vacancy with a live request whose routing does, soonest shift first, with how many live requests each has. Routing goes to the approvers at the nearest level from the shift's unit up that has one left, else to the Org Admins covering it. Needs trade.approve at some unit (403 forbidden). Times are in the organisation's time zone (AC-57). */
+    get: operations['listApprovals'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/listings/{id}/decision': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A listing as its approver decides it (AC-36 to AC-39): a pending release's picked request, or an open vacancy's live requests but the caller's own, each rechecked now with its results, declining any no longer eligible, which is kept (AC-53); whether the caller may override (rule.override at the shift's unit); and when the cutoff is. The checks run in this order: a listing that does not exist, or a malformed ID, 404 not_found; no trade.approve at the shift's unit, 403 forbidden; a shift of a roster not published, 404 not_found; the shift's holder or the picked requester, 403 approver_conflict (AC-34); an inactive caller, 409 person_inactive; a caller the trade is not routed to (AC-33), 403 forbidden. */
+    get: operations['getDecision'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/listings/{id}/approve': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Approve a pending release's picked request, or an open vacancy's request (AC-32, AC-36): every check runs again; the taker holds the shift, the listing is approved, the other requests are declined, the decision is kept with its results, and the parties, the declined and the taker's home approvers are told (AC-35). Access is checked as getDecision checks it, before the body: a listing that does not exist, 404 not_found; no trade.approve at the shift's unit, 403 forbidden; then a missing requestId, 400 bad_request; a party, 403 approver_conflict (AC-34); an inactive caller, 409 person_inactive; a caller the trade is not routed to, 403 forbidden (AC-33). A reason over 500 characters answers 422 reason_invalid; a listing decided already, or a request not the one to decide, 409 already_decided (AC-52); a request of another listing, 404 not_found. Past the cutoff the listing expires, which is kept, 409 expired (AC-55). Then the live requests are rechecked, and their declines are kept even when the approval is refused (AC-53): a request no longer eligible answers 409 not_eligible; a check failing at Block, 409 trade_blocked (AC-38); one at Override without override, 409 override_required; without rule.override at the shift's unit, 403 override_not_allowed; without a reason, 422 reason_required (AC-37); each of these with the report in params when there is one. After any other refusal nothing is kept. */
+    post: operations['approveListing'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/listings/{id}/reject': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Reject a pending release's picked request, with an optional reason (AC-39): the listing returns to open, the other requests stay active, the rejected person cannot request the listing again, and they and the holder are told. Access is checked as approveListing checks it, before the body (404 not_found, 403 forbidden, 400 bad_request, 403 approver_conflict, 409 person_inactive). A reason over 500 characters answers 422 reason_invalid; a vacancy, 409 wrong_kind; a listing not pending, or a request not the picked one, 409 already_decided; past the cutoff, 409 expired, the expiry kept (AC-55). After any other refusal nothing is kept. */
+    post: operations['rejectListing'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/units/{id}/vacancies': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Post an unassigned shift at a unit, listed open (AC-32): its date, its type, whose track it takes (AC-15), and its minimum rank, the track's lowest when left out. Needs vacancy.post at the unit (403 forbidden), checked before the body; a unit that does not exist answers 404 not_found. Then a missing date or shiftTypeId answers 400 bad_request; an inactive caller, 409 person_inactive; a bad date, 422 date_invalid; a type that does not exist, 404 not_found; a type of another unit, 422 shift_type_not_here; a rank of another track, 422 rank_not_in_track; a month whose roster is not published, 409 roster_not_published; a shift whose cutoff has passed, 409 cutoff_passed. */
+    post: operations['postVacancy'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/shifts/{id}/candidates': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Who a shift inside its cutoff may be reassigned to (AC-40): every active person of its track but its holder and the caller with a membership whose boundary holds the shift and that is not deeper than it, best outcome first, then by name, each with their results but the cutoff's and the trade quota's; and whether the caller holds rule.override at the shift's unit. A shift that does not exist, or a malformed ID, answers 404 not_found; no shift.reassign at the shift's unit, 403 forbidden; an inactive caller, 409 person_inactive; a Draft's shift, 404 not_found; a shift that has started, 409 shift_started; one whose cutoff has not been reached, 409 not_urgent. */
+    get: operations['listCandidates'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/shifts/{id}/reassign': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Reassign a shift inside its cutoff to a person, with a reason (AC-40): any check failing at Block or Override needs override and rule.override at the shift's unit, but an overlap cannot be overridden. An active listing of the shift expires first. The old holder, the new holder and both home units' approvers are told. Access is checked as listCandidates checks it, before the body (404 not_found, 403 forbidden, 409 person_inactive). Then a missing personId answers 400 bad_request; a missing reason, 422 reason_required, and one over 500 characters, 422 reason_invalid; a Draft's shift, 404 not_found; a shift that has started, 409 shift_started, or before its cutoff, 409 not_urgent; the caller as holder or taker, 403 approver_conflict; the holder as taker, 409 own_shift; an inactive person, 409 person_inactive; a person out of reach, 409 not_eligible; an overlap, 409 trade_blocked; a failing check without override, 409 override_required, and without rule.override, 403 override_not_allowed; the last four with the report in params. Nothing is kept after a refusal. */
+    post: operations['reassignShift'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/my-shifts': {
     parameters: {
       query?: never;
@@ -1308,6 +1427,65 @@ export interface components {
     };
     Picked: {
       listing: components['schemas']['Listing'];
+      report: components['schemas']['Report'];
+    };
+    Approval: {
+      listing: components['schemas']['Listing'];
+      shift: components['schemas']['Vein'];
+      picked?: components['schemas']['Holder'];
+      requests: number;
+    };
+    Approvals: {
+      timeZone: string;
+      approvals: components['schemas']['Approval'][];
+    };
+    Decision: {
+      listing: components['schemas']['Listing'];
+      shift: components['schemas']['Vein'];
+      /** Format: date-time */
+      cutoffAt: string;
+      mayOverride: boolean;
+      requests: components['schemas']['TradeRequest'][];
+    };
+    Approve: {
+      /** Format: uuid */
+      requestId: string;
+      override?: boolean;
+      reason?: string;
+    };
+    Reject: {
+      /** Format: uuid */
+      requestId: string;
+      reason?: string;
+    };
+    NewVacancy: {
+      /** Format: date */
+      date: string;
+      /** Format: uuid */
+      shiftTypeId: string;
+      /** Format: uuid */
+      minRankId?: string;
+    };
+    PostedVacancy: {
+      listing: components['schemas']['Listing'];
+      shift: components['schemas']['Vein'];
+    };
+    Candidate: {
+      person: components['schemas']['Holder'];
+      report: components['schemas']['Report'];
+    };
+    Candidates: {
+      mayOverride: boolean;
+      candidates: components['schemas']['Candidate'][];
+    };
+    Reassign: {
+      /** Format: uuid */
+      personId: string;
+      reason: string;
+      override?: boolean;
+    };
+    Reassigned: {
+      shift: components['schemas']['Vein'];
       report: components['schemas']['Report'];
     };
     Notification: {
@@ -2752,6 +2930,212 @@ export interface operations {
       403: components['responses']['Error'];
       404: components['responses']['Error'];
       409: components['responses']['Error'];
+    };
+  };
+  listApprovals: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The queue */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Approvals'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+    };
+  };
+  getDecision: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The decision */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Decision'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+    };
+  };
+  approveListing: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['Approve'];
+      };
+    };
+    responses: {
+      /** @description The approved listing and its results */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Picked'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  rejectListing: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['Reject'];
+      };
+    };
+    responses: {
+      /** @description The listing, open again */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Listing'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  postVacancy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['NewVacancy'];
+      };
+    };
+    responses: {
+      /** @description The vacancy and its listing */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PostedVacancy'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  listCandidates: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The candidates */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Candidates'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+    };
+  };
+  reassignShift: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['Reassign'];
+      };
+    };
+    responses: {
+      /** @description The reassigned shift and its results */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Reassigned'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
     };
   };
   listMyShifts: {

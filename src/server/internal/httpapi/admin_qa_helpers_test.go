@@ -76,6 +76,19 @@ func (o rbacOrg) shift(p people.Person) string {
 	return id
 }
 
+// listing commits an open listing of a new shift of person p, as shift
+// makes it, and returns the listing's ID.
+func (o rbacOrg) listing(p people.Person) string {
+	o.t.Helper()
+	shift := o.shift(p)
+	var id string
+	testdb.InOrg(o.t, o.pool, o.org.ID, func(tx pgx.Tx) error {
+		return tx.QueryRow(context.Background(), `INSERT INTO listings (shift_id, kind, listed_by) VALUES ($1, 'release', $2)
+			RETURNING id::text`, shift, p.ID).Scan(&id)
+	})
+	return id
+}
+
 // draft commits Ward 5A's roster for next month, a Draft unless it was
 // published, and returns its ID.
 func (o rbacOrg) draft() string {

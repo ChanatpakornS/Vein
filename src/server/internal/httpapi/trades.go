@@ -583,8 +583,25 @@ func pickRequest(c *call) (int, any, error) {
 // (trade.ErrBlocked); err itself otherwise, or when the API does not know
 // it or the report has no results.
 func withReport(err error, report rules.Report) error {
+	return reportOn(err, report, trade.ErrBlocked)
+}
+
+// withDecisionReport returns err's API error with report among its params,
+// as withReport does, for every refusal of an approval or a reassignment
+// that the checks decide (AC-37, AC-38, AC-40): a taker out of reach or no
+// longer eligible, a block, and an override missing, not allowed or
+// without a reason.
+func withDecisionReport(err error, report rules.Report) error {
+	return reportOn(err, report, trade.ErrNotEligible, trade.ErrBlocked, trade.ErrOverrideRequired,
+		trade.ErrOverrideNotAllowed, trade.ErrReasonRequired)
+}
+
+// reportOn returns err's API error with report among its params when err
+// is one of kinds and report has results; err itself otherwise, or when
+// the API does not know it.
+func reportOn(err error, report rules.Report, kinds ...error) error {
 	ae, ok := toAPIError(err)
-	if !ok || !errors.Is(err, trade.ErrBlocked) || len(report.Results) == 0 {
+	if !ok || len(report.Results) == 0 || !slices.ContainsFunc(kinds, func(k error) bool { return errors.Is(err, k) }) {
 		return err
 	}
 	out := *ae

@@ -258,7 +258,14 @@
     "not_eligible": "This request is no longer eligible and has been declined.",
     "no_approver": "No one can approve this trade. Please contact your administrator.",
     "already_decided": "Someone else got there first. The view has been refreshed.",
-    "wrong_kind": "This cannot be done on a vacancy."
+    "wrong_kind": "This cannot be done on a vacancy.",
+    "approver_conflict": "You hold this shift or asked for it, so another approver decides it.",
+    "expired": "The cutoff passed before you decided, so the listing has expired.",
+    "override_required": "A rule needs an override: choose to override and give a reason.",
+    "override_not_allowed": "Overriding a rule needs the Rule Override permission.",
+    "roster_not_published": "The unit's roster for that month is not published yet.",
+    "not_urgent": "This shift's cutoff has not been reached: it can still be traded.",
+    "shift_started": "This shift has already started."
   },
   "admin": {
     "title": "Set up your hospital",
