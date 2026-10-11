@@ -247,7 +247,7 @@ func Reassign(ctx context.Context, tx pgx.Tx, approverID, shiftID, takerID strin
 	// Every refusal is above. From the first write on, every error goes
 	// through rollbackOnly, so the caller never commits half a reassignment.
 	if listed {
-		if err := expireFor(ctx, tx, approverID, l, s, now); err != nil {
+		if err := expireFor(ctx, tx, audit.Person(approverID), l, s, now); err != nil {
 			return roster.Shift{}, rules.Report{}, rollbackOnly("expire listing", err)
 		}
 	}
@@ -270,24 +270,26 @@ func Reassign(ctx context.Context, tx pgx.Tx, approverID, shiftID, takerID strin
 	return after, report, nil
 }
 
-// expireFor expires listing l of shift s, locked and active, for approver
-// approverID, who reassigns s at now: its live requests are declined as
-// listing_expired, each with a request.declined record by the approver,
-// as an approval records those it declines. The approver is the actor, so
-// they are not told, even when l was routed to them (AC-40).
-func expireFor(ctx context.Context, tx pgx.Tx, approverID string, l Listing, s roster.Shift, now time.Time) error {
+// expireFor expires listing l of shift s, locked, for actor at now: the
+// approver who reassigns s (AC-40), or Vein at the cutoff (AC-31, AC-56).
+// Its live requests are declined as listing_expired, each with a
+// request.declined record by actor, as an approval records those it
+// declines. The actor is not told, even when l was routed to them. A
+// listing no longer in the state it was read in returns ErrAlreadyDecided
+// and changes nothing (closeListing).
+func expireFor(ctx context.Context, tx pgx.Tx, actor audit.Actor, l Listing, s roster.Shift, now time.Time) error {
 	requests, err := Requests(ctx, tx, l.ID)
 	if err != nil {
 		return err
 	}
-	if _, err := closeListing(ctx, tx, audit.Person(approverID), l, s, EventExpire, DeclinedExpired, now); err != nil {
+	if _, err := closeListing(ctx, tx, actor, l, s, EventExpire, DeclinedExpired, now); err != nil {
 		return err
 	}
 	for _, r := range requests {
 		if !r.State.Live() {
 			continue
 		}
-		if err := record(ctx, tx, audit.Person(approverID), "request.declined", s,
+		if err := record(ctx, tx, actor, "request.declined", s,
 			map[string]string{"requestId": r.ID, "state": string(r.State)},
 			map[string]string{"requestId": r.ID, "state": string(RequestDeclined), "reason": DeclinedExpired}); err != nil {
 			return err

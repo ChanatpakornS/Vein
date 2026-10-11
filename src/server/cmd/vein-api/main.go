@@ -63,6 +63,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/httpapi"
 	"github.com/ChanatpakornS/Vein/src/server/internal/line"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
+	"github.com/ChanatpakornS/Vein/src/server/internal/trade"
 )
 
 // shutdownTimeout bounds how long serve waits for requests in flight once
@@ -234,6 +235,11 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 	// Deferred before serveOn runs, so the pool outlives the shutdown that
 	// waits for requests using it.
 	defer pool.Close()
+	// The cutoff sweep (AC-31) runs until serve returns; stopping it and
+	// waiting for it, deferred after the pool's Close, come first.
+	sweepCtx, stopSweep := context.WithCancel(ctx)
+	waitSweep := trade.StartSweeper(sweepCtx, pool, trade.SweepEvery, time.Now, slog.Default())
+	defer func() { stopSweep(); waitSweep() }()
 
 	if tlsOn != nil {
 		return serveTLS(ctx, tlsOn, deps, listen, ready)

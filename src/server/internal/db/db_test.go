@@ -133,6 +133,13 @@ var reviewedDefiners = map[string]definer{
 	// The organisation for a subdomain, before anyone signs in; only its ID
 	// (migration 0006).
 	"public.org_by_slug(text)": {source: " SELECT o.id FROM public.orgs o WHERE o.slug = p_slug ", returns: "uuid"},
+	// The organisations with a listing due to expire, for the cutoff
+	// sweep; only their IDs, in an array, not a set (migration 0020).
+	"public.orgs_with_due_listings(timestamp with time zone)": {
+		source: " SELECT coalesce(array_agg(DISTINCT l.org_id), '{}') FROM public.listings l JOIN public.shifts s ON s.org_id = " +
+			"l.org_id AND s.id = l.shift_id JOIN public.orgs o ON o.id = l.org_id WHERE l.state IN ('open', 'pending') AND " +
+			"s.starts_at - make_interval(hours => o.trade_cutoff_hours) <= p_now ",
+		returns: "uuid[]"},
 }
 
 // appendOnlyTables are the tenant tables whose rows are never changed or

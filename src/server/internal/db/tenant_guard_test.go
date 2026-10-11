@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
@@ -397,13 +398,13 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 			leakFrom: "org_by_slug(text)"},
 		{name: "AC-58/flags a reviewed SECURITY DEFINER function that does not exist",
 			setup:    "SELECT 1",
-			definers: map[string]definer{"public.org_by_slug(text)": reviewedDefiners["public.org_by_slug(text)"], "public.{s}(text)": {source: " SELECT 1 ", returns: "integer"}},
+			definers: reviewedWith("public.{s}(text)", definer{source: " SELECT 1 ", returns: "integer"}),
 			leakFrom: "{s}(text)"},
 		{name: "AC-58/passes a reviewed SECURITY DEFINER function that matches its review",
 			setup: `CREATE FUNCTION {s}(p text) RETURNS integer LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT 1 $$;
 				REVOKE ALL ON FUNCTION {s}(text) FROM PUBLIC;
 				GRANT EXECUTE ON FUNCTION {s}(text) TO {app};`,
-			definers: map[string]definer{"public.org_by_slug(text)": reviewedDefiners["public.org_by_slug(text)"], "public.{s}(text)": {source: " SELECT 1 ", returns: "integer"}}},
+			definers: reviewedWith("public.{s}(text)", definer{source: " SELECT 1 ", returns: "integer"})},
 
 		// AC-50: the audit log stays append-only.
 		{name: "AC-50/flags UPDATE on audit_events for the app role",
@@ -577,4 +578,13 @@ func currentUser(t *testing.T, q querier) string {
 		t.Fatal(err)
 	}
 	return role
+}
+
+// reviewedWith returns reviewedDefiners and the function key, reviewed as
+// d: the real reviews, so that the migrations' own functions pass, and a
+// scratch one.
+func reviewedWith(key string, d definer) map[string]definer {
+	out := maps.Clone(reviewedDefiners)
+	out[key] = d
+	return out
 }

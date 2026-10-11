@@ -35,6 +35,7 @@ var migrationPins = map[string]string{
 	"0017_audit_targets.sql":  "604bebd3ee5c53866c93862d0ec59561ff9d783a8b5904bace6d2a6a387d5be7",
 	"0018_rule_settings.sql":  "99c201980f2c4cebc080283623ca4258ecc9bef6da370acd02f56d326ddc144d",
 	"0019_trading.sql":        "a3ed0f12cfc3cd2c97f5e0cc2739c31772c61c1c48e328669c879b88cd810b14",
+	"0020_trade_sweep.sql":    "1d5eb6708e82c75ba7c72d00ddf15e5327225390361396540e51ac3e94a0365d",
 }
 
 func TestEmbeddedMigrationsMatchTheirPins(t *testing.T) {
