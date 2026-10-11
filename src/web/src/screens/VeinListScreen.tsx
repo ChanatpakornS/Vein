@@ -3,21 +3,25 @@
 import Link from 'next/link';
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useShiftTypes, useUnits, type ShiftType, type Unit } from '../api/admin';
+import { useShiftTypes, useTracks, useUnits, type ShiftType, type Unit } from '../api/admin';
 import { useOrg } from '../api/queries';
+import { useOpenShifts, type OpenShift } from '../api/trades';
 import { useMyShifts, useUnitShifts, type VeinTab, type Veins } from '../api/veins';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { RuleReport } from '../components/RuleReport';
 import { VeinRow } from '../components/VeinRow';
 import { addDays, formatLongDate, isDate, isTimeZone, todayAt } from '../i18n/format';
 import { useQueryParams } from './useQueryParams';
 
-const tabs: readonly VeinTab[] = ['mine', 'unit'];
+const tabs: readonly VeinTab[] = ['mine', 'open', 'unit'];
 
 // VeinListScreen is the vein list of one day (AC-20): /shifts?date=…&tab=…,
 // by default today in the organisation's time zone and the person's own
-// shifts. Its tabs are Mine and My unit's roster; Open for me comes with
-// trading (Plan 8). Each row shows the shift's type, times, unit, holder or
-// Vacancy, and status, and opens the shift. The day and the tab live in
+// shifts. Its tabs are Mine, Open for me and My unit's roster. Each row
+// shows the shift's type, times, unit, holder or Vacancy, status and
+// on-top amount, and opens the shift; in Open for me each also shows the
+// person's results, greyed when they cannot request it (AC-25), or that
+// they have requested it. The day and the tab live in
 // the URL; moving through days replaces it, so Back leaves the list. It
 // fits a 360 px screen (AC-12).
 export function VeinListScreen() {
@@ -26,10 +30,12 @@ export function VeinListScreen() {
   const [params, setParams] = useQueryParams(['date', 'tab']);
   const zone = org.data?.timeZone ?? '';
   const date = isDate(params.date) ? params.date : org.data ? todayAt(new Date(), zone) : '';
-  const tab: VeinTab = params.tab === 'unit' ? 'unit' : 'mine';
+  const tab: VeinTab = params.tab === 'unit' || params.tab === 'open' ? params.tab : 'mine';
   const mine = useMyShifts(tab === 'mine' ? date : '', tab === 'mine' ? date : '');
   const unit = useUnitShifts(date, tab === 'unit');
-  const shown = tab === 'mine' ? mine : unit;
+  const open = useOpenShifts(date, date, tab === 'open');
+  const listed = tab === 'mine' ? mine : unit;
+  const shown = tab === 'open' ? open : listed;
   const units = useUnits();
   const types = useShiftTypes();
   const ids = { tabs: useId(), panel: useId() };
@@ -104,9 +110,17 @@ export function VeinListScreen() {
           </p>
         )}
         <ErrorMessage error={error} />
-        {shown.data && units.data && types.data && (
+        {tab === 'open' && open.data && units.data && types.data && (
+          <OpenRows
+            open={open.data.shifts}
+            zone={open.data.timeZone}
+            units={units.data}
+            types={types.data}
+          />
+        )}
+        {tab !== 'open' && listed.data && units.data && types.data && (
           <VeinRows
-            veins={shown.data}
+            veins={listed.data}
             units={units.data}
             types={types.data}
             empty={t(`veins.none.${tab}`)}
@@ -151,6 +165,70 @@ function VeinRows({
             unit={units.find((u) => u.id === v.unitId)}
             type={types.find((st) => st.id === v.shiftTypeId)}
           />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// OpenRows lists a day's open shifts for the person, each a link to the
+// shift with their results, once the tracks that name the results' ranks
+// are in; one they cannot request is greyed (AC-25), and says so when no
+// failing check explains it, such as for a person who does not trade,
+// whose report is empty. One they have requested says so instead.
+function OpenRows({
+  open,
+  zone,
+  units,
+  types,
+}: {
+  open: OpenShift[];
+  zone: string;
+  units: Unit[];
+  types: ShiftType[];
+}) {
+  const { t } = useTranslation();
+  const tracks = useTracks();
+  if (!isTimeZone(zone)) {
+    return (
+      <p role="alert" className="text-red-700">
+        {t('roster.badZone', { zone })}
+      </p>
+    );
+  }
+  if (open.length === 0) {
+    return <p>{t('veins.none.open')}</p>;
+  }
+  if (!tracks.data) {
+    return tracks.error ? (
+      <ErrorMessage error={tracks.error} />
+    ) : (
+      <p role="status">{t('app.loading')}</p>
+    );
+  }
+  return (
+    <ul className="flex flex-col divide-y">
+      {open.map((o) => (
+        <li key={o.shift.id} className={o.canRequest ? '' : 'text-slate-500'}>
+          <VeinRow
+            vein={o.shift}
+            zone={zone}
+            unit={units.find((u) => u.id === o.shift.unitId)}
+            type={types.find((st) => st.id === o.shift.shiftTypeId)}
+          />
+          {o.requested ? (
+            <p className="pb-2 text-sm">{t('veins.requested')}</p>
+          ) : (
+            <div className="flex flex-col gap-1 pb-2 text-sm">
+              {o.report.results.length > 0 && (
+                <RuleReport
+                  report={o.report}
+                  names={{ units, tracks: tracks.data, trackId: o.shift.trackId }}
+                />
+              )}
+              {!o.canRequest && o.report.outcome !== 'block' && <p>{t('trade.cannotRequest')}</p>}
+            </div>
+          )}
         </li>
       ))}
     </ul>

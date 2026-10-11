@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { isDate } from '../i18n/format';
 import { useChange } from './admin';
 import { ApiError, api, unwrap } from './client';
 import { noticeKeys } from './notices';
@@ -14,6 +15,8 @@ export type Trade = components['schemas']['Trade'];
 export type Approval = components['schemas']['Approval'];
 export type Decision = components['schemas']['Decision'];
 export type Candidate = components['schemas']['Candidate'];
+export type OpenShift = components['schemas']['OpenShift'];
+export type MyTrades = components['schemas']['MyTrades'];
 type Permission = components['schemas']['Permission'];
 
 // tradeKeys are the query keys of trading's data (Plan 8). Every change
@@ -25,6 +28,8 @@ export const tradeKeys = {
   approvals: ['trades', 'approvals'] as const,
   decision: (listingId: string) => ['trades', 'decision', listingId] as const,
   candidates: (shiftId: string) => ['trades', 'candidates', shiftId] as const,
+  open: (from: string, to: string) => ['trades', 'open', from, to] as const,
+  mine: ['trades', 'mine'] as const,
 };
 
 // changed are the keys a trade's change reloads beside tradeKeys.all.
@@ -119,6 +124,36 @@ export function useDecision(listingId: string) {
     enabled: isID(listingId),
     gcTime: 0,
   });
+}
+
+// useOpenShifts is Open for me dated from from to to, YYYY-MM-DD,
+// inclusive, at most six weeks: each open listing the person may see, with
+// their results and whether they may request it (AC-18 to AC-20, AC-25).
+// It waits for both dates. It names staff, so the cache drops it with its
+// screen.
+export function useOpenShifts(from: string, to: string, enabled = true) {
+  return useQuery({
+    queryKey: tradeKeys.open(from, to),
+    queryFn: async () => unwrap(await api.GET('/open-shifts', { params: { query: { from, to } } })),
+    enabled: enabled && isDate(from) && isDate(to),
+    gcTime: 0,
+  });
+}
+
+// useMyTrades is the person's trades in progress: their listings, each
+// with how many requests wait, and their live requests (AC-18). It names
+// staff, so the cache drops it with its screen.
+export function useMyTrades() {
+  return useQuery({
+    queryKey: tradeKeys.mine,
+    queryFn: async () => unwrap(await api.GET('/my-trades')),
+    gcTime: 0,
+  });
+}
+
+// requestable are the open shifts the person may request now.
+export function requestable(shifts: readonly OpenShift[] | undefined): OpenShift[] {
+  return (shifts ?? []).filter((o) => o.canRequest);
 }
 
 // Approve is an approval of a listing's request, with an override and its

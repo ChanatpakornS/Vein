@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useChange } from './admin';
 import { api, unwrap, unwrapEmpty } from './client';
 import type { components } from './schema';
+import { veinLink } from './veins';
 
 export type Notice = components['schemas']['Notification'];
 
@@ -29,9 +30,13 @@ export function useReadNotices() {
 }
 
 // noticeLink is the page a notice leads to: for a roster notice, the
-// roster's unit and month. Every link is a path of the app itself, built
-// here, never a URL the API sends.
+// roster's unit and month; for a trade notice, its shift, unless the shift
+// is gone. Every link is a path of the app itself, built here, never a URL
+// the API sends.
 export function noticeLink(n: Notice): string | null {
+  if (n.shiftId) {
+    return veinLink(n.shiftId);
+  }
   if (!n.roster) {
     return null;
   }

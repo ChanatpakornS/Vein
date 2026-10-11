@@ -80,9 +80,9 @@ export function useUnitShifts(date: string, enabled = true) {
   });
 }
 
-// VeinTab is a tab of the vein list: the person's own shifts, or their
-// units' roster for the day. Open for me is Plan 8's (AC-20, Stage 2).
-export type VeinTab = 'mine' | 'unit';
+// VeinTab is a tab of the vein list: the person's own shifts, the open
+// shifts they may see, or their units' roster for the day (AC-20).
+export type VeinTab = 'mine' | 'open' | 'unit';
 
 // dayLink is the vein list of date, YYYY-MM-DD, at tab, by default the
 // person's own shifts.

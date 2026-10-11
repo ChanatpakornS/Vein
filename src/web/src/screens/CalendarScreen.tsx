@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useTranslation } from 'react-i18next';
 import { useShiftTypes } from '../api/admin';
 import { useOrg } from '../api/queries';
+import { requestable, useOpenShifts } from '../api/trades';
 import { dayLink, useMyShifts, type Vein } from '../api/veins';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { ShiftBadge } from '../components/ShiftBadge';
@@ -22,8 +23,8 @@ import { useQueryParams } from './useQueryParams';
 // CalendarScreen is the person's month (AC-19): /calendar?month=YYYY-MM,
 // by default the month it is in the organisation's time zone. Each day
 // shows the badges of the person's own shifts in published rosters, and
-// leads to that day's vein list; from Stage 2 it also counts the open
-// shifts they can book (Plan 8). Weeks start on Sunday, as Thai calendars
+// leads to that day's vein list, and counts the open shifts they can
+// request that day, from the month's Open for me (AC-19). Weeks start on Sunday, as Thai calendars
 // do. Seven columns fit a 360 px screen (AC-12); the month's name, the
 // weekdays and every date are in the reader's language, in Thai with
 // Buddhist-era years (AC-11).
@@ -37,18 +38,27 @@ export function CalendarScreen() {
   const now = new Date();
   const month = isMonth(params.month) ? params.month : org.data ? monthAt(now, zone) : '';
   const days = month ? daysIn(month) : 0;
-  const shifts = useMyShifts(month ? dateOf(month, 1) : '', month ? dateOf(month, days) : '');
+  const first = month ? dateOf(month, 1) : '';
+  const last = month ? dateOf(month, days) : '';
+  const shifts = useMyShifts(first, last);
+  const open = useOpenShifts(first, last);
   const today = todayAt(now, zone);
   // With no month in the URL and an organisation zone the browser cannot
   // read, there is no month to open on: say so rather than a blank page.
   const badZone = org.data !== undefined && month === '';
-  const error = org.error ?? shifts.error ?? types.error;
+  // Open shifts only add to the month: a failure to load them is said, and
+  // the person's own shifts still show.
+  const error = org.error ?? shifts.error ?? types.error ?? open.error;
   const loading = !error && !badZone && (org.isPending || shifts.isLoading || types.isPending);
   const before = month ? addMonths(month, -1) : '';
   const after = month ? addMonths(month, 1) : '';
   const byDate = new Map<string, Vein[]>();
   for (const s of shifts.data?.shifts ?? []) {
     byDate.set(s.date, [...(byDate.get(s.date) ?? []), s]);
+  }
+  const openOn = new Map<string, number>();
+  for (const o of requestable(open.data?.shifts)) {
+    openOn.set(o.shift.date, (openOn.get(o.shift.date) ?? 0) + 1);
   }
   return (
     <section className="flex flex-col gap-4">
@@ -120,14 +130,23 @@ export function CalendarScreen() {
                   const codes = mine
                     .map((s) => types.data.find((st) => st.id === s.shiftTypeId)?.code ?? '?')
                     .join(' ');
+                  const count = openOn.get(date) ?? 0;
+                  const label = t(codes ? 'calendar.day' : 'calendar.dayFree', {
+                    date: formatDate(date, lng),
+                    codes,
+                  });
                   return (
                     <td key={i} className="h-16 border border-slate-200 p-0 align-top">
                       <Link
                         href={dayLink(date)}
-                        aria-label={t(codes ? 'calendar.day' : 'calendar.dayFree', {
-                          date: formatDate(date, lng),
-                          codes,
-                        })}
+                        aria-label={
+                          count > 0
+                            ? t('calendar.withOpen', {
+                                day: label,
+                                open: t('calendar.open', { count }),
+                              })
+                            : label
+                        }
                         aria-current={date === today ? 'date' : undefined}
                         className="flex h-full flex-col gap-1 p-1 aria-[current=date]:bg-slate-100 aria-[current=date]:font-bold aria-[current=date]:ring-2 aria-[current=date]:ring-slate-800 aria-[current=date]:ring-inset"
                       >
@@ -138,6 +157,11 @@ export function CalendarScreen() {
                             type={types.data.find((st) => st.id === s.shiftTypeId)}
                           />
                         ))}
+                        {count > 0 && (
+                          <span aria-hidden="true" className="text-xs text-slate-600">
+                            {t('calendar.openShort', { count })}
+                          </span>
+                        )}
                       </Link>
                     </td>
                   );

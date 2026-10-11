@@ -11,7 +11,8 @@ import { LineBanner } from './LineBanner';
 
 // Notices lists the person's in-app notices, the unread ones first and
 // marked as such, each leading to what it is about: a published roster of one of
-// their units (AC-14). A person without LINE linked is prompted to link it
+// their units (AC-14), or the shift a trade notice is about, in its own
+// words (AC-27 to AC-40, AC-54). A person without LINE linked is prompted to link it
 // (AC-10); LINE delivery is Plan 9's.
 //
 // The API lists at most 50 notices, unread first, and counts every unread
@@ -52,7 +53,9 @@ export function Notices() {
                       unit: n.roster.unitName,
                       month: formatMonth(n.roster.month, lng),
                     })
-                  : t('notices.other')}
+                  : n.kind !== 'roster.published'
+                    ? t(`notices.kinds.${n.kind}`)
+                    : t('notices.other')}
                 {isTimeZone(zone) && (
                   <span className="block text-sm font-normal text-slate-600">
                     {formatInstant(n.createdAt, zone, lng)}
@@ -60,7 +63,7 @@ export function Notices() {
                 )}
                 {href && (
                   <Link href={href} className="text-sm font-normal underline">
-                    {t('notices.open')}
+                    {n.shiftId ? t('notices.openShift') : t('notices.open')}
                   </Link>
                 )}
               </li>

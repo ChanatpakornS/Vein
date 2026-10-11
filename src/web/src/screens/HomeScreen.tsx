@@ -4,12 +4,17 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslation } from 'react-i18next';
 import { useOrg, useSession, useSignOut } from '../api/queries';
+import { ApprovalsLink } from '../components/ApprovalsLink';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { MyTrades } from '../components/MyTrades';
 import { NextWeek } from '../components/NextWeek';
 import { Notices } from '../components/Notices';
+import { OpenSoon } from '../components/OpenSoon';
 
 // HomeScreen is the person's dashboard (AC-18): it welcomes them to their
-// hospital, lists their shifts of the next seven days, leads them to their
+// hospital, lists their shifts of the next seven days, what needs their
+// action, their trades and the soonest open shifts they can request, leads
+// an approver to the approvals queue with how many wait, leads them to their
 // calendar and roster, shows their notices (AC-14), and leads a person who
 // may manage the organisation to its setup (AC-07). SessionGate
 // lets only a person who has set a password reach it. It shows loading only
@@ -29,6 +34,9 @@ export function HomeScreen() {
       {org.isPending && <p>{t('app.loading')}</p>}
       {org.data && <p>{t('home.welcome', { org: org.data.name })}</p>}
       {session.data && <NextWeek />}
+      {session.data && <MyTrades />}
+      {session.data && <OpenSoon />}
+      <ApprovalsLink />
       <Link href="/roster" className="self-start underline">
         {t('home.roster')}
       </Link>

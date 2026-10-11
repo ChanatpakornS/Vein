@@ -19,7 +19,27 @@
     "roster": "Roster",
     "nextWeek": "Your next 7 days",
     "nextWeekNone": "You have no shift in the next 7 days.",
-    "calendar": "My calendar"
+    "calendar": "My calendar",
+    "action": "Needs your action",
+    "actionNone": "Nothing needs your action.",
+    "pick_one": "1 request waits for you to pick it.",
+    "pick_other": "{{count}} requests wait for you to pick one.",
+    "trades": "Your trades",
+    "tradesNone": "You have no trade in progress.",
+    "listing": {
+      "open": "Offered: no request yet.",
+      "pending": "Waiting for an approver."
+    },
+    "request": {
+      "active": "You requested this shift.",
+      "picked": "The holder picked you; waiting for an approver."
+    },
+    "open": "Open shifts you can request",
+    "openNone": "No open shift you can request in the next six weeks.",
+    "openAll": "All open shifts",
+    "approvalsHeading": "Approvals",
+    "approvals_one": "Approvals (1 waiting)",
+    "approvals_other": "Approvals ({{count}} waiting)"
   },
   "notFound": {
     "title": "Page not found",
@@ -549,7 +569,25 @@
     "older_one": "1 more unread notice will show once you mark these as read.",
     "markRead": "Mark all as read",
     "lineOnlyHere": "For now Vein can tell you only here in the app. Link LINE to get your notices in LINE too.",
-    "linkLine": "Link LINE"
+    "linkLine": "Link LINE",
+    "openShift": "Open the shift",
+    "kinds": {
+      "trade": {
+        "requested": "Someone requested a shift you offered.",
+        "withdrawn": "A request for a shift you offered was withdrawn.",
+        "picked": "A trade waits for your approval.",
+        "approved": "A trade was approved.",
+        "rejected": "A trade was rejected.",
+        "declined": "Your request was declined.",
+        "cancelled": "A listing was cancelled.",
+        "expired": "A listing expired at its cutoff.",
+        "fyi": "A trade involving your unit’s staff was decided."
+      },
+      "shift": {
+        "reassigned": "A shift was reassigned.",
+        "flagged": "A shift needs a new holder: its holder is inactive."
+      }
+    }
   },
   "vein": {
     "home": "Back to home",
@@ -635,13 +673,17 @@
     "tabs": "Lists",
     "tab": {
       "mine": "Mine",
-      "unit": "My unit’s roster"
+      "unit": "My unit’s roster",
+      "open": "Open for me"
     },
     "none": {
       "mine": "You have no shift on this day.",
-      "unit": "Your units have no published shift on this day."
+      "unit": "Your units have no published shift on this day.",
+      "open": "No open shift you can see on this day."
     },
-    "where": "{{unit}} · {{holder}}"
+    "where": "{{unit}} · {{holder}}",
+    "requested": "You have requested this shift.",
+    "onTop": "+{{amount}}"
   },
   "calendar": {
     "home": "Back to home",
@@ -650,7 +692,11 @@
     "previous": "Previous month",
     "next": "Next month",
     "day": "{{date}}: {{codes}}",
-    "dayFree": "{{date}}: no shift"
+    "dayFree": "{{date}}: no shift",
+    "withOpen": "{{day}}, {{open}}",
+    "open_one": "1 open shift you can request",
+    "open_other": "{{count}} open shifts you can request",
+    "openShort": "+{{count}} open"
   },
   "trade": {
     "title": "Trade",

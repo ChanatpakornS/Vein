@@ -9,8 +9,8 @@ import { ShiftBadge } from './ShiftBadge';
 import { ShiftTimes } from './ShiftTimes';
 
 // VeinRow is one shift of a list, a link to the shift (AC-20): its type
-// and times in the organisation's zone, its status, and its unit and
-// holder, or Vacancy; with withDate, its date first, in the reader's
+// and times in the organisation's zone, its status and the on-top amount
+// its listing offers, and its unit and holder, or Vacancy; with withDate, its date first, in the reader's
 // language (AC-11). It wraps rather than overflow a 360 px screen (AC-12).
 export function VeinRow({
   vein,
@@ -34,7 +34,11 @@ export function VeinRow({
           <ShiftBadge type={type} />
           <ShiftTimes shift={vein} zone={zone} />
         </span>
-        <span className="text-sm">{t(`vein.statuses.${vein.status}`)}</span>
+        <span className="text-sm">
+          {t(`vein.statuses.${vein.status}`)}
+          {vein.listing?.onTop !== undefined &&
+            ` · ${t('veins.onTop', { amount: t('trade.baht', { amount: vein.listing.onTop }) })}`}
+        </span>
       </span>
       <span className="text-sm text-slate-600">
         {t('veins.where', {
