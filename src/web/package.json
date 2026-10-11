@@ -9,7 +9,8 @@
   },
   "scripts": {
     "dev": "next dev --port 3000",
-    "build": "next build && node scripts/check-export.mjs",
+    "build": "node scripts/check-theme.mjs && next build && node scripts/check-export.mjs",
+    "check:theme": "node scripts/check-theme.mjs",
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",

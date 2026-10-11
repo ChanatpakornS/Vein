@@ -23,24 +23,47 @@ types' colour code, never from unusual layout, navigation or controls.
 
 ## Theme
 
-- Every colour, radius and shadow is a token in `app/globals.css`
-  (`@theme`). Use the semantic names: `bg-background`, `bg-surface`,
-  `text-foreground`, `text-muted-foreground`, `border-border`,
-  `border-input`, `bg-primary`, `text-primary`, `bg-accent`, `text-danger`,
-  `bg-danger-soft`, `text-warning`, `bg-warning-soft`, `text-success`,
-  `bg-success-soft`, `bg-info-soft`, `rounded-control`, `rounded-card`,
-  `shadow-card`. Never a raw palette class (`bg-slate-800`, `text-red-700`)
-  or a hex in a component. A new colour is a new token, added once, with
-  its contrast checked.
-- Contrast: text at least 4.5:1 on what it sits on, a control's border and
-  the focus ring at least 3:1 (WCAG 2.2 AA). The comment above `@theme`
-  says which pairs were checked; keep it true.
-- Teal (`primary`) is for actions and links. Saturated colour is for
-  meaning only: danger, warning, success, and a shift type's own colour
-  (`ShiftBadge`). Colour is never the only signal: a status also has words,
-  a shift type its code, today is bold as well as tinted.
-- Light theme only, for now: wards are bright. A dark theme is a decision,
-  designed with the light one, not a `dark:` sprinkle.
+`app/globals.css` holds the theme in two layers, both in `@theme`:
+
+1. **Palette**, the hospital's corporate identity (CI): `primary-50` to
+   `primary-950`, `secondary-50` to `secondary-950`, `neutral-50` to
+   `neutral-950`, and the status steps (`danger-*`, `warning-*`,
+   `success-*`). These are the only hex values in the app.
+2. **Roles**, what a colour is for, each pointing at a palette step:
+   `background`, `surface`, `foreground`, `muted`, `muted-foreground`,
+   `border`, `input`, `ring`, `primary` (+ `-hover`, `-foreground`),
+   `accent` (+ `-foreground`), `secondary` (+ `-hover`, `-foreground`),
+   `secondary-soft` (+ `-foreground`), `danger` (+ `-foreground`, `-soft`),
+   `warning` (+ `-soft`), `success` (+ `-soft`). Also `rounded-control`,
+   `rounded-card` and `shadow-card`.
+
+- Components use roles only: `bg-primary`, `text-muted-foreground`,
+  `border-border`, `bg-secondary-soft`. Never a palette step
+  (`bg-primary-700`), a Tailwind colour (`bg-slate-800`, `text-red-700`) or
+  a hex. A component that needs a new kind of colour gets a new role,
+  pointing at a palette step, added to the pairs in
+  `scripts/check-theme.mjs`.
+- **To change the CI**, replace the palette's values: the eleven steps of
+  `primary`, `secondary` and, if the CI calls for it, `neutral`, darkest at
+  950. A brand colour usually lands at 600 or 700; generate the rest
+  around it (any Tailwind palette generator works, written as `#rrggbb`).
+  If the new colour is lighter or darker, move a role to another step
+  (`--color-primary: var(--color-primary-800)`). Then run
+  `pnpm check:theme` (`pnpm build` runs it too): it checks every text pair
+  for 4.5:1 and the control borders and focus ring for 3:1 (WCAG 2.2 AA),
+  and names the pair that fails. Take before and after shots.
+- Primary is for actions, links and the current place (today, the chosen
+  tab). Secondary is supporting: info notices (`secondary-soft`) and a
+  second filled action. Saturated colour otherwise means something:
+  danger, warning, success, and a shift type's own colour (`ShiftBadge`),
+  which the CI must not imitate. Colour is never the only signal: a status
+  also has words, a shift type its code, today is bold as well as tinted.
+- Light theme only, for now: wards are bright. A dark theme is a decision:
+  a second set of roles under a selector, pointing at other palette steps,
+  checked the same way, not a `dark:` sprinkle.
+- Once no screen uses a Tailwind colour any more, add `--color-*: initial;`
+  at the top of `@theme`, so the default palette is gone and only the CI
+  can be used.
 
 ## Type
 
@@ -88,8 +111,8 @@ Use what exists before writing markup. Shared pieces live in
 
 | Need | Use |
 |------|-----|
-| An action | `Button` (`primary`, `secondary`, `ghost`, `danger`; `size="tight"` beside a title or in a bar of short buttons) |
-| A Link that looks like a button | `<Link className={buttonClass('secondary')}>` |
+| An action | `Button` (`primary`, `secondary`, `outline`, `ghost`, `danger`; `size="tight"` beside a title or in a bar of short buttons) |
+| A Link that looks like a button | `<Link className={buttonClass('outline')}>` |
 | A topic of a screen | `Card`, with `title` (it becomes a `section` its `h2` names) and an optional `action` beside the title; `flush` for a table that draws its own lines to the edges, as the calendar's month |
 | Rows inside a card, edge to edge | `<ul className={cardList}>` as the card's last child |
 | Going to another screen | `MenuLink` (a whole tappable row with a chevron) |
@@ -100,8 +123,9 @@ Use what exists before writing markup. Shared pieces live in
 | A text field | `Field` |
 | An API refusal | `ErrorMessage` |
 
-- One `primary` button per screen, for its main action. Everything else is
-  `secondary` or `ghost`. A destructive action is `danger`, kept apart from
+- One `primary` button per screen, for its main action. Most others are
+  `outline` or `ghost`; `secondary` (filled in the CI's second colour) is
+  for a second action that must stand out beside the primary one. A destructive action is `danger`, kept apart from
   the others, and is confirmed or can be undone.
 - Navigation is a `Link` (or `MenuLink`), never a `button` or a `div` with
   `onClick`. A link inside a sentence stays an underlined text link.
@@ -182,7 +206,8 @@ things that are not a sequence; page-load animation.
 ## Check before calling a screen done
 
 1. `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm format:check` pass.
-2. `pnpm build` passes (it fails on any inline style).
+2. `pnpm build` passes (it fails on a theme pair below AA and on any
+   inline style).
 3. `pnpm test:e2e` passes: the 320 and 360 px phone checks.
 4. `pnpm shots` writes each screen at 360 and 1280 px to
    `test-results/shots/`, against the mocked API in `shots/fixture.ts`

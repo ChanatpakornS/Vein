@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 export type NoticeTone = 'info' | 'success' | 'warning' | 'danger';
 
 const tones: Record<NoticeTone, string> = {
-  info: 'bg-info-soft text-foreground',
+  info: 'bg-secondary-soft text-foreground',
   success: 'bg-success-soft text-success',
   warning: 'bg-warning-soft text-warning',
   danger: 'bg-danger-soft text-danger',

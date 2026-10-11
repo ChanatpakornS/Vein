@@ -64,7 +64,7 @@ export function VeinListScreen() {
             type="button"
             disabled={!isDate(addDays(date, -1))}
             className={buttonClass(
-              'secondary',
+              'outline',
               'col-start-2 row-start-1 whitespace-nowrap sm:col-start-1',
               'tight',
             )}
@@ -81,7 +81,7 @@ export function VeinListScreen() {
             type="button"
             disabled={!isDate(addDays(date, 1))}
             className={buttonClass(
-              'secondary',
+              'outline',
               'col-start-2 row-start-2 whitespace-nowrap sm:col-start-3 sm:row-start-1',
               'tight',
             )}

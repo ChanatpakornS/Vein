@@ -50,7 +50,7 @@ export function HomeScreen() {
       {session.data && <Notices />}
       <ErrorMessage error={signOut.error} />
       <Button
-        variant="secondary"
+        variant="outline"
         disabled={signOut.isPending}
         className="self-start"
         onClick={() => {

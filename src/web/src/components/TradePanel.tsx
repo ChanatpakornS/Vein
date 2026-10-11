@@ -22,7 +22,7 @@ import { RuleReport, type Names } from './RuleReport';
 import { buttonClass } from './ui/Button';
 import { useFocusOnError } from './useFocusOnError';
 
-const button = buttonClass('secondary', 'self-start');
+const button = buttonClass('outline', 'self-start');
 const input = 'min-h-11 rounded-control border border-input bg-surface px-3 py-2 text-base';
 
 // maxOnTop and maxReason are the API's limits on a release (AC-26).

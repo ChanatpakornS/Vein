@@ -82,7 +82,7 @@ export function CalendarScreen() {
             type="button"
             disabled={!isMonth(before)}
             className={buttonClass(
-              'secondary',
+              'outline',
               'col-start-2 row-start-1 whitespace-nowrap sm:col-start-1',
               'tight',
             )}
@@ -99,7 +99,7 @@ export function CalendarScreen() {
             type="button"
             disabled={!isMonth(after)}
             className={buttonClass(
-              'secondary',
+              'outline',
               'col-start-2 row-start-2 whitespace-nowrap sm:col-start-3 sm:row-start-1',
               'tight',
             )}
