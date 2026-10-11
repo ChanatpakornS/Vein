@@ -9,6 +9,8 @@ import (
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/notice"
+	"github.com/ChanatpakornS/Vein/src/server/internal/people"
+	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 	"github.com/ChanatpakornS/Vein/src/server/internal/trade"
 )
 
@@ -188,6 +190,18 @@ func TestAC54QADeactivationLeavesClosedTradesAlone(t *testing.T) {
 	})
 	t.Run("AC-54/Ann's cancelled listing is not cancelled again", func(t *testing.T) {
 		before := f.qaCountTold(t, f.ann, notice.KindTradeCancelled, annsShift)
+		// Rosa manages Ward 5A, so the flag has someone to go to besides
+		// Oli, who deactivates Ann.
+		var rosa people.Person
+		f.in(t, func(ctx context.Context, tx pgx.Tx) error {
+			var err error
+			if rosa, err = people.Create(ctx, tx, people.NewPerson{StaffID: "R0001", Name: "Rosa", TrackID: f.nursing.ID,
+				RankID: f.nursing.Ranks[0].ID, HomeUnitID: f.ward.ID}); err != nil {
+				return err
+			}
+			_, err = rbac.Assign(ctx, tx, rosa.ID, f.ward.ID, rbac.RoleRef{Builtin: rbac.RosterManager})
+			return err
+		})
 		var got trade.Deactivation
 		f.deactivate(t, f.ann)
 		f.in(t, func(ctx context.Context, tx pgx.Tx) error {
@@ -197,6 +211,9 @@ func TestAC54QADeactivationLeavesClosedTradesAlone(t *testing.T) {
 		})
 		if got.Cancelled != 0 || got.Flagged != 1 {
 			t.Errorf("Deactivated(Ann) = %+v, want none cancelled, one flagged", got)
+		}
+		if !f.told(t, rosa, notice.KindShiftFlagged, annsShift) {
+			t.Errorf("Rosa, Ward 5A's Roster Manager, was not told of Ann's shift")
 		}
 		if records := f.audited(t, annsShift, "listing.cancelled"); len(records) != 1 {
 			t.Errorf("listing.cancelled records = %v, want only Ann's own", records)
