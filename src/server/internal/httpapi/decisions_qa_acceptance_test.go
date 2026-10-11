@@ -260,3 +260,24 @@ func TestAC58QADecisionRoutesStayInTheirOrganisation(t *testing.T) {
 		t.Errorf("AC-58: listing = %+v, want still pending", got)
 	}
 }
+
+// AC-58 (round 2): a request of another organisation named on this
+// organisation's listing is not found, and the listing is left as it was.
+func TestAC58QAAnotherOrganisationsRequestIsNotFoundOnADecision(t *testing.T) {
+	tr := setUpTrading(t)
+	l, _ := tr.listed(t, tr.annC, tr.annShift.ID, tr.catC)
+	other := setUpTrading(t)
+	_, foreign := other.listed(t, other.annC, other.annShift.ID, other.catC)
+	for _, action := range []string{"approve", "reject"} {
+		t.Run("AC-58/"+action+" naming another organisation's request is not found", func(t *testing.T) {
+			expectError(t, tr.approver.do(http.MethodPost, "/api/v1/listings/"+l.ID+"/"+action,
+				map[string]string{"requestId": foreign.ID}), http.StatusNotFound, "not_found")
+		})
+	}
+	if got, ok := tr.listing(t, l.ID); !ok || got.State != trade.Pending {
+		t.Errorf("AC-58: listing = %+v, want still pending", got)
+	}
+	if got, ok := other.listing(t, foreign.ListingID); !ok || got.State != trade.Pending {
+		t.Errorf("AC-58: the other organisation's listing = %+v, want still pending", got)
+	}
+}
