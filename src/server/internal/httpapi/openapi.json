@@ -701,6 +701,102 @@
         }
       }
     },
+    "/shifts/{id}/trade": {
+      "get": {
+        "operationId": "getTrade",
+        "x-vein-access": "member",
+        "summary": "A published shift's trade panel for the caller (AC-25 to AC-29): when trading on it stops (cutoffAt), its toggles (AC-44), its active listing, and what the caller may do. The holder sees canRelease and, once it is listed, every live request with its rule results; the holder's view rechecks them first and declines any no longer eligible (AC-53). Anyone else sees their own live request, their own rule results (myReport, AC-25, AC-28) and canRequest. canRelease and canRequest are false for a caller without trade.participate at any unit. A shift is visible as getShift allows, and a listed one also to whoever has a unit whose nearest trading boundary holds it (AC-22 check 1); any other, a Draft's, one that does not exist and a malformed ID answer 404 not_found. Times are in the organisation's time zone (AC-57).",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "The trade panel", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Trade" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/shifts/{id}/release": {
+      "post": {
+        "operationId": "releaseShift",
+        "x-vein-access": "member",
+        "summary": "Release the caller's published shift before its cutoff (AC-26): a listing in open, with an on-top amount where the on-top field is on and a reason where one is required (AC-44). Needs trade.participate at some unit (403 forbidden). Someone who is not the holder answers 403 not_holder; an inactive holder, 409 person_inactive; a shift whose cutoff has passed, 409 cutoff_passed; one already listed, 409 already_listed (AC-27); an on-top amount where the field is off, 422 on_top_off, or outside 0 to max, 422 on_top_invalid; a missing reason where one is required, 422 reason_required; a reason over max characters, 422 reason_invalid. A Draft's shift, one that does not exist and a malformed ID answer 404 not_found.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Release" } } } },
+        "responses": {
+          "201": { "description": "The listing", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Listing" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/listings/{id}/cancel": {
+      "post": {
+        "operationId": "cancelListing",
+        "x-vein-access": "member",
+        "summary": "Cancel the caller's open or pending listing (AC-30): it moves to cancelled, its live requests are declined, and everyone involved is told. Needs trade.participate at some unit (403 forbidden). Someone who is not the shift's holder, or a vacancy, answers 403 not_holder; a listing no longer active, 409 already_decided (AC-52); one that does not exist, or a malformed ID, 404 not_found.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "The cancelled listing", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Listing" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/listings/{id}/requests": {
+      "post": {
+        "operationId": "requestListing",
+        "x-vein-access": "member",
+        "summary": "Request an open listing for the caller (AC-28), with their rule results. Needs trade.participate at some unit (403 forbidden). A listing no longer open answers 409 already_decided; the holder, 409 own_shift; an inactive caller, 409 person_inactive; a shift whose cutoff has passed, 409 cutoff_passed; a second live request, 409 already_requested; a person an approver rejected for it, 409 rejected_before (AC-39); a vacancy no one could approve, 409 no_approver; a check failing at Block, 409 trade_blocked with the report in params (AC-41). A listing that does not exist, or a malformed ID, answers 404 not_found.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "201": { "description": "The request and the caller's results", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MadeRequest" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/listings/{id}/pick": {
+      "post": {
+        "operationId": "pickRequest",
+        "x-vein-access": "member",
+        "summary": "Pick a live request of the caller's open listing (AC-29): the listing moves to pending and the picked requester and the approvers are told (AC-33). Needs trade.participate at some unit (403 forbidden). The requests are rechecked first, and the declines of requests no longer eligible are kept even when the pick is refused (AC-53): a picked one no longer eligible answers 409 not_eligible; one a check blocks, 409 trade_blocked with the report in params (AC-41). Someone who is not the holder answers 403 not_holder; a vacancy, 409 wrong_kind; a listing no longer open, or a request no longer live, 409 already_decided (AC-52); a shift whose cutoff has passed, 409 cutoff_passed; a pick no one could approve, 409 no_approver; a request of another listing, 404 not_found; a missing requestId, 400 bad_request.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Pick" } } } },
+        "responses": {
+          "200": { "description": "The pending listing and the picked request's results", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Picked" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/requests/{id}/withdraw": {
+      "post": {
+        "operationId": "withdrawRequest",
+        "x-vein-access": "member",
+        "summary": "Withdraw the caller's live request before an approver decides it (AC-28): a picked request's listing returns to open, and the holder is told. Needs trade.participate at some unit (403 forbidden). Someone else's request answers 403 not_requester; one no longer live, 409 already_decided (AC-52); one that does not exist, or a malformed ID, 404 not_found.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "The withdrawn request", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TradeRequest" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/my-shifts": {
       "get": {
         "operationId": "listMyShifts",
@@ -1318,6 +1414,117 @@
             }
           }
         ]
+      },
+      "RuleResult": {
+        "type": "object",
+        "required": ["rule", "side", "severity", "passed"],
+        "description": "One rule's result (AC-42): a failure gives the limit and the actual value, in what measure counts; an eligibility failure names its check in detail and its membership in unitId.",
+        "properties": {
+          "rule": { "type": "string", "enum": ["eligibility", "overlap", "cutoff", "rest", "duty", "week", "days", "type_quota", "trade_quota"] },
+          "side": { "type": "string", "enum": ["taker", "holder"] },
+          "severity": { "$ref": "#/components/schemas/RuleSeverity" },
+          "passed": { "type": "boolean" },
+          "measure": { "type": "string", "enum": ["minutes", "count"] },
+          "limit": { "type": "string" },
+          "actual": { "type": "string" },
+          "detail": { "type": "string" },
+          "unitId": { "type": "string", "format": "uuid" }
+        }
+      },
+      "Report": {
+        "type": "object",
+        "required": ["outcome", "results"],
+        "description": "Every result of one check, and their outcome: pass, warn, override (needs an override) or block (AC-29, AC-41)",
+        "properties": {
+          "outcome": { "type": "string", "enum": ["pass", "warn", "override", "block"] },
+          "results": { "type": "array", "items": { "$ref": "#/components/schemas/RuleResult" } }
+        }
+      },
+      "ListingKind": {
+        "type": "string",
+        "enum": ["release", "vacancy"]
+      },
+      "ListingState": {
+        "type": "string",
+        "enum": ["open", "pending", "approved", "cancelled", "expired"]
+      },
+      "Listing": {
+        "type": "object",
+        "required": ["id", "shiftId", "kind", "state", "listedBy", "createdAt"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "shiftId": { "type": "string", "format": "uuid" },
+          "kind": { "$ref": "#/components/schemas/ListingKind" },
+          "state": { "$ref": "#/components/schemas/ListingState" },
+          "listedBy": { "type": "string", "format": "uuid" },
+          "onTop": { "type": "integer", "minimum": 1, "maximum": 100000, "description": "Baht on top of the shift's pay; absent for none" },
+          "reason": { "type": "string" },
+          "pickedRequestId": { "type": "string", "format": "uuid" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "closedAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "RequestState": {
+        "type": "string",
+        "enum": ["active", "picked", "approved", "withdrawn", "rejected", "declined"]
+      },
+      "TradeRequest": {
+        "type": "object",
+        "required": ["id", "listingId", "requester", "state", "createdAt"],
+        "description": "One request; reason is why it was withdrawn by Vein, rejected or declined: an approver's words, or listing_cancelled, listing_expired, listing_taken, not_eligible, requester_inactive, shift_changed or holder_inactive",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "listingId": { "type": "string", "format": "uuid" },
+          "requester": { "$ref": "#/components/schemas/Holder" },
+          "state": { "$ref": "#/components/schemas/RequestState" },
+          "reason": { "type": "string" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "report": { "$ref": "#/components/schemas/Report" }
+        }
+      },
+      "Toggles": {
+        "type": "object",
+        "required": ["reasonRequired", "onTop"],
+        "properties": { "reasonRequired": { "type": "boolean" }, "onTop": { "type": "boolean" } }
+      },
+      "Trade": {
+        "type": "object",
+        "required": ["shiftId", "cutoffAt", "toggles", "canRelease", "canRequest", "requests"],
+        "properties": {
+          "shiftId": { "type": "string", "format": "uuid" },
+          "cutoffAt": { "type": "string", "format": "date-time" },
+          "toggles": { "$ref": "#/components/schemas/Toggles" },
+          "canRelease": { "type": "boolean" },
+          "listing": { "$ref": "#/components/schemas/Listing" },
+          "canRequest": { "type": "boolean" },
+          "myRequest": { "$ref": "#/components/schemas/TradeRequest" },
+          "myReport": { "$ref": "#/components/schemas/Report" },
+          "requests": { "type": "array", "items": { "$ref": "#/components/schemas/TradeRequest" } }
+        }
+      },
+      "Release": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "onTop": { "type": "integer", "minimum": 0, "maximum": 100000 },
+          "reason": { "type": "string", "maxLength": 500 }
+        }
+      },
+      "MadeRequest": {
+        "type": "object",
+        "required": ["request", "report"],
+        "properties": { "request": { "$ref": "#/components/schemas/TradeRequest" }, "report": { "$ref": "#/components/schemas/Report" } }
+      },
+      "Pick": {
+        "type": "object",
+        "required": ["requestId"],
+        "additionalProperties": false,
+        "properties": { "requestId": { "type": "string", "format": "uuid" } }
+      },
+      "Picked": {
+        "type": "object",
+        "required": ["listing", "report"],
+        "properties": { "listing": { "$ref": "#/components/schemas/Listing" }, "report": { "$ref": "#/components/schemas/Report" } }
       },
       "Notification": {
         "type": "object",
