@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 14)
 acs: [AC-32, AC-33, AC-36, AC-37, AC-38, AC-39, AC-40, AC-55]
 deferred: []
 depends_on: [VEIN-094]
-status: todo
+status: dev
 ---
 
 # VEIN-095 — Decide trades in the browser
