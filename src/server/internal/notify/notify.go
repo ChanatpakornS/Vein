@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"time"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
@@ -29,18 +30,8 @@ type Config struct {
 	AppURL func(slug string) string
 }
 
-// Done counts what a round did.
-type Done struct {
-	Pushed
-}
-
-func (d *Done) add(o Done) {
-	d.Sent += o.Sent
-	d.Unlinked += o.Unlinked
-	d.NoChannel += o.NoChannel
-	d.Failed += o.Failed
-	d.Retrying += o.Retrying
-}
+// ErrNoAppURL is a notifier with a Messenger but no AppURL to link to.
+var ErrNoAppURL = errors.New("notify: a Messenger needs an AppURL")
 
 // DueOrgs returns the organisations with notification work at now,
 // through orgs_with_notice_work (migration 0021), which row-level
@@ -54,18 +45,33 @@ func DueOrgs(ctx context.Context, pool *db.AppPool, now time.Time) ([]string, er
 }
 
 // Round does the notification work of each organisation of orgs at now,
-// each on its own, so that one organisation's failure leaves the others'
-// work done. It stops before the next organisation once ctx ends, and
-// returns what it did and every failure.
-func Round(ctx context.Context, pool *db.AppPool, cfg Config, now time.Time, orgs []string) (Done, error) {
-	var done Done
+// each on its own, so that one organisation's failure, a panic among them,
+// leaves the others' work done. It stops before the next organisation once
+// ctx ends, and returns what it did and every failure. It works at now
+// throughout, as a test does; Start reads its clock for each organisation
+// and each outcome instead.
+func Round(ctx context.Context, pool *db.AppPool, cfg Config, now time.Time, orgs []string) (Pushed, error) {
+	return round(ctx, pool, cfg, fixed(now), orgs)
+}
+
+// fixed is a clock that always reads now.
+func fixed(now time.Time) func() time.Time { return func() time.Time { return now } }
+
+// round is Round with clock read for each organisation's claim and each
+// outcome, so that a long round neither claims with a deadline already
+// past nor stamps a push with the time the round began.
+func round(ctx context.Context, pool *db.AppPool, cfg Config, clock func() time.Time, orgs []string) (Pushed, error) {
+	if cfg.Messenger != nil && cfg.AppURL == nil {
+		return Pushed{}, ErrNoAppURL
+	}
+	var done Pushed
 	var errs []error
 	for _, id := range orgs {
 		if ctx.Err() != nil {
 			break
 		}
-		p, err := PushOrg(ctx, pool, id, cfg.Messenger, cfg.AppURL, now)
-		done.add(Done{Pushed: p})
+		p, err := pushOrgSafe(ctx, pool, id, cfg, clock)
+		done.add(p)
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -73,15 +79,28 @@ func Round(ctx context.Context, pool *db.AppPool, cfg Config, now time.Time, org
 	return done, errors.Join(errs...)
 }
 
+// pushOrgSafe is pushOrg for organisation orgID, with a panic returned as
+// the organisation's error, its stack with it, so that the organisations
+// after it are still pushed.
+func pushOrgSafe(ctx context.Context, pool *db.AppPool, orgID string, cfg Config, clock func() time.Time) (p Pushed,
+	err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("push organisation %s panicked: %v\n%s", orgID, r, debug.Stack())
+		}
+	}()
+	return pushOrg(ctx, pool, orgID, cfg.Messenger, cfg.AppURL, clock)
+}
+
 // OrgLister returns the organisations with work at now.
 type OrgLister func(ctx context.Context, now time.Time) ([]string, error)
 
 // Start runs a round for the organisations due lists at once and then
-// every interval, with clock's time, until ctx ends. It logs what each
-// round sent or failed, and its errors, a panic among them, and carries
-// on. A nil due lists every organisation DueOrgs finds. It returns a
-// function that waits for it to stop, so the caller closes pool only after
-// it has.
+// every interval, reading clock for the list, each organisation's claim and
+// each outcome, until ctx ends. It logs what each round sent or failed,
+// and its errors, a panic among them with its stack, and carries on. A nil
+// due lists every organisation DueOrgs finds. It returns a function that
+// waits for it to stop, so the caller closes pool only after it has.
 func Start(ctx context.Context, pool *db.AppPool, interval time.Duration, clock func() time.Time, cfg Config,
 	due OrgLister, log *slog.Logger) (wait func()) {
 	if due == nil {
@@ -93,8 +112,8 @@ func Start(ctx context.Context, pool *db.AppPool, interval time.Duration, clock 
 		tick := time.NewTicker(interval)
 		defer tick.Stop()
 		for {
-			d, err := roundOnce(ctx, pool, cfg, clock(), due)
-			if d != (Done{}) {
+			d, err := roundOnce(ctx, pool, cfg, clock, due)
+			if d != (Pushed{}) {
 				log.InfoContext(ctx, "notify: round", "sent", d.Sent, "unlinked", d.Unlinked, "noChannel", d.NoChannel,
 					"failed", d.Failed, "retrying", d.Retrying)
 			}
@@ -111,18 +130,20 @@ func Start(ctx context.Context, pool *db.AppPool, interval time.Duration, clock 
 	return func() { <-done }
 }
 
-// roundOnce runs a round for the organisations due lists at now. It
-// returns a panic in the round as an error, since nothing above the
-// notifier's goroutine would recover it and the process would end.
-func roundOnce(ctx context.Context, pool *db.AppPool, cfg Config, now time.Time, due OrgLister) (d Done, err error) {
+// roundOnce runs a round for the organisations due lists at clock's time.
+// It returns a panic outside an organisation's push, in due, as an error
+// with its stack, since nothing above the notifier's goroutine would
+// recover it and the process would end.
+func roundOnce(ctx context.Context, pool *db.AppPool, cfg Config, clock func() time.Time, due OrgLister) (d Pushed,
+	err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			d, err = Done{}, fmt.Errorf("notify round panicked: %v", r)
+			d, err = Pushed{}, fmt.Errorf("notify round panicked: %v\n%s", r, debug.Stack())
 		}
 	}()
-	orgs, err := due(ctx, now)
+	orgs, err := due(ctx, clock())
 	if err != nil {
-		return Done{}, err
+		return Pushed{}, err
 	}
-	return Round(ctx, pool, cfg, now, orgs)
+	return round(ctx, pool, cfg, clock, orgs)
 }

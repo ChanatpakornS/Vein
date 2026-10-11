@@ -60,6 +60,14 @@ type Pushed struct {
 	Retrying int
 }
 
+func (p *Pushed) add(o Pushed) {
+	p.Sent += o.Sent
+	p.Unlinked += o.Unlinked
+	p.NoChannel += o.NoChannel
+	p.Failed += o.Failed
+	p.Retrying += o.Retrying
+}
+
 // job is one claimed notice and its message.
 type job struct {
 	id, to, text string
@@ -77,46 +85,105 @@ const due = `n.push_state IN ('` + notice.PushPending + `', '` + notice.PushSend
 // has not connected LINE (AC-08); one older than MaxAge fails.
 //
 // It claims the notices in one transaction, sends them holding none, and
-// records each outcome in another, only for a notice still claimed by
-// this push. A notice LINE did not take this time waits and is tried
-// again, up to MaxTries; one LINE refused fails. A nil m pushes nothing.
+// records each outcome in a transaction of its own, only for a notice
+// still claimed by this push. A notice LINE did not take this time waits
+// and is tried again, up to MaxTries; one LINE refused fails. Once ctx
+// ends it sends no more, still records what it sent, and leaves the rest
+// claimed, to be claimed again after claimFor. A nil m pushes nothing; m
+// without appURL is ErrNoAppURL.
 func PushOrg(ctx context.Context, pool *db.AppPool, orgID string, m line.Messenger, appURL func(slug string) string,
 	now time.Time) (Pushed, error) {
+	return pushOrg(ctx, pool, orgID, m, appURL, fixed(now))
+}
+
+// recordFor bounds the recording of a push's outcomes, which goes on after
+// ctx ends so that what LINE took is not sent again.
+const recordFor = 10 * time.Second
+
+// sent is a claimed notice and its push's answer.
+type sent struct {
+	job
+	err error
+}
+
+// pushOrg is PushOrg with clock read for the claim and for each outcome.
+func pushOrg(ctx context.Context, pool *db.AppPool, orgID string, m line.Messenger, appURL func(slug string) string,
+	clock func() time.Time) (Pushed, error) {
 	var p Pushed
 	if m == nil {
 		return p, nil
+	}
+	if appURL == nil {
+		return p, fmt.Errorf("push organisation %s: %w", orgID, ErrNoAppURL)
 	}
 	var jobs []job
 	var token string
 	err := db.InOrg(ctx, pool, orgID, func(tx pgx.Tx) error {
 		var err error
-		jobs, token, err = claim(ctx, tx, appURL, now, &p)
+		jobs, token, err = claim(ctx, tx, appURL, clock(), &p)
 		return err
 	})
 	if err != nil {
 		return p, fmt.Errorf("push organisation %s: %w", orgID, err)
 	}
-	if len(jobs) == 0 {
-		return p, nil
-	}
-	results := make([]error, len(jobs))
-	for i, j := range jobs {
+	var out []sent
+	for _, j := range jobs {
 		if ctx.Err() != nil {
-			// The rest stay claimed and are claimed again after claimFor.
-			results = results[:i]
 			break
 		}
+		var err error
 		if j.text != "" {
-			results[i] = m.Push(ctx, token, j.to, j.id, j.text)
+			err = m.Push(ctx, token, j.to, j.id, j.text)
+		}
+		if err != nil && ctx.Err() != nil {
+			// Cut short: whether LINE took it is unknown, so it stays
+			// claimed and goes again, with the same retry key.
+			break
+		}
+		out = append(out, sent{j, err})
+	}
+	err = recordEach(ctx, pool, orgID, out, clock, &p)
+	return p, err
+}
+
+// recordEach records each outcome of out in a transaction of its own, at
+// clock's time then, so that one it cannot record leaves the others
+// recorded. It records after ctx ends, for at most recordFor, and returns
+// every failure.
+func recordEach(ctx context.Context, pool *db.AppPool, orgID string, out []sent, clock func() time.Time,
+	p *Pushed) error {
+	if len(out) == 0 {
+		return nil
+	}
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordFor)
+	defer cancel()
+	var errs []error
+	for _, o := range out {
+		if rctx.Err() != nil {
+			errs = append(errs, fmt.Errorf("push organisation %s: record: %w", orgID, rctx.Err()))
+			break
+		}
+		var state string
+		err := db.InOrg(rctx, pool, orgID, func(tx pgx.Tx) error {
+			var err error
+			state, err = record(rctx, tx, o, clock())
+			return err
+		})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("push organisation %s: record: %w", orgID, err))
+			continue
+		}
+		switch state {
+		case "":
+		case notice.PushSent:
+			p.Sent++
+		case notice.PushPending:
+			p.Retrying++
+		default:
+			p.Failed++
 		}
 	}
-	err = db.InOrg(ctx, pool, orgID, func(tx pgx.Tx) error {
-		return record(ctx, tx, jobs[:len(results)], results, now, &p)
-	})
-	if err != nil {
-		return p, fmt.Errorf("push organisation %s: record: %w", orgID, err)
-	}
-	return p, nil
+	return errors.Join(errs...)
 }
 
 // claim settles the waiting notices of the organisation tx is scoped to
@@ -259,7 +326,7 @@ func digestShifts(ctx context.Context, tx pgx.Tx, payload []byte, lang string) (
 	rows, err := tx.Query(ctx, `
 		SELECT s.id::text, t.code, s.shift_date::text, u.name
 		FROM unnest($1::uuid[]) WITH ORDINALITY AS d(id, n)
-		JOIN shifts s ON s.id = d.id
+		JOIN shifts s ON s.org_id = current_org_id() AND s.id = d.id
 		JOIN shift_types t ON t.org_id = s.org_id AND t.id = s.shift_type_id
 		JOIN units u ON u.org_id = s.org_id AND u.id = s.unit_id
 		ORDER BY d.n`, p.ShiftIDs)
@@ -279,43 +346,34 @@ func digestShifts(ctx context.Context, tx pgx.Tx, payload []byte, lang string) (
 	return shifts, p.Total, nil
 }
 
-// record writes each claimed notice's outcome, results[i] for jobs[i],
-// where the notice is still this push's claim.
-func record(ctx context.Context, tx pgx.Tx, jobs []job, results []error, now time.Time, p *Pushed) error {
-	for i, j := range jobs {
-		state, after, pushedAt := notice.PushSent, (*time.Time)(nil), &now
-		switch err := results[i]; {
-		case j.text == "":
-			state = notice.PushFailed
-		case err == nil:
-		case errors.Is(err, line.ErrPushFailed) && j.tries < MaxTries:
-			state = notice.PushPending
-			t := now.Add(retryAfter(j.tries))
-			after = &t
-		default:
-			state = notice.PushFailed
-		}
-		if state != notice.PushSent {
-			pushedAt = nil
-		}
-		tag, err := tx.Exec(ctx, `
-			UPDATE notifications SET push_state = $3, push_after = $4, pushed_at = $5
-			WHERE id = $1 AND push_state = $6 AND push_tries = $2`,
-			j.id, j.tries, state, after, pushedAt, notice.PushSending)
-		if err != nil {
-			return fmt.Errorf("record push of notice %s: %w", j.id, err)
-		}
-		if tag.RowsAffected() == 0 {
-			continue
-		}
-		switch state {
-		case notice.PushSent:
-			p.Sent++
-		case notice.PushPending:
-			p.Retrying++
-		default:
-			p.Failed++
-		}
+// record writes claimed notice o's outcome at now, where the notice is
+// still this push's claim, and returns its new state, or "" where it is
+// not.
+func record(ctx context.Context, tx pgx.Tx, o sent, now time.Time) (string, error) {
+	state, after, pushedAt := notice.PushSent, (*time.Time)(nil), &now
+	switch {
+	case o.text == "":
+		state = notice.PushFailed
+	case o.err == nil:
+	case errors.Is(o.err, line.ErrPushFailed) && o.tries < MaxTries:
+		state = notice.PushPending
+		t := now.Add(retryAfter(o.tries))
+		after = &t
+	default:
+		state = notice.PushFailed
 	}
-	return nil
+	if state != notice.PushSent {
+		pushedAt = nil
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE notifications SET push_state = $3, push_after = $4, pushed_at = $5
+		WHERE id = $1 AND push_state = $6 AND push_tries = $2`,
+		o.id, o.tries, state, after, pushedAt, notice.PushSending)
+	if err != nil {
+		return "", fmt.Errorf("record push of notice %s: %w", o.id, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return "", nil
+	}
+	return state, nil
 }
