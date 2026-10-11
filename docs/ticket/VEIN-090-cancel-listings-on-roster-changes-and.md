@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 9)
 acs: [AC-16, AC-17, AC-54]
 deferred: []
 depends_on: [VEIN-089]
-status: todo
+status: dev
 ---
 
 # VEIN-090 — Cancel listings on roster changes and deactivation
