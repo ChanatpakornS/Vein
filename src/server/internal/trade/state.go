@@ -9,11 +9,13 @@
 // (roster.LockShift), then the listing. Every action that takes more than
 // one of these takes them in that order, so that no two of them deadlock
 // (D20): Approve and Reassign take all three, Reject and Release the shift
-// and then the listing. An action that starts from a listing, such as an expiry sweep or
-// a roster change that cancels listings, reads the listing unlocked to find
-// its shift, locks the shift, and only then locks the listing, as
-// decidable does. Every change of a shift's holder (roster.Hand) holds the
-// organisation's lock first. Actions that lock only the listing, such as
+// and then the listing. An action that starts from a listing or a request,
+// such as an expiry sweep or a deactivation (Deactivated), reads it
+// unlocked to find its shift, locks the shift, and only then locks the
+// listing, as decidable does. A roster change (ShiftsChanged, BackToDraft)
+// takes the organisation's lock and each shift's before it cancels the
+// shift's listing, and holds them for the change. Every change of a
+// shift's holder (roster.Hand) holds the organisation's lock first. Actions that lock only the listing, such as
 // Pick, Cancel, Withdraw and MakeRequest, read the shift unlocked.
 package trade
 

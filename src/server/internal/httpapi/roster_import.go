@@ -20,6 +20,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/rosterimport"
 	"github.com/ChanatpakornS/Vein/src/server/internal/shifttype"
 	"github.com/ChanatpakornS/Vein/src/server/internal/track"
+	"github.com/ChanatpakornS/Vein/src/server/internal/trade"
 )
 
 // rosterImportBody is a roster file to preview, or to apply. File, Apply
@@ -311,8 +312,11 @@ func (c *call) writeImport(unitID string, m roster.Month, im roster.Import, shif
 	for i, s := range im.Remove {
 		removed[i] = s.ID
 	}
-	// Plan 8: removing a shift with an active listing cancels the listing
-	// and tells everyone involved (AC-17).
+	// Removing a shift cancels its active listing and tells everyone
+	// involved first, as removeShift does (AC-17).
+	if _, err := trade.ShiftsChanged(c.ctx, c.tx, c.principal.PersonID, removed, c.now); err != nil {
+		return roster.Roster{}, err
+	}
 	if err := roster.Remove(c.ctx, c.tx, removed); err != nil {
 		return roster.Roster{}, err
 	}

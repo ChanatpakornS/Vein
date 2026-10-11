@@ -272,17 +272,24 @@ func Reassign(ctx context.Context, tx pgx.Tx, approverID, shiftID, takerID strin
 
 // expireFor expires listing l of shift s, locked, for actor at now: the
 // approver who reassigns s (AC-40), or Vein at the cutoff (AC-31, AC-56).
-// Its live requests are declined as listing_expired, each with a
-// request.declined record by actor, as an approval records those it
+// Its live requests are declined as listing_expired (closeFor).
+func expireFor(ctx context.Context, tx pgx.Tx, actor audit.Actor, l Listing, s roster.Shift, now time.Time) error {
+	return closeFor(ctx, tx, actor, l, s, EventExpire, DeclinedExpired, now)
+}
+
+// closeFor closes listing l of shift s, locked, on event e for actor at
+// now, as closeListing does, its live requests declined with reason, each
+// with a request.declined record by actor, as an approval records those it
 // declines. The actor is not told, even when l was routed to them. A
 // listing no longer in the state it was read in returns ErrAlreadyDecided
 // and changes nothing (closeListing).
-func expireFor(ctx context.Context, tx pgx.Tx, actor audit.Actor, l Listing, s roster.Shift, now time.Time) error {
+func closeFor(ctx context.Context, tx pgx.Tx, actor audit.Actor, l Listing, s roster.Shift, e Event, reason string,
+	now time.Time) error {
 	requests, err := Requests(ctx, tx, l.ID)
 	if err != nil {
 		return err
 	}
-	if _, err := closeListing(ctx, tx, actor, l, s, EventExpire, DeclinedExpired, now); err != nil {
+	if _, err := closeListing(ctx, tx, actor, l, s, e, reason, now); err != nil {
 		return err
 	}
 	for _, r := range requests {
@@ -291,7 +298,7 @@ func expireFor(ctx context.Context, tx pgx.Tx, actor audit.Actor, l Listing, s r
 		}
 		if err := record(ctx, tx, actor, "request.declined", s,
 			map[string]string{"requestId": r.ID, "state": string(r.State)},
-			map[string]string{"requestId": r.ID, "state": string(RequestDeclined), "reason": DeclinedExpired}); err != nil {
+			map[string]string{"requestId": r.ID, "state": string(RequestDeclined), "reason": reason}); err != nil {
 			return err
 		}
 	}

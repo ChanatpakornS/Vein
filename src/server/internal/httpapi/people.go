@@ -12,6 +12,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 	"github.com/ChanatpakornS/Vein/src/server/internal/staffimport"
 	"github.com/ChanatpakornS/Vein/src/server/internal/track"
+	"github.com/ChanatpakornS/Vein/src/server/internal/trade"
 )
 
 // maxImportBytes bounds an import's whole body, the JSON envelope with the
@@ -278,6 +279,14 @@ func setPersonActive(c *call) (int, any, error) {
 		// survives to a reactivation.
 		if err := auth.EndSessions(c.ctx, c.tx, p.ID); err != nil {
 			return 0, nil, err
+		}
+		// Their requests are withdrawn, their listings cancelled and their
+		// shifts flagged to the Roster Managers (AC-54); after a
+		// deactivation that changes nothing, there is nothing left to do.
+		if changed {
+			if _, err := trade.Deactivated(c.ctx, c.tx, c.principal.PersonID, p.ID, c.now); err != nil {
+				return 0, nil, err
+			}
 		}
 	}
 	p.Active = active

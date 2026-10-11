@@ -17,6 +17,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
 	"github.com/ChanatpakornS/Vein/src/server/internal/shifttype"
+	"github.com/ChanatpakornS/Vein/src/server/internal/trade"
 )
 
 // rosterBody is a unit's roster for a month as a screen shows it: its
@@ -342,11 +343,13 @@ func changeShift(c *call) (int, any, error) {
 	if err := c.authorizeAnywhere(); err != nil {
 		return 0, nil, err
 	}
-	// The lock, so the shift read below is the one the change replaces.
+	// The locks, the organisation's and then the shift's (package trade's
+	// lock order), so the shift read below is the one the change replaces,
+	// and a Release or a decision of it waits for the change (D20).
 	if err := c.lockTree(); err != nil {
 		return 0, nil, err
 	}
-	before, err := roster.GetShift(c.ctx, c.tx, c.r.PathValue("id"))
+	before, err := roster.LockShift(c.ctx, c.tx, c.r.PathValue("id"))
 	if err != nil {
 		return 0, nil, err
 	}
@@ -371,8 +374,11 @@ func changeShift(c *call) (int, any, error) {
 	if err := c.checkOverlap(s, before.ID); err != nil {
 		return 0, nil, err
 	}
-	// Plan 8: a change to a shift with an active listing cancels the
-	// listing and tells everyone involved (AC-17).
+	// A change cancels the shift's active listing and tells everyone
+	// involved, the holder before the change among them (AC-17).
+	if _, err := trade.ShiftsChanged(c.ctx, c.tx, c.principal.PersonID, []string{before.ID}, c.now); err != nil {
+		return 0, nil, err
+	}
 	after, err := roster.Change(c.ctx, c.tx, before.ID, s)
 	if err != nil {
 		return 0, nil, err
@@ -404,7 +410,7 @@ func removeShift(c *call) (int, any, error) {
 	if err := c.lockTree(); err != nil {
 		return 0, nil, err
 	}
-	s, err := roster.GetShift(c.ctx, c.tx, c.r.PathValue("id"))
+	s, err := roster.LockShift(c.ctx, c.tx, c.r.PathValue("id"))
 	if err != nil {
 		return 0, nil, err
 	}
@@ -419,8 +425,11 @@ func removeShift(c *call) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	// Plan 8: removing a shift with an active listing cancels the listing
-	// and tells everyone involved (AC-17).
+	// Removing the shift cancels its active listing and tells everyone
+	// involved first; the listing goes with the shift (AC-17).
+	if _, err := trade.ShiftsChanged(c.ctx, c.tx, c.principal.PersonID, []string{s.ID}, c.now); err != nil {
+		return 0, nil, err
+	}
 	if err := roster.Remove(c.ctx, c.tx, []string{s.ID}); err != nil {
 		return 0, nil, err
 	}

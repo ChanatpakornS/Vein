@@ -50,11 +50,13 @@ var errNotClosed = errors.New("not a closed request state")
 // The reasons Vein declines a request with (RequestDeclined), which the app
 // translates.
 const (
-	DeclinedCancelled   = "listing_cancelled"  // the listing was cancelled (AC-17, AC-30, AC-54)
-	DeclinedExpired     = "listing_expired"    // the cutoff came first (AC-31)
-	DeclinedTaken       = "listing_taken"      // another request was approved (AC-36)
-	DeclinedNotEligible = "not_eligible"       // the requester no longer passes AC-22 (AC-53)
-	DeclinedInactive    = "requester_inactive" // the requester was deactivated (AC-54)
+	DeclinedCancelled      = "listing_cancelled"  // the holder cancelled the listing (AC-30)
+	DeclinedExpired        = "listing_expired"    // the cutoff came first (AC-31)
+	DeclinedTaken          = "listing_taken"      // another request was approved (AC-36)
+	DeclinedNotEligible    = "not_eligible"       // the requester no longer passes AC-22 (AC-53)
+	DeclinedInactive       = "requester_inactive" // the requester was deactivated (AC-54)
+	DeclinedShiftChanged   = "shift_changed"      // a Roster Manager changed or removed the shift, or unpublished its roster (AC-17)
+	DeclinedHolderInactive = "holder_inactive"    // the shift's holder was deactivated (AC-54)
 )
 
 // Reviewed is a live request with the rules' results for it now (AC-29).
@@ -180,8 +182,19 @@ func Withdraw(ctx context.Context, tx pgx.Tx, requesterID, requestID string, now
 	if err != nil {
 		return Request{}, err
 	}
+	return withdrawRequest(ctx, tx, audit.Person(requesterID), l, s, r, "", now)
+}
+
+// withdrawRequest withdraws live request r of listing l, locked, of shift
+// s, for actor at now, with reason, empty for none: the holder, or a
+// vacancy's approvers, are told; request.withdrawn is recorded, with the
+// reason if any; and a picked request's listing returns to OPEN (reopen).
+// It is Withdraw's, and Deactivated's for a deactivated requester (AC-54).
+func withdrawRequest(ctx context.Context, tx pgx.Tx, actor audit.Actor, l Listing, s roster.Shift, r Request, reason string,
+	now time.Time) (Request, error) {
 	before := r.State
-	if r, err = closeRequest(ctx, tx, r.ID, RequestWithdrawn, "", now); err != nil {
+	r, err := closeRequest(ctx, tx, r.ID, RequestWithdrawn, reason, now)
+	if err != nil {
 		return Request{}, err
 	}
 	var tree *org.Tree
@@ -199,10 +212,12 @@ func Withdraw(ctx context.Context, tx pgx.Tx, requesterID, requestID string, now
 	if _, err := notice.About(ctx, tx, notice.KindTradeWithdrawn, s.ID, nonEmpty(tell)); err != nil {
 		return Request{}, err
 	}
-	actor := audit.Person(requesterID)
+	after := map[string]string{"requestId": r.ID, "state": string(r.State)}
+	if r.Reason != "" {
+		after["reason"] = r.Reason
+	}
 	if err := record(ctx, tx, actor, "request.withdrawn", s,
-		map[string]string{"requestId": r.ID, "state": string(before)},
-		map[string]string{"requestId": r.ID, "state": string(r.State)}); err != nil {
+		map[string]string{"requestId": r.ID, "state": string(before)}, after); err != nil {
 		return Request{}, err
 	}
 	if before == RequestPicked {

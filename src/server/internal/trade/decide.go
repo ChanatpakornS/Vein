@@ -53,7 +53,8 @@ var (
 // After every other error the caller rolls tx back: the other refusals
 // come before any write, or, as ErrAlreadyDecided when another change came
 // first, must not keep what was written, and an error from the database
-// leaves tx unusable. A refusal that comes before any write, such as MakeRequest's ErrBlocked or
+// leaves tx unusable. ShiftsChanged, BackToDraft and Deactivated have no
+// refusals: their every error is one to roll back. A refusal that comes before any write, such as MakeRequest's ErrBlocked or
 // Release's ErrReasonRequired, also reports true: committing then keeps
 // nothing, as there is nothing to keep.
 func KeepsWrites(err error) bool {
