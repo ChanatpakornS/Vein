@@ -240,7 +240,17 @@
     "inviteInactive": "Switch {{name}} on to give them a one-time code.",
     "code": "One-time code: {{code}}, valid until {{until}}. It is shown only now.",
     "close": "Close",
-    "codeNoExpiry": "One-time code: {{code}}. It is shown only now."
+    "codeNoExpiry": "One-time code: {{code}}. It is shown only now.",
+    "erased": "Erased",
+    "erasedName": "(erased)",
+    "data": {
+      "title": "Personal data",
+      "download": "Download this person’s data",
+      "deactivateFirst": "A person’s data can be erased once they are deactivated.",
+      "sure": "I understand erasing cannot be undone. The audit log keeps their name.",
+      "erase": "Erase their data",
+      "erased": "This person’s data was erased."
+    }
   },
   "roles": {
     "title": "Roles",
@@ -658,7 +668,9 @@
     "errors": {
       "import_empty": "The roster file has no row of people below its first row.",
       "import_too_large": "A roster file has at most {{max}} rows of people."
-    }
+    },
+    "export": "Download the roster as Excel",
+    "exportNotSaved": "The roster file could not be saved. Please try again."
   },
   "notices": {
     "heading": "Notices",

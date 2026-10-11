@@ -383,3 +383,137 @@ test('AC-12 the calendar marks today in bold, not by colour alone', async ({ pag
   const weight = await today.evaluate((el) => Number(getComputedStyle(el).fontWeight));
   expect(weight).toBeGreaterThanOrEqual(600);
 });
+
+// A Roster Manager's export of a published month (AC-51) fits the phone,
+// and the button saves the month's Excel file the API names, in Thai.
+const managerName = 'รัชนีพรรณ หัวหน้าหอผู้ป่วยอายุรกรรมหญิงชั้นห้า';
+const rosterManager: Api = {
+  'GET /api/v1/session': {
+    ...signedIn,
+    grants: [{ unitId: ward.id, permissions: ['roster.view', 'roster.manage'] }],
+  },
+  [`GET /api/v1/units/${ward.id}/rosters/2026-11`]: {
+    id: '00000000-0000-4000-8000-000000000050',
+    unitId: ward.id,
+    month: '2026-11',
+    status: 'published',
+    revision: 3,
+    publishedAt: '2026-10-20T10:00:00+07:00',
+    timeZone: 'Asia/Bangkok',
+    canManage: true,
+    people: [
+      {
+        id: me.id,
+        staffId: me.staffId,
+        name: me.name,
+        trackId: nursing.id,
+        rankId: nursing.ranks[0]?.id ?? '',
+        member: true,
+      },
+    ],
+    shifts: [
+      {
+        id: shift.id,
+        date,
+        shiftTypeId: night.id,
+        holderId: me.id,
+        minRankId: shift.minRankId,
+        startsAt: shift.startsAt,
+        endsAt: shift.endsAt,
+        traded: false,
+      },
+    ],
+  },
+  [`GET /api/v1/units/${ward.id}/rosters/2026-11/export`]: {
+    fileName: `${ward.name} 2026-11.xlsx`,
+    file: 'UEsDBA==',
+  },
+};
+
+test('AC-12 a published roster’s export fits a 360 px phone in Thai (AC-51)', async ({ page }) => {
+  await open(page, `/roster?unit=${ward.id}&month=2026-11`, rosterManager);
+  const button = page.getByRole('button', { name: 'ดาวน์โหลดตารางเวรเป็นไฟล์ Excel' });
+  await expect(button).toBeVisible();
+  await settled(page);
+  const saved = page.waitForEvent('download');
+  await button.tap();
+  expect((await saved).suggestedFilename()).toBe(`${ward.name} 2026-11.xlsx`);
+  await settled(page);
+});
+
+// A person's data (AC-61) fits the phone on the people screen: the
+// download, the confirmation and the erase button of an inactive person
+// with a long Thai name, and an erased person in the list.
+const leaver = {
+  id: '00000000-0000-4000-8000-000000000031',
+  staffId: 'N0001',
+  name: 'กาญจนาภรณ์ ศรีสุวรรณวิไลวงศ์',
+  trackId: nursing.id,
+  rankId: nursing.ranks[0]?.id ?? '',
+  homeUnitId: ward.id,
+  secondaryUnitIds: [],
+  active: false,
+  erased: false,
+};
+const peopleManager: Api = {
+  'GET /api/v1/session': {
+    ...signedIn,
+    person: { ...me, name: managerName },
+    grants: [{ unitId: ward.id, permissions: ['people.manage'] }],
+  },
+  'GET /api/v1/people': [
+    leaver,
+    {
+      ...leaver,
+      id: '00000000-0000-4000-8000-000000000032',
+      staffId: 'erased-00000000400080000000000000000032',
+      name: '(erased)',
+      erased: true,
+    },
+  ],
+  [`GET /api/v1/people/${leaver.id}/data`]: {
+    exportedAt: '2026-11-02T18:00:00Z',
+    person: {
+      id: leaver.id,
+      staffId: leaver.staffId,
+      name: leaver.name,
+      track: nursing.name,
+      rank: nursing.ranks[0]?.name ?? '',
+      active: false,
+      createdAt: '2026-10-01T03:00:00Z',
+      deactivatedAt: '2026-11-01T03:00:00Z',
+      hasPassword: true,
+    },
+    units: [{ name: ward.name, home: true }],
+    roles: [],
+    shifts: [],
+    listings: [],
+    requests: [],
+    decisions: [],
+    notices: [],
+    actions: [],
+  },
+};
+
+test('AC-12 a person’s data and erasure fit a 360 px phone in Thai (AC-61)', async ({ page }) => {
+  await open(page, '/admin/people', peopleManager);
+  await expect(page.getByRole('cell', { name: '(ลบข้อมูลแล้ว)', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'ลบข้อมูลแล้ว', exact: true })).toBeVisible();
+  await page
+    .getByRole('button', { name: `หน่วยงานและคำเชิญของ ${leaver.name}`, exact: true })
+    .tap();
+  const download = page.getByRole('button', { name: 'ดาวน์โหลดข้อมูลของบุคคลนี้' });
+  await expect(download).toBeVisible();
+  const erase = page.getByRole('button', { name: 'ลบข้อมูล', exact: true });
+  await expect(erase).toBeDisabled();
+  await page
+    .getByLabel('ฉันเข้าใจว่าการลบข้อมูลย้อนกลับไม่ได้ บันทึกการตรวจสอบจะยังเก็บชื่อไว้')
+    .tap();
+  await expect(erase).toBeEnabled();
+  await settled(page);
+  // The file is named for the day it was exported in Bangkok: 3 November.
+  const saved = page.waitForEvent('download');
+  await download.tap();
+  expect((await saved).suggestedFilename()).toBe('vein-data-N0001-2026-11-03.json');
+  await settled(page);
+});

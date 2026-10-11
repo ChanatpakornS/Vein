@@ -18,6 +18,10 @@ export default defineConfig({
     baseURL: 'http://vein.test',
     locale: 'th-TH',
     timezoneId: 'Asia/Bangkok',
+    // Chromium on Linux names a download only in the file system's
+    // encoding: under the C locale a Thai file name falls back to
+    // "download". A phone runs in UTF-8, so the browser does too.
+    launchOptions: { env: { ...process.env, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' } },
   },
   projects: [{ name: 'phone', use: { browserName: 'chromium' } }],
 });

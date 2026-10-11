@@ -201,6 +201,15 @@ export function useSetActive() {
   );
 }
 
+// useErasePerson erases an inactive person's data (AC-61): their name and
+// staff ID become anonymous, and what was theirs alone is deleted. Erasing
+// a person erased before changes nothing.
+export function useErasePerson() {
+  return useChange(adminKeys.people, async (id: string) =>
+    unwrap(await api.POST('/people/{id}/erase', { params: { path: { id } } })),
+  );
+}
+
 // useAddMembership gives a person another unit besides their home unit.
 export function useAddMembership() {
   return useChange(adminKeys.people, async ({ id, unitId }: { id: string; unitId: string }) =>
