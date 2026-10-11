@@ -854,6 +854,104 @@ The earlier tickets left these to go-live. Each is settled here:
     roster and publishes it (Plans 3 and 4). Record the date: the pilot is
     live from then.
 
+### Stage 2: LINE notifications and PDPA
+
+**(human)** every step, after step 10, once the pilot ward has used Vein
+in the app for a week. No agent runs any of them: each touches the pilot
+hospital's LINE Official Account, a secret, the server's settings or a
+person's data. Record each step in a new file
+`docs/raw/<YYYY-MM-DD>-pilot-stage-2.md`, with no token, password or LINE
+user ID in it. Two steps wait on a decision that is not Vein's to make,
+open questions 2 and 5 of
+`docs/raw/2026-10-11-plan-9-open-questions-defaults.md`: the hospital, or
+the product owner with it, makes each at that step and records it at the
+top of the Stage 2 record. The defaults there are recommendations, not
+answers.
+
+1. **The hospital's Messaging API channel (human, the hospital).** The
+   hospital creates, or chooses, its LINE Official Account and a Messaging
+   API channel in the LINE Developers console, under its own business
+   account and under the same LINE provider as the LINE Login channel
+   staff link with, since LINE gives one person a different user ID under
+   each provider. **Decision (open question 2, LINE plan and cost):** which LINE
+   plan the account is on, with its monthly message quota and price, and
+   who holds and pays for it, is the hospital's decision, with the product
+   owner; this runbook does not make it. Vein pushes about one message per
+   notice and one digest a day per person who opts in, and each counts
+   against the account's quota. Until the decision is recorded,
+   `VEIN_LINE_PUSH` stays off (step 3 waits). Record the plan chosen and
+   who holds the account (Credentials, above), not its login.
+2. **Connect it (human, the Org Admin).** In Vein's Settings, Connect
+   LINE, the Org Admin enters the channel's LINE Login channel ID and
+   secret and the Messaging API channel access token (AC-08). Vein never
+   shows the secret or the token again, and the audit log records only
+   the channel ID. Connecting a different Login channel than the one in
+   use clears the staff's LINE links; they link again from the app. If go
+   live's step 7 set `VEIN_LINE_CHANNEL_ID` and `VEIN_LINE_CHANNEL_SECRET`
+   in `vein.env` for the same channel, the links stay.
+3. **One test push (human, the operator).** Only once step 1's decision
+   is recorded. The operator links their own LINE in the pilot
+   organisation, or the Org Admin links theirs, adds the Official Account
+   as a friend in LINE, and within a day before
+   turning pushing on creates one notice for that person alone, such as by
+   publishing a one-shift test roster of a unit only they belong to.
+   Pushing is server-wide: once on, every notice of every organisation
+   that has connected LINE, to a person who has linked it, and that is
+   less than a day old, goes to LINE. Then, on the server:
+
+   ```sh
+   sudoedit /etc/vein/vein.env   # uncomment VEIN_LINE_PUSH=on
+   sudo systemctl restart vein-api
+   journalctl -u vein-api --since -5min | grep 'notify: round'
+   ```
+
+   The notifier runs every `VEIN_NOTIFY_INTERVAL` (default 30s), and its
+   journal line counts `sent`, `unlinked`, `noChannel` and `failed`. The
+   message arrives in LINE within a minute, with a link to the
+   organisation's address, `https://<slug>.<base domain>`, which Vein
+   builds from `VEIN_BASE_DOMAIN`; there is no separate setting for it.
+   The server reaches `api.line.me` over HTTPS as it already does for LINE
+   Login; no stack change is needed. Notices more than a day old are never
+   sent, so turning pushing on floods no one with old ones; they count as
+   `failed` in the first round, and notices made before migration 0021 are
+   never sent at all. If the test notice does not arrive and the line
+   counts it `failed`, LINE refused the token: the notices stay in the
+   app; fix the token in Settings, and to stop pushing meanwhile, comment
+   `VEIN_LINE_PUSH=on` out again and restart. Record that the message
+   arrived, not its content.
+4. **Tell the ward (human, the Org Admin).** Staff link LINE from the
+   app's notices, with Link LINE (AC-09), add the hospital's Official
+   Account as a friend in LINE, since LINE delivers a push only to a
+   friend who has not blocked the account, and may turn on Send me the
+   daily digest under My account (AC-49). Someone who does not link LINE
+   keeps every notice in the app (AC-10).
+5. **PDPA requests (human, the hospital).** **Decision (open question 5,
+   who takes requests):** the hospital names who receives a person's
+   request about their data; this runbook does not name them. Record the
+   role named, not the person's contact details. A person downloads their
+   own data under My account, Download my data. For a request made
+   another way, someone who holds `people.manage` at the person's home
+   unit downloads it from People and hands it over; Vein records that
+   export in the audit log (`person.data_exported`). To erase, they
+   deactivate the person first, then Erase their data from People
+   (AC-61): Vein deletes their password, sessions, LINE link, digest,
+   roles and notices and the reasons they wrote, anonymises their name and
+   staff ID, records `person.erased`, and keeps the names the audit log
+   holds. An erased person cannot be reactivated. Vein also erases by
+   itself the staff deactivated a year ago or more, every
+   `VEIN_ANONYMISE_INTERVAL` (default 1h; `0` turns it off). Record each
+   request, its date and what was done, without the person's data.
+6. **Backups after an erasure (human).** **Decision (open question 5 here
+   and in Plan 6, backups):** how long backups may keep an erased person's
+   data is the hospital's and the product owner's decision, through Backup
+   retention (Before go live); this runbook does not set it. Until a
+   shorter retention is decided, an erased person's data stays in the
+   dumps and RDS snapshots taken before the erasure until they age out
+   under the retention in force. Restoring one of those brings the data
+   back: after any restore, the operator erases again each person the
+   record of step 5 lists as erased since the backup's time, before the
+   ward uses the restored database.
+
 ### Every month
 
 **(human)** In the first week after each month ends, Bangkok time:
