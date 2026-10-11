@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 12)
 acs: [AC-18, AC-19, AC-20, AC-21, AC-25, AC-59]
 deferred: []
 depends_on: [VEIN-092]
-status: todo
+status: dev
 ---
 
 # VEIN-093 — List open shifts and trades over the API
