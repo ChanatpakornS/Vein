@@ -28,6 +28,7 @@ const somchai: PersonDetail = {
   homeUnitId: ward.id,
   secondaryUnitIds: [],
   active: true,
+  erased: false,
 };
 const malee: PersonDetail = {
   id: uuid(31),
@@ -38,6 +39,7 @@ const malee: PersonDetail = {
   homeUnitId: medicine.id,
   secondaryUnitIds: [ward.id],
   active: true,
+  erased: false,
 };
 
 // deferred is a reply the test answers when it chooses, so a screen can be
