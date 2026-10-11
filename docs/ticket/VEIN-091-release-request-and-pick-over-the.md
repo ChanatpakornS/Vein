@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 10)
 acs: [AC-25, AC-26, AC-27, AC-28, AC-29, AC-30, AC-41, AC-52, AC-58]
 deferred: []
 depends_on: [VEIN-090]
-status: dev
+status: qa
 ---
 
 # VEIN-091 — Release, request and pick over the API
@@ -56,7 +56,59 @@ Six `member` routes that check `trade.participate` themselves (D16).
 
 ## Implementation
 
-Pending.
+### Round 1
+
+**Commits:** `877c8bc` VEIN-091 feat: release, request and pick over the API
+
+**Files:**
+- /home/user/Vein/src/server/internal/httpapi/trades.go (new)
+- /home/user/Vein/src/server/internal/httpapi/trades_test.go (new)
+- /home/user/Vein/src/server/internal/trade/preview.go (new)
+- /home/user/Vein/src/server/internal/trade/preview_test.go (new)
+- /home/user/Vein/src/server/internal/httpapi/errors.go
+- /home/user/Vein/src/server/internal/httpapi/routes.go
+- /home/user/Vein/src/server/internal/httpapi/openapi.json
+- /home/user/Vein/src/web/src/api/schema.ts (regenerated with `pnpm gen:api`)
+- /home/user/Vein/src/web/src/i18n/en.json
+- /home/user/Vein/src/web/src/i18n/th.json
+
+**Checks:** (all run this round)
+- `gofmt -l .` (src/server) → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, 21 packages ok
+- No `vein_scratch_%` roles or databases left (both counts 0)
+- `pnpm format:check` → exit 0
+- `pnpm lint` → exit 0
+- `pnpm typecheck` → exit 0
+- `pnpm check:api` → exit 0
+- `pnpm build` → exit 0
+- `pnpm test` → exit 0
+- I checked the red state: before the code existed, `go vet` failed with `undefined: tradeBody` and `undefined: trade.Preview`. I also commented out the `keepWrites` call for one run, and both keep-declines tests failed with the request still `active`.
+
+**What the ticket asked for, and how it is met:**
+- **Six routes.** `GET /shifts/{id}/trade`, `POST /shifts/{id}/release`, `POST /listings/{id}/cancel`, `POST /listings/{id}/requests`, `POST /listings/{id}/pick` and `POST /requests/{id}/withdraw`, all `member`, are in `routes.go` and `openapi.json`. The trade panel uses `trade.Preview` (AC-28), and for the holder it uses `trade.Review` with each request's results (AC-29).
+- **Error codes.** All 16 new codes are mapped in `errors.go`, plus `rules.ErrOwnShift`, and each has Thai and English texts.
+- **Carried note from VEIN-086 (declines kept on a refused pick).** `pickRequest` sets `keepOnError` through `trade.KeepsWrites`. Two handler tests in `TestAC53APickKeepsItsDeclinesWhenRefused` prove it:
+  - a pick that answers `not_eligible` leaves the request declined (`not_eligible`) and committed;
+  - a pick that answers `trade_blocked` with `params.report` leaves another requester's decline (`requester_inactive`) committed.
+- **Review in the trade panel.** `TestAC53TheHoldersPanelDeclinesARequestNoLongerEligible` proves the GET commits the declines `Review` writes. `Review` itself returns no refusal, so it needs no keep-on-error handling.
+- **Carried note from VEIN-088 (report on the error path).** `withReport(err, report)` puts the report into `params.report` and keeps any params the error already had. Request and pick use it for `ErrBlocked`. For `ErrNotEligible`, `trade.Pick` gives no report (the request was declined), so there is none to attach.
+- **AC-58.** `TestAC58TradesStayInTheirOrganisation` shows all six routes answer 404 to another organisation's Staff. A person without `trade.participate` gets 403 `forbidden` on release and request.
+
+**Plan deviations:**
+1. **The contract file.** It is `src/server/internal/httpapi/openapi.json`, as the plan says, not `src/web/openapi.json` as the dispatch said. `pnpm gen:api` reads that file.
+2. **Cancel and withdraw check `trade.participate`.** The plan's code checks it only on release, request and pick. I added it to cancel and withdraw to follow D16 and the ticket goal ("six routes that check trade.participate").
+   - The GET does not refuse a caller without the permission. Instead, `canRelease` and `canRequest` are false for them, so the vein detail page still loads for, say, a Roster Manager who holds a shift.
+3. **New error code `no_approver` (409).** `trade.ErrNoApprover`, which Pick and MakeRequest can return, was not in the plan's list and would otherwise have answered 500. It has Thai and English texts.
+4. **`keepDeclines` became `keepWrites`.** It calls `trade.KeepsWrites` rather than the plan's local check for `ErrNotEligible`/`ErrExpired`.
+5. **`trade.Preview` reads the shift through `publishedShift`.** The plan used `roster.GetShift`. With this, a Draft's shift reads as missing, as it does for the other actions.
+6. **Extra tests beyond the plan.** On-top over the maximum gives `on_top_invalid` with `max`. Also covered: own shift, missing `requestId`, a second pick or cancel answering `already_decided`, and a non-holder cancel.
+   - The plan's wording assumed `on_top_off`, but on-top is on by default for Nursing, so I tested `on_top_invalid` instead.
+
+**Not done:**
+- **Part of the VEIN-088 carried note belongs to Task 11 (the next ticket).** "Read the shift (`roster.GetShift`) to authorise at its unit before calling Candidates or Reassign" is about routes that are not in this ticket. The same goes for the report on `ErrOverrideRequired` and `ErrOverrideNotAllowed`, which only Approve and Reassign return. `withReport` and `keepWrites` are ready for those handlers.
+- No QA test was changed, so nothing was held back and no diff was saved.
+
 
 ## QA
 
