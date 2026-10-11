@@ -150,3 +150,52 @@ func TestAC54ADeactivationDoesNotDeadlockWithAPickThatTellsThePerson(t *testing.
 		t.Errorf("AC-54: listing = %s, want open again", got)
 	}
 }
+
+// AC-54: a deactivation flags a shift only to Roster Managers it can tell,
+// never to the one deactivating, and counts only the shifts someone was
+// told of.
+func TestAC54AFlagLeavesOutTheActorAndCountsOnlyShiftsSomeoneWasToldOf(t *testing.T) {
+	t.Run("AC-54/the Org Admin who deactivates, the only one who manages Ward 5A, is not told", func(t *testing.T) {
+		f := newFixture(t)
+		shift := f.shift(t, f.ward, f.ann, f.morning, 10)
+		var got trade.Deactivation
+		f.in(t, func(ctx context.Context, tx pgx.Tx) error {
+			var err error
+			got, err = trade.Deactivated(ctx, tx, f.oli.ID, f.ann.ID, at(1, 8))
+			return err
+		})
+		if got.Flagged != 0 {
+			t.Errorf("Flagged = %d, want 0: no one was told", got.Flagged)
+		}
+		if f.told(t, f.oli, notice.KindShiftFlagged, shift) {
+			t.Errorf("Oli, who deactivated Ann, was told")
+		}
+	})
+	t.Run("AC-54/a Roster Manager who deactivates is passed over for the next one up", func(t *testing.T) {
+		f := newFixture(t)
+		var rosa people.Person
+		f.in(t, func(ctx context.Context, tx pgx.Tx) error {
+			var err error
+			if rosa, err = people.Create(ctx, tx, people.NewPerson{StaffID: "R0001", Name: "Rosa", TrackID: f.nursing.ID,
+				RankID: f.nursing.Ranks[0].ID, HomeUnitID: f.ward.ID}); err != nil {
+				return err
+			}
+			_, err = rbac.Assign(ctx, tx, rosa.ID, f.ward.ID, rbac.RoleRef{Builtin: rbac.RosterManager})
+			return err
+		})
+		shift := f.shift(t, f.ward, f.ann, f.morning, 10)
+		var got trade.Deactivation
+		f.in(t, func(ctx context.Context, tx pgx.Tx) error {
+			var err error
+			got, err = trade.Deactivated(ctx, tx, rosa.ID, f.ann.ID, at(1, 8))
+			return err
+		})
+		if got.Flagged != 1 {
+			t.Errorf("Flagged = %d, want 1", got.Flagged)
+		}
+		if f.told(t, rosa, notice.KindShiftFlagged, shift) || !f.told(t, f.oli, notice.KindShiftFlagged, shift) {
+			t.Errorf("Rosa told %v, Oli told %v; want Oli only", f.told(t, rosa, notice.KindShiftFlagged, shift),
+				f.told(t, f.oli, notice.KindShiftFlagged, shift))
+		}
+	})
+}

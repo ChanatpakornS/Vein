@@ -115,7 +115,7 @@ type Deactivation struct {
 	// Cancelled is how many listings of shifts they hold were cancelled.
 	Cancelled int
 	// Flagged is how many of their shifts yet to start were flagged to
-	// the Roster Managers.
+	// a Roster Manager: a shift no one but the actor manages is not.
 	Flagged int
 }
 
@@ -165,7 +165,7 @@ func Deactivated(ctx context.Context, tx pgx.Tx, actorID, personID string, now t
 	if out.Cancelled, err = cancelHeld(ctx, tx, actor, personID, now); err != nil {
 		return Deactivation{}, err
 	}
-	if out.Flagged, err = flagHeld(ctx, tx, personID, now); err != nil {
+	if out.Flagged, err = flagHeld(ctx, tx, actorID, personID, now); err != nil {
 		return Deactivation{}, err
 	}
 	return out, nil
@@ -262,10 +262,11 @@ func cancelHeld(ctx context.Context, tx pgx.Tx, actor audit.Actor, personID stri
 
 // flagHeld tells the Roster Managers of each shift person personID holds
 // that starts after now that its holder was deactivated (KindShiftFlagged),
-// and returns how many shifts it flagged. The nearest Roster Managers of
-// the shift's unit are told, found as approvers are (Route), from the
-// holders of roster.manage, the person left out.
-func flagHeld(ctx context.Context, tx pgx.Tx, personID string, now time.Time) (int, error) {
+// and returns how many shifts it flagged: those of which someone was told.
+// The nearest Roster Managers of the shift's unit are told, found as
+// approvers are (Route), from the holders of roster.manage, the person and
+// actorID, who deactivates them and is told nothing, left out.
+func flagHeld(ctx context.Context, tx pgx.Tx, actorID, personID string, now time.Time) (int, error) {
 	rows, err := tx.Query(ctx, `SELECT id::text, unit_id::text FROM shifts WHERE holder_id = $1 AND starts_at > $2
 		ORDER BY starts_at, id`, personID, now)
 	if err != nil {
@@ -283,6 +284,7 @@ func flagHeld(ctx context.Context, tx pgx.Tx, personID string, now time.Time) (i
 	if len(shifts) == 0 {
 		return 0, nil
 	}
+	flagged := 0
 	tree, err := org.LoadTree(ctx, tx)
 	if err != nil {
 		return 0, err
@@ -292,14 +294,18 @@ func flagHeld(ctx context.Context, tx pgx.Tx, personID string, now time.Time) (i
 		unit := strings.ToLower(s.unitID)
 		to, ok := managers[unit]
 		if !ok {
-			if to, err = routeBy(ctx, tx, tree, rbac.ManageRoster, unit, personID); err != nil {
+			if to, err = routeBy(ctx, tx, tree, rbac.ManageRoster, unit, personID, actorID); err != nil {
 				return 0, err
 			}
 			managers[unit] = to
 		}
-		if _, err := notice.About(ctx, tx, notice.KindShiftFlagged, s.id, to); err != nil {
+		told, err := notice.About(ctx, tx, notice.KindShiftFlagged, s.id, to)
+		if err != nil {
 			return 0, err
 		}
+		if told > 0 {
+			flagged++
+		}
 	}
-	return len(shifts), nil
+	return flagged, nil
 }
