@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 14)
 acs: [AC-32, AC-33, AC-36, AC-37, AC-38, AC-39, AC-40, AC-55]
 deferred: []
 depends_on: [VEIN-094]
-status: dev
+status: done
 ---
 
 # VEIN-095 — Decide trades in the browser
@@ -117,6 +117,56 @@ The four approver screens are built and committed. All six web checks were run t
 - No QA test files were touched; there are none for this ticket yet.
 
 
+### Round 2
+
+I fixed the blocking item and all six ride-along items, but two of the ride-along fixes (reviews 2 and 3) are not committed: they break three lines in QA's test file, so they wait for QA. Everything else is in one commit, and every check passed on it.
+
+**Commits:** `12f1cc9` VEIN-095 fix: show the org error on decisions, guard its zone, and tidy the trade forms
+
+**Files:**
+- Committed:
+  - /home/user/Vein/src/web/src/screens/DecisionScreen.tsx
+  - /home/user/Vein/src/web/src/screens/ReassignScreen.tsx
+  - /home/user/Vein/src/web/src/screens/VacancyScreen.tsx
+  - /home/user/Vein/src/web/src/screens/ApprovalsScreen.tsx
+  - /home/user/Vein/src/web/src/components/UnitSelect.tsx
+  - /home/user/Vein/src/web/src/api/trades.ts
+  - /home/user/Vein/src/web/src/api/trades.test.ts (new)
+  - /home/user/Vein/src/web/src/screens/Approvals.test.tsx
+- Held, uncommitted in the working tree and saved to /tmp/claude-0/-home-user-Vein/7106330e-5570-5329-9fb0-e141f6421103/scratchpad/vein095_held.diff:
+  - /home/user/Vein/src/web/src/screens/ReassignScreen.tsx
+  - /home/user/Vein/src/web/src/screens/DecisionScreen.tsx
+  - /home/user/Vein/src/web/src/i18n/en.json
+  - /home/user/Vein/src/web/src/i18n/th.json
+  - /home/user/Vein/src/web/src/screens/Approvals.test.tsx
+
+**Checks:**
+- On commit 12f1cc9, in src/web: `pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:api && pnpm test:json && pnpm build` → exit 0, 53 files and 773 tests passed, build compiled.
+- On commit 12f1cc9, from the repo root: `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py ... --ticket VEIN-095 --check` → exit 0, Check: PASS (8 pass, 0 fail). Postgres was up at 127.0.0.1:55432. Its only warning is that some test names AC-79, which is not in the story.
+- With the held diff applied plus a scratch edit of the QA file: the same web chain → exit 0, 53 files and 774 tests passed, build compiled. ac_coverage → exit 0, Check: PASS.
+- Without the scratch edit, the held diff fails exactly the two QA tests listed under Not done. I reverted the scratch edit, and `git diff` still matches the saved held diff.
+
+**Feedback addressed:**
+- Review 1 (blocking): the decision page reads the org query once and shows its error. It renders the body only when `isTimeZone(zone)` holds. When the org has loaded but its zone can't be read, it shows `roster.badZone` as an alert, as VeinDetailScreen does. New tests: "AC-36 shows why the organisation could not be read, rather than a blank page" (org answers 403) and "AC-36 says when the organisation's time zone cannot be read, without failing" (zone `Mars/Olympus`).
+- Review 2 (held): each candidate is now a plain `div`. Only the name is the radio's `<label htmlFor>`, and the rule report sits in its own element linked to the radio by `aria-describedby`. New test: "AC-40 names each candidate's choice by their name, described by their checks".
+- Review 3:
+  - Committed: typing a reason clears the "Please give a reason" alert and `aria-invalid`, on both the decision and reassign screens. New test: "AC-37 clears the request for a reason as soon as one is typed".
+  - Held: on a vacancy, each reason label names the requester. New keys in both languages: `decision.reasonName` ("Reason for {{name}} (optional)" / "เหตุผลสำหรับ {{name}} (ไม่บังคับ)") and `decision.overrideReasonName` ("Reason for {{name}} (needed to override)" / "เหตุผลสำหรับ {{name}} (จำเป็นเมื่อยกเว้นกฎ)"). The vacancy test in Approvals.test.tsx now checks both labels. Labels on a release are unchanged.
+- Review 4: with a missing or malformed id, the reassign back link goes to `/shifts`. New tests: "AC-40 says a missing or malformed shift is not found, and leads back to the shifts" and "AC-36 says a missing or malformed listing is not found, without asking for it". Both check the not-found text and the back link, and that the API is never asked.
+- Review 5: the vacancy form moves focus to the first empty field (unit, then date, then shift type). It sets `aria-invalid` and `aria-describedby` (pointing at the alert) on each empty field. To allow this, UnitSelect takes optional `ref`, `invalid` and `describedBy` props; its other callers are unaffected. New test: "AC-32 moves to the first missing field and marks each missing one".
+- Review 6: queue rows wait until units and shift types have both loaded. "Loading…" shows only while the queue is pending, or while there are rows still waiting for names and no error. The "none" message depends on the queue alone. New tests: "AC-33 waits for the units and shift types before listing the queue" and "AC-33 still says nothing waits when the units cannot be read".
+- Review 7: `isResult` now requires `detail`, `actual`, `limit` and `measure` to be strings when present. It does this through a small `optionalString(x, key)` helper using `Reflect.get`, with no `as` cast. New tests in /home/user/Vein/src/web/src/api/trades.test.ts cover a valid report and a number in each optional field.
+
+**Plan deviations:**
+- For an unreadable time zone, the decision page reuses the existing `roster.badZone` message rather than adding a new one, as VeinDetailScreen already does. Its wording ends "so its roster cannot be shown", which is slightly off for a decision page.
+
+**Not done:** The held part (reviews 2 and 3's vacancy labels) needs QA to change three things in /home/user/Vein/src/web/src/screens/Approvals.qa.test.tsx. The working edit is at /tmp/claude-0/-home-user-Vein/7106330e-5570-5329-9fb0-e141f6421103/scratchpad/vein095_qa_scratch.diff (Prettier-formatted):
+1. Line 166, test "AC-37/in a vacancy, a request at Override offers only approval with override, beside a plain approval of a passing one": `screen.getByLabelText('Reason (needed to override)')` becomes `screen.getByLabelText('Reason for Cat (needed to override)')`. Prettier then wraps the `userEvent.type(...)` call over several lines.
+2. Lines 317–318, test "AC-40/every candidate is shown with their rule results before one is chosen": `findByRole('radio', { name: /Dee/ })).toHaveAccessibleName(` becomes `findByRole('radio', { name: 'Dee' })).toHaveAccessibleDescription(`.
+3. Lines 320–321, same test: `getByRole('radio', { name: /Cat/ })).toHaveAccessibleName(` becomes `getByRole('radio', { name: 'Cat' })).toHaveAccessibleDescription(`.
+
+After QA updates those lines, apply `vein095_held.diff` and commit it as a VEIN-095 fix. Nothing was pushed.
+
 ## QA
 
 ### Round 1
@@ -187,3 +237,13 @@ QA verdict: PASS (8f29f37, 20 tests). The code review found 7 items: 1 blocks th
 - Review 6: the approvals queue waits for units and shift types before rendering rows, and keeps the "none" message tied to the queue alone.
 - Review 7: `isResult` also checks that `detail`, `actual`, `limit` and `measure` are strings when present, without an `as` cast.
 
+### Round 2
+
+Verified by the orchestrator. The blocking item and the six ride-along items are fixed, with tests.
+
+- Reviews 2 and 3's label changes contradicted three lines of QA's file. They were held as a diff; QA updated its file (`9938699`) and kept AC-37 and AC-40 proven, `git diff` was identical to the held diff, the web checks passed, and the change was committed.
+- In src/web, `pnpm format:check`, `lint`, `typecheck`, `check:api`, `test:json` and `build` all exit 0
+- `ac_coverage.py --ticket VEIN-095 --check`: Check: PASS
+- No Go code changed
+
+No blocking items remain. Recorded for the story review: an unreadable time zone on the decision page reuses `roster.badZone`, whose wording mentions the roster.
