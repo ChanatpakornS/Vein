@@ -22,6 +22,7 @@ const somchai: PersonDetail = {
   homeUnitId: ward.id,
   secondaryUnitIds: [],
   active: true,
+  erased: false,
 };
 const malee: PersonDetail = {
   ...somchai,

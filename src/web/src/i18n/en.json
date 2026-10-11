@@ -287,7 +287,9 @@
     "override_not_allowed": "Overriding a rule needs the Rule Override permission.",
     "roster_not_published": "The unit's roster for that month is not published yet.",
     "not_urgent": "This shift's cutoff has not been reached: it can still be traded.",
-    "shift_started": "This shift has already started."
+    "shift_started": "This shift has already started.",
+    "person_active": "Only an inactive person’s data can be erased. Deactivate them first.",
+    "person_erased": "This person’s data was erased, so they cannot be reactivated."
   },
   "admin": {
     "title": "Set up your hospital",

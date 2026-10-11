@@ -27,6 +27,9 @@ type Person struct {
 	// rank of every track is at eligibility.LowestRankLevel.
 	RankLevel int
 	Active    bool
+	// Erased reports that the person's data was erased (AC-61): their name
+	// and staff ID are anonymous, and they stay inactive.
+	Erased bool
 	// HomeUnitID is the person's one home unit.
 	HomeUnitID string
 	// SecondaryUnitIDs are the person's other units, ordered by ID, or nil if
@@ -83,6 +86,9 @@ var (
 	// ErrAlreadyMember reports a unit the person is already a member of, as
 	// their home unit or a secondary one.
 	ErrAlreadyMember = errors.New("the person is already a member of this unit")
+	// ErrErased reports a person whose data was erased (AC-61), who stays
+	// inactive.
+	ErrErased = errors.New("the person's data was erased")
 )
 
 // errEmptyName is the error for a name with no visible character: a missing
@@ -318,7 +324,7 @@ func Get(ctx context.Context, tx pgx.Tx, id string) (Person, error) {
 func get(ctx context.Context, tx pgx.Tx, id string) (Person, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT p.id::text, p.staff_id, p.name, p.track_id::text, p.rank_id::text, r.level, p.active,
-		       m.unit_id::text, m.is_home
+		       p.erased_at IS NOT NULL, m.unit_id::text, m.is_home
 		FROM persons p
 		JOIN ranks r ON r.org_id = p.org_id AND r.track_id = p.track_id AND r.id = p.rank_id
 		LEFT JOIN memberships m ON m.org_id = p.org_id AND m.person_id = p.id
@@ -334,7 +340,7 @@ func get(ctx context.Context, tx pgx.Tx, id string) (Person, error) {
 	for rows.Next() {
 		var unitID *string
 		var home *bool
-		if err := rows.Scan(&p.ID, &p.StaffID, &p.Name, &p.TrackID, &p.RankID, &p.RankLevel, &p.Active, &unitID, &home); err != nil {
+		if err := rows.Scan(&p.ID, &p.StaffID, &p.Name, &p.TrackID, &p.RankID, &p.RankLevel, &p.Active, &p.Erased, &unitID, &home); err != nil {
 			return Person{}, fmt.Errorf("get person %q: %w", id, err)
 		}
 		found = true

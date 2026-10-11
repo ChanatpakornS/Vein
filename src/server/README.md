@@ -276,6 +276,7 @@ With Docker, `docker compose down -v` resets everything.
 | `internal/org` | Organisations, the unit tree, trading boundaries, settings and the setup checklist |
 | `internal/track` | Profession tracks and rank ladders |
 | `internal/people` | Staff and unit memberships, and applying an import |
+| `internal/pdpa` | A person's data under PDPA (AC-61): exporting it, erasing it, and anonymising staff deactivated a year ago |
 | `internal/sheet` | Reading the first sheet of an `.xlsx` file within set bounds, which both imports share |
 | `internal/staffimport` | Reading an `.xlsx` staff list and matching its tracks, ranks and units |
 | `internal/roster` | Rosters and shifts: months, shift times in the organisation's time zone, the checks a shift passes, and what an import does |
@@ -354,13 +355,14 @@ rules; where the code departs from one, the rule names the exception.
    of `orgs`, is executable by `vein_app` alone (`REVOKE ALL … FROM PUBLIC`,
    then `GRANT EXECUTE … TO vein_app`), and returns no more than its
    purpose needs, and not a set; the guard pins its body and all of these.
-   There are three: `org_by_slug` (migration 0006), which finds the
+   There are four: `org_by_slug` (migration 0006), which finds the
    organisation for a subdomain before anyone signs in and returns only its
    ID; `orgs_with_due_listings` (migration 0020), which finds the
    organisations the cutoff sweep must visit and returns only their IDs, as
-   an array; and `orgs_with_notice_work` (migration 0021), which finds the
+   an array; `orgs_with_notice_work` (migration 0021), which finds the
    organisations the notifier must visit, as `orgs_with_due_listings`
-   does. Every view has `security_invoker`; otherwise it reads tables as its
+   does; and `orgs_with_lapsed_people` (migration 0022), which finds the
+   organisations with someone the anonymiser must erase, as they do. Every view has `security_invoker`; otherwise it reads tables as its
    owner. A trigger
    function names each table it reads, and `public.current_org_id()`, with
    their schema, so that nothing earlier in the session's `search_path`,

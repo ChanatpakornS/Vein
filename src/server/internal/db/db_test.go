@@ -156,6 +156,13 @@ var reviewedDefiners = map[string]definer{
 			"d.send_at AND (d.last_sent_on IS NULL OR d.last_sent_on < (p_now AT TIME ZONE o.time_zone)::date) ELSE " +
 			"false END) w ",
 		returns: "uuid[]"},
+	// orgs_with_lapsed_people: the organisations with someone deactivated
+	// a year ago and not yet erased, for the anonymiser; only their IDs, in
+	// an array (migration 0022).
+	"public.orgs_with_lapsed_people(timestamp with time zone)": {
+		source: " SELECT coalesce(array_agg(DISTINCT p.org_id), '{}') FROM public.persons p WHERE NOT p.active AND " +
+			"p.erased_at IS NULL AND p.deactivated_at <= p_before ",
+		returns: "uuid[]"},
 }
 
 // appendOnlyTables are the tenant tables whose rows are never changed or

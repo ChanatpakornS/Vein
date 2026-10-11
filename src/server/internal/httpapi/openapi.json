@@ -214,7 +214,7 @@
         "operationId": "setPersonActive",
         "x-vein-access": "permitted",
         "x-vein-permission": "people.manage",
-        "summary": "Deactivate or reactivate a person (AC-05); needs people.manage at their home unit and every permission of each of their roles at its unit (AC-06), for a reactivation those of the roles they get back. Setting the state they already have changes nothing. Deactivating ends their sessions; the last Org Admin cannot be deactivated (409 last_org_admin).",
+        "summary": "Deactivate or reactivate a person (AC-05); needs people.manage at their home unit and every permission of each of their roles at its unit (AC-06), for a reactivation those of the roles they get back. Setting the state they already have changes nothing. Deactivating ends their sessions; the last Org Admin cannot be deactivated (409 last_org_admin), and a person whose data was erased is not reactivated (409 person_erased).",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SetActive" } } } },
         "responses": {
@@ -225,6 +225,48 @@
           "404": { "$ref": "#/components/responses/Error" },
           "409": { "$ref": "#/components/responses/Error" },
           "413": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/people/{id}/data": {
+      "get": {
+        "operationId": "getPersonData",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "people.manage",
+        "summary": "Everything Vein holds about a person (AC-61), to hand them when they ask: their row, units, roles, LINE link, digest, shifts, listings, requests, notices and the audit events they made; never a password's hash, a code or a session. Needs people.manage at their home unit (403 forbidden); a person who is not the organisation's answers 404 not_found. Records person.data_exported.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "The person's data", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PersonalData" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/people/{id}/erase": {
+      "post": {
+        "operationId": "erasePerson",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "people.manage",
+        "summary": "Erase a person's data (AC-61): delete their password and codes, sessions, LINE link, digest, roles and notices, clear the reasons they wrote on their listings, and anonymise their name and staff ID, so rosters and trades keep their shape; the audit log keeps the names it holds, and records person.erased. Needs people.manage at their home unit (403 forbidden). An active person answers 409 person_active: deactivate them first. Erasing a person erased before changes nothing.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "The person, erased", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PersonDetail" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/my-data": {
+      "get": {
+        "operationId": "getMyData",
+        "x-vein-access": "member",
+        "summary": "Everything Vein holds about the signed-in person (AC-61), as getPersonData answers it, for them to download.",
+        "responses": {
+          "200": { "description": "Your data", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PersonalData" } } } },
+          "401": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -1341,7 +1383,54 @@
           "rankId": { "type": "string", "format": "uuid" },
           "homeUnitId": { "type": "string", "format": "uuid" },
           "secondaryUnitIds": { "type": "array", "items": { "type": "string", "format": "uuid" } },
-          "active": { "type": "boolean" }
+          "active": { "type": "boolean" },
+          "erased": { "type": "boolean", "description": "The person's data was erased (AC-61): the name and staff ID are anonymous, and the person stays inactive." }
+        }
+      },
+      "PersonalData": {
+        "type": "object",
+        "description": "Everything Vein holds about a person (AC-61). Times are UTC.",
+        "required": ["exportedAt", "person", "units", "roles", "shifts", "listings", "requests", "notices", "actions"],
+        "properties": {
+          "exportedAt": { "type": "string", "format": "date-time" },
+          "person": {
+            "type": "object",
+            "required": ["id", "staffId", "name", "track", "rank", "active", "createdAt", "hasPassword"],
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "staffId": { "type": "string" },
+              "name": { "type": "string" },
+              "track": { "type": "string" },
+              "rank": { "type": "string" },
+              "active": { "type": "boolean" },
+              "createdAt": { "type": "string", "format": "date-time" },
+              "deactivatedAt": { "type": "string", "format": "date-time" },
+              "erasedAt": { "type": "string", "format": "date-time" },
+              "hasPassword": { "type": "boolean" }
+            }
+          },
+          "units": { "type": "array", "items": { "type": "object", "required": ["name", "home"], "properties": { "name": { "type": "string" }, "home": { "type": "boolean" } } } },
+          "roles": { "type": "array", "items": { "type": "object", "required": ["role", "unit", "assignedAt"], "properties": { "role": { "type": "string" }, "unit": { "type": "string" }, "assignedAt": { "type": "string", "format": "date-time" } } } },
+          "line": { "type": "object", "required": ["userId", "consentedAt", "linkedAt"], "properties": { "userId": { "type": "string" }, "consentedAt": { "type": "string", "format": "date-time" }, "linkedAt": { "type": "string", "format": "date-time" } } },
+          "digest": { "type": "object", "required": ["sendAt", "optedInAt"], "properties": { "sendAt": { "type": "string" }, "optedInAt": { "type": "string", "format": "date-time" } } },
+          "shifts": { "type": "array", "items": { "type": "object", "required": ["date", "unit", "code", "startsAt", "endsAt", "holds", "rostered"], "properties": { "date": { "type": "string", "format": "date" }, "unit": { "type": "string" }, "code": { "type": "string" }, "startsAt": { "type": "string", "format": "date-time" }, "endsAt": { "type": "string", "format": "date-time" }, "holds": { "type": "boolean" }, "rostered": { "type": "boolean" } } } },
+          "listings": { "type": "array", "items": { "$ref": "#/components/schemas/PersonalTrade" } },
+          "requests": { "type": "array", "items": { "$ref": "#/components/schemas/PersonalTrade" } },
+          "notices": { "type": "array", "items": { "type": "object", "required": ["kind", "createdAt", "pushState"], "properties": { "kind": { "type": "string" }, "createdAt": { "type": "string", "format": "date-time" }, "readAt": { "type": "string", "format": "date-time" }, "pushState": { "type": "string" } } } },
+          "actions": { "type": "array", "items": { "type": "object", "required": ["at", "action", "target"], "properties": { "at": { "type": "string", "format": "date-time" }, "action": { "type": "string" }, "target": { "type": "string" } } } }
+        }
+      },
+      "PersonalTrade": {
+        "type": "object",
+        "required": ["date", "unit", "state", "createdAt"],
+        "properties": {
+          "date": { "type": "string", "format": "date" },
+          "unit": { "type": "string" },
+          "kind": { "type": "string" },
+          "state": { "type": "string" },
+          "reason": { "type": "string" },
+          "onTop": { "type": "integer" },
+          "createdAt": { "type": "string", "format": "date-time" }
         }
       },
       "NewMembership": {

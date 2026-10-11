@@ -19,6 +19,7 @@ const somchai: PersonDetail = {
   homeUnitId: ward.id,
   secondaryUnitIds: [medicine.id],
   active: true,
+  erased: false,
 };
 
 function staffed(extra: Record<string, (r: Request) => Response | Promise<Response>> = {}) {
