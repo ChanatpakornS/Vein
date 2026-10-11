@@ -1,6 +1,7 @@
 // Package line links people's LINE accounts (AC-09): the consent flow with
 // LINE Login, and the links it makes; and sends them messages through the
-// Messaging API (Messenger, AC-47), which internal/push uses.
+// Messaging API (Messenger, AC-47), which the notifier, internal/notify, is
+// to use.
 package line
 
 import (
@@ -13,7 +14,6 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"time"
 )
 
 // Provider is LINE Login, or a stand-in for it in tests.
@@ -49,7 +49,9 @@ type LoginClient struct {
 	ChannelSecret string
 	// The endpoints; empty means LINE's own.
 	AuthorizeEndpoint, TokenEndpoint, VerifyEndpoint string
-	// HTTP sends the requests; nil means a client with a 10-second timeout.
+	// HTTP sends the requests; nil means a shared client with a 10-second
+	// timeout. A client given here must set its own Timeout: only ctx
+	// bounds a request otherwise.
 	HTTP *http.Client
 }
 
@@ -108,11 +110,7 @@ func (c *LoginClient) post(ctx context.Context, endpoint string, form url.Values
 		return fmt.Errorf("%w: %v", ErrExchange, err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	client := c.HTTP
-	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
-	}
-	resp, err := client.Do(req)
+	resp, err := httpClient(c.HTTP).Do(req)
 	if err != nil {
 		// The error names the endpoint only; the form is in the body.
 		return fmt.Errorf("%w: %v", ErrExchange, err)
