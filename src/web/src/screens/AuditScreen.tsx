@@ -1,7 +1,8 @@
 'use client';
 
+import type { TFunction } from 'i18next';
 import Link from 'next/link';
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useUnits } from '../api/admin';
 import { useAuditEvents, type AuditEvent } from '../api/audit';
@@ -41,29 +42,69 @@ export function AuditScreen() {
 
 const fieldClass = 'self-start rounded border border-input bg-background px-2 py-1';
 
-// Log is the filter and the events, which only a reader asks for.
+// Filter is what the reader narrows the log to: a unit, a range of days
+// and an action, each '' when left out.
+type Filter = { unit: string; from: string; to: string; action: string };
+
+// backwards reports whether f's range ends before it starts.
+function backwards(f: Filter): boolean {
+  return f.from !== '' && f.to !== '' && f.from > f.to;
+}
+
+// Log is the filter and the events, which only a reader asks for. The
+// form holds a draft of the filter, which Show applies whole, from the
+// newest events; whenever the URL moves, the form shows what it applies.
 function Log() {
   const { t, i18n } = useTranslation();
   const [params, setParams] = useQueryParams(['unit', 'from', 'to', 'action', 'before']);
-  const [draft, setDraft] = useState({ from: params.from, to: params.to, action: params.action });
+  const applied: Filter = {
+    unit: params.unit,
+    from: isDate(params.from) ? params.from : '',
+    to: isDate(params.to) ? params.to : '',
+    action: params.action,
+  };
+  const url = [applied.unit, applied.from, applied.to, applied.action, params.before].join('\n');
+  const [shown, setShown] = useState(url);
+  const [draft, setDraft] = useState(applied);
+  const [refused, setRefused] = useState(false);
+  if (shown !== url) {
+    setShown(url);
+    setDraft(applied);
+    setRefused(false);
+  }
+  const inverted = backwards(applied);
   const org = useOrg();
   const units = useUnits();
-  const events = useAuditEvents(params);
+  const events = useAuditEvents({ ...applied, before: params.before }, !inverted);
   const zone = org.data?.timeZone ?? '';
   const ids = { from: useId(), to: useId(), action: useId() };
+  const results = useRef<HTMLElement>(null);
   const list = events.data?.events ?? [];
+  // page shows the page before the event before, or the newest with '',
+  // and keeps the keyboard on the events rather than on a button that
+  // may go.
+  const page = (before: string) => {
+    setParams({ before });
+    results.current?.focus();
+  };
   return (
     <>
       <form
         className="flex flex-col gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          setParams({
+          const next = {
+            unit: draft.unit,
             from: isDate(draft.from) ? draft.from : '',
             to: isDate(draft.to) ? draft.to : '',
             action: draft.action.trim(),
-            before: '',
-          });
+          };
+          if (backwards(next)) {
+            setRefused(true);
+            return;
+          }
+          setRefused(false);
+          setParams({ ...next, before: '' });
         }}
       >
         {units.data && (
@@ -71,9 +112,9 @@ function Log() {
             label={t('audit.unit')}
             none={t('audit.allUnits')}
             units={units.data}
-            value={params.unit}
+            value={draft.unit}
             onChange={(unit) => {
-              setParams({ unit, before: '' });
+              setDraft({ ...draft, unit });
             }}
           />
         )}
@@ -101,12 +142,17 @@ function Log() {
         <input
           id={ids.action}
           value={draft.action}
-          placeholder="listing"
+          placeholder={t('audit.actionExample')}
           className={fieldClass}
           onChange={(e) => {
             setDraft({ ...draft, action: e.target.value });
           }}
         />
+        {(refused || inverted) && (
+          <p role="alert" className="text-destructive">
+            {t('audit.backwards')}
+          </p>
+        )}
         <button
           type="submit"
           className="self-start rounded border border-primary bg-primary px-4 py-2 font-semibold text-primary-foreground"
@@ -114,57 +160,75 @@ function Log() {
           {t('audit.show')}
         </button>
       </form>
-      <ErrorMessage error={events.error ?? org.error ?? units.error} />
-      {events.isPending && <p role="status">{t('app.loading')}</p>}
-      {events.data && list.length === 0 && <p>{t('audit.none')}</p>}
-      {list.length > 0 && (
-        <ol aria-label={t('audit.events')} className="flex flex-col divide-y divide-border">
-          {list.map((e) => (
-            <li key={e.id} className="flex min-w-0 flex-col gap-1 py-2">
-              <span className="text-sm text-muted-foreground">
-                {isTimeZone(zone) ? formatInstant(e.at, zone, i18n.language) : e.at}
-                {e.unitName ? ` · ${e.unitName}` : ''}
-              </span>
-              <span className="break-words">
-                <span className="font-medium">{actorName(e, t)}</span>{' '}
-                <code className="text-sm break-all">{e.action}</code> {e.target.label}
-              </span>
-              <Changes event={e} />
-            </li>
-          ))}
-        </ol>
+      <ErrorMessage error={units.error} />
+      <ErrorMessage error={events.error} />
+      {(org.isError || (org.data && !isTimeZone(zone))) && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {t('audit.rawTimes')}
+        </p>
       )}
-      <div className="flex flex-wrap gap-4">
-        {params.before && (
-          <button
-            type="button"
-            className="underline"
-            onClick={() => {
-              setParams({ before: '' });
-            }}
-          >
-            {t('audit.newest')}
-          </button>
+      <section
+        ref={results}
+        tabIndex={-1}
+        aria-label={t('audit.found')}
+        className="flex flex-col gap-4"
+      >
+        {(events.isLoading || events.isPlaceholderData) && <p role="status">{t('app.loading')}</p>}
+        {events.data && !events.isPlaceholderData && list.length === 0 && (
+          <p role="status">{t('audit.none')}</p>
         )}
-        {events.data?.more && list.length > 0 && (
-          <button
-            type="button"
-            className="underline"
-            onClick={() => {
-              setParams({ before: list[list.length - 1]?.id ?? '' });
-            }}
-          >
-            {t('audit.older')}
-          </button>
+        {list.length > 0 && (
+          <ol aria-label={t('audit.events')} className="flex flex-col divide-y divide-border">
+            {list.map((e) => (
+              <li key={e.id} className="flex min-w-0 flex-col gap-1 py-2">
+                <span className="text-sm text-muted-foreground">
+                  {isTimeZone(zone) ? formatInstant(e.at, zone, i18n.language) : e.at}
+                  {e.unitName ? ` · ${e.unitName}` : ''}
+                </span>
+                <span className="break-words">
+                  <span className="font-medium">{actorName(e, t)}</span>{' '}
+                  <code className="text-sm break-all">{e.action}</code> {e.target.label}
+                </span>
+                <Changes event={e} />
+              </li>
+            ))}
+          </ol>
         )}
-      </div>
+        <div className="flex flex-wrap gap-4">
+          {params.before && (
+            <button
+              type="button"
+              className="underline"
+              onClick={() => {
+                page('');
+              }}
+            >
+              {t('audit.newest')}
+            </button>
+          )}
+          {events.data?.more && list.length > 0 && (
+            <button
+              type="button"
+              className="underline"
+              onClick={() => {
+                const last = list[list.length - 1];
+                if (last) {
+                  page(last.id);
+                }
+              }}
+            >
+              {t('audit.older')}
+            </button>
+          )}
+        </div>
+      </section>
     </>
   );
 }
 
 // actorName is who acted: a person by their name as it was, or Vein itself,
 // or the server's operator.
-function actorName(e: AuditEvent, t: (key: string) => string): string {
+function actorName(e: AuditEvent, t: TFunction): string {
   switch (e.actor.kind) {
     case 'system':
       return t('audit.vein');
@@ -176,8 +240,10 @@ function actorName(e: AuditEvent, t: (key: string) => string): string {
 }
 
 // Changes lists the fields an event changed, each from its value before to
-// its value after, an override's reason among them (AC-37, AC-50).
+// its value after, an override's reason among them (AC-37, AC-50). A field
+// it knows it names in the reader's language, any other as the API sent it.
 function Changes({ event }: { event: AuditEvent }) {
+  const { t, i18n } = useTranslation();
   const before = event.before;
   const after = event.after;
   const fields = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort();
@@ -188,7 +254,9 @@ function Changes({ event }: { event: AuditEvent }) {
     <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-sm">
       {fields.map((f) => (
         <div key={f} className="contents">
-          <dt className="text-muted-foreground">{f}</dt>
+          <dt className="text-muted-foreground">
+            {i18n.exists(`audit.field.${f}`) ? t(`audit.field.${f}`) : f}
+          </dt>
           <dd className="break-words">{change(before[f], after[f])}</dd>
         </div>
       ))}
