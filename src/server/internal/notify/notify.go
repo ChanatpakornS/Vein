@@ -101,21 +101,27 @@ func orgRound(ctx context.Context, pool *db.AppPool, orgID string, cfg Config, c
 
 // remindOrgSafe gives organisation orgID's reminders due at clock's time
 // in one transaction (AC-47), and returns how many listings it reminded
-// about: none when it fails, as the transaction is rolled back. A panic is
-// returned as its error, its stack with it.
+// about. Listings that fail on their own (trade.ErrNotReminded) leave the
+// others' reminders to be committed, counted and pushed, and are returned
+// as the error; any other failure rolls the transaction back and reminds
+// about none. A panic is returned as its error, its stack with it.
 func remindOrgSafe(ctx context.Context, pool *db.AppPool, orgID string, clock func() time.Time) (n int, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			n, err = 0, fmt.Errorf("remind organisation %s panicked: %v\n%s", orgID, r, debug.Stack())
-		}
-	}()
+	defer recovered("remind organisation "+orgID, &n, &err)
+	var failed error
 	err = db.InOrg(ctx, pool, orgID, func(tx pgx.Tx) error {
 		var err error
 		n, err = remindDue(ctx, tx, clock())
+		if errors.Is(err, trade.ErrNotReminded) {
+			failed = err
+			return nil
+		}
 		return err
 	})
 	if err != nil {
 		return 0, fmt.Errorf("remind organisation %s: %w", orgID, err)
+	}
+	if failed != nil {
+		return n, fmt.Errorf("remind organisation %s: %w", orgID, failed)
 	}
 	return n, nil
 }
@@ -125,12 +131,18 @@ func remindOrgSafe(ctx context.Context, pool *db.AppPool, orgID string, clock fu
 // after it are still pushed.
 func pushOrgSafe(ctx context.Context, pool *db.AppPool, orgID string, cfg Config, clock func() time.Time) (p Pushed,
 	err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("push organisation %s panicked: %v\n%s", orgID, r, debug.Stack())
-		}
-	}()
+	defer recovered("push organisation "+orgID, &p, &err)
 	return pushOrg(ctx, pool, orgID, cfg.Messenger, cfg.AppURL, clock)
+}
+
+// recovered, deferred, turns a panic in what into its caller's error,
+// with its stack, and zeroes the caller's result. It must be the deferred
+// function itself, as recover stops a panic only there.
+func recovered[T any](what string, result *T, err *error) {
+	if r := recover(); r != nil {
+		var zero T
+		*result, *err = zero, fmt.Errorf("%s panicked: %v\n%s", what, r, debug.Stack())
+	}
 }
 
 // OrgLister returns the organisations with work at now.
@@ -177,11 +189,7 @@ func Start(ctx context.Context, pool *db.AppPool, interval time.Duration, clock 
 // recover it and the process would end.
 func roundOnce(ctx context.Context, pool *db.AppPool, cfg Config, clock func() time.Time, due OrgLister) (d Pushed,
 	err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			d, err = Pushed{}, fmt.Errorf("notify round panicked: %v\n%s", r, debug.Stack())
-		}
-	}()
+	defer recovered("notify round", &d, &err)
 	orgs, err := due(ctx, clock())
 	if err != nil {
 		return Pushed{}, err

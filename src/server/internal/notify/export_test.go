@@ -2,12 +2,14 @@ package notify
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/trade"
 )
 
 // RecordEach records each notice of ids of organisation orgID, claimed
@@ -29,5 +31,21 @@ func FailReminders(t *testing.T, fn func() error) {
 	t.Helper()
 	before := remindDue
 	remindDue = func(context.Context, pgx.Tx, time.Time) (int, error) { return 0, fn() }
+	t.Cleanup(func() { remindDue = before })
+}
+
+// FailSomeReminders makes each round's reminders give what is due and
+// then report failure, as trade.RemindDue does when some listings fail on
+// their own, until t ends.
+func FailSomeReminders(t *testing.T, failure error) {
+	t.Helper()
+	before := remindDue
+	remindDue = func(ctx context.Context, tx pgx.Tx, now time.Time) (int, error) {
+		n, err := trade.RemindDue(ctx, tx, now)
+		if err != nil {
+			return n, err
+		}
+		return n, fmt.Errorf("%w: %w", trade.ErrNotReminded, failure)
+	}
 	t.Cleanup(func() { remindDue = before })
 }

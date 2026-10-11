@@ -87,3 +87,37 @@ func TestAC47AFailedReminderLeavesThePushToGoAhead(t *testing.T) {
 		})
 	}
 }
+
+// AC-47: when some listings fail on their own, the reminders given about
+// the others are kept and pushed, and the failure is still reported.
+func TestAC47RemindersGivenBeforeAFailedListingArePushed(t *testing.T) {
+	pool := testdb.New(t)
+	f := newFixture(t, pool, true)
+	now := time.Now().Truncate(time.Minute)
+	shift := f.shiftAt(t, now.Add(30*time.Hour))
+	testdb.InOrg(t, pool, f.org.ID, func(tx pgx.Tx) error {
+		ctx := context.Background()
+		l, err := trade.Release(ctx, tx, f.ann.ID, shift, trade.Offer{}, now)
+		if err != nil {
+			return err
+		}
+		_, _, err = trade.MakeRequest(ctx, tx, f.ben.ID, l.ID, now)
+		return err
+	})
+	notify.FailSomeReminders(t, errors.New("a broken listing"))
+	m := &linetest.Messenger{}
+	d, err := notify.Round(context.Background(), pool, notify.Config{Messenger: m, AppURL: appURL}, now,
+		[]string{f.org.ID})
+	if err == nil || !errors.Is(err, trade.ErrNotReminded) || !strings.Contains(err.Error(), f.org.ID) {
+		t.Errorf("AC-47: Round's error = %v, want the organisation's failed listings", err)
+	}
+	var reminders int
+	for _, p := range m.To(f.lineOf[f.ann.ID]) {
+		if strings.HasPrefix(p.Text, "อีก 12 ชั่วโมงจะถึงเวลาปิดรับเปลี่ยนเวร ") {
+			reminders++
+		}
+	}
+	if d.Reminded != 1 || reminders != 1 {
+		t.Errorf("AC-47: Round = %+v, pushes to Ann %+v; want her reminder kept and pushed", d, m.To(f.lineOf[f.ann.ID]))
+	}
+}

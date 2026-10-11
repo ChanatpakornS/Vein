@@ -7,6 +7,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/audit"
+	"github.com/ChanatpakornS/Vein/src/server/internal/org"
+	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rules"
 )
@@ -81,6 +83,30 @@ func WriteReassignment(ctx context.Context, tx pgx.Tx, s roster.Shift, l Listing
 	at time.Time) error {
 	return writeDecision(ctx, tx, decided{listing: l, shift: s, outcome: outcomeReassigned, by: approverID, taker: takerID,
 		reason: reason, at: at})
+}
+
+// RemindOne runs remind for listing listingID of shift shiftID at now with
+// approvers holders, as RemindDue does for a candidate, for the tests: the
+// listing need not be one RemindDue found.
+func RemindOne(ctx context.Context, tx pgx.Tx, holders []rbac.Holder, listingID, shiftID string, now time.Time) (bool, error) {
+	tree, err := org.LoadTree(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	return remind(ctx, tx, tree, holders, listingID, shiftID, now)
+}
+
+// RemindDueFailing runs RemindDue at now with listing failID failing after
+// it has reminded, for the tests: what it wrote must be undone.
+func RemindDueFailing(ctx context.Context, tx pgx.Tx, now time.Time, failID string, failure error) (int, error) {
+	return remindDue(ctx, tx, now, func(ctx context.Context, tx pgx.Tx, tree *org.Tree, holders []rbac.Holder,
+		listingID, shiftID string, now time.Time) (bool, error) {
+		reminded, err := remind(ctx, tx, tree, holders, listingID, shiftID, now)
+		if err == nil && listingID == failID {
+			return reminded, failure
+		}
+		return reminded, err
+	})
 }
 
 // RollbackOnly is rollbackOnly, for the tests.
