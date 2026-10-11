@@ -5,6 +5,10 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -331,6 +335,95 @@ func TestAC61DeactivatedStaffAreAnonymisedAfterAYear(t *testing.T) {
 		})
 		if deactivated == nil || reactivated != nil {
 			t.Errorf("deactivated_at = %v, then %v; want a time, then none", deactivated, reactivated)
+		}
+	})
+}
+
+// AC-61: the anonymiser serve runs erases a lapsed person, and carries on
+// after a failure until it is stopped.
+func TestAC61TheAnonymiserRunsUntilStopped(t *testing.T) {
+	pool := testdb.New(t)
+	f := newFixture(t, pool)
+	f.deactivate(t, f.ann)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var calls atomic.Int32
+	due := func(ctx context.Context, now time.Time) ([]string, error) {
+		if calls.Add(1) == 1 {
+			panic("first round fails")
+		}
+		return []string{f.org.ID}, nil
+	}
+	yearOn := func() time.Time { return time.Now().AddDate(1, 0, 1) }
+	wait := pdpa.StartAnonymiser(ctx, pool, 10*time.Millisecond, yearOn, due,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	deadline := time.Now().Add(5 * time.Second)
+	for f.count(t, "SELECT count(*) FROM persons WHERE id = $1 AND erased_at IS NOT NULL") == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("AC-61: the anonymiser did not erase Ann")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	wait()
+}
+
+// AC-61: one organisation's failure, partial or a panic, leaves what it
+// erased and the other organisations' erasures committed.
+func TestAC61AnonymiseOrgsCarriesOnPastAFailure(t *testing.T) {
+	ctx := context.Background()
+	yearOn := time.Now().AddDate(1, 0, 1)
+	erased := func(t *testing.T, f fixture) bool {
+		t.Helper()
+		return f.count(t, "SELECT count(*) FROM persons WHERE id = $1 AND erased_at IS NOT NULL") == 1
+	}
+	t.Run("AC-61/a partial failure commits what was erased", func(t *testing.T) {
+		pool := testdb.New(t)
+		a, b := newFixture(t, pool), newFixture(t, pool)
+		a.deactivate(t, a.ann)
+		b.deactivate(t, b.ann)
+		failure := errors.New("one person would not erase")
+		var calls atomic.Int32
+		pdpa.ReplaceAnonymiseLapsed(t, func(ctx context.Context, tx pgx.Tx, now time.Time) (int, error) {
+			n, err := pdpa.AnonymiseLapsed(ctx, tx, now)
+			if err == nil && calls.Add(1) == 1 {
+				err = failure
+			}
+			return n, err
+		})
+		n, err := pdpa.AnonymiseOrgs(ctx, pool, yearOn, []string{a.org.ID, b.org.ID})
+		if n != 2 {
+			t.Errorf("anonymised %d, want 2", n)
+		}
+		if !errors.Is(err, failure) || !strings.Contains(err.Error(), a.org.ID) {
+			t.Errorf("error = %v, want the failure, naming organisation %s", err, a.org.ID)
+		}
+		if !erased(t, a) || !erased(t, b) {
+			t.Errorf("erased: first organisation's Ann %v, second's %v; want both", erased(t, a), erased(t, b))
+		}
+	})
+	t.Run("AC-61/a panic leaves the next organisation's erasures", func(t *testing.T) {
+		pool := testdb.New(t)
+		a, b := newFixture(t, pool), newFixture(t, pool)
+		a.deactivate(t, a.ann)
+		b.deactivate(t, b.ann)
+		var calls atomic.Int32
+		pdpa.ReplaceAnonymiseLapsed(t, func(ctx context.Context, tx pgx.Tx, now time.Time) (int, error) {
+			n, err := pdpa.AnonymiseLapsed(ctx, tx, now)
+			if calls.Add(1) == 1 {
+				panic("a broken organisation")
+			}
+			return n, err
+		})
+		n, err := pdpa.AnonymiseOrgs(ctx, pool, yearOn, []string{a.org.ID, b.org.ID})
+		if n != 1 {
+			t.Errorf("anonymised %d, want 1", n)
+		}
+		if err == nil || !strings.Contains(err.Error(), "panicked") || !strings.Contains(err.Error(), a.org.ID) {
+			t.Errorf("error = %v, want the panic, naming organisation %s", err, a.org.ID)
+		}
+		if erased(t, a) || !erased(t, b) {
+			t.Errorf("erased: panicking organisation's Ann %v, next's %v; want only the next's", erased(t, a), erased(t, b))
 		}
 	})
 }

@@ -23,7 +23,8 @@
 //	                  at their cutoff every VEIN_SWEEP_INTERVAL, and does the
 //	                  notification work (reminders, digests, LINE pushes)
 //	                  every VEIN_NOTIFY_INTERVAL, pushing to LINE only with
-//	                  VEIN_LINE_PUSH=on
+//	                  VEIN_LINE_PUSH=on; and it anonymises the staff
+//	                  deactivated a year ago every VEIN_ANONYMISE_INTERVAL
 //	vein-api migrate  apply the database migrations, connecting as the
 //	                  schema owner from VEIN_MIGRATE_URL
 //	vein-api version  print the build's version
@@ -68,6 +69,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/line"
 	"github.com/ChanatpakornS/Vein/src/server/internal/notify"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
+	"github.com/ChanatpakornS/Vein/src/server/internal/pdpa"
 	"github.com/ChanatpakornS/Vein/src/server/internal/trade"
 )
 
@@ -208,8 +210,9 @@ func migrate(ctx context.Context, getenv func(string) string) error {
 // application role from VEIN_DATABASE_URL, until ctx ends; then it shuts
 // down within shutdownTimeout (see serveOn). It returns nil after a clean
 // shutdown. Once it listens, and until it returns, it expires listings at
-// their cutoff every sweepInterval, and does the notification work every
-// notifyInterval, unless either is 0.
+// their cutoff every sweepInterval, does the notification work every
+// notifyInterval, and anonymises the staff deactivated a year ago every
+// anonymiseInterval, unless one is 0.
 //
 // serve opens its listener with listen, given ctx. If ready is not nil,
 // serve calls it with the address it listens on before it accepts
@@ -238,6 +241,10 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
+	anonymiseEvery, err := anonymiseInterval(getenv)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
 	messenger, err := linePush(getenv)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
@@ -254,9 +261,10 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 	// Deferred before serveOn runs, so the pool outlives the shutdown that
 	// waits for requests using it.
 	defer pool.Close()
-	// The cutoff sweep (AC-31) and the notifier (AC-47 to AC-49) start
-	// once serve listens and run until serve returns; stopping them and
-	// waiting for them, deferred after the pool's Close, come first.
+	// The cutoff sweep (AC-31), the notifier (AC-47 to AC-49) and the
+	// anonymiser (AC-61) start once serve listens and run until serve
+	// returns; stopping them and waiting for them, deferred after the
+	// pool's Close, come first.
 	cfg := notify.Config{Messenger: messenger, AppURL: appURLFor(deps.BaseDomain, addr)}
 	sweep := func() (stop func()) {
 		jobsCtx, cancel := context.WithCancel(ctx)
@@ -266,6 +274,9 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 		}
 		if notifyEvery != 0 {
 			waits = append(waits, notify.Start(jobsCtx, pool, notifyEvery, time.Now, cfg, nil, slog.Default()))
+		}
+		if anonymiseEvery != 0 {
+			waits = append(waits, pdpa.StartAnonymiser(jobsCtx, pool, anonymiseEvery, time.Now, nil, slog.Default()))
 		}
 		return func() {
 			cancel()
@@ -495,6 +506,23 @@ func notifyInterval(getenv func(string) string) (time.Duration, error) {
 	d, err := time.ParseDuration(v)
 	if err != nil || d < 0 {
 		return 0, errors.New("VEIN_NOTIFY_INTERVAL must be a duration, such as 30s, or 0 to turn the notifier off")
+	}
+	return d, nil
+}
+
+// anonymiseInterval returns how often serve anonymises the staff
+// deactivated a year ago (AC-61), from VEIN_ANONYMISE_INTERVAL: a Go
+// duration, pdpa.Every when unset, and 0 to turn the anonymiser off. It
+// returns an error naming the variable if it is not a duration or is
+// negative.
+func anonymiseInterval(getenv func(string) string) (time.Duration, error) {
+	v := strings.TrimSpace(getenv("VEIN_ANONYMISE_INTERVAL"))
+	if v == "" {
+		return pdpa.Every, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return 0, errors.New("VEIN_ANONYMISE_INTERVAL must be a duration, such as 1h, or 0 to turn the anonymiser off")
 	}
 	return d, nil
 }
