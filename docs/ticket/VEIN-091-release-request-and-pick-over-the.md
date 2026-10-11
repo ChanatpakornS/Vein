@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 10)
 acs: [AC-25, AC-26, AC-27, AC-28, AC-29, AC-30, AC-41, AC-52, AC-58]
 deferred: []
 depends_on: [VEIN-090]
-status: dev
+status: done
 ---
 
 # VEIN-091 — Release, request and pick over the API
@@ -110,6 +110,70 @@ Six `member` routes that check `trade.participate` themselves (D16).
 - No QA test was changed, so nothing was held back and no diff was saved.
 
 
+### Round 2
+
+All three blocking items and all five ride-along items are fixed and committed. Every check below passes. I did not touch any QA file, and none of QA's assertions conflicted with the fixes, so nothing is held back and no diff was saved.
+
+**Commits:** `3a6bc22` VEIN-091 fix: trade routes answer 404 beyond reach, panel shows each person only theirs
+
+**Files:**
+- /home/user/Vein/src/server/internal/httpapi/trades.go
+- /home/user/Vein/src/server/internal/httpapi/trades_round2_test.go (new)
+- /home/user/Vein/src/server/internal/trade/request.go
+- /home/user/Vein/src/server/internal/trade/preview.go
+- /home/user/Vein/src/server/internal/trade/preview_round2_test.go (new)
+- /home/user/Vein/src/server/internal/httpapi/openapi.json
+- /home/user/Vein/src/web/src/api/schema.ts (regenerated with `pnpm gen:api`; only description text changed)
+
+**Checks:** (all run this round)
+- `gofmt -l .` (src/server) → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, all 21 packages ok, QA's `trades_qa_acceptance_test.go` unchanged and passing
+- `vein_scratch_%` roles and databases left → 0 and 0
+- `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm check:api`, `pnpm build` → each exit 0
+- Red state, checked before writing the code:
+  - The beyond-reach test got 403 `not_holder`/`not_requester` and 409 `trade_blocked`/`already_decided` where it wanted 404.
+  - The panel test got the holder-side `trade_quota` result in Cat's preview and in her request's report.
+  - `inReach` swallowed a non-`ErrUnknownUnit` error.
+  - `withReport` put a report on `cutoff_passed`.
+  - `trade.Preview` gave no refusal for a live request, a rejection, an inactive person, a passed cutoff or a closed listing.
+
+**Feedback addressed:**
+- **Blocking 1 (review 2): outsiders get 404 on every mutating route.**
+  - Release now goes through `tradeShift`, the same check as the GET.
+  - Cancel, request and pick go through a new `tradeListing`: the shift must be on a published roster, and the caller must pass `shiftAccess` or be within reach, whatever state the listing is in.
+  - Withdraw goes through `tradeRequest`: the requester always passes, anyone else needs `tradeListing`.
+  - `mayTrade` still runs first, so QA's 403 `forbidden` cases are unchanged.
+  - Test: `TestAC58ATradeBeyondReachIsNotFoundOnEveryRoute`. Eve, Staff in a separate Medicine boundary, gets 404 on all six routes, with the listing OPEN and again when PENDING. Dee, who is within reach, still gets 403.
+- **Blocking 2 (review 3): the panel shows each person only what is theirs.**
+  - AC-25 says "every failing check is shown with its limit and actual value". A failing holder-side check, such as the holder's trade quota at Block, stops the request, so it counts as one of those checks.
+  - So a requester's report (panel `myReport`, the 201 report, and `trade_blocked` params) drops only the holder's **passing** results (`requesterReport`). Failing ones stay. The holder's own panel keeps everything.
+  - The listing reason goes only to whoever listed it, the picked requester, and the approvers routed for a vacancy or PENDING listing (`trade.Approvers`, excluding the holder and the picked requester).
+  - The preview runs only when the caller trades, the listing is OPEN and they have no live request. A refusal from `Preview` (see review 7) just leaves `myReport` absent.
+  - Tests:
+    - `TestAC28ThePanelShowsEachPersonOnlyWhatIsTheirs`: two requesters, the approver, the roster manager, a person without trade, and the panel both OPEN and PENDING.
+    - `TestAC25AFailingHolderCheckIsShownToTheRequester`: the failing holder-side check appears in the panel and in the refusal.
+- **Blocking 3 (review 4): tree errors are no longer swallowed.** The reach logic moved into a pure `inReach(tree reachTree, units, unitID)`. Only `org.ErrUnknownUnit` counts as out of reach; any other error is returned. Test: `TestAC25ReachPassesOnTreeErrors`, using a fake tree.
+- **Review 1:** the GET's summary in openapi.json now says it writes and commits AC-53 declines under the listing lock (plan decision D6).
+- **Review 5:** pick sets `keepOnError` only for `ErrNotEligible` or `ErrBlocked`. The `keepWrites` helper is deleted.
+- **Review 6:** `withReport` attaches a report only to `trade.ErrBlocked`. Test: `TestAC41OnlyABlockCarriesItsReport`.
+- **Review 7:** one shared check now decides who may request.
+  - New `trade.requestable` holds the checks for open, own shift, active, cutoff, rejected before and live request. `MakeRequest` and `Preview` both use it.
+  - `trade.RequestRefused(err)` tells the panel which errors are these refusals.
+  - The panel no longer repeats the cutoff, rejected or live checks for `canRequest`. An inactive caller now gets `ErrInactive` from `Preview`.
+  - Test: `TestAC28PreviewRefusesAsMakeRequestDoes` checks that `Preview` and `MakeRequest` give the same error for each refusal.
+- **Review 9:** the pickRequest summary now gives the real check order: kind and state come before the holder check, and a malformed, unknown or foreign `requestId` gives 404. The release, cancel, request and withdraw summaries now describe the new 404.
+
+**Plan deviations:**
+1. **The request route also uses the filtered report.** The ticket only named the panel, but the 201 report and the `trade_blocked` params go to the same requester, so they drop the holder's passing results too.
+2. **Withdraw lets the requester through without the reach check.** Someone who has since moved out of reach can still withdraw their own request.
+3. **A listing's author also sees its reason.** For a vacancy that is the approver who posted it. Review 3 named only the holder, the picked requester and the approvers.
+4. **`myReport` is now absent when the caller has a live request**, rather than shown alongside it. The web app does not read `myReport` yet, and no test relied on it.
+
+**Not done:**
+- Review 5 has no regression test. It would need `Pick` to fail after its pick update, which no current path does, so the change is code-only.
+- The "Not taken" items (a read-only panel; the N+1 people reads) were left as instructed.
+
 ## QA
 
 ### Round 1
@@ -188,3 +252,13 @@ QA verdict: PASS (e9a365a, 10 tests, 50 subtests). The code review found 10 item
 - Review 1's read-only panel: D6 decides that the holder's review writes the declines, even on a GET.
 - Review 8 (N+1 people reads on the holder panel): a listing has few requests; recorded for later.
 
+### Round 2
+
+Verified by the orchestrator at `3a6bc22`. All three blocking items and the five ride-along items are fixed, with tests, and QA's acceptance file is unchanged and passes.
+
+- `gofmt -l .` printed nothing, `go vet ./...` exit 0, `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` all 21 packages ok
+- In src/web, `pnpm format:check`, `lint`, `typecheck`, `check:api`, `test:json` and `build` all exit 0
+- `ac_coverage.py --ticket VEIN-091 --check`: pass 9, fail 0, Check: PASS
+- No `vein_scratch_%` roles or databases left
+
+No blocking items remain. Recorded for the story review: a requester sees the holder's failing checks (AC-25) but not the holder's passing ones; the panel's `myReport` is absent while the caller has a live request; the pick handler's narrowed keep-on-error has no regression test, since no current path fails after the pick update.
