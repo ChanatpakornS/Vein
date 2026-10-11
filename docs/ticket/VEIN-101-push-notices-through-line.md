@@ -48,6 +48,8 @@ The notifier (D3 to D6): every notice LINE carries reaches the person's linked L
   `VEIN_LINE_PUSH=on` (D6); otherwise the notices wait in the app. The
   tests and `serve`'s own tests run with the notifier off.
 
+- **Carried from VEIN-099 review 5:** `push_tries` is capped at 10 by a CHECK. The claim must move a row to `failed` before an 11th try, or exclude rows at the limit, so a claim never trips the CHECK and rolls back the notifier's transaction. Test it.
+
 ## Implementation
 
 Pending.

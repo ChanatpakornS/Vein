@@ -41,6 +41,8 @@ The daily digest (D8): a person who opts in gets one message a day, at the time 
   time that is not `HH:MM` is 422 `digest_time_invalid`. A digest in the
   app says how many shifts it names (`count`).
 
+- **Carried from VEIN-099 review 6:** always set `last_sent_on` after evaluating a subscription, even when no digest is sent because nothing is new, so `orgs_with_notice_work` does not report the organisation on every tick for the rest of the day. Test it.
+
 ## Implementation
 
 Pending.
