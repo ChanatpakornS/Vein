@@ -163,7 +163,10 @@ describe('VEIN-095 QA: a decision', () => {
     await userEvent.click(override);
     expect(await screen.findByText('Please give a reason.')).toBeInTheDocument();
     expect(posts(seen)).toHaveLength(0);
-    await userEvent.type(screen.getByLabelText('Reason (needed to override)'), 'Short-staffed');
+    await userEvent.type(
+      screen.getByLabelText('Reason for Cat (needed to override)'),
+      'Short-staffed',
+    );
     await userEvent.click(override);
     await screen.findByText('Approved: Cat now holds the shift.');
     expect(posts(seen).map((r) => r.body)).toEqual([
@@ -314,10 +317,10 @@ describe('VEIN-095 QA: an emergency reassignment', () => {
         }),
     });
     open();
-    expect(await screen.findByRole('radio', { name: /Dee/ })).toHaveAccessibleName(
+    expect(await screen.findByRole('radio', { name: 'Dee' })).toHaveAccessibleDescription(
       expect.stringContaining('✅ Every check passes'),
     );
-    expect(screen.getByRole('radio', { name: /Cat/ })).toHaveAccessibleName(
+    expect(screen.getByRole('radio', { name: 'Cat' })).toHaveAccessibleDescription(
       expect.stringContaining('⛔ A rule does not allow it'),
     );
     expect(screen.getByText('Continuous duty: 20 hours, limit 12 hours')).toBeInTheDocument();
