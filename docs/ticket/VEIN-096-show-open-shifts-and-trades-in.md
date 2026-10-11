@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 15)
 acs: [AC-18, AC-19, AC-20, AC-25]
 deferred: []
 depends_on: [VEIN-095]
-status: dev
+status: done
 ---
 
 # VEIN-096 — Show open shifts and trades in the listing views
@@ -103,6 +103,63 @@ The open-shift and trade views are in place and committed. One QA test file stil
 - **Expected merge conflict with PR #7:** the three mount lines and three imports in `HomeScreen.tsx`.
 
 
+### Round 2
+
+I fixed both blocking items and all seven ride-along items and committed them in one commit. No QA test had to change, and every check below passes.
+
+**Commits:** `1985218` VEIN-096 fix: guard dashboard sections, route picked notices to approvals
+
+**Files:** all under `/home/user/Vein/src/web/src/`
+- `components/MyTrades.tsx`, `components/OpenSoon.tsx`
+- `components/ApprovalsLink.tsx`, `components/Notices.tsx`
+- `api/notices.ts`, `api/trades.ts`
+- `screens/CalendarScreen.tsx`
+- `i18n/en.json`, `i18n/th.json`
+- `screens/OpenForMe.test.tsx`
+
+`HomeScreen.tsx` and `globals.css` are unchanged, and no QA file was edited.
+
+**Checks:** all run this round in `src/web`
+- `pnpm format:check` → exit 0
+- `pnpm lint` → exit 0
+- `pnpm typecheck` → exit 0. The first run failed on a type error in my new test; I fixed it and reran.
+- `pnpm check:api` → exit 0
+- `pnpm test:json` → exit 0: 55 files, 826 tests passed
+- `pnpm build` → exit 0
+- From the repo root, the `ac_coverage.py` command you gave (with `--ticket VEIN-096 --check`) → exit 0, `Check: PASS`: AC-18 has 92 tests, AC-19 55, AC-20 75, AC-25 76; all pass. Postgres was already up.
+
+**Feedback addressed:**
+- **Blocking 1 (review 1):** `MyTrades` now checks the `/my-trades` time zone with `isTimeZone`. If the browser cannot read it, both sections show the `roster.badZone` alert instead of crashing the dashboard. Test: "AC-18 says the time zone cannot be read when the trades come in one the browser cannot read". Before the fix it failed with a RangeError.
+- **Blocking 2 (review 3):** no dashboard section is left as a bare heading any more.
+  - `MyTrades`: both "Needs your action" and "Your trades" show their own loading, error or bad-zone line.
+  - `OpenSoon`:
+    - It says loading while the hospital is still loading.
+    - It shows the error when the hospital fails to load, which is now part of its error.
+    - It shows `roster.badZone` when the hospital's zone, or the zone in the `/open-shifts` answer, cannot be read. That second case was an unguarded crash of the same kind.
+  - Tests (failing before the fix):
+    - loading in each trades section
+    - `/my-trades` failing, with an alert in each section
+    - open shifts loading while the hospital is on its way
+    - an unreadable hospital zone in the open-shifts section
+    - an unreadable zone in the `/open-shifts` answer
+- **Review 2:** a notice kind the app does not know shows `notices.other` instead of a raw key. Tested.
+- **Review 4:** `/open-shifts`, `/my-trades` and `/approvals` now stay fresh for 30 seconds. Trade actions still reload them at once.
+- **Review 5:** when `/approvals` fails, the link stays and an alert beside it says the count could not be loaded. New key `home.approvalsUnknown`: "The number of trades waiting could not be loaded." / "โหลดจำนวนรายการที่รออนุมัติไม่ได้". Tested in both languages.
+- **Review 6:** on the calendar, an open-shifts error no longer hides the loading line for the person's own shifts. Tested.
+- **Review 7:** for a person who holds `trade.approve`, a `trade.picked` notice leads to `/approvals`, with the link text "Open the approvals" / "เปิดรายการรออนุมัติ" (new key `notices.openApprovals`). Anyone else still goes to the shift. Tested for an approver in English and Thai, and for a non-approver.
+- **Review 8:** the notice text is now in its own `<span id>`, and each notice link points to it with `aria-describedby`. Tested.
+- **Review 9:** new tests check that after a request the dashboard and the calendar reload. On the dashboard, the open shift leaves the soonest list and "You requested this shift." appears under "Your trades". On the calendar, the "+1 open" count on that day disappears. The other gaps are covered by the tests above.
+
+**Plan deviations:**
+- `noticeLink(n, approver = false)` now takes an `approver` flag. `notices.ts` cannot import `holds` from `trades.ts`, because `trades.ts` already imports `notices.ts`. `notices.ts` also exports `approvalsPath`, which `ApprovalsLink` now uses.
+- The approvals link now sits in a `<p>` together with its error note.
+- The 30-second `staleTime` sits in the shared hooks, so it also applies to Open for me, the calendar and the approvals screen. Every trade action still reloads them.
+- The error tests for `/my-trades` and `/approvals` use a 403. A 503 is retried by the app's query client, which only skips retries on 4xx.
+
+**Not done:**
+- I did not add a separate loop over all twelve notice kinds, because the QA test "Trade notices QA" in `OpenForMe.qa.test.tsx` already checks every kind's text in English and Thai.
+- I did not measure how long a 42-day `/open-shifts` request takes on the server (review 4 asks for that); it needs a running API.
+
 ## QA
 
 ### Round 1
@@ -185,3 +242,12 @@ QA verdict: PASS (87e5fb0 commits the planned three-line edit to `VeinList.qa.te
 - Review 8: give each notice link an accessible description from its notice text, so several "Open the shift" links can be told apart.
 - Review 9: add tests for a refresh after a trade action, `/approvals` failing, and the cases above.
 
+### Round 2
+
+Verified by the orchestrator at `1985218`. Both blocking items and the seven ride-along items are fixed, with tests, and QA's files are unchanged and pass.
+
+- In src/web, `pnpm format:check`, `lint`, `typecheck`, `check:api`, `test:json` and `build` all exit 0
+- `ac_coverage.py --ticket VEIN-096 --check`: Check: PASS
+- No Go code changed
+
+No blocking items remain. Recorded for the story review: the 42-day `/open-shifts` request on the dashboard has not been timed against a running API (AC-59 covers a month in the Go tests); `HomeScreen.tsx` gains three mounts that will need merging with the dashboard rebuild in PR #7.
