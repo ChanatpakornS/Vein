@@ -50,6 +50,9 @@ type Pushed struct {
 	// Reminded is how many listings' reminders a round gave (AC-47); a
 	// push alone gives none.
 	Reminded int
+	// Digests is how many daily digests a round gave (AC-49); a push
+	// alone gives none.
+	Digests int
 	// Sent went to LINE.
 	Sent int
 	// Unlinked are in the app only: the person has no LINE linked (AC-10).
@@ -66,6 +69,7 @@ type Pushed struct {
 
 func (p *Pushed) add(o Pushed) {
 	p.Reminded += o.Reminded
+	p.Digests += o.Digests
 	p.Sent += o.Sent
 	p.Unlinked += o.Unlinked
 	p.NoChannel += o.NoChannel

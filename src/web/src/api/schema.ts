@@ -862,6 +862,24 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/digest': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Whether the caller opted in to the daily digest of new listings and vacancies they can book, and when it comes, HH:MM in the organisation's time zone, 18:00 unless they changed it (AC-49) */
+    get: operations['getDigest'];
+    /** Opt in to the daily digest at sendAt, change its time, or opt out (AC-49). A sendAt that is not HH:MM, 00:00 to 23:59, answers 422 digest_time_invalid, even when opting out. */
+    put: operations['setDigest'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/line/link': {
     parameters: {
       query?: never;
@@ -1574,7 +1592,9 @@ export interface components {
         | 'trade.expired'
         | 'trade.fyi'
         | 'shift.reassigned'
-        | 'shift.flagged';
+        | 'shift.flagged'
+        | 'trade.reminder'
+        | 'digest.daily';
       /** Format: date-time */
       createdAt: string;
       read: boolean;
@@ -1591,6 +1611,12 @@ export interface components {
        * @description The shift a trade notice is about; absent once the shift is removed
        */
       shiftId?: string;
+      /** @description How many listings a digest names (AC-49); absent for other kinds */
+      count?: number;
+    };
+    Digest: {
+      subscribed: boolean;
+      sendAt: string;
     };
     Notifications: {
       unread: number;
@@ -3368,6 +3394,55 @@ export interface operations {
       400: components['responses']['Error'];
       401: components['responses']['Error'];
       413: components['responses']['Error'];
+    };
+  };
+  getDigest: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The caller's digest */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Digest'];
+        };
+      };
+      401: components['responses']['Error'];
+    };
+  };
+  setDigest: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['Digest'];
+      };
+    };
+    responses: {
+      /** @description The caller's digest */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Digest'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
     };
   };
   startLineLink: {

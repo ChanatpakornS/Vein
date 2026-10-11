@@ -91,6 +91,8 @@ var routes = []route{
 	{method: http.MethodGet, path: "/api/v1/unit-shifts", access: member, handle: listUnitShifts},
 	{method: http.MethodGet, path: "/api/v1/notifications", access: member, handle: listNotices},
 	{method: http.MethodPost, path: "/api/v1/notifications/read", access: member, body: bodyOf[readNoticesBody], handle: readNotices},
+	{method: http.MethodGet, path: "/api/v1/digest", access: member, handle: getDigest},
+	{method: http.MethodPut, path: "/api/v1/digest", access: member, body: bodyOf[digestBody], handle: setDigest},
 	{method: http.MethodPost, path: "/api/v1/line/link", access: member, body: bodyOf[startLinkBody], handle: startLineLink},
 	{method: http.MethodGet, path: "/api/v1/line/callback", access: member, handle: finishLineLink, failTo: lineFailed},
 	{method: http.MethodDelete, path: "/api/v1/line/link", access: member, handle: unlinkLine},

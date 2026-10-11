@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/audit"
+	"github.com/ChanatpakornS/Vein/src/server/internal/notice"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
@@ -111,3 +112,16 @@ func RemindDueFailing(ctx context.Context, tx pgx.Tx, now time.Time, failID stri
 
 // RollbackOnly is rollbackOnly, for the tests.
 func RollbackOnly(op string, err error) error { return rollbackOnly(op, err) }
+
+// DigestDueFailing runs DigestDue at now with person failID's digest
+// failing after it has been given, for the tests: what it wrote must be
+// undone.
+func DigestDueFailing(ctx context.Context, tx pgx.Tx, now time.Time, failID string, failure error) (int, error) {
+	return digestDue(ctx, tx, now, func(ctx context.Context, tx pgx.Tx, w digestWindow, d notice.DueDigest) (bool, error) {
+		given, err := digest(ctx, tx, w, d)
+		if err == nil && d.PersonID == failID {
+			return given, failure
+		}
+		return given, err
+	})
+}

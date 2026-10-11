@@ -1,7 +1,8 @@
 // Package notify does the notification work no request does (AC-47 to
 // AC-49): it reminds whoever a trade waits on 12 hours before its cutoff,
-// and pushes the notices waiting in the outbox to people's linked LINE
-// accounts, a notice to a person without LINE staying in the app (AC-10).
+// gives the daily digests that are due, and pushes the notices waiting in
+// the outbox to people's linked LINE accounts, a notice to a person
+// without LINE staying in the app (AC-10).
 // A loop in vein-api serve runs it for every organisation with work.
 package notify
 
@@ -50,11 +51,12 @@ func DueOrgs(ctx context.Context, pool *db.AppPool, now time.Time) ([]string, er
 // Round does the notification work of each organisation of orgs at now,
 // each on its own, so that one organisation's failure, a panic among them,
 // leaves the others' work done: it gives the reminders due, in one
-// transaction, and then pushes the notices waiting, those reminders among
-// them; a failed reminder leaves the push to go ahead. It stops before the next organisation once
-// ctx ends, and returns what it did and every failure. It works at now
-// throughout, as a test does; Start reads its clock for each organisation
-// and each outcome instead.
+// transaction, then the digests due, in another, and then pushes the
+// notices waiting, those reminders and digests among them; a failed
+// reminder or digest leaves the rest to go ahead. It stops before the
+// next organisation once ctx ends, and returns what it did and every
+// failure. It works at now throughout, as a test does; Start reads its
+// clock for each organisation and each outcome instead.
 func Round(ctx context.Context, pool *db.AppPool, cfg Config, now time.Time, orgs []string) (Pushed, error) {
 	return round(ctx, pool, cfg, fixed(now), orgs)
 }
@@ -88,15 +90,47 @@ func round(ctx context.Context, pool *db.AppPool, cfg Config, clock func() time.
 // make reminding fail.
 var remindDue = trade.RemindDue
 
+// digestDue gives the digests due in tx at now; a test replaces it to
+// make digests fail.
+var digestDue = trade.DigestDue
+
 // orgRound does organisation orgID's notification work at clock's time:
-// it gives the reminders due and then pushes. A failed reminder, a panic
-// among them, leaves the push to go ahead, and both failures are
-// returned.
+// it gives the reminders due, then the digests due, and then pushes. A
+// failed reminder or digest, a panic among them, leaves the rest to go
+// ahead, and every failure is returned.
 func orgRound(ctx context.Context, pool *db.AppPool, orgID string, cfg Config, clock func() time.Time) (Pushed, error) {
 	reminded, remindErr := remindOrgSafe(ctx, pool, orgID, clock)
+	digests, digestErr := digestOrgSafe(ctx, pool, orgID, clock)
 	p, pushErr := pushOrgSafe(ctx, pool, orgID, cfg, clock)
-	p.Reminded = reminded
-	return p, errors.Join(remindErr, pushErr)
+	p.Reminded, p.Digests = reminded, digests
+	return p, errors.Join(remindErr, digestErr, pushErr)
+}
+
+// digestOrgSafe gives organisation orgID's digests due at clock's time in
+// one transaction (AC-49), and returns how many it gave. Digests that fail
+// on their own (trade.ErrNotDigested) leave the others' to be committed,
+// counted and pushed, and are returned as the error; any other failure
+// rolls the transaction back and gives none. A panic is returned as its
+// error, its stack with it.
+func digestOrgSafe(ctx context.Context, pool *db.AppPool, orgID string, clock func() time.Time) (n int, err error) {
+	defer recovered("digest organisation "+orgID, &n, &err)
+	var failed error
+	err = db.InOrg(ctx, pool, orgID, func(tx pgx.Tx) error {
+		var err error
+		n, err = digestDue(ctx, tx, clock())
+		if errors.Is(err, trade.ErrNotDigested) {
+			failed = err
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("digest organisation %s: %w", orgID, err)
+	}
+	if failed != nil {
+		return n, fmt.Errorf("digest organisation %s: %w", orgID, failed)
+	}
+	return n, nil
 }
 
 // remindOrgSafe gives organisation orgID's reminders due at clock's time
@@ -150,10 +184,11 @@ type OrgLister func(ctx context.Context, now time.Time) ([]string, error)
 
 // Start runs a round for the organisations due lists at once and then
 // every interval, reading clock for the list, each organisation's claim and
-// each outcome, until ctx ends. It logs what each round reminded, sent or failed,
-// and its errors, a panic among them with its stack, and carries on. A nil
-// due lists every organisation DueOrgs finds. It returns a function that
-// waits for it to stop, so the caller closes pool only after it has.
+// each outcome, until ctx ends. It logs what each round reminded, gave as
+// digests, sent or failed, and its errors, a panic among them with its
+// stack, and carries on. A nil due lists every organisation DueOrgs finds.
+// It returns a function that waits for it to stop, so the caller closes
+// pool only after it has.
 func Start(ctx context.Context, pool *db.AppPool, interval time.Duration, clock func() time.Time, cfg Config,
 	due OrgLister, log *slog.Logger) (wait func()) {
 	if due == nil {
@@ -167,7 +202,7 @@ func Start(ctx context.Context, pool *db.AppPool, interval time.Duration, clock 
 		for {
 			d, err := roundOnce(ctx, pool, cfg, clock, due)
 			if d != (Pushed{}) {
-				log.InfoContext(ctx, "notify: round", "reminded", d.Reminded, "sent", d.Sent, "unlinked", d.Unlinked,
+				log.InfoContext(ctx, "notify: round", "reminded", d.Reminded, "digests", d.Digests, "sent", d.Sent, "unlinked", d.Unlinked,
 					"noChannel", d.NoChannel, "failed", d.Failed, "retrying", d.Retrying)
 			}
 			if err != nil && ctx.Err() == nil {

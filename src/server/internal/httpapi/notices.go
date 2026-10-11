@@ -19,6 +19,9 @@ type noticeBody struct {
 	// ShiftID is the shift a trade notice is about; absent once the shift
 	// is removed (AC-17).
 	ShiftID string `json:"shiftId,omitempty"`
+	// Count is how many listings a digest names (AC-49); absent for other
+	// kinds.
+	Count int `json:"count,omitempty"`
 }
 
 // noticeRosterBody is the roster a notice is about: its unit, by name, and
@@ -55,7 +58,7 @@ func listNotices(c *call) (int, any, error) {
 	b := noticesBody{Unread: unread, Notices: make([]noticeBody, 0, len(list))}
 	for _, n := range list {
 		nb := noticeBody{ID: n.ID, Kind: n.Kind, CreatedAt: n.CreatedAt.In(loc), Read: !n.ReadAt.IsZero(),
-			ShiftID: n.ShiftID}
+			ShiftID: n.ShiftID, Count: n.Count}
 		if n.RosterID != "" {
 			// A roster's unit is always in the tree: units are never
 			// deleted while a roster names them (rosters_unit_fk).

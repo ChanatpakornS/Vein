@@ -49,3 +49,12 @@ func FailSomeReminders(t *testing.T, failure error) {
 	}
 	t.Cleanup(func() { remindDue = before })
 }
+
+// FailDigests makes each round's digests fail with fn, which returns the
+// error or panics, until t ends.
+func FailDigests(t *testing.T, fn func() error) {
+	t.Helper()
+	before := digestDue
+	digestDue = func(context.Context, pgx.Tx, time.Time) (int, error) { return 0, fn() }
+	t.Cleanup(func() { digestDue = before })
+}

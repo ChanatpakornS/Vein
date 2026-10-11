@@ -264,6 +264,7 @@
     "rule_locked": "A unit above has locked this rule, so it cannot be changed here.",
     "rule_field_invalid": "The rule's {{field}} is missing, or this rule does not take it.",
     "line_channel_invalid": "Check the channel ID (6 to 20 digits), the secret (32 characters, 0 to 9 and a to f) and the access token, as LINE shows them.",
+    "digest_time_invalid": "The digest time is HH:MM, from 00:00 to 23:59.",
     "not_holder": "Only the person who holds this shift can do this.",
     "not_requester": "Only the person who made this request can do this.",
     "cutoff_passed": "Trading on this shift has stopped: its cutoff has passed.",
