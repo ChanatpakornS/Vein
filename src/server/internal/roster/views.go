@@ -61,6 +61,25 @@ func collectListed(rows pgx.Rows, err error) ([]Listed, error) {
 	})
 }
 
+// CheckRange checks a range of dates from from to to, both YYYY-MM-DD and
+// inclusive, as the listing views take it: a malformed date returns an
+// error wrapping ErrInvalidDate, and a range that ends before it starts or
+// covers more than MaxRangeDays days, one wrapping ErrInvalidRange.
+func CheckRange(from, to string) error {
+	first, err := ParseDate(from)
+	if err != nil {
+		return fmt.Errorf("from: %w", err)
+	}
+	last, err := ParseDate(to)
+	if err != nil {
+		return fmt.Errorf("to: %w", err)
+	}
+	if last.Before(first) || last.Sub(first) >= MaxRangeDays*24*time.Hour {
+		return fmt.Errorf("from %s to %s: %w", from, to, ErrInvalidRange)
+	}
+	return nil
+}
+
 // HeldBy returns person personID's shifts in published rosters of any unit
 // whose dates are from from to to, both YYYY-MM-DD and inclusive, by start,
 // then ID (AC-18, AC-19). A malformed date returns ErrInvalidDate, and a
@@ -71,16 +90,8 @@ func HeldBy(ctx context.Context, tx pgx.Tx, personID, from, to string) ([]Listed
 	if err := db.CheckID(personID); err != nil {
 		return nil, fmt.Errorf("held shifts: person: %w", err)
 	}
-	first, err := ParseDate(from)
-	if err != nil {
-		return nil, fmt.Errorf("held shifts: from: %w", err)
-	}
-	last, err := ParseDate(to)
-	if err != nil {
-		return nil, fmt.Errorf("held shifts: to: %w", err)
-	}
-	if last.Before(first) || last.Sub(first) >= MaxRangeDays*24*time.Hour {
-		return nil, fmt.Errorf("held shifts from %s to %s: %w", from, to, ErrInvalidRange)
+	if err := CheckRange(from, to); err != nil {
+		return nil, fmt.Errorf("held shifts: %w", err)
 	}
 	shifts, err := collectListed(tx.Query(ctx, listed+`
 		WHERE holder_id = $1 AND shift_date BETWEEN $2::date AND $3::date
@@ -110,6 +121,26 @@ func OnDay(ctx context.Context, tx pgx.Tx, unitIDs []string, date string) ([]Lis
 		ORDER BY starts_at, holder_name, id`, unitIDs, date))
 	if err != nil {
 		return nil, fmt.Errorf("shifts on a day: %w", err)
+	}
+	return shifts, nil
+}
+
+// ListedIn returns those of shifts ids that are in published rosters, by
+// start, then ID: the shifts of listings a person may see (AC-18 to
+// AC-20, Plan 8). An ID that is not a UUID returns an error wrapping
+// db.ErrNotFound.
+func ListedIn(ctx context.Context, tx pgx.Tx, ids []string) ([]Listed, error) {
+	for _, id := range ids {
+		if err := db.CheckID(id); err != nil {
+			return nil, fmt.Errorf("listed shifts: %w", err)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	shifts, err := collectListed(tx.Query(ctx, listed+`WHERE id = ANY ($1::uuid[]) ORDER BY starts_at, id`, ids))
+	if err != nil {
+		return nil, fmt.Errorf("listed shifts: %w", err)
 	}
 	return shifts, nil
 }

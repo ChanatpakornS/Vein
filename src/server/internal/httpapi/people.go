@@ -12,6 +12,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 	"github.com/ChanatpakornS/Vein/src/server/internal/staffimport"
 	"github.com/ChanatpakornS/Vein/src/server/internal/track"
+	"github.com/ChanatpakornS/Vein/src/server/internal/trade"
 )
 
 // maxImportBytes bounds an import's whole body, the JSON envelope with the
@@ -247,7 +248,9 @@ type activeBody struct {
 // they get back. Deactivating ends their sessions, and is refused for the
 // organisation's last Org Admin. Setting the state a person already has
 // changes nothing and is not audited; a deactivation request still ends
-// their sessions.
+// their sessions. A deactivation settles the person's trades first
+// (trade.Deactivated) and records what it did in person.deactivated:
+// how many requests were withdrawn, listings cancelled and shifts flagged.
 func setPersonActive(c *call) (int, any, error) {
 	in := c.body.(*activeBody)
 	if in.Active == nil {
@@ -258,14 +261,34 @@ func setPersonActive(c *call) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
+	var settled *trade.Deactivation
 	if !active {
 		// An inactive person holds no permission, so the cover is checked
 		// while they still hold theirs.
 		if err := c.checkCoversPerson(p.ID); err != nil {
 			return 0, nil, err
 		}
+		// This locks the person's row until tx ends, FOR NO KEY UPDATE.
 		if err := rbac.CheckNotLastOrgAdmin(c.ctx, c.tx, p.ID); err != nil {
 			return 0, nil, err
+		}
+		// Their requests are withdrawn, their listings cancelled and their
+		// shifts flagged to the Roster Managers (AC-54), before the UPDATE
+		// that marks them inactive, which locks their row as FOR UPDATE
+		// does: a trade action holding a listing Deactivated waits for, and
+		// telling them something, would otherwise deadlock with it. Their
+		// state is read under the lock, so a deactivation that changes
+		// nothing settles nothing.
+		cur, err := people.Get(c.ctx, c.tx, p.ID)
+		if err != nil {
+			return 0, nil, err
+		}
+		if cur.Active {
+			d, err := trade.Deactivated(c.ctx, c.tx, c.principal.PersonID, p.ID, c.now)
+			if err != nil {
+				return 0, nil, err
+			}
+			settled = &d
 		}
 	}
 	changed, err := people.SetActive(c.ctx, c.tx, p.ID, active)
@@ -293,9 +316,15 @@ func setPersonActive(c *call) (int, any, error) {
 			return 0, nil, err
 		}
 	}
+	after := map[string]string{"active": strconv.FormatBool(active)}
+	if settled != nil {
+		after["withdrawn"] = strconv.Itoa(settled.Withdrawn)
+		after["cancelled"] = strconv.Itoa(settled.Cancelled)
+		after["flagged"] = strconv.Itoa(settled.Flagged)
+	}
 	if err := c.record(audit.Event{Action: action, TargetType: "person", TargetID: p.ID, TargetLabel: p.Name,
 		ScopeUnitID: p.HomeUnitID, Before: map[string]string{"active": strconv.FormatBool(!active)},
-		After: map[string]string{"active": strconv.FormatBool(active)}}); err != nil {
+		After: after}); err != nil {
 		return 0, nil, err
 	}
 	return http.StatusOK, personListOf(p), nil

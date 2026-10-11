@@ -172,8 +172,34 @@ RESET ROLE;
 
 SELECT '== G index';
 SELECT pg_temp.ck('44 persons_staff_id_key_unique is a unique btree on (org_id, staff_id_key)', $q$EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_index i ON i.indexrelid = c.conindid JOIN pg_class ic ON ic.oid = i.indexrelid JOIN pg_am am ON am.oid = ic.relam WHERE c.conrelid = 'persons'::regclass AND c.conname = 'persons_staff_id_key_unique' AND c.contype = 'u' AND i.indisunique AND am.amname = 'btree' AND i.indnatts = 2 AND (SELECT array_agg(a.attname::text ORDER BY k.n) FROM unnest(i.indkey::int2[]) WITH ORDINALITY k(attnum, n) JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum) = ARRAY['org_id','staff_id_key'])$q$);
-SET LOCAL enable_seqscan = off;
-SELECT pg_temp.uses_index('45 a lookup by (org_id, staff_id_key) uses it', $q$SELECT id FROM persons WHERE org_id = 'a0110000-0000-4000-8000-000000000001' AND staff_id_key = 'n001'$q$, 'persons_staff_id_key_unique');
-RESET enable_seqscan;
+-- 45 plans on a copy of persons that the script fills itself (VEIN-098), so
+-- the plan does not depend on the shared table's statistics: on a young,
+-- small persons table, which other packages fill while this one runs, the
+-- planner's estimates for persons_staff_id_key_unique and persons_rank tie.
+-- The copy has persons' columns, staff_id_key generated as in 0011, and every
+-- index of persons under its own name, taken from pg_indexes. Four
+-- organisations of 2000 people each, staff IDs N001 to N2000; org A's N001 is
+-- the one looked up.
+CREATE TEMP TABLE qa098_persons (LIKE persons INCLUDING DEFAULTS INCLUDING GENERATED);
+DO $$
+DECLARE def text;
+BEGIN
+  FOR def IN SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'persons' LOOP
+    IF position(' ON public.persons USING ' IN def) = 0 THEN
+      RAISE EXCEPTION 'case 45: unexpected index definition %', def;
+    END IF;
+    EXECUTE replace(def, ' ON public.persons USING ', ' ON pg_temp.qa098_persons USING ');
+  END LOOP;
+END $$;
+INSERT INTO qa098_persons (org_id, staff_id, name, track_id, rank_id)
+SELECT (o.p || '0110000-0000-4000-8000-000000000001')::uuid, 'N' || lpad(k.n::text, greatest(3, length(k.n::text)), '0'), 'P',
+       (o.p || '0110000-0000-4000-8000-000000000201')::uuid, (o.p || '0110000-0000-4000-8000-00000000030' || k.n % 4)::uuid
+FROM (VALUES ('a'), ('b'), ('c'), ('d')) AS o(p), generate_series(1, 2000) AS k(n);
+ANALYZE qa098_persons;
+SELECT CASE
+  WHEN (SELECT array_agg(indexname::text) FROM pg_indexes WHERE tablename = 'qa098_persons') @> ARRAY['persons_pkey','persons_rank','persons_staff_id_key_unique','persons_staff_id_unique']
+  THEN pg_temp.uses_index('45 a lookup by (org_id, staff_id_key) uses it', $q$SELECT id FROM qa098_persons WHERE org_id = 'a0110000-0000-4000-8000-000000000001' AND staff_id_key = 'n001'$q$, 'persons_staff_id_key_unique')
+  ELSE 'FAIL 45 a lookup by (org_id, staff_id_key) uses it: the copy lacks one of persons'' indexes ' || (SELECT string_agg(indexname::text, ',') FROM pg_indexes WHERE tablename = 'qa098_persons')
+END;
 SELECT pg_temp.ck('46 persons_staff_id_unique from 0004 still exists', $q$EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'persons'::regclass AND conname = 'persons_staff_id_unique' AND contype = 'u')$q$);
 ROLLBACK;

@@ -67,6 +67,9 @@ var (
 	// another change came first, so the roster's revision is not the one
 	// the change was worked out from.
 	ErrStaleRoster = errors.New("the roster has changed since it was read")
+	// ErrHolderChanged reports a shift handed from a holder it no longer
+	// has: another change came first.
+	ErrHolderChanged = errors.New("the shift's holder has changed since it was read")
 )
 
 // Dates are written with to_char, which, unlike ::text, does not follow
@@ -232,10 +235,34 @@ func Shifts(ctx context.Context, tx pgx.Tx, rosterID string) ([]Shift, error) {
 
 // GetShift returns shift id, or an error wrapping db.ErrNotFound.
 func GetShift(ctx context.Context, tx pgx.Tx, id string) (Shift, error) {
+	return getShift(ctx, tx, id, false)
+}
+
+// LockShift returns shift id locked until tx ends, or an error wrapping
+// db.ErrNotFound. Whoever changes a shift's holder or content locks it
+// first, so a trade action that locks it sees what such a change did
+// (Plan 8, D20).
+//
+// The lock is FOR NO KEY UPDATE: it excludes every other LockShift, and
+// lets through the key-share lock a foreign key to the shift takes, such
+// as a notice's. So an action that holds a listing and tells someone about
+// its shift never waits on a transaction that holds the shift and waits
+// for that listing. A later DELETE of the shift still takes the full lock.
+func LockShift(ctx context.Context, tx pgx.Tx, id string) (Shift, error) {
+	return getShift(ctx, tx, id, true)
+}
+
+// getShift returns shift id, locked (see LockShift) until tx ends when
+// forUpdate is true.
+func getShift(ctx context.Context, tx pgx.Tx, id string, forUpdate bool) (Shift, error) {
 	if err := db.CheckID(id); err != nil {
 		return Shift{}, fmt.Errorf("shift: %w", err)
 	}
-	s, err := scanShift(tx.QueryRow(ctx, "SELECT "+shiftColumns+" FROM shifts WHERE id = $1", id))
+	q := "SELECT " + shiftColumns + " FROM shifts WHERE id = $1"
+	if forUpdate {
+		q += " FOR NO KEY UPDATE"
+	}
+	s, err := scanShift(tx.QueryRow(ctx, q, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Shift{}, fmt.Errorf("shift %q: %w", id, db.ErrNotFound)
 	}
@@ -344,6 +371,88 @@ func Change(ctx context.Context, tx pgx.Tx, id string, s NewShift) (Shift, error
 	})
 	if err != nil {
 		return Shift{}, fmt.Errorf("change shift: %w", err)
+	}
+	return out, nil
+}
+
+// Hand gives shift id from its holder fromID, "" when it is vacant, to
+// person holderID, as an approved trade or a reassignment does (AC-36,
+// AC-40), and returns the shift as it now is: it counts as traded from at,
+// and keeps its rostered holder, so that a new import recognises it and
+// never changes it (AC-16). Its minimum rank and track do not change
+// (AC-15). The caller checks the trade first, holding the shift's lock
+// (LockShift) and the organisation's (org.LockOrg), as for Add. A shift
+// whose holder is no longer fromID, because another change came first,
+// returns ErrHolderChanged and is left as it is. A shift or person that is
+// not the organisation's returns an error wrapping db.ErrNotFound. It
+// writes in a savepoint, so a refusal leaves tx usable.
+func Hand(ctx context.Context, tx pgx.Tx, id, fromID, holderID string, at time.Time) (Shift, error) {
+	refs := []string{id, holderID}
+	if fromID != "" {
+		refs = append(refs, fromID)
+	}
+	for _, ref := range refs {
+		if err := db.CheckID(ref); err != nil {
+			return Shift{}, fmt.Errorf("hand shift: %w", err)
+		}
+	}
+	var out Shift
+	err := db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		var err error
+		out, err = scanShift(sp.QueryRow(ctx, `
+			UPDATE shifts SET holder_id = $2, traded_at = $3
+			WHERE id = $1 AND holder_id IS NOT DISTINCT FROM NULLIF($4, '')::uuid
+			RETURNING `+shiftColumns, id, holderID, at, fromID))
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return writeError(err)
+		}
+		var exists bool
+		if err := sp.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM shifts WHERE id = $1)", id).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return fmt.Errorf("shift %q: %w", id, db.ErrNotFound)
+		}
+		return fmt.Errorf("shift %q from %q: %w", id, fromID, ErrHolderChanged)
+	})
+	if err != nil {
+		return Shift{}, fmt.Errorf("hand shift: %w", err)
+	}
+	return out, nil
+}
+
+// errVacancyHolder reports a vacancy given a holder: a programming error.
+var errVacancyHolder = errors.New("a vacancy has no holder")
+
+// AddVacancy adds s to roster r with no holder: a vacancy an approver
+// posts (AC-32), which a trade fills. s.HolderID must be empty. A date
+// outside r's month returns ErrInvalidDate, and a minimum rank of another
+// track ErrRankNotInTrack. With no holder there is nothing to overlap. It
+// writes in a savepoint, so a refusal leaves tx usable.
+func AddVacancy(ctx context.Context, tx pgx.Tx, r Roster, s NewShift) (Shift, error) {
+	if s.HolderID != "" {
+		return Shift{}, fmt.Errorf("add vacancy: %w", errVacancyHolder)
+	}
+	for _, id := range []string{s.TypeID, s.TrackID, s.MinRankID} {
+		if err := db.CheckID(id); err != nil {
+			return Shift{}, fmt.Errorf("add vacancy: %w", err)
+		}
+	}
+	if _, err := r.Month.Day(s.Date); err != nil {
+		return Shift{}, fmt.Errorf("add vacancy: %w", err)
+	}
+	var out Shift
+	err := db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		var err error
+		out, err = scanShift(sp.QueryRow(ctx, `
+			INSERT INTO shifts (roster_id, unit_id, month, shift_date, shift_type_id, track_id, min_rank_id, starts_at, ends_at)
+			VALUES ($1, $2, $3::date, $4::date, $5, $6, $7, $8, $9)
+			RETURNING `+shiftColumns,
+			r.ID, r.UnitID, r.Month.First(), s.Date, s.TypeID, s.TrackID, s.MinRankID, s.StartsAt, s.EndsAt))
+		return writeError(err)
+	})
+	if err != nil {
+		return Shift{}, fmt.Errorf("add vacancy: %w", err)
 	}
 	return out, nil
 }

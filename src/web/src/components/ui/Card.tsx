@@ -1,6 +1,11 @@
 import { useId } from 'react';
 import type { ReactNode } from 'react';
 
+// cardList is a list that runs to a card's edges, under its title: rows
+// separated by dividers, each row padding itself (px-4), as VeinRow does.
+// It is the card's last child.
+export const cardList = '-mx-4 -mb-4 flex flex-col divide-y divide-border border-t border-border';
+
 // Card groups one topic of a screen on a raised surface. With title it is a
 // <section> its heading names; without, a plain box. Cards never nest: put
 // rows inside one with dividers instead. className is for layout only.

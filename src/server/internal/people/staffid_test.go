@@ -105,17 +105,16 @@ func TestAC05StaffIDKeyKeepsBytesThatAreNotUTF8(t *testing.T) {
 
 // AC-05: migration 0011 refuses a database where two people of one
 // organisation have staff IDs that differ only in case, naming the
-// problem, and passes one where none do.
+// problem, and passes one where none do. It runs on a scratch database
+// (testdb.Scratch): taking persons back to before 0011 on the shared one
+// would hold that table against every other test binary while 0011
+// rewrites it.
 func TestAC05TheCaseMigrationRefusesCaseDuplicates(t *testing.T) {
-	app := testdb.New(t)
-	f := newFixture(t, app)
-	if err := createThenCommit(t, app, f.org.ID, f.rn("N001", f.ward5A.ID)); err != nil {
-		t.Fatal(err)
-	}
 	migration, err := os.ReadFile("../db/migrations/0011_staff_id_case.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
+	pool := testdb.Scratch(t)
 	for _, c := range []struct {
 		name, other string
 		refused     bool
@@ -125,23 +124,35 @@ func TestAC05TheCaseMigrationRefusesCaseDuplicates(t *testing.T) {
 	} {
 		t.Run("AC-05/"+c.name, func(t *testing.T) {
 			ctx := context.Background()
-			tx, err := testdb.Admin(t).Begin(ctx)
+			tx, err := pool.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer func() { _ = tx.Rollback(ctx) }()
-			// Back to the schema before 0011, in this transaction only. The
-			// row below needs no home unit: replica mode runs no trigger,
-			// so no check is queued for the migration's ALTER to trip on.
-			for _, sql := range []string{"ALTER TABLE persons DROP COLUMN staff_id_key", "SET LOCAL session_replication_role = replica"} {
+			// Back to the schema before 0011, in this transaction only, with
+			// N001 and the other person in one organisation. The rows need
+			// no home unit: replica mode runs no trigger, so no check is
+			// queued for the migration's ALTER to trip on.
+			for _, sql := range []string{
+				"ALTER TABLE persons DROP COLUMN staff_id_key",
+				"SET LOCAL session_replication_role = replica",
+				"INSERT INTO orgs (id, name) VALUES ('0a050000-0000-4000-8000-000000000001', 'Hospital')",
+				`INSERT INTO tracks (id, org_id, name) VALUES ('0a050000-0000-4000-8000-000000000002',
+					'0a050000-0000-4000-8000-000000000001', 'Nursing')`,
+				`INSERT INTO ranks (id, org_id, track_id, name, level) VALUES ('0a050000-0000-4000-8000-000000000003',
+					'0a050000-0000-4000-8000-000000000001', '0a050000-0000-4000-8000-000000000002', 'RN', 1)`,
+			} {
 				if _, err := tx.Exec(ctx, sql); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO persons (org_id, staff_id, name, track_id, rank_id) VALUES ($1, $2, 'Other', $3, $4)`,
-				f.org.ID, c.other, f.nursing.ID, f.nursing.Ranks[0].ID); err != nil {
-				t.Fatal(err)
+			for _, staffID := range []string{"N001", c.other} {
+				if _, err := tx.Exec(ctx, `
+					INSERT INTO persons (org_id, staff_id, name, track_id, rank_id)
+					VALUES ('0a050000-0000-4000-8000-000000000001', $1, 'Person', '0a050000-0000-4000-8000-000000000002',
+					        '0a050000-0000-4000-8000-000000000003')`, staffID); err != nil {
+					t.Fatal(err)
+				}
 			}
 			_, err = tx.Exec(ctx, string(migration), pgx.QueryExecModeSimpleProtocol)
 			switch {
@@ -157,14 +168,14 @@ func TestAC05TheCaseMigrationRefusesCaseDuplicates(t *testing.T) {
 // AC-05: migration 0011 locks persons against writes before it looks for
 // case duplicates, so none can be added between its check and its unique
 // constraint, where the refusal would be the constraint's, quoting a staff
-// ID.
+// ID. It runs on a scratch database, as the test above does.
 func TestAC05TheCaseMigrationLocksPersonsBeforeItsCheck(t *testing.T) {
 	migration, err := os.ReadFile("../db/migrations/0011_staff_id_case.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	tx, err := testdb.Admin(t).Begin(ctx)
+	tx, err := testdb.Scratch(t).Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

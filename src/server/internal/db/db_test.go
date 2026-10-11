@@ -133,6 +133,29 @@ var reviewedDefiners = map[string]definer{
 	// The organisation for a subdomain, before anyone signs in; only its ID
 	// (migration 0006).
 	"public.org_by_slug(text)": {source: " SELECT o.id FROM public.orgs o WHERE o.slug = p_slug ", returns: "uuid"},
+	// The organisations with a listing due to expire, for the cutoff
+	// sweep; only their IDs, in an array, not a set (migration 0020).
+	"public.orgs_with_due_listings(timestamp with time zone)": {
+		source: " SELECT coalesce(array_agg(DISTINCT l.org_id), '{}') FROM public.listings l JOIN public.shifts s ON s.org_id = " +
+			"l.org_id AND s.id = l.shift_id JOIN public.orgs o ON o.id = l.org_id WHERE l.state IN ('open', 'pending') AND " +
+			"s.starts_at - make_interval(hours => o.trade_cutoff_hours) <= p_now ",
+		returns: "uuid[]"},
+	// The organisations with a notice to push, a listing to remind about
+	// or a digest due, for the notifier; only their IDs, in an array. A
+	// zone PostgreSQL does not know has no digest due (migration 0021).
+	"public.orgs_with_notice_work(timestamp with time zone)": {
+		source: " SELECT coalesce(array_agg(DISTINCT w.org_id), '{}') FROM (SELECT n.org_id FROM public.notifications n WHERE " +
+			"n.push_state IN ('pending', 'sending') AND coalesce(n.push_after, '-infinity') <= p_now UNION ALL SELECT " +
+			"l.org_id FROM public.listings l JOIN public.shifts s ON s.org_id = l.org_id AND s.id = l.shift_id JOIN " +
+			"public.orgs o ON o.id = l.org_id WHERE l.state IN ('open', 'pending') AND l.reminded_at IS NULL AND " +
+			"s.starts_at - make_interval(hours => o.trade_cutoff_hours + 12) <= p_now AND s.starts_at - " +
+			"make_interval(hours => o.trade_cutoff_hours) > p_now AND (l.state = 'pending' OR EXISTS (SELECT 1 FROM " +
+			"public.trade_requests r WHERE r.org_id = l.org_id AND r.listing_id = l.id AND r.state = 'active')) UNION ALL " +
+			"SELECT d.org_id FROM public.digest_subscriptions d JOIN public.orgs o ON o.id = d.org_id WHERE CASE WHEN o.time_zone " +
+			"IN (SELECT z.name FROM pg_catalog.pg_timezone_names z) THEN (p_now AT TIME ZONE o.time_zone)::time >= " +
+			"d.send_at AND (d.last_sent_on IS NULL OR d.last_sent_on < (p_now AT TIME ZONE o.time_zone)::date) ELSE " +
+			"false END) w ",
+		returns: "uuid[]"},
 }
 
 // appendOnlyTables are the tenant tables whose rows are never changed or

@@ -109,6 +109,64 @@ describe('AC-21 a shift’s detail', () => {
     ).toBe(true);
   });
 
+  it('AC-21 translates a trade’s states and Vein’s own reasons, and shows a written reason as it came', async () => {
+    open({
+      [`GET ${veinPath()}`]: () =>
+        json(
+          detail({
+            history: [
+              {
+                at: '2026-10-20T09:00:00+07:00',
+                action: 'listing.released',
+                actor: 'Ann',
+                changes: [
+                  { field: 'state', to: 'open' },
+                  { field: 'onTop', to: '500' },
+                  { field: 'reason', to: 'not_eligible' },
+                ],
+              },
+              {
+                at: '2026-10-20T09:30:00+07:00',
+                action: 'request.declined',
+                actor: 'Vein',
+                changes: [
+                  { field: 'state', from: 'active', to: 'declined' },
+                  { field: 'reason', to: 'listing_cancelled' },
+                ],
+              },
+              {
+                at: '2026-10-20T10:00:00+07:00',
+                action: 'listing.reopened',
+                actor: '',
+                changes: [{ field: 'state', from: 'pending', to: 'open' }],
+              },
+              {
+                at: '2026-10-20T10:30:00+07:00',
+                action: 'listing.cancelled',
+                actor: 'Ann',
+                changes: [{ field: 'state', from: 'open', to: 'someday' }],
+              },
+            ],
+          }),
+        ),
+    });
+    renderAt(<VeinDetailScreen />, `/shifts/detail?id=${annMorning.id}`);
+    await screen.findByRole('heading', { name: 'History' });
+    const changes = screen.getAllByRole('listitem').map((li) => li.textContent);
+    expect(changes).toEqual(
+      expect.arrayContaining([
+        'State: — → Open',
+        'On top (baht): — → 500',
+        'Reason: — → not_eligible',
+        'State: Active → Declined',
+        'Reason: — → The listing was cancelled',
+        'State: Waiting for approval → Open',
+        'State: Open → someday',
+      ]),
+    );
+    expect(screen.getByText(/^Someone reopened the listing/)).toBeInTheDocument();
+  });
+
   it('AC-21 says a vacancy has no holder, and a Draft is not published', async () => {
     const vacancy = vein(annNight.id, night, 3, null);
     open({

@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-7-rule-engine.md (Task 8)
 acs: [AC-43]
 deferred: []
 depends_on: [VEIN-079]
-status: dev
+status: done
 ---
 
 # VEIN-080 — Change, lock and clear rules in the browser
@@ -69,6 +69,54 @@ Admins can now change, lock and clear rules from the rules screen. All web check
 **Not done:**
 - Possible follow-up, outside this ticket: `rule_field_invalid` shows the API field name as is (for example "limit"), in Thai as well. Translating the field names would be a small separate ticket.
 
+
+### Round 2
+
+All three blocking items and ride-alongs 4–9 are fixed and committed in one commit. QA's acceptance tests pass unchanged, so nothing was held back and no `vein080_held.diff` was written.
+
+**Commits:** `097bcd6` VEIN-080 fix: keep rule refusals, check limits and quotas, confirm a locked clear
+
+**Files:**
+- /home/user/Vein/src/web/src/screens/RuleForm.tsx
+- /home/user/Vein/src/web/src/screens/RulesScreen.tsx
+- /home/user/Vein/src/web/src/screens/RuleForm.test.tsx
+- /home/user/Vein/src/web/src/i18n/en.json (10 new `rules.form.*` keys)
+- /home/user/Vein/src/web/src/i18n/th.json (the same 10 keys in Thai)
+
+**Checks:** all run this round, from `src/web`:
+- `pnpm format:check` → exit 0, every file matches Prettier
+- `pnpm lint` → exit 0, nothing reported
+- `pnpm typecheck` → exit 0
+- `pnpm test` → exit 0, 48 files and 653 tests passed, QA's `RuleForm.acceptance.test.tsx` included
+- `pnpm check:api` → exit 0
+- `pnpm build` → exit 0
+- Tests first: before the fix, the 16 new tests failed for the expected reasons (no alert, no confirmation, no form name, `max` still set, wrong focus, Cancel still enabled, empty codes still sent). After the fix they all pass.
+- I did not touch the server, so I did not run the Go checks.
+
+**Feedback addressed:**
+1. **409 `rule_locked` never seen** → `RulesScreen` now owns `useSetRule` and `useClearRule`. While the form is open it passes the error in. When a refetch closes the form because a unit above locked the rule, the screen shows the same `ErrorMessage` itself and gives it focus. Opening a form, Cancel, and changing the track or unit clear any old error. My existing 409 test still covers the case where the form stays open. A new test makes the GET return the rule locked at Medicine after the 409: the form closes and the alert stays, with focus.
+2. **Limit total not checked** → the form checks the total in minutes against `rule.min` and `rule.max` and shows a field message, for example "This value is outside the rule's range. It goes from 0 h 1 min to 48 h." The days and trades counts get the same check. Minutes outside 0–59 have their own message. The hours `max` is left off when `rule.max` is absent. The form is now `noValidate`, so these JS checks always run. The `min`, `max` and `required` attributes stay, so QA's attribute assertions still hold.
+3. **Quota lines not checked** → empty codes are dropped after splitting. Save is refused, with a message, when:
+   - there are no lines ("Add at least one line.");
+   - a line has no codes, more than 4 codes, or a repeated code;
+   - a line's days are blank or outside 0–31.
+4. **Clear a locked row** → a confirmation appears only when `rule.own.locked` is true. It says the lock goes too, offers "Remove the value and the lock" and "Keep it", and takes focus. An unlocked row still clears at once; QA's "refused clear" test depends on that and passes.
+5. **Focus on close** → focus returns to the row's Change button after Save, Clear or Cancel. Removing a quota line moves focus to the line that takes its place, or to "Add a line" if there is none. Lines now have stable ids instead of index keys.
+6. **Accessibility** → the form has `aria-labelledby` pointing at the heading. Hours and minutes sit in a fieldset with the legend "Limit, in hours and minutes". Fields carry `aria-invalid`, and fields in error also get `aria-describedby` pointing at their message.
+7. **Blank field turned into 0** → a blank field now stays blank (`NaN` in state) and is refused with "Enter a value." `whole()` is gone.
+8. **Controls live during a request** → Cancel, Add a line, Remove line N and the confirm button are disabled while a request is in flight.
+9. **Locked own row untested** → a new test opens a rule the unit itself locked, finds Lock checked, and checks that Save sends `locked: true`.
+
+**Plan deviations:**
+- `RuleForm` props changed from `{trackId, unitId, rule, onDone}` to `{rule, error, busy, onSave, onClear, onCancel}`, because the mutations moved to `RulesScreen` for item 1.
+- `hoursOf` moved from `RulesScreen.tsx` to `RuleForm.tsx` and is exported, so the range message can use it. Importing it the other way round would have made a circular import.
+- A validation message that appears after Save is pressed is shown with `role="alert"`.
+- QA's test "a limit out of range is refused with its text" (0 h 0 min) now passes on the browser's own message, which contains "This value is outside the rule's range.". The server is no longer called in that test. The assertion is unchanged and passes.
+- I renamed nothing in QA's tests. In my own file, I kept the old 409 test (form stays open) and added the new locked-above case beside it.
+
+**Not done:**
+- Carried over as a non-blocking follow-up: `rule_field_invalid` still shows the raw API field name, in Thai as well.
+- Quota days are still bounded at 31 in the client (`maxQuotaDays`), because the API does not send that bound.
 
 ## QA
 
@@ -148,3 +196,10 @@ QA verdict: PASS (7427241, 15 tests). The code review raised 9 findings. Three a
 **Non-blocking, recorded**
 - `rule_field_invalid` shows the raw API field name, in Thai too. A follow-up could translate the field names.
 
+### Round 2 verification
+
+- Commit 097bcd6 fixes all three blocking items and ride-alongs 4 to 9. QA's file is unchanged since 7427241.
+- `pnpm format:check`, `lint`, `typecheck`, `check:api` and `test:json` all passed.
+- Coverage `--ticket VEIN-080 --check`: pass 1, Check: PASS.
+- Carried to the story review: `rule_field_invalid` names the raw field, and quota days are bounded at 31 on the client.
+- Done in round 2.

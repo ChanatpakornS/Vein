@@ -7,7 +7,7 @@ import { useOrg } from '../api/queries';
 import { useMyShifts } from '../api/veins';
 import { addDays, todayAt } from '../i18n/format';
 import { ErrorMessage } from './ErrorMessage';
-import { Card } from './ui/Card';
+import { Card, cardList } from './ui/Card';
 import { VeinRow } from './VeinRow';
 
 // NextWeek lists the person's own shifts of the next seven days, today
@@ -49,7 +49,7 @@ export function NextWeek() {
         <p className="text-muted-foreground">{t('home.nextWeekNone')}</p>
       )}
       {units.data && types.data && list.length > 0 && (
-        <ul className="-mx-4 -mb-4 flex flex-col divide-y divide-border border-t border-border">
+        <ul className={cardList}>
           {list.map((v) => (
             <li key={v.id}>
               <VeinRow

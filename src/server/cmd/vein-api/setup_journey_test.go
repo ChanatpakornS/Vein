@@ -133,7 +133,7 @@ func TestAC07AnOrgAdminCompletesTheSetupChecklist(t *testing.T) {
 		Name     string `json:"name"`
 		Boundary bool   `json:"boundary"`
 	}
-	var medicine unit
+	var medicine, ward unit
 	step("AC-01/AC-02/the tree: units at any depth, one a trading boundary", func(t *testing.T) {
 		_, raw := b.expect(http.MethodGet, "/api/v1/units", nil, http.StatusOK)
 		units := decodeAs[[]unit](t, raw)
@@ -143,7 +143,8 @@ func TestAC07AnOrgAdminCompletesTheSetupChecklist(t *testing.T) {
 		root := units[0]
 		_, raw = b.expect(http.MethodPost, "/api/v1/units", map[string]string{"parentId": root.ID, "name": "Medicine"}, http.StatusCreated)
 		medicine = decodeAs[unit](t, raw)
-		b.expect(http.MethodPost, "/api/v1/units", map[string]string{"parentId": medicine.ID, "name": "Ward 5"}, http.StatusCreated)
+		_, raw = b.expect(http.MethodPost, "/api/v1/units", map[string]string{"parentId": medicine.ID, "name": "Ward 5"}, http.StatusCreated)
+		ward = decodeAs[unit](t, raw)
 		_, raw = b.expect(http.MethodPatch, "/api/v1/units/"+medicine.ID, map[string]bool{"boundary": true}, http.StatusOK)
 		if !decodeAs[unit](t, raw).Boundary {
 			t.Errorf("Medicine = %s, want a boundary", raw)
@@ -201,9 +202,54 @@ func TestAC07AnOrgAdminCompletesTheSetupChecklist(t *testing.T) {
 		mark(t, "roles")
 	})
 
-	// Before Plan 7 the rules step only shows AC-44's defaults: marking it
-	// done is all it offers.
-	step("AC-07/the rules step", func(t *testing.T) {
+	// The rules step: the track starts from the Medicine defaults (AC-44),
+	// Medicine locks its minimum rest, so Ward 5 cannot change it, and Ward 5
+	// sets its own continuous duty (AC-43). A rule change replaces the
+	// unit's whole row, so every body carries locked.
+	step("AC-07/AC-43/AC-44/the rules step", func(t *testing.T) {
+		type rule struct {
+			Rule     string `json:"rule"`
+			Severity string `json:"severity"`
+			Limit    int    `json:"limit"`
+			From     string `json:"from"`
+			Locked   bool   `json:"locked"`
+		}
+		type settings struct {
+			Defaults string `json:"defaults"`
+			Rules    []rule `json:"rules"`
+		}
+		at := func(unitID string) map[string]rule {
+			_, raw := b.expect(http.MethodGet, "/api/v1/rules?trackId="+trackID+"&unitId="+unitID, nil, http.StatusOK)
+			s := decodeAs[settings](t, raw)
+			if s.Defaults != "medicine" {
+				t.Errorf("rules at %s = %s, want the Medicine defaults", unitID, raw)
+			}
+			byName := map[string]rule{}
+			for _, r := range s.Rules {
+				byName[r.Rule] = r
+			}
+			return byName
+		}
+		b.expect(http.MethodPut, "/api/v1/rules/"+trackID+"/defaults", map[string]string{"defaults": "medicine"}, http.StatusOK)
+		if r := at(ward.ID)["rest"]; r.Limit != 480 || r.From != "" {
+			t.Errorf("rest at Ward 5 = %+v, want the Medicine default of 8 hours", r)
+		}
+		b.expect(http.MethodPut, "/api/v1/rules/"+trackID+"/"+medicine.ID+"/rest",
+			map[string]any{"severity": "block", "limit": 600, "locked": true}, http.StatusOK)
+		b.expect(http.MethodPut, "/api/v1/rules/"+trackID+"/"+ward.ID+"/rest",
+			map[string]any{"severity": "block", "limit": 540, "locked": false}, http.StatusConflict)
+		b.expect(http.MethodPut, "/api/v1/rules/"+trackID+"/"+ward.ID+"/duty",
+			map[string]any{"severity": "override", "limit": 719, "locked": false}, http.StatusOK)
+		rules := at(ward.ID)
+		if r := rules["rest"]; r.Limit != 600 || r.From != medicine.ID || !r.Locked {
+			t.Errorf("rest at Ward 5 = %+v, want 10 hours locked at Medicine", r)
+		}
+		if r := rules["duty"]; r.Limit != 719 || r.Severity != "override" || r.From != ward.ID {
+			t.Errorf("duty at Ward 5 = %+v, want 11 h 59 min set there", r)
+		}
+		if r := at(medicine.ID)["duty"]; r.Limit != 1440 {
+			t.Errorf("duty at Medicine = %+v, want the Medicine default of 24 hours", r)
+		}
 		mark(t, "rules")
 	})
 

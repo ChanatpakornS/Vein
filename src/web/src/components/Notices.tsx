@@ -1,9 +1,11 @@
 'use client';
 
 import Link from 'next/link';
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import { noticeLink, useNotices, useReadNotices } from '../api/notices';
-import { useOrg } from '../api/queries';
+import { approvalsPath, noticeLink, useNotices, useReadNotices } from '../api/notices';
+import { useOrg, useSession } from '../api/queries';
+import { holds } from '../api/trades';
 import { formatInstant, formatMonth, isMonth, isTimeZone } from '../i18n/format';
 import { ErrorMessage } from './ErrorMessage';
 import { LineBanner } from './LineBanner';
@@ -12,7 +14,10 @@ import { Card } from './ui/Card';
 
 // Notices lists the person's in-app notices, the unread ones first and
 // marked as such, each leading to what it is about: a published roster of one of
-// their units (AC-14). A person without LINE linked is prompted to link it
+// their units (AC-14), the shift a trade notice is about, in its own
+// words (AC-27 to AC-40, AC-54), or for an approver, the approvals queue
+// where a trade waits for them (AC-33). Each link is described by its
+// notice's words, so a screen reader can tell them apart. A person without LINE linked is prompted to link it
 // (AC-10); LINE delivery is Plan 9's.
 //
 // The API lists at most 50 notices, unread first, and counts every unread
@@ -25,6 +30,8 @@ export function Notices() {
   const org = useOrg();
   const notices = useNotices();
   const read = useReadNotices();
+  const approver = holds(useSession().data, 'trade.approve');
+  const textIds = useId();
   const list = notices.data?.notices ?? [];
   const unread = list.filter((n) => !n.read).map((n) => n.id);
   const older = Math.max((notices.data?.unread ?? 0) - unread.length, 0);
@@ -60,7 +67,8 @@ export function Notices() {
       {list.length > 0 && (
         <ul className="flex flex-col divide-y divide-border">
           {list.map((n) => {
-            const href = noticeLink(n);
+            const href = noticeLink(n, approver);
+            const textId = `${textIds}-${n.id}`;
             return (
               <li
                 key={n.id}
@@ -73,12 +81,17 @@ export function Notices() {
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span className={n.read ? '' : 'font-medium'}>
                     {!n.read && <span className="sr-only">{t('notices.unread')} </span>}
-                    {n.roster && isMonth(n.roster.month)
-                      ? t('notices.rosterPublished', {
-                          unit: n.roster.unitName,
-                          month: formatMonth(n.roster.month, lng),
-                        })
-                      : t('notices.other')}
+                    <span id={textId}>
+                      {n.roster && isMonth(n.roster.month)
+                        ? t('notices.rosterPublished', {
+                            unit: n.roster.unitName,
+                            month: formatMonth(n.roster.month, lng),
+                          })
+                        : n.kind !== 'roster.published'
+                          ? // A kind newer than this app reads as one it cannot show yet.
+                            t(`notices.kinds.${n.kind}`, { defaultValue: t('notices.other') })
+                          : t('notices.other')}
+                    </span>
                   </span>
                   {isTimeZone(zone) && (
                     <span className="text-sm text-muted-foreground tabular-nums">
@@ -88,9 +101,14 @@ export function Notices() {
                   {href && (
                     <Link
                       href={href}
+                      aria-describedby={textId}
                       className="self-start text-sm font-medium text-primary underline"
                     >
-                      {t('notices.open')}
+                      {href === approvalsPath
+                        ? t('notices.openApprovals')
+                        : n.shiftId
+                          ? t('notices.openShift')
+                          : t('notices.open')}
                     </Link>
                   )}
                 </span>

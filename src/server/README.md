@@ -98,6 +98,9 @@ and refuses to start on a bad one:
 | `VEIN_LINE_CHANNEL_ID`, `VEIN_LINE_CHANNEL_SECRET` | unset: LINE linking answers 503 `line_unavailable` | The LINE Login channel people link LINE through at an organisation that has not connected its own LINE Official Account in Settings (`PUT /api/v1/settings/line`); once it has, linking uses the organisation's channel. Set both or neither; register `https://<slug>.<base domain>/api/v1/line/callback` as each channel's callback URL. |
 | `VEIN_TLS_CACHE_DIR` | unset: plain HTTP | Production: serve HTTPS on `VEIN_HTTPS_ADDR` with a Let's Encrypt certificate for each organisation's address, kept in this directory, which must survive restarts; serve creates it (mode 0700) and refuses to start if it cannot write there. `VEIN_ADDR` then defaults to `:80` and only answers the certificate challenges and redirects an organisation's address to HTTPS (any other Host gets 404). HTTPS needs TLS 1.2 or later. A certificate is asked for only for `<slug>.<base domain>` with a slug an organisation has. Every HTTPS answer carries `Strict-Transport-Security`. Not with the base domain `localhost` or `VEIN_WEB_DEV_URL`. |
 | `VEIN_HTTPS_ADDR` | `:443` | Where HTTPS listens, with `VEIN_TLS_CACHE_DIR`. |
+| `VEIN_SWEEP_INTERVAL` | `1m` | How often the server expires the listings whose trade cutoff has come, in every organisation: a Go duration, such as `30s` or `1m`, or `0` to turn the sweep off. The sweep starts once the server listens. A failed sweep is logged and tried again at the next one. |
+| `VEIN_NOTIFY_INTERVAL` | `30s` | How often the server does the notification work of every organisation with some: pushing the notices that wait for LINE, and, from later tasks, the reminders before the cutoff and the daily digests. A Go duration, or `0` to turn the notifier off. It starts once the server listens; a failed round is logged and tried again at the next one. |
+| `VEIN_LINE_PUSH` | unset: off | `on` to push notices to people's linked LINE accounts through each organisation's LINE Official Account (its Messaging API channel access token, `PUT /api/v1/settings/line`); `off` or unset to push nothing, so every notice stays in the app and waits, and is never sent once it is more than a day old. Off unless set, so no test or development server sends LINE a message. |
 | `VEIN_ACME_EMAIL` | unset | The contact Let's Encrypt writes to about the certificates; serve logs a warning at startup when it is empty. |
 | `VEIN_ACME_DIRECTORY` | Let's Encrypt | The ACME directory, an `https` URL; `https://acme-staging-v02.api.letsencrypt.org/directory` for a trial run, whose certificates no browser trusts. |
 
@@ -280,7 +283,8 @@ With Docker, `docker compose down -v` resets everything.
 | `internal/auth` | Password and code hashing, credentials, sessions |
 | `internal/rbac` | The permission catalogue, built-in and custom roles, assignments |
 | `internal/audit` | The append-only audit log's writer |
-| `internal/line` | LINE Login, the people's LINE links and the organisation's LINE channels |
+| `internal/line` | LINE Login, the people's LINE links and the organisation's LINE channels, and the Messaging API that pushes messages (`Messenger`); `internal/line/linetest` stands in for LINE in tests |
+| `internal/notify` | The notification work no request does: pushing the outbox's notices to LINE, and the loop that serve runs |
 | `internal/eligibility` | Who may book a shift (structural checks) |
 | `internal/testdb` | Test helpers: pools on the migrated test database, and error assertions |
 | `compose.yaml`, `dev/initdb` | Local PostgreSQL: the Docker service and the role script |
@@ -347,9 +351,13 @@ rules; where the code departs from one, the rule names the exception.
    of `orgs`, is executable by `vein_app` alone (`REVOKE ALL … FROM PUBLIC`,
    then `GRANT EXECUTE … TO vein_app`), and returns no more than its
    purpose needs, and not a set; the guard pins its body and all of these.
-   The only one is `org_by_slug` (migration 0006), which finds the
+   There are three: `org_by_slug` (migration 0006), which finds the
    organisation for a subdomain before anyone signs in and returns only its
-   ID. Every view has `security_invoker`; otherwise it reads tables as its
+   ID; `orgs_with_due_listings` (migration 0020), which finds the
+   organisations the cutoff sweep must visit and returns only their IDs, as
+   an array; and `orgs_with_notice_work` (migration 0021), which finds the
+   organisations the notifier must visit, as `orgs_with_due_listings`
+   does. Every view has `security_invoker`; otherwise it reads tables as its
    owner. A trigger
    function names each table it reads, and `public.current_org_id()`, with
    their schema, so that nothing earlier in the session's `search_path`,

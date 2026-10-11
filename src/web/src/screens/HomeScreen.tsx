@@ -3,14 +3,19 @@
 import { useRouter } from 'next/navigation';
 import { useTranslation } from 'react-i18next';
 import { useOrg, useSession, useSignOut } from '../api/queries';
+import { ApprovalsLink } from '../components/ApprovalsLink';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { MyTrades } from '../components/MyTrades';
 import { NextWeek } from '../components/NextWeek';
 import { Notices } from '../components/Notices';
+import { OpenSoon } from '../components/OpenSoon';
 import { Button } from '../components/ui/Button';
 import { MenuLink } from '../components/ui/MenuLink';
 
 // HomeScreen is the person's dashboard (AC-18): it welcomes them to their
-// hospital, lists their shifts of the next seven days, leads them to their
+// hospital, lists their shifts of the next seven days, what needs their
+// action, their trades and the soonest open shifts they can request, leads
+// an approver to the approvals queue with how many wait, leads them to their
 // calendar and roster, shows their notices (AC-14), and leads a person who
 // may manage the organisation to its setup (AC-07). SessionGate
 // lets only a person who has set a password reach it. It shows loading only
@@ -35,7 +40,10 @@ export function HomeScreen() {
         )}
       </header>
       {session.data && <NextWeek />}
+      {session.data && <MyTrades />}
+      {session.data && <OpenSoon />}
       <nav aria-label={t('home.places')} className="flex flex-col gap-2">
+        <ApprovalsLink />
         <MenuLink href="/roster">{t('home.roster')}</MenuLink>
         {admin && <MenuLink href="/admin">{t('home.admin')}</MenuLink>}
       </nav>

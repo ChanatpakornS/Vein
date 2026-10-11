@@ -19,6 +19,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/shifttype"
 	"github.com/ChanatpakornS/Vein/src/server/internal/staffimport"
 	"github.com/ChanatpakornS/Vein/src/server/internal/track"
+	"github.com/ChanatpakornS/Vein/src/server/internal/trade"
 )
 
 // apiError is an error the API answers with a status and a stable code, which
@@ -122,6 +123,34 @@ var refusals = []refusal{
 		params: map[string]any{"entries": rules.MaxQuotas, "codes": rules.MaxQuotaCodes, "days": rules.MaxQuotaDays}}},
 	{rules.ErrInvalidProfile, &apiError{status: http.StatusUnprocessableEntity, code: "rule_defaults_invalid"}},
 	{rules.ErrLockedAbove, &apiError{status: http.StatusConflict, code: "rule_locked"}},
+	{trade.ErrNotHolder, &apiError{status: http.StatusForbidden, code: "not_holder"}},
+	{trade.ErrNotRequester, &apiError{status: http.StatusForbidden, code: "not_requester"}},
+	{trade.ErrInactive, errPersonInactive},
+	{trade.ErrCutoffPassed, &apiError{status: http.StatusConflict, code: "cutoff_passed"}},
+	{trade.ErrAlreadyListed, &apiError{status: http.StatusConflict, code: "already_listed"}},
+	{trade.ErrOnTopOff, &apiError{status: http.StatusUnprocessableEntity, code: "on_top_off"}},
+	{trade.ErrInvalidOnTop, &apiError{status: http.StatusUnprocessableEntity, code: "on_top_invalid",
+		params: map[string]any{"max": trade.MaxOnTop}}},
+	{trade.ErrReasonRequired, &apiError{status: http.StatusUnprocessableEntity, code: "reason_required"}},
+	{trade.ErrInvalidReason, &apiError{status: http.StatusUnprocessableEntity, code: "reason_invalid",
+		params: map[string]any{"max": trade.MaxReason}}},
+	{trade.ErrOwnShift, &apiError{status: http.StatusConflict, code: "own_shift"}},
+	{rules.ErrOwnShift, &apiError{status: http.StatusConflict, code: "own_shift"}},
+	{trade.ErrAlreadyRequested, &apiError{status: http.StatusConflict, code: "already_requested"}},
+	{trade.ErrRejectedBefore, &apiError{status: http.StatusConflict, code: "rejected_before"}},
+	{trade.ErrBlocked, &apiError{status: http.StatusConflict, code: "trade_blocked"}},
+	{trade.ErrNotEligible, &apiError{status: http.StatusConflict, code: "not_eligible"}},
+	{trade.ErrNoApprover, &apiError{status: http.StatusConflict, code: "no_approver"}},
+	{trade.ErrAlreadyDecided, &apiError{status: http.StatusConflict, code: "already_decided"}},
+	{trade.ErrWrongKind, &apiError{status: http.StatusConflict, code: "wrong_kind"}},
+	{trade.ErrConflict, &apiError{status: http.StatusForbidden, code: "approver_conflict"}},
+	{trade.ErrExpired, &apiError{status: http.StatusConflict, code: "expired"}},
+	{trade.ErrOverrideRequired, &apiError{status: http.StatusConflict, code: "override_required"}},
+	{trade.ErrOverrideNotAllowed, &apiError{status: http.StatusForbidden, code: "override_not_allowed"}},
+	{trade.ErrNotPublished, &apiError{status: http.StatusConflict, code: "roster_not_published"}},
+	{trade.ErrTypeElsewhere, &apiError{status: http.StatusUnprocessableEntity, code: "shift_type_not_here"}},
+	{trade.ErrNotUrgent, &apiError{status: http.StatusConflict, code: "not_urgent"}},
+	{trade.ErrStarted, &apiError{status: http.StatusConflict, code: "shift_started"}},
 	{line.ErrInvalidChannel, &apiError{status: http.StatusUnprocessableEntity, code: "line_channel_invalid"}},
 	{names.ErrEmpty, &apiError{status: http.StatusUnprocessableEntity, code: "name_required"}},
 	{names.ErrInvalid, &apiError{status: http.StatusUnprocessableEntity, code: "name_invalid"}},

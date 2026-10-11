@@ -21,6 +21,11 @@ import (
 // shift's whole month (D9).
 const Lookaround = 64 * 24 * time.Hour
 
+// margin is how much more than a check needs a Checker reads of a
+// schedule it has not read yet, so that checks of the shifts of the days
+// around find it read (AC-59).
+const margin = 31 * 24 * time.Hour
+
 // ErrOwnShift reports a taker who already holds the shift.
 var ErrOwnShift = errors.New("the person already holds the shift")
 
@@ -33,73 +38,171 @@ type Request struct {
 	// the organisation's zone, before this one (AC-45). Trading counts
 	// them; the rules only compare.
 	TakerTrades, HolderTrades int
+	// Adds are the published shifts the taker takes in trades still
+	// pending (D9, AC-45): they count in the taker's schedule as if the
+	// taker held them. Trading lists them; the traded shift itself, and a
+	// shift the taker holds, count once.
+	Adds []string
 	// Now is when the check runs. It must not be zero.
 	Now time.Time
 }
 
-// Check runs the rules for req in the organisation tx is scoped to
-// (AC-41, AC-42, D14): it reads the unit tree, the time zone and the
-// cutoff, the shift, the taker and the holder, each one's settings for the
-// trade (ForParty: the stricter of the shift's unit and their home unit,
-// AC-43) and the taker's schedule of published shifts in every unit within
-// Lookaround of the shift, and evaluates them. Each check fails only where
-// the trade adds to it (Evaluate, D8).
-//
-// A zero Now returns ErrInvalidInput, and a TakerID that is empty or not a
-// UUID an error wrapping db.ErrNotFound, before anything is read. A shift
-// of a Draft, and a shift or person of another organisation, return an
-// error wrapping db.ErrNotFound; a taker who holds the shift, ErrOwnShift.
-// A vacancy has no holder, so it has no holder results and is never the
-// taker's own shift. Errors of Resolve (ErrUnknownProfile,
-// ErrInvalidSetting) and of Evaluate (ErrInvalidSetting) are returned
-// wrapped. Check only reads, so it takes no lock.
-//
-// Check does not read whether the taker or the holder is active: the
-// caller, trading (Plan 8), refuses a trade by or with a person who is not.
-func Check(ctx context.Context, tx pgx.Tx, req Request) (Report, error) {
-	if req.Now.IsZero() {
-		return Report{}, fmt.Errorf("check: now is zero: %w", ErrInvalidInput)
-	}
-	if err := db.CheckID(req.TakerID); err != nil {
-		return Report{}, fmt.Errorf("check: taker: %w", err)
-	}
+// Checker checks trades in the organisation one transaction is scoped to,
+// reading once what its checks share: the unit tree, the time zone and the
+// cutoff, each person, each track's rules, each shift, and each taker's
+// published schedule (AC-59). It sees what the transaction saw when it
+// first read each, so it serves one request's work, not a session's, and
+// its reads are valid only until the transaction first writes: call Reset
+// after a write before checking again.
+type Checker struct {
+	tx     pgx.Tx
+	tree   *org.Tree
+	loc    *time.Location
+	cutoff int
+
+	persons   map[string]people.Person
+	tracks    map[string]trackRules
+	shifts    map[string]roster.Scheduled
+	schedules map[string]schedule
+}
+
+// trackRules are one track's defaults and the rows set for it.
+type trackRules struct {
+	profile Profile
+	rows    []Row
+}
+
+// schedule is the part of a person's published schedule a Checker has
+// read: every shift of theirs that shares a moment with [from, to).
+type schedule struct {
+	from, to time.Time
+	shifts   []roster.Scheduled
+}
+
+// NewChecker returns a Checker for the organisation tx is scoped to, with
+// its unit tree, time zone and trade cutoff read.
+func NewChecker(ctx context.Context, tx pgx.Tx) (*Checker, error) {
 	tree, err := org.LoadTree(ctx, tx)
 	if err != nil {
-		return Report{}, err
+		return nil, err
 	}
 	o, err := org.Get(ctx, tx)
 	if err != nil {
-		return Report{}, err
+		return nil, err
 	}
 	loc, err := roster.Location(o.TimeZone)
 	if err != nil {
-		return Report{}, err
+		return nil, err
 	}
 	settings, err := org.GetSettings(ctx, tx)
 	if err != nil {
+		return nil, err
+	}
+	return &Checker{tx: tx, tree: tree, loc: loc, cutoff: settings.TradeCutoffHours,
+		persons: map[string]people.Person{}, tracks: map[string]trackRules{}, shifts: map[string]roster.Scheduled{},
+		schedules: map[string]schedule{}}, nil
+}
+
+// Reset forgets the shifts, schedules, persons and track rules the
+// Checker has read, so that its next check reads what the transaction has
+// written since. It keeps the unit tree, the time zone and the cutoff,
+// which trading does not write.
+func (c *Checker) Reset() {
+	clear(c.persons)
+	clear(c.tracks)
+	clear(c.shifts)
+	clear(c.schedules)
+}
+
+// Tree returns the unit tree the Checker read.
+func (c *Checker) Tree() *org.Tree { return c.tree }
+
+// Zone returns the organisation's time zone.
+func (c *Checker) Zone() *time.Location { return c.loc }
+
+// CutoffHours returns the organisation's trade cutoff (AC-08).
+func (c *Checker) CutoffHours() int { return c.cutoff }
+
+// Check runs the rules for req in the organisation tx is scoped to (AC-41,
+// AC-42, D14), with a Checker of its own. See Checker.Check.
+func Check(ctx context.Context, tx pgx.Tx, req Request) (Report, error) {
+	if err := req.valid(); err != nil {
 		return Report{}, err
 	}
-	s, err := roster.GetScheduled(ctx, tx, req.ShiftID)
+	c, err := NewChecker(ctx, tx)
+	if err != nil {
+		return Report{}, err
+	}
+	return c.Check(ctx, req)
+}
+
+// valid refuses a zero Now with ErrInvalidInput, and a TakerID that is
+// empty or not a UUID with an error wrapping db.ErrNotFound.
+func (req Request) valid() error {
+	if req.Now.IsZero() {
+		return fmt.Errorf("check: now is zero: %w", ErrInvalidInput)
+	}
+	if err := db.CheckID(req.TakerID); err != nil {
+		return fmt.Errorf("check: taker: %w", err)
+	}
+	return nil
+}
+
+// Check runs the rules for req (AC-41, AC-42, D14): it reads the shift,
+// the taker and the holder, each one's settings for the trade (ForParty:
+// the stricter of the shift's unit and their home unit, AC-43) and the
+// taker's schedule of published shifts in every unit within Lookaround of
+// the shift, with req.Adds, and evaluates them. Each check fails only
+// where the trade adds to it (Evaluate, D8).
+//
+// A zero Now returns ErrInvalidInput, and a TakerID that is empty or not a
+// UUID an error wrapping db.ErrNotFound, before anything is read. A shift
+// of a Draft, a shift or person of another organisation, and a shift of
+// Adds that is any of these, return an error wrapping db.ErrNotFound; a
+// taker who holds the shift, ErrOwnShift. A vacancy has no holder, so it
+// has no holder results and is never the taker's own shift. Errors of
+// Resolve (ErrUnknownProfile, ErrInvalidSetting) and of Evaluate
+// (ErrInvalidSetting) are returned wrapped. Check only reads, so it takes
+// no lock.
+//
+// Check does not read whether the taker or the holder is active: the
+// caller, trading, refuses a trade by or with a person who is not.
+func (c *Checker) Check(ctx context.Context, req Request) (Report, error) {
+	if err := req.valid(); err != nil {
+		return Report{}, err
+	}
+	s, err := c.shift(ctx, req.ShiftID)
 	if err != nil {
 		return Report{}, err
 	}
 	if s.HolderID != "" && strings.EqualFold(s.HolderID, req.TakerID) {
 		return Report{}, ErrOwnShift
 	}
-	taker, err := party(ctx, tx, tree, req.TakerID, s.UnitID, req.TakerTrades)
+	taker, err := c.party(ctx, req.TakerID, s.UnitID, req.TakerTrades)
 	if err != nil {
 		return Report{}, fmt.Errorf("taker: %w", err)
 	}
-	busy, err := roster.ScheduleOf(ctx, tx, req.TakerID, s.StartsAt.Add(-Lookaround), s.EndsAt.Add(Lookaround))
+	busy, err := c.scheduleOf(ctx, req.TakerID, s.StartsAt.Add(-Lookaround), s.EndsAt.Add(Lookaround))
 	if err != nil {
 		return Report{}, err
 	}
 	for _, b := range busy {
 		taker.Schedule = append(taker.Schedule, shiftOf(b))
 	}
-	in := Input{Tree: tree, Shift: shiftOf(s), Taker: taker, Now: req.Now, CutoffHours: settings.TradeCutoffHours, Zone: loc}
+	added := map[string]bool{}
+	for _, id := range req.Adds {
+		a, err := c.shift(ctx, id)
+		if err != nil {
+			return Report{}, fmt.Errorf("pending trade: %w", err)
+		}
+		if !strings.EqualFold(a.HolderID, req.TakerID) && !added[a.ID] {
+			added[a.ID] = true
+			taker.Schedule = append(taker.Schedule, shiftOf(a))
+		}
+	}
+	in := Input{Tree: c.tree, Shift: shiftOf(s), Taker: taker, Now: req.Now, CutoffHours: c.cutoff, Zone: c.loc}
 	if s.HolderID != "" {
-		holder, err := party(ctx, tx, tree, s.HolderID, s.UnitID, req.HolderTrades)
+		holder, err := c.party(ctx, s.HolderID, s.UnitID, req.HolderTrades)
 		if err != nil {
 			return Report{}, fmt.Errorf("holder: %w", err)
 		}
@@ -108,15 +211,83 @@ func Check(ctx context.Context, tx pgx.Tx, req Request) (Report, error) {
 	return Evaluate(in)
 }
 
+// shift returns published shift id, read once.
+func (c *Checker) shift(ctx context.Context, id string) (roster.Scheduled, error) {
+	key := strings.ToLower(id)
+	if s, ok := c.shifts[key]; ok {
+		return s, nil
+	}
+	s, err := roster.GetScheduled(ctx, c.tx, id)
+	if err != nil {
+		return roster.Scheduled{}, err
+	}
+	c.shifts[key] = s
+	return s, nil
+}
+
+// scheduleOf returns the shifts of published rosters person personID holds
+// that share a moment with [from, to), as roster.ScheduleOf does, from what
+// the Checker has read: when it has not read all of [from, to) yet, it
+// reads that, with the part it has, and margin either side.
+func (c *Checker) scheduleOf(ctx context.Context, personID string, from, to time.Time) ([]roster.Scheduled, error) {
+	key := strings.ToLower(personID)
+	have, ok := c.schedules[key]
+	if !ok || from.Before(have.from) || to.After(have.to) {
+		lo, hi := from.Add(-margin), to.Add(margin)
+		if ok {
+			lo, hi = earlier(lo, have.from), later(hi, have.to)
+		}
+		shifts, err := roster.ScheduleOf(ctx, c.tx, personID, lo, hi)
+		if err != nil {
+			return nil, err
+		}
+		have = schedule{from: lo, to: hi, shifts: shifts}
+		c.schedules[key] = have
+	}
+	var out []roster.Scheduled
+	for _, s := range have.shifts {
+		if s.StartsAt.Before(to) && s.EndsAt.After(from) {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+func earlier(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+// Preload reads person personID's published schedule for [from, to), with
+// Lookaround either side, so that the checks of every shift starting in
+// it, such as a month of open shifts (AC-59), read it once.
+func (c *Checker) Preload(ctx context.Context, personID string, from, to time.Time) error {
+	if err := db.CheckID(personID); err != nil {
+		return fmt.Errorf("preload: person: %w", err)
+	}
+	_, err := c.scheduleOf(ctx, personID, from.Add(-Lookaround), to.Add(Lookaround))
+	return err
+}
+
 // shiftOf returns the part of s the rules need. The quotas and Days take
 // its day and month from Start, in the organisation's zone, not from its
 // stored date: Start is the instant the other rules measure, and the
-// taker's schedule will hold shifts of trades (Plan 8) that carry no roster
-// date. The two agree, because roster.Build works Start out from the date
-// in that zone, and no code changes an organisation's time_zone once it is
-// created (org.Insert takes the column's default; org.UpdateSettings
-// writes only the cutoff and the language). A feature that lets the zone
-// change must decide which of the two is authoritative.
+// taker's schedule holds shifts of pending trades (Request.Adds) that are
+// not on the taker's own rosters. The two agree, because roster.Build
+// works Start out from the date in that zone, and no code changes an
+// organisation's time_zone once it is created (org.Insert takes the
+// column's default; org.UpdateSettings writes only the cutoff and the
+// language). A feature that lets the zone change must decide which of the
+// two is authoritative.
 func shiftOf(s roster.Scheduled) Shift {
 	return Shift{ID: s.ID, UnitID: s.UnitID, TrackID: s.TrackID, MinRankLevel: s.MinRankLevel, Code: s.Code,
 		Start: s.StartsAt, End: s.EndsAt}
@@ -130,20 +301,30 @@ func shiftOf(s roster.Scheduled) Shift {
 // commit, a person added without a home membership and a change or delete
 // that leaves one without, and memberships_unit_fk keeps a unit with
 // members from being deleted.
-func party(ctx context.Context, tx pgx.Tx, tree *org.Tree, personID, shiftUnitID string, trades int) (Party, error) {
-	p, err := people.Get(ctx, tx, personID)
-	if err != nil {
-		return Party{}, err
+func (c *Checker) party(ctx context.Context, personID, shiftUnitID string, trades int) (Party, error) {
+	key := strings.ToLower(personID)
+	p, ok := c.persons[key]
+	if !ok {
+		var err error
+		if p, err = people.Get(ctx, c.tx, personID); err != nil {
+			return Party{}, err
+		}
+		c.persons[key] = p
 	}
-	profile, err := TrackProfile(ctx, tx, p.TrackID)
-	if err != nil {
-		return Party{}, err
+	tr, ok := c.tracks[p.TrackID]
+	if !ok {
+		profile, err := TrackProfile(ctx, c.tx, p.TrackID)
+		if err != nil {
+			return Party{}, err
+		}
+		rows, err := Rows(ctx, c.tx, p.TrackID)
+		if err != nil {
+			return Party{}, err
+		}
+		tr = trackRules{profile: profile, rows: rows}
+		c.tracks[p.TrackID] = tr
 	}
-	rows, err := Rows(ctx, tx, p.TrackID)
-	if err != nil {
-		return Party{}, err
-	}
-	settings, err := ForParty(tree, profile, rows, shiftUnitID, p.HomeUnitID)
+	settings, err := ForParty(c.tree, tr.profile, tr.rows, shiftUnitID, p.HomeUnitID)
 	if err != nil {
 		return Party{}, err
 	}

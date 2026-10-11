@@ -6,8 +6,11 @@ package testdb
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"sync"
 	"testing"
@@ -59,6 +62,45 @@ func Admin(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	migrated(t)
 	return open(t, db.Open, env("VEIN_TEST_ADMIN_URL", defaultAdminURL))
+}
+
+// Scratch returns a pool connected as the schema owner to a migrated database
+// of the test's own, named vein_scratch_ and 12 hex digits, which is dropped
+// when the test ends. A test that changes the schema, even in a transaction
+// it rolls back, uses it: on the shared database an ALTER TABLE holds its
+// table against every other test binary's reads until the transaction ends,
+// for as long as the shared table, which grows with every run, takes to
+// rewrite.
+func Scratch(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	ctx := context.Background()
+	admin := Admin(t)
+	suffix := make([]byte, 6)
+	if _, err := rand.Read(suffix); err != nil {
+		t.Fatal(err)
+	}
+	name := "vein_scratch_" + hex.EncodeToString(suffix)
+	// CREATE DATABASE takes no parameters; the name is random hex.
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatalf("create scratch database: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); err != nil {
+			t.Errorf("drop scratch database %s: %v", name, err)
+		}
+	})
+	u, err := url.Parse(env("VEIN_TEST_ADMIN_URL", defaultAdminURL))
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		t.Fatal("a scratch database needs VEIN_TEST_ADMIN_URL as a postgres:// URL")
+	}
+	u.Path = "/" + name
+	// Registered after the drop, so the pool closes before the database is
+	// dropped.
+	pool := open(t, db.Open, u.String())
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatalf("migrate scratch database: %v", err)
+	}
+	return pool
 }
 
 // InOrg runs fn with db.InOrg and fails the test if it returns an error.

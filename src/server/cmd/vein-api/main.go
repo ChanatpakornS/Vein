@@ -19,7 +19,11 @@
 //	                  VEIN_HTTPS_ADDR (default :443) with Let's Encrypt
 //	                  certificates for each organisation's address, and
 //	                  VEIN_ADDR (default :80) only answers the certificate
-//	                  challenges and redirects to HTTPS
+//	                  challenges and redirects to HTTPS; it expires listings
+//	                  at their cutoff every VEIN_SWEEP_INTERVAL, and does the
+//	                  notification work (reminders, digests, LINE pushes)
+//	                  every VEIN_NOTIFY_INTERVAL, pushing to LINE only with
+//	                  VEIN_LINE_PUSH=on
 //	vein-api migrate  apply the database migrations, connecting as the
 //	                  schema owner from VEIN_MIGRATE_URL
 //	vein-api version  print the build's version
@@ -62,7 +66,9 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/httpapi"
 	"github.com/ChanatpakornS/Vein/src/server/internal/line"
+	"github.com/ChanatpakornS/Vein/src/server/internal/notify"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
+	"github.com/ChanatpakornS/Vein/src/server/internal/trade"
 )
 
 // shutdownTimeout bounds how long serve waits for requests in flight once
@@ -201,7 +207,9 @@ func migrate(ctx context.Context, getenv func(string) string) error {
 // serve serves the API on the address listenAddr gives, connecting as the
 // application role from VEIN_DATABASE_URL, until ctx ends; then it shuts
 // down within shutdownTimeout (see serveOn). It returns nil after a clean
-// shutdown.
+// shutdown. Once it listens, and until it returns, it expires listings at
+// their cutoff every sweepInterval, and does the notification work every
+// notifyInterval, unless either is 0.
 //
 // serve opens its listener with listen, given ctx. If ready is not nil,
 // serve calls it with the address it listens on before it accepts
@@ -222,6 +230,18 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
+	every, err := sweepInterval(getenv)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	notifyEvery, err := notifyInterval(getenv)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	messenger, err := linePush(getenv)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
 	url, err := requireEnv(getenv, "VEIN_DATABASE_URL")
 	if err != nil {
 		return err
@@ -234,14 +254,35 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 	// Deferred before serveOn runs, so the pool outlives the shutdown that
 	// waits for requests using it.
 	defer pool.Close()
+	// The cutoff sweep (AC-31) and the notifier (AC-47 to AC-49) start
+	// once serve listens and run until serve returns; stopping them and
+	// waiting for them, deferred after the pool's Close, come first.
+	cfg := notify.Config{Messenger: messenger, AppURL: appURLFor(deps.BaseDomain, addr)}
+	sweep := func() (stop func()) {
+		jobsCtx, cancel := context.WithCancel(ctx)
+		var waits []func()
+		if every != 0 {
+			waits = append(waits, trade.StartSweeper(jobsCtx, pool, every, time.Now, nil, slog.Default()))
+		}
+		if notifyEvery != 0 {
+			waits = append(waits, notify.Start(jobsCtx, pool, notifyEvery, time.Now, cfg, nil, slog.Default()))
+		}
+		return func() {
+			cancel()
+			for _, wait := range waits {
+				wait()
+			}
+		}
+	}
 
 	if tlsOn != nil {
-		return serveTLS(ctx, tlsOn, deps, listen, ready)
+		return serveTLS(ctx, tlsOn, deps, listen, ready, sweep)
 	}
 	ln, err := listen(ctx, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
+	defer sweep()()
 	if ready != nil {
 		ready(ln.Addr().String())
 	}
@@ -251,8 +292,10 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 
 // serveTLS serves deps over HTTPS on s's addresses, with certificates for
 // each organisation's address (see hostPolicy), until ctx ends. ready, if
-// not nil, gets the HTTPS address.
-func serveTLS(ctx context.Context, s *tlsSettings, deps httpapi.Deps, listen listenFunc, ready func(addr string)) error {
+// not nil, gets the HTTPS address. Once both addresses listen, it calls
+// sweep, and the function sweep returns when it returns.
+func serveTLS(ctx context.Context, s *tlsSettings, deps httpapi.Deps, listen listenFunc, ready func(addr string),
+	sweep func() (stop func())) error {
 	policy := hostPolicy(deps.BaseDomain, hostLookupTimeout, slog.Default(), func(ctx context.Context, slug string) error {
 		_, err := org.IDBySlug(ctx, deps.Pool, slug)
 		return err
@@ -270,6 +313,7 @@ func serveTLS(ctx context.Context, s *tlsSettings, deps httpapi.Deps, listen lis
 		_ = httpsLn.Close() // never served; the listen error is the one to report
 		return fmt.Errorf("serve: %w", err)
 	}
+	defer sweep()()
 	if ready != nil {
 		ready(httpsLn.Addr().String())
 	}
@@ -421,6 +465,68 @@ func listenAddr(getenv func(string) string) (string, error) {
 		return "", errors.New("VEIN_ADDR must be a loopback address, such as 127.0.0.1:8080, while VEIN_WEB_DEV_URL is set")
 	}
 	return addr, nil
+}
+
+// sweepInterval returns how often serve expires listings at their cutoff
+// (AC-31), from VEIN_SWEEP_INTERVAL: a Go duration, such as 30s or 1m,
+// trade.SweepEvery when unset, and 0 to turn the sweep off. It returns an
+// error naming the variable if it is not a duration or is negative.
+func sweepInterval(getenv func(string) string) (time.Duration, error) {
+	v := strings.TrimSpace(getenv("VEIN_SWEEP_INTERVAL"))
+	if v == "" {
+		return trade.SweepEvery, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return 0, errors.New("VEIN_SWEEP_INTERVAL must be a duration, such as 1m, or 0 to turn the sweep off")
+	}
+	return d, nil
+}
+
+// notifyInterval returns how often serve does the notification work
+// (AC-47 to AC-49), from VEIN_NOTIFY_INTERVAL: a Go duration, notify.Every
+// when unset, and 0 to turn the notifier off. It returns an error naming
+// the variable if it is not a duration or is negative.
+func notifyInterval(getenv func(string) string) (time.Duration, error) {
+	v := strings.TrimSpace(getenv("VEIN_NOTIFY_INTERVAL"))
+	if v == "" {
+		return notify.Every, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return 0, errors.New("VEIN_NOTIFY_INTERVAL must be a duration, such as 30s, or 0 to turn the notifier off")
+	}
+	return d, nil
+}
+
+// linePush returns what the notifier pushes to LINE with, from
+// VEIN_LINE_PUSH: LINE's Messaging API for on, and nil, which pushes
+// nothing and leaves every notice in the app, when unset or off. Pushing
+// is off unless asked for, so no test or development server ever sends
+// LINE a message. It returns an error naming the variable for any other
+// value.
+func linePush(getenv func(string) string) (line.Messenger, error) {
+	switch strings.TrimSpace(getenv("VEIN_LINE_PUSH")) {
+	case "", "off":
+		return nil, nil
+	case "on":
+		return &line.MessagingClient{}, nil
+	}
+	return nil, errors.New("VEIN_LINE_PUSH must be on or off")
+}
+
+// appURLFor returns the app's address at an organisation's subdomain of
+// domain, which LINE messages link to: HTTPS, except on the development
+// domain localhost, which is plain HTTP on addr's port.
+func appURLFor(domain, addr string) func(slug string) string {
+	if domain != defaultBaseDomain {
+		return func(slug string) string { return "https://" + slug + "." + domain }
+	}
+	port := ""
+	if _, p, err := net.SplitHostPort(addr); err == nil && p != "" && p != "80" {
+		port = ":" + p
+	}
+	return func(slug string) string { return "http://" + slug + "." + domain + port }
 }
 
 // loopbackHost reports whether host, from a URL or a listen address, is

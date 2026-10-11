@@ -9,13 +9,16 @@ import (
 )
 
 // noticeBody is an in-app notice as the app shows it. roster is set for a
-// notice about a roster.
+// notice about a roster, and shiftId for one about a trade of a shift.
 type noticeBody struct {
 	ID        string            `json:"id"`
 	Kind      notice.Kind       `json:"kind"`
 	CreatedAt time.Time         `json:"createdAt"`
 	Read      bool              `json:"read"`
 	Roster    *noticeRosterBody `json:"roster,omitempty"`
+	// ShiftID is the shift a trade notice is about; absent once the shift
+	// is removed (AC-17).
+	ShiftID string `json:"shiftId,omitempty"`
 }
 
 // noticeRosterBody is the roster a notice is about: its unit, by name, and
@@ -51,7 +54,8 @@ func listNotices(c *call) (int, any, error) {
 	}
 	b := noticesBody{Unread: unread, Notices: make([]noticeBody, 0, len(list))}
 	for _, n := range list {
-		nb := noticeBody{ID: n.ID, Kind: n.Kind, CreatedAt: n.CreatedAt.In(loc), Read: !n.ReadAt.IsZero()}
+		nb := noticeBody{ID: n.ID, Kind: n.Kind, CreatedAt: n.CreatedAt.In(loc), Read: !n.ReadAt.IsZero(),
+			ShiftID: n.ShiftID}
 		if n.RosterID != "" {
 			// A roster's unit is always in the tree: units are never
 			// deleted while a roster names them (rosters_unit_fk).

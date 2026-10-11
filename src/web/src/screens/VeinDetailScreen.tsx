@@ -3,21 +3,30 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { useShiftTypes, useTracks, useUnits, type ShiftType, type Track } from '../api/admin';
 import { ApiError } from '../api/client';
+import { useSession } from '../api/queries';
+import { holdsAt } from '../api/trades';
 import { dayLink, isID, unitPath, useVein, type VeinChange, type VeinEvent } from '../api/veins';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { ShiftBadge } from '../components/ShiftBadge';
 import { ShiftTimes } from '../components/ShiftTimes';
+import { TradePanel } from '../components/TradePanel';
 import { formatDate, formatInstant, isDate, isTimeZone } from '../i18n/format';
 
 // VeinDetailScreen shows one shift, which /shifts/detail?id=… names (AC-21):
 // its unit with the units above it, date, type and times, track and minimum
-// rank, holder and status, and its history, oldest first. Dates are in the
-// reader's language, in Thai with Buddhist-era years (AC-11); times are in
-// the organisation's time zone (AC-57). A shift the person may not see
-// reads as one that does not exist, as the API answers it. It reads the
-// query string, so its page renders it inside a Suspense boundary.
+// rank, holder and status, the on-top amount of its listing, and its
+// history, oldest first, its trades' actions included; a published shift
+// has its trade panel (AC-25 to AC-30), once the session says whether the
+// reader holds it, with IDs compared regardless of case as the API does,
+// and whether they may reassign it at its unit (AC-40).
+// Dates are in the reader's language, in Thai with Buddhist-era years
+// (AC-11); times are in the organisation's time zone (AC-57). A shift the
+// person may not see reads as one that does not exist, as the API answers
+// it. It reads the query string, so its page renders it inside a Suspense
+// boundary.
 export function VeinDetailScreen() {
   const { t, i18n } = useTranslation();
   const lng = i18n.language;
@@ -26,6 +35,7 @@ export function VeinDetailScreen() {
   const units = useUnits();
   const tracks = useTracks();
   const types = useShiftTypes();
+  const session = useSession();
   const error = vein.error ?? units.error ?? tracks.error ?? types.error;
   const missing = !isID(id) || (vein.error instanceof ApiError && vein.error.code === 'not_found');
   const v = vein.data;
@@ -77,7 +87,29 @@ export function VeinDetailScreen() {
               {t(`vein.statuses.${v.status}`)}
               {v.rosterStatus === 'draft' && ` · ${t('vein.draft')}`}
             </dd>
+            {v.listing?.onTop !== undefined && (
+              <>
+                <dt className="font-medium">{t('vein.onTop')}</dt>
+                <dd>{t('trade.baht', { amount: v.listing.onTop })}</dd>
+              </>
+            )}
           </dl>
+          {v.rosterStatus === 'published' && session.data && (
+            <TradePanel
+              shiftId={v.id}
+              zone={zone}
+              holder={
+                v.holder !== undefined &&
+                v.holder.id.toLowerCase() === session.data.person.id.toLowerCase()
+              }
+              names={{ units: units.data ?? [], tracks: tracks.data ?? [], trackId: v.trackId }}
+              mayReassign={holdsAt(
+                session.data,
+                'shift.reassign',
+                unitPath(units.data ?? [], v.unitId),
+              )}
+            />
+          )}
           <Link href={dayLink(v.date)} className="self-start underline">
             {t('vein.day')}
           </Link>
@@ -88,15 +120,15 @@ export function VeinDetailScreen() {
                 <span className="block text-sm text-slate-600">
                   {formatInstant(e.at, zone, lng)}
                 </span>
-                {t(`vein.actions.${actionKey(e)}`, { actor: e.actor })}
+                {t(`vein.actions.${actionKey(e)}`, { actor: e.actor || t('vein.someone') })}
                 {e.changes.length > 0 && (
                   <ul className="ms-4 list-disc text-sm">
                     {e.changes.map((c) => (
                       <li key={c.field}>
                         {t('vein.change', {
                           field: t(`vein.fields.${c.field}`),
-                          from: valueOf(c, 'from', lng, types.data ?? [], tracks.data ?? []),
-                          to: valueOf(c, 'to', lng, types.data ?? [], tracks.data ?? []),
+                          from: valueOf(e, c, 'from', lng, types.data ?? [], tracks.data ?? [], t),
+                          to: valueOf(e, c, 'to', lng, types.data ?? [], tracks.data ?? [], t),
                         })}
                       </li>
                     ))}
@@ -113,7 +145,7 @@ export function VeinDetailScreen() {
 
 // actionKey is the text key of an event's action; one this app does not
 // know yet reads as a change.
-function actionKey(e: VeinEvent): 'created' | 'updated' | 'published' | 'other' {
+function actionKey(e: VeinEvent): string {
   switch (e.action) {
     case 'shift.created':
       return 'created';
@@ -122,19 +154,49 @@ function actionKey(e: VeinEvent): 'created' | 'updated' | 'published' | 'other' 
     case 'roster.published':
       return 'published';
     default:
-      return 'other';
+      return tradeActions.has(e.action) ? e.action.replace('.', '_') : 'other';
   }
 }
 
-// valueOf is one side of a change as the reader reads it: a date in their
-// language, a shift type by its code and label, a rank by its name, a
-// holder by the name the API gives, and — for none.
+// tradeActions are the actions of a shift's trades the history names
+// (AC-21), each as vein.actions.<action with _ for .>.
+const tradeActions = new Set([
+  'listing.released',
+  'listing.picked',
+  'listing.reopened',
+  'listing.approved',
+  'listing.rejected',
+  'listing.cancelled',
+  'listing.expired',
+  'request.created',
+  'request.withdrawn',
+  'request.declined',
+  'vacancy.posted',
+  'shift.reassigned',
+]);
+
+// writtenReasons are the actions whose reason someone wrote, which reads
+// as it came; every other reason is one of Vein's own codes.
+const writtenReasons = new Set([
+  'listing.released',
+  'listing.approved',
+  'listing.rejected',
+  'shift.reassigned',
+]);
+
+// valueOf is one side of change c of event e as the reader reads it: a
+// date in their language, a shift type by its code and label, a rank by
+// its name, a holder by the name the API gives, a trade's state and Vein's
+// own reasons in their words, a reason someone wrote as it came, and — for
+// none. A state or code this app does not know reads as it came.
 function valueOf(
+  e: VeinEvent,
   c: VeinChange,
   side: 'from' | 'to',
   language: string,
   types: ShiftType[],
   tracks: Track[],
+  t: TFunction,
 ): string {
   const value = c[side];
   if (value === undefined || value === '') {
@@ -149,7 +211,14 @@ function valueOf(
     }
     case 'minRank':
       return tracks.flatMap((tr) => tr.ranks).find((r) => r.id === value)?.name ?? '?';
+    case 'state':
+      return t(`vein.states.${value}`, { defaultValue: value });
+    case 'reason':
+      return writtenReasons.has(e.action)
+        ? value
+        : t(`vein.reasonCodes.${value}`, { defaultValue: value });
     case 'holder':
+    case 'onTop':
       return value;
   }
 }

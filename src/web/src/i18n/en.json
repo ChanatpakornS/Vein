@@ -20,6 +20,27 @@
     "nextWeek": "Your next 7 days",
     "nextWeekNone": "You have no shift in the next 7 days.",
     "calendar": "My calendar",
+    "action": "Needs your action",
+    "actionNone": "Nothing needs your action.",
+    "pick_one": "1 request waits for you to pick it.",
+    "pick_other": "{{count}} requests wait for you to pick one.",
+    "trades": "Your trades",
+    "tradesNone": "You have no trade in progress.",
+    "listing": {
+      "open": "Offered: no request yet.",
+      "pending": "Waiting for an approver."
+    },
+    "request": {
+      "active": "You requested this shift.",
+      "picked": "The holder picked you; waiting for an approver."
+    },
+    "open": "Open shifts you can request",
+    "openNone": "No open shift you can request in the next six weeks.",
+    "openAll": "All open shifts",
+    "approvalsHeading": "Approvals",
+    "approvalsUnknown": "The number of trades waiting could not be loaded.",
+    "approvals_one": "Approvals (1 waiting)",
+    "approvals_other": "Approvals ({{count}} waiting)",
     "places": "Menu"
   },
   "notFound": {
@@ -243,7 +264,30 @@
     "rule_defaults_invalid": "Pick the Nursing or the Medicine defaults.",
     "rule_locked": "A unit above has locked this rule, so it cannot be changed here.",
     "rule_field_invalid": "The rule's {{field}} is missing, or this rule does not take it.",
-    "line_channel_invalid": "Check the channel ID (6 to 20 digits), the secret (32 characters, 0 to 9 and a to f) and the access token, as LINE shows them."
+    "line_channel_invalid": "Check the channel ID (6 to 20 digits), the secret (32 characters, 0 to 9 and a to f) and the access token, as LINE shows them.",
+    "not_holder": "Only the person who holds this shift can do this.",
+    "not_requester": "Only the person who made this request can do this.",
+    "cutoff_passed": "Trading on this shift has stopped: its cutoff has passed.",
+    "already_listed": "This shift is already listed.",
+    "on_top_off": "On-top amounts are switched off for this shift.",
+    "on_top_invalid": "An on-top amount is a whole number of baht from 0 to {{max}}.",
+    "reason_required": "Please give a reason.",
+    "reason_invalid": "A reason has at most {{max}} characters.",
+    "own_shift": "You already hold this shift.",
+    "already_requested": "You have already requested this shift.",
+    "rejected_before": "An approver turned down your request for this listing, so you cannot request it again.",
+    "trade_blocked": "A rule does not allow this trade. See the checks below.",
+    "not_eligible": "This person is not eligible for this shift. A request found no longer eligible has been declined.",
+    "no_approver": "No one can approve this trade. Please contact your administrator.",
+    "already_decided": "Someone else got there first. The view has been refreshed.",
+    "wrong_kind": "This cannot be done on a vacancy.",
+    "approver_conflict": "You hold this shift, asked for it, or chose yourself to take it, so another approver decides it.",
+    "expired": "The cutoff passed before you decided, so the listing has expired.",
+    "override_required": "A rule needs an override: choose to override and give a reason.",
+    "override_not_allowed": "Overriding a rule needs the Rule Override permission.",
+    "roster_not_published": "The unit's roster for that month is not published yet.",
+    "not_urgent": "This shift's cutoff has not been reached: it can still be traded.",
+    "shift_started": "This shift has already started."
   },
   "admin": {
     "title": "Set up your hospital",
@@ -383,7 +427,17 @@
       "lock": "Lock it: the units below cannot change it",
       "save": "Save",
       "inherit": "Use the value from above",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "limit": "Limit, in hours and minutes",
+      "limitRange": "This value is outside the rule's range. It goes from {{min}} to {{max}}.",
+      "minutesRange": "Minutes go from 0 to 59.",
+      "required": "Enter a value.",
+      "noLines": "Add at least one line.",
+      "codesInvalid": "Line {{n}}: enter 1 to {{codes}} different shift codes, joined with +.",
+      "daysInvalid": "Line {{n}}: enter 0 to {{days}} days.",
+      "clearLocked": "This removes the unit's own value and its lock, so the units below can change this rule again.",
+      "clearYes": "Remove the value and the lock",
+      "clearNo": "Keep it"
     }
   },
   "settings": {
@@ -517,7 +571,26 @@
     "older_one": "1 more unread notice will show once you mark these as read.",
     "markRead": "Mark all as read",
     "lineOnlyHere": "For now Vein can tell you only here in the app. Link LINE to get your notices in LINE too.",
-    "linkLine": "Link LINE"
+    "linkLine": "Link LINE",
+    "openShift": "Open the shift",
+    "openApprovals": "Open the approvals",
+    "kinds": {
+      "trade": {
+        "requested": "Someone requested a shift you offered.",
+        "withdrawn": "A request for a shift you offered was withdrawn.",
+        "picked": "A trade waits for your approval.",
+        "approved": "A trade was approved.",
+        "rejected": "A trade was rejected.",
+        "declined": "Your request was declined.",
+        "cancelled": "A listing was cancelled.",
+        "expired": "A listing expired at its cutoff.",
+        "fyi": "A trade involving your unit’s staff was decided."
+      },
+      "shift": {
+        "reassigned": "A shift was reassigned.",
+        "flagged": "A shift needs a new holder: its holder is inactive."
+      }
+    }
   },
   "vein": {
     "home": "Back to home",
@@ -536,23 +609,63 @@
     "statuses": {
       "rostered": "As rostered",
       "traded": "Traded",
-      "vacancy": "Vacancy"
+      "vacancy": "Vacancy",
+      "open": "Open for trade",
+      "pending": "Waiting for approval"
     },
     "draft": "Draft, not published yet",
     "history": "History",
+    "someone": "Someone",
     "actions": {
       "created": "{{actor}} added this shift",
       "updated": "{{actor}} changed this shift",
       "published": "{{actor}} published the roster",
-      "other": "{{actor}} changed this shift"
+      "other": "{{actor}} changed this shift",
+      "listing_released": "{{actor}} offered this shift for trade",
+      "listing_picked": "{{actor}} picked a request",
+      "listing_reopened": "{{actor}} reopened the listing",
+      "listing_approved": "{{actor}} approved the trade",
+      "listing_rejected": "{{actor}} rejected the trade",
+      "listing_cancelled": "{{actor}} cancelled the listing",
+      "listing_expired": "The listing expired at the cutoff",
+      "request_created": "{{actor}} asked for this shift",
+      "request_withdrawn": "{{actor}} withdrew a request",
+      "request_declined": "A request was declined",
+      "vacancy_posted": "{{actor}} posted this vacancy",
+      "shift_reassigned": "{{actor}} reassigned this shift"
     },
     "fields": {
       "date": "Date",
       "shiftType": "Type",
       "holder": "Holder",
-      "minRank": "Minimum rank"
+      "minRank": "Minimum rank",
+      "state": "State",
+      "onTop": "On top (baht)",
+      "reason": "Reason"
     },
-    "change": "{{field}}: {{from}} → {{to}}"
+    "states": {
+      "open": "Open",
+      "pending": "Waiting for approval",
+      "approved": "Approved",
+      "cancelled": "Cancelled",
+      "expired": "Expired",
+      "active": "Active",
+      "picked": "Picked",
+      "withdrawn": "Withdrawn",
+      "rejected": "Rejected",
+      "declined": "Declined"
+    },
+    "reasonCodes": {
+      "listing_cancelled": "The listing was cancelled",
+      "listing_expired": "The trade cutoff passed",
+      "listing_taken": "Another request was approved",
+      "not_eligible": "No longer eligible",
+      "requester_inactive": "The requester was deactivated",
+      "shift_changed": "The shift was changed",
+      "holder_inactive": "The holder was deactivated"
+    },
+    "change": "{{field}}: {{from}} → {{to}}",
+    "onTop": "On top"
   },
   "veins": {
     "home": "Back to home",
@@ -563,13 +676,17 @@
     "tabs": "Lists",
     "tab": {
       "mine": "Mine",
-      "unit": "My unit’s roster"
+      "unit": "My unit’s roster",
+      "open": "Open for me"
     },
     "none": {
       "mine": "You have no shift on this day.",
-      "unit": "Your units have no published shift on this day."
+      "unit": "Your units have no published shift on this day.",
+      "open": "No open shift you can see on this day."
     },
-    "where": "{{unit}} · {{holder}}"
+    "where": "{{unit}} · {{holder}}",
+    "requested": "You have requested this shift.",
+    "onTop": "+{{amount}}"
   },
   "calendar": {
     "home": "Back to home",
@@ -578,6 +695,156 @@
     "previous": "Previous month",
     "next": "Next month",
     "day": "{{date}}: {{codes}}",
-    "dayFree": "{{date}}: no shift"
+    "dayFree": "{{date}}: no shift",
+    "withOpen": "{{day}}, {{open}}",
+    "open_one": "1 open shift you can request",
+    "open_other": "{{count}} open shifts you can request",
+    "openShort": "+{{count}} open"
+  },
+  "trade": {
+    "title": "Trade",
+    "cutoff": "Trading stops at {{at}}.",
+    "notListed": "This shift is not offered for trade.",
+    "onTop": "On top of the shift's pay (baht, optional)",
+    "reason": "Reason (optional)",
+    "reasonRequired": "Reason",
+    "release": "Offer this shift",
+    "state": {
+      "open": "Offered for trade",
+      "pending": "Waiting for an approver",
+      "approved": "Traded",
+      "cancelled": "Cancelled",
+      "expired": "Expired"
+    },
+    "offer": "{{amount}} baht on top",
+    "baht": "{{amount}} baht",
+    "because": "Reason: {{reason}}",
+    "requests": "Requests",
+    "noRequests": "No one has asked for it yet.",
+    "pick": "Pick {{name}}",
+    "picked": "Picked; waiting for an approver",
+    "cancel": "Cancel the listing",
+    "yourChecks": "Your checks",
+    "ask": "Request this shift",
+    "withdraw": "Withdraw my request",
+    "request": {
+      "active": "You asked for this shift.",
+      "picked": "The holder picked you; waiting for an approver.",
+      "approved": "Approved.",
+      "withdrawn": "Withdrawn.",
+      "rejected": "Rejected.",
+      "declined": "Declined."
+    },
+    "outcome": {
+      "pass": "✅ Every check passes",
+      "warn": "⚠️ Passes, with warnings",
+      "override": "🔶 Needs an approver's override",
+      "block": "⛔ A rule does not allow it"
+    },
+    "detail": "Which checks failed",
+    "failed": "{{rule}}: {{actual}}, limit {{limit}}",
+    "failedCheck": "{{rule}}: {{check}} — {{actual}}, limit {{limit}}",
+    "forHolder": "For the holder: {{text}}",
+    "hours_one": "{{count}} hour",
+    "hours_other": "{{count}} hours",
+    "rule": {
+      "eligibility": "Eligibility",
+      "overlap": "Overlapping shifts",
+      "cutoff": "Trade cutoff",
+      "rest": "Rest between duties",
+      "duty": "Continuous duty",
+      "week": "Hours in 7 days",
+      "days": "Days in a row",
+      "type_quota": "Shift-type quota",
+      "trade_quota": "Trades this month"
+    },
+    "check": {
+      "boundary": "outside your trading boundary",
+      "level": "above your unit's level",
+      "track": "another profession's shift",
+      "rank": "your rank is below the shift's minimum",
+      "other": "not eligible"
+    },
+    "depth": "unit level {{depth}}",
+    "cannotRequest": "You cannot request this shift.",
+    "done": {
+      "released": "Your shift is offered for trade.",
+      "cancelled": "The listing is cancelled.",
+      "picked": "You picked a request; it now waits for an approver.",
+      "requested": "Your request is sent.",
+      "withdrawn": "Your request is withdrawn."
+    },
+    "noReport": {
+      "trade_blocked": "A rule does not allow this trade."
+    },
+    "reassign": "Reassign this shift in an emergency",
+    "theirCheck": {
+      "boundary": "outside their trading boundary",
+      "level": "above their unit's level",
+      "track": "another profession's shift",
+      "rank": "their rank is below the shift's minimum",
+      "other": "not eligible"
+    }
+  },
+  "approvals": {
+    "home": "Back to home",
+    "title": "Approvals",
+    "notApprover": "You do not approve trades.",
+    "none": "Nothing is waiting for you.",
+    "release": "{{unit}} · {{holder}} → {{taker}}",
+    "vacancy_one": "{{unit}} · Vacancy · 1 request",
+    "vacancy_other": "{{unit}} · Vacancy · {{count}} requests",
+    "postVacancy": "Post a vacancy"
+  },
+  "decision": {
+    "back": "Back to approvals",
+    "title": "Decide a trade",
+    "notFound": "This listing does not exist, or it is not yours to decide.",
+    "vacancy": "A vacancy: approving a request gives it the shift.",
+    "release": "{{holder}} gives this shift.",
+    "none": "No request is waiting.",
+    "reason": "Reason (optional)",
+    "overrideReason": "Reason (needed to override)",
+    "reasonName": "Reason for {{name}} (optional)",
+    "overrideReasonName": "Reason for {{name}} (needed to override)",
+    "noOverride": "A rule needs an override, which needs the Rule Override permission.",
+    "approve": "Approve",
+    "approveName": "Approve {{name}}",
+    "approveOverride": "Approve with override",
+    "approveOverrideName": "Approve {{name}} with override",
+    "reject": "Reject",
+    "approved": "Approved: {{name}} now holds the shift.",
+    "rejected": "Rejected: the shift is offered again.",
+    "shift": "Open the shift"
+  },
+  "vacancy": {
+    "back": "Back to approvals",
+    "title": "Post a vacancy",
+    "nowhere": "You may not post a vacancy at any unit.",
+    "unit": "Unit",
+    "chooseUnit": "Choose a unit",
+    "date": "Date",
+    "type": "Shift type",
+    "chooseType": "Choose a shift type",
+    "minRank": "Minimum rank",
+    "lowestRank": "Lowest rank ({{rank}})",
+    "lowestRankOfType": "The track's lowest rank",
+    "missing": "Choose a unit, a date and a shift type.",
+    "post": "Post the vacancy"
+  },
+  "reassign": {
+    "back": "Back to the shift",
+    "title": "Reassign a shift",
+    "holder": "Held by {{name}}",
+    "choose": "Who takes it",
+    "choosePerson": "Choose who takes the shift.",
+    "none": "No one can be reassigned this shift.",
+    "reason": "Reason",
+    "override": "A rule fails for this person: you override it.",
+    "overlap": "No override puts a person on two shifts at once.",
+    "outOfReach": "This person is out of the shift’s reach, which no override changes.",
+    "submit": "Reassign",
+    "submitOverride": "Reassign with override",
+    "done": "Reassigned: {{name}} now holds the shift."
   }
 }

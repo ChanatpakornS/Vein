@@ -111,13 +111,19 @@ func RemoveSecondary(ctx context.Context, tx pgx.Tx, personID, unitID string) er
 // db.ErrNotFound.
 //
 // The person's row stays locked until tx ends, so the state it reports is
-// the one it changed.
+// the one it changed. Its read locks the row FOR NO KEY UPDATE, which lets
+// through the key-share lock a foreign key to the person, such as a
+// notice's, takes. The UPDATE that follows locks it as FOR UPDATE does,
+// though, whatever it sets: persons has a BEFORE UPDATE trigger and a
+// generated key column (staff_id_key). So a caller that must then wait for
+// a trade action that may tell the person something does that waiting
+// first (trade.Deactivated).
 func SetActive(ctx context.Context, tx pgx.Tx, id string, active bool) (bool, error) {
 	if err := db.CheckID(id); err != nil {
 		return false, fmt.Errorf("set active: %w", err)
 	}
 	var was bool
-	err := tx.QueryRow(ctx, "SELECT active FROM persons WHERE id = $1::uuid FOR UPDATE", id).Scan(&was)
+	err := tx.QueryRow(ctx, "SELECT active FROM persons WHERE id = $1::uuid FOR NO KEY UPDATE", id).Scan(&was)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, fmt.Errorf("set active: person %q: %w", id, db.ErrNotFound)
 	}
