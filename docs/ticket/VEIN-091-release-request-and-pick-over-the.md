@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 10)
 acs: [AC-25, AC-26, AC-27, AC-28, AC-29, AC-30, AC-41, AC-52, AC-58]
 deferred: []
 depends_on: [VEIN-090]
-status: qa
+status: dev
 ---
 
 # VEIN-091 — Release, request and pick over the API
@@ -112,8 +112,79 @@ Six `member` routes that check `trade.participate` themselves (D16).
 
 ## QA
 
-Pending.
+### Round 1
+
+**Verdict:** PASS
+
+The full Go and web suites pass with no skips, the coverage check passes, and none of the new acceptance tests found a bug. No production code was changed and nothing was pushed.
+
+**Commands:**
+- `gofmt -l .` (src/server) → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 -cover ./...` → exit 0, every package ok
+- `pnpm format:check` → exit 0
+- `pnpm lint` → exit 0
+- `pnpm typecheck` → exit 0
+- `pnpm check:api` → exit 0
+- `pnpm test:json` → exit 0
+- `pnpm build` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-091 --check --list-tests` → exit 0
+- Leftover `vein_scratch_%` roles and databases → 0 and 0
+
+**Tests added:** commit `e9a365a`, all in `/home/user/Vein/src/server/internal/httpapi/trades_qa_acceptance_test.go`. The file is in package `httpapi`, so it can reuse the existing `trading` and `rostered` fixtures. It adds 9 test functions, 50 passing subtests in all:
+- `TestAC26QAReleaseKeepsTheHolderAndTheOnTop`
+- `TestAC26QAReleaseFollowsTheToggles`
+- `TestAC26QAReleaseAndRequestStopAtTheCutoff`
+- `TestAC26QADraftShiftHasNoTrade`
+- `TestAC25QAThePanelShowsEveryFailingCheck`
+- `TestAC28QAEachPersonSeesOnlyTheirOwnRequest`
+- `TestAC29QASeveritiesAndThePick`
+- `TestAC30QACancelDeclinesAndTellsEveryone`
+- `TestAC52QAConflictingActionsOnOneListing`
+- `TestAC58QATradePermissionsAndUnknownIDs`
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-25 | `TestAC25QAThePanelShowsEveryFailingCheck/*`: the panel shows duty failing at 1200 against a limit of 720, and eligibility failing with its limit and actual value; Request is unavailable; the request gets 409 `trade_blocked`. Also the developer's `TestAC41ABlockedRequestShowsItsChecks/AC-25/...` | pass |
+| AC-26 | `TestAC26QAReleaseKeepsTheHolderAndTheOnTop/*`: on-top 500 is kept, an on-top of exactly the 100000 maximum is allowed, the holder stays the same after release. `TestAC26QAReleaseFollowsTheToggles/*`: 422 `reason_required` and 422 `on_top_off` once the toggles are flipped. `TestAC26QAReleaseAndRequestStopAtTheCutoff/*`: refused exactly at the cutoff (409 `cutoff_passed`), allowed one second before it. `TestAC26QADraftShiftHasNoTrade`: a Draft's shift answers 404. Also the developer's `TestAC26AC30ReleaseRequestPickOverTheAPI/AC-26/*` | pass |
+| AC-27 | The developer's `TestAC26AC30ReleaseRequestPickOverTheAPI/AC-27/a_listed_shift_is_not_listed_again` (409 `already_listed`) | pass |
+| AC-28 | `TestAC28QAEachPersonSeesOnlyTheirOwnRequest/*`: each requester sees only her own request; only the requester may withdraw; after a withdrawal it leaves the holder's list. `.../AC-28/at_the_cutoff_no_one_may_request`. Also the developer's AC-28 subtests (one live request, preview) | pass |
+| AC-29 | `TestAC29QASeveritiesAndThePick/AC-41/{override,warn,off}`: the holder sees each request's outcome with limit and actual (480 of 60); the pick moves the listing to PENDING; a `trade.picked` notice goes to the requester and to the Surgery approver | pass |
+| AC-30 | `TestAC30QACancelDeclinesAndTellsEveryone/{OPEN,PENDING}`: every active or picked request is declined; requesters, and the approver of a PENDING listing, get `trade.cancelled`; the holder keeps the shift | pass |
+| AC-41 | `TestAC29QASeveritiesAndThePick/AC-41/*`: Override and Warn allow both request and pick, and Off is not checked. Block is covered by the developer's `TestAC41...` and `TestAC53APickKeepsItsDeclinesWhenRefused` | pass |
+| AC-52 | `TestAC52QAConflictingActionsOnOneListing/*`: withdraw then pick → 409 `already_decided`, and the listing stays open; cancel then request → 409 `already_decided`. Also the developer's second-pick, second-withdraw and second-cancel subtests | pass |
+| AC-58 | `TestAC58QATradePermissionsAndUnknownIDs/*`: no `trade.participate` → 403 on pick, cancel and withdraw; the panel gives no canRequest or canRelease to such a person; signed out → 401; unknown and malformed ids → 404 on all six routes; picking another organisation's request into this listing → 404, and the local request is unchanged. Also the developer's `TestAC58TradesStayInTheirOrganisation` | pass |
+
+**Regressions:** None.
+
+**Coverage check:** Check: PASS. Summary: pass 9 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0.
+
+**Line coverage:** `internal/httpapi` 86.8%, `internal/trade` 82.5%. Every other package also passed.
+
+Notes:
+- The "refreshed view" part of AC-52 and the greyed-out display of AC-25 belong to the screen work in Task 13, as the ticket's AC table says, so they were not tested here.
+- One thing to know for later tests: the cutoff test moves the clock forward by weeks, so it has to sign people in again after each jump. Their sessions run out over that gap and the API answers 401 `no_session`. This is expected behaviour, not a bug.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+QA verdict: PASS (e9a365a, 10 tests, 50 subtests). The code review found 10 items: 3 block this ticket, 5 ride along, and 2 are not taken.
+
+**Blocking**
+1. Review 2: release, cancel, request, pick and withdraw skip the reach check the GET applies, so a member outside the shift's reach who holds a listing ID gets 403 or 409 answers (a state oracle, and their own rule results) where the GET answers 404. Answer 404 `not_found` on every mutating route for a shift or listing the caller cannot see, the same check `tradeShift` uses. Test it with a member outside reach.
+2. Review 3: the panel shows the holder's free-text reason, and the holder's side of the rule results, to every member within reach. Return the reason only to the holder, the picked requester and the routed approvers; drop holder-side results from a non-holder's report unless AC-25 asks for them; skip `Preview` unless the caller participates, the listing is open and the cutoff has not passed. Test it with two requesters and an outsider.
+3. Review 4: `withinReach` swallows the error from `tree.Contains`. Treat only `org.ErrUnknownUnit` as out of reach and return any other error.
+
+**Ride along**
+- Review 1 (partial): the GET writing AC-53 declines is plan decision D6 and stays. Say so on the route in openapi.json.
+- Review 5: the pick handler keeps writes only for `ErrNotEligible` and `ErrBlocked`, not for everything `KeepsWrites` accepts.
+- Review 6: `withReport` attaches a report only to `ErrBlocked`.
+- Review 7: put the request checks (open, own shift, active, cutoff, rejected before, live request) in one trade function that both `MakeRequest` and the panel's `canRequest` use, so an inactive caller no longer sees canRequest true.
+- Review 9: correct the pickRequest summary in openapi.json (the kind and state are checked before the holder; a malformed or unknown requestId is 404).
+
+**Not taken**
+- Review 1's read-only panel: D6 decides that the holder's review writes the declines, even on a GET.
+- Review 8 (N+1 people reads on the holder panel): a listing has few requests; recorded for later.
+
