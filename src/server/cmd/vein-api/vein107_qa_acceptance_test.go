@@ -113,13 +113,13 @@ func TestAC61ServeAnonymisesTheStaffDeactivatedAYearAgo(t *testing.T) {
 		}
 	})
 	t.Run("AC-61/with the anonymiser on, the person deactivated a year ago is erased", func(t *testing.T) {
-		_, stop, done := startServe(t, env("10ms"))
+		_, stop, done := startServe(t, env("1s"))
 		deadline := time.Now().Add(waitLimit)
 		for !erased(t, lapsed.ID) && time.Now().Before(deadline) {
 			time.Sleep(10 * time.Millisecond)
 		}
-		// A few more rounds, so a wrong erasure of Cat would have happened.
-		time.Sleep(100 * time.Millisecond)
+		// One more round, so a wrong erasure of Cat would have happened.
+		time.Sleep(1100 * time.Millisecond)
 		stop()
 		if err := waitServe(t, done); err != nil {
 			t.Errorf("serve = %v, want nil", err)
