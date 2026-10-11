@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"regexp"
+	"slices"
 	"testing"
 	"time"
 
@@ -109,7 +110,8 @@ type journeyApprovals struct {
 //
 // The subtests are one ordered sequence, each building on the ones before:
 // never run them filtered with -run. The sequence stops at the first that
-// fails, which reports the failure itself.
+// fails, which reports the failure itself, and logs each step it skips. A
+// step that needs an ID an earlier step carries fails at once if it is empty.
 func TestAC36ANurseTradesAShiftEndToEnd(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
@@ -144,13 +146,15 @@ func TestAC36ANurseTradesAShiftEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The month after now in Bangkok: its 10th is days beyond the 24-hour
-	// cutoff, whatever today is.
+	// The month after now in Bangkok: its 10th is at least 10 days away. The
+	// setup step reads the org's trade cutoff and checks it is clear of the
+	// morning, and the roster step checks the org's zone is Bangkok.
 	month := roster.MonthAt(time.Now(), loc).Next()
 	ok := true
 	step := func(name string, f func(t *testing.T)) {
 		t.Helper()
 		if !ok {
+			t.Logf("skipping %q: an earlier step failed", name)
 			return
 		}
 		ok = t.Run(name, func(t *testing.T) {
@@ -179,22 +183,39 @@ func TestAC36ANurseTradesAShiftEndToEnd(t *testing.T) {
 		}
 		return kinds
 	}
-	has := func(list []string, want string) bool {
-		for _, s := range list {
-			if s == want {
-				return true
+	// need fails the step at once if an ID an earlier step carries is
+	// empty, as it is when that step was filtered out with -run.
+	need := func(t *testing.T, ids ...string) {
+		t.Helper()
+		for i := 0; i+1 < len(ids); i += 2 {
+			if ids[i+1] == "" {
+				t.Fatalf("%s is empty: run the whole sequence, not one step", ids[i])
 			}
 		}
-		return false
 	}
 
 	var wardID, shiftID, listingID, requestID string
 	people := map[string]string{}
 	step("AC-05/the Org Admin sets up a ward, a ward beyond its boundary, their staff and roles", func(t *testing.T) {
 		_, raw := admin.expect(http.MethodGet, "/api/v1/units", nil, http.StatusOK)
-		root := decodeAs[[]struct {
+		units := decodeAs[[]struct {
 			ID string `json:"id"`
-		}](t, raw)[0]
+		}](t, raw)
+		if len(units) == 0 {
+			t.Fatalf("units = %s, want the root unit", raw)
+		}
+		root := units[0]
+		// The morning on the 10th starts at 08:00 Bangkok time; it must be
+		// clear of the org's trade cutoff for the trade to be possible.
+		_, raw = admin.expect(http.MethodGet, "/api/v1/settings", nil, http.StatusOK)
+		cutoff := decodeAs[struct {
+			TradeCutoffHours int `json:"tradeCutoffHours"`
+		}](t, raw).TradeCutoffHours
+		starts := time.Date(month.Year, month.Month, 10, 8, 0, 0, 0, loc)
+		if closes := starts.Add(-time.Duration(cutoff) * time.Hour); !time.Now().Add(time.Hour).Before(closes) {
+			t.Fatalf("trade cutoff = %d hours: the morning of %s closes to trades at %s, too soon for the journey",
+				cutoff, month.Date(10), closes)
+		}
 		_, raw = admin.expect(http.MethodPost, "/api/v1/units", map[string]string{"parentId": root.ID, "name": "Ward 5"}, http.StatusCreated)
 		wardID = decodeAs[struct {
 			ID string `json:"id"`
@@ -223,6 +244,11 @@ func TestAC36ANurseTradesAShiftEndToEnd(t *testing.T) {
 		}](t, raw) {
 			people[p.StaffID] = p.ID
 		}
+		for _, id := range []string{"N001", "N002", "N003", "N004", "R001"} {
+			if people[id] == "" {
+				t.Fatalf("people = %s, want %s imported", raw, id)
+			}
+		}
 		for _, a := range []struct{ staffID, unitID, role string }{
 			{"R001", wardID, "roster_manager"}, {"R001", wardID, "approver"}, {"N001", wardID, "staff"},
 			{"N002", wardID, "staff"}, {"N003", wardID, "staff"}, {"N004", farID, "staff"},
@@ -242,6 +268,7 @@ func TestAC36ANurseTradesAShiftEndToEnd(t *testing.T) {
 	})
 
 	step("AC-14/the Roster Manager rosters Malee's morning and publishes", func(t *testing.T) {
+		need(t, "wardID", wardID)
 		path := "/api/v1/units/" + wardID + "/rosters/" + month.String()
 		_, raw := rosa.expect(http.MethodPost, path+"/shifts", map[string]string{"date": month.Date(10),
 			"shiftTypeId": typeOf(t, rosa, "ช"), "holderId": people["N001"]}, http.StatusCreated)
@@ -250,10 +277,21 @@ func TestAC36ANurseTradesAShiftEndToEnd(t *testing.T) {
 		}](t, raw).ID
 		_, raw = rosa.expect(http.MethodGet, path, nil, http.StatusOK)
 		draft := decodeAs[journeyRoster](t, raw)
+		if draft.TimeZone != "Asia/Bangkok" {
+			t.Fatalf("roster zone = %q, want Asia/Bangkok: the journey's month and cutoff check assume it", draft.TimeZone)
+		}
 		rosa.expect(http.MethodPost, "/api/v1/rosters/"+draft.ID+"/publish", map[string]int{"revision": draft.Revision}, http.StatusOK)
+		// Malee holds the morning before she offers it: her 10th is empty
+		// after the trade because she gave it away, not because the query
+		// misses it.
+		_, raw = malee.expect(http.MethodGet, "/api/v1/my-shifts?from="+month.Date(10)+"&to="+month.Date(10), nil, http.StatusOK)
+		if got := decodeAs[journeyVeins](t, raw); len(got.Shifts) != 1 || got.Shifts[0].ID != shiftID {
+			t.Errorf("Malee's 10th = %s, want her morning", raw)
+		}
 	})
 
 	step("AC-26/Malee offers her morning, with a reason", func(t *testing.T) {
+		need(t, "shiftID", shiftID)
 		_, raw := malee.expect(http.MethodPost, "/api/v1/shifts/"+shiftID+"/release", map[string]string{"reason": "Family"},
 			http.StatusCreated)
 		l := decodeAs[journeyListing](t, raw)
@@ -267,6 +305,7 @@ func TestAC36ANurseTradesAShiftEndToEnd(t *testing.T) {
 	})
 
 	step("AC-20/AC-25/Nok finds it open for her; Suda, a PN, sees it blocked; Ploy, beyond reach, finds nothing", func(t *testing.T) {
+		need(t, "shiftID", shiftID, "listingID", listingID)
 		got := openOf(nok)
 		if len(got.Shifts) != 1 || got.Shifts[0].Shift.ID != shiftID || !got.Shifts[0].CanRequest ||
 			got.Shifts[0].Report.Outcome != "pass" || got.Shifts[0].Shift.Status != "open" || got.Shifts[0].Shift.Listing == nil ||
@@ -281,6 +320,8 @@ func TestAC36ANurseTradesAShiftEndToEnd(t *testing.T) {
 		if got := openOf(malee); len(got.Shifts) != 0 {
 			t.Errorf("Malee's open shifts = %+v, want none: her own is not open for her", got)
 		}
+		// Ploy is signed in, so her empty list is her reach, not her access.
+		ploy.expect(http.MethodGet, "/api/v1/session", nil, http.StatusOK)
 		if got := openOf(ploy); len(got.Shifts) != 0 {
 			t.Errorf("Ploy's open shifts = %+v, want none: Ward 5 is beyond her reach", got)
 		}
@@ -304,6 +345,7 @@ func TestAC36ANurseTradesAShiftEndToEnd(t *testing.T) {
 	})
 
 	step("AC-28/Nok requests it; Suda is refused with her checks; Ploy finds no listing", func(t *testing.T) {
+		need(t, "shiftID", shiftID, "listingID", listingID)
 		_, raw := nok.expect(http.MethodPost, "/api/v1/listings/"+listingID+"/requests", nil, http.StatusCreated)
 		made := decodeAs[struct {
 			Request struct {
@@ -315,6 +357,10 @@ func TestAC36ANurseTradesAShiftEndToEnd(t *testing.T) {
 		requestID = made.Request.ID
 		if made.Request.State != "active" || made.Report.Outcome != "pass" {
 			t.Errorf("Nok's request = %s, want active, every check passed", raw)
+		}
+		if got := openOf(nok); len(got.Shifts) != 1 || got.Shifts[0].Shift.ID != shiftID || !got.Shifts[0].Requested ||
+			got.Shifts[0].CanRequest {
+			t.Errorf("Nok's open shifts = %+v, want her request shown and no second Request", got)
 		}
 		_, raw = suda.expect(http.MethodPost, "/api/v1/listings/"+listingID+"/requests", nil, http.StatusConflict)
 		refused := decodeAs[struct {
@@ -334,18 +380,19 @@ func TestAC36ANurseTradesAShiftEndToEnd(t *testing.T) {
 		}
 		// Nok's request is in the history for her and the holder, not for
 		// Suda, who is not concerned by it.
-		if h := historyOf(nok, shiftID).actions(); !has(h, "listing.released") || !has(h, "request.created") {
+		if h := historyOf(nok, shiftID).actions(); !slices.Contains(h, "listing.released") || !slices.Contains(h, "request.created") {
 			t.Errorf("Nok's history = %v, want the release and her request", h)
 		}
-		if h := historyOf(malee, shiftID).actions(); !has(h, "request.created") {
+		if h := historyOf(malee, shiftID).actions(); !slices.Contains(h, "request.created") {
 			t.Errorf("Malee's history = %v, want Nok's request", h)
 		}
-		if h := historyOf(suda, shiftID).actions(); !has(h, "listing.released") || has(h, "request.created") {
+		if h := historyOf(suda, shiftID).actions(); !slices.Contains(h, "listing.released") || slices.Contains(h, "request.created") {
 			t.Errorf("Suda's history = %v, want the release and no one's request", h)
 		}
 	})
 
 	step("AC-18/AC-29/Malee's trades ask her to pick, and she picks Nok", func(t *testing.T) {
+		need(t, "shiftID", shiftID, "listingID", listingID, "requestID", requestID)
 		_, raw := malee.expect(http.MethodGet, "/api/v1/my-trades", nil, http.StatusOK)
 		mine := decodeAs[struct {
 			Listings []struct {
@@ -368,8 +415,9 @@ func TestAC36ANurseTradesAShiftEndToEnd(t *testing.T) {
 		if len(theirs.Requests) != 1 || theirs.Requests[0].Request.ID != requestID {
 			t.Errorf("Nok's trades = %s, want her request", raw)
 		}
-		if p := panelOf(malee, shiftID); len(p.Requests) != 1 || p.Requests[0].ID != requestID || p.Requests[0].Requester.Name != "Nok" {
-			t.Errorf("Malee's panel = %+v, want Nok's request", p)
+		if p := panelOf(malee, shiftID); len(p.Requests) != 1 || p.Requests[0].ID != requestID || p.Requests[0].Requester.Name != "Nok" ||
+			p.Requests[0].State != "active" {
+			t.Errorf("Malee's panel = %+v, want Nok's active request", p)
 		}
 		_, raw = malee.expect(http.MethodPost, "/api/v1/listings/"+listingID+"/pick", map[string]string{"requestId": requestID}, http.StatusOK)
 		picked := decodeAs[struct {
@@ -394,6 +442,7 @@ func TestAC36ANurseTradesAShiftEndToEnd(t *testing.T) {
 	})
 
 	step("AC-33/AC-36/the ward's approver approves from the queue", func(t *testing.T) {
+		need(t, "listingID", listingID, "requestID", requestID)
 		_, raw := rosa.expect(http.MethodGet, "/api/v1/approvals", nil, http.StatusOK)
 		queue := decodeAs[journeyApprovals](t, raw)
 		if len(queue.Approvals) != 1 || queue.Approvals[0].Listing.ID != listingID || queue.Approvals[0].Picked == nil ||
@@ -423,14 +472,18 @@ func TestAC36ANurseTradesAShiftEndToEnd(t *testing.T) {
 	})
 
 	step("AC-36/Nok holds the shift, and both nurses are told", func(t *testing.T) {
+		need(t, "shiftID", shiftID)
 		got := historyOf(nok, shiftID)
-		if got.Holder == nil || got.Holder.Name != "Nok" || got.Status != "traded" || !has(got.actions(), "listing.approved") {
+		if got.Holder == nil || got.Holder.Name != "Nok" || got.Status != "traded" || !slices.Contains(got.actions(), "listing.approved") {
 			t.Errorf("the shift = %+v, want Nok's, traded, its approval in its history", got)
 		}
 		for _, b := range []*browser{malee, nok} {
 			if !kindsOf(b)["trade.approved"] {
 				t.Error("notices lack trade.approved")
 			}
+		}
+		if kindsOf(suda)["trade.approved"] || kindsOf(ploy)["trade.approved"] {
+			t.Error("a bystander was told of the approval")
 		}
 		day := "/api/v1/my-shifts?from=" + month.Date(10) + "&to=" + month.Date(10)
 		_, raw := nok.expect(http.MethodGet, day, nil, http.StatusOK)
