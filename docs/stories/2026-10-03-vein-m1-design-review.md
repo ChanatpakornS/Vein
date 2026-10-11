@@ -2,7 +2,7 @@
 
 ## Overview
 
-M1 delivers everything in scope: admin setup, roster import, publish and export, sign-in with LINE linking, the listing views, release, requests, holder pick, vacancies, the rule engine, approval and override, emergency reassignment, notifications, the audit log and PDPA tooling. 111 of 112 tickets are done. VEIN-069 (CI) is still pending. 61 ACs pass. AC-22 is `partial`: tests do exercise check 4 when someone books, but no test traces it to AC-22. The recommendation is Reject on that one traceability item. Once it is closed the recommendation becomes Accept, with the follow-ups below.
+M1 delivers everything in scope: admin setup, roster import, publish and export, sign-in with LINE linking, the listing views, release, requests, holder pick, vacancies, the rule engine, approval and override, emergency reassignment, notifications, the audit log and PDPA tooling. 112 of 113 tickets are done; VEIN-069 (CI) is still pending. All 62 ACs pass. The first draft of this review found AC-22 `partial`, because no test traced check 4 to booking; VEIN-113 added that test, and the coverage check now passes. The recommendation is Accept with follow-ups, after the product owner rules on the deviations listed below.
 
 ## Acceptance criteria coverage
 
@@ -35,7 +35,7 @@ Scope: whole story (62 ACs). Tests read: 10060.
 | AC-19 | Calendar | VEIN-053, VEIN-059, VEIN-062, VEIN-093, VEIN-096 | 55 pass | pass |
 | AC-20 | Vein list | VEIN-054, VEIN-058, VEIN-062, VEIN-093, VEIN-096, VEIN-097 | 77 pass | pass |
 | AC-21 | Vein detail | VEIN-055, VEIN-057, VEIN-062, VEIN-093, VEIN-094, VEIN-098 | 94 pass | pass |
-| AC-22 | Eligibility | VEIN-003 (deferred) | 30 pass | partial |
+| AC-22 | Eligibility | VEIN-003 (deferred), VEIN-113 | 34 pass | pass |
 | AC-23 | Memberships | VEIN-003, VEIN-010 | 22 pass | pass |
 | AC-24 | Reference scenarios | VEIN-003, VEIN-010 | 27 pass | pass |
 | AC-25 | Ineligible shown with reason | VEIN-091, VEIN-093, VEIN-094, VEIN-096, VEIN-097 | 78 pass | pass |
@@ -77,14 +77,14 @@ Scope: whole story (62 ACs). Tests read: 10060.
 | AC-61 | PDPA | VEIN-106, VEIN-107, VEIN-108, VEIN-110, VEIN-111, VEIN-112 | 195 pass | pass |
 | AC-62 | Hosting | VEIN-070, VEIN-071, VEIN-072 | 72 pass | pass |
 
-Summary: pass 61 · partial 1 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0
+Summary: pass 62 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0
 
-Check: FAIL (partial: AC-22)
+Check: PASS
 ```
 
-**Per-AC verdicts.** The 61 ACs marked `pass` above are met. Their tests are the ones listed in the coverage report. Their tickets' QA sections are PASS, after a second round where round 1 failed (VEIN-031, 066, 070, 072, 076, 092, 093, 094).
+**Per-AC verdicts.** All 62 ACs marked `pass` above are met. Their tests are the ones listed in the coverage report. Their tickets' QA sections are PASS, after a second round where round 1 failed (VEIN-031, 066, 070, 072, 076, 092, 093, 094).
 
-**AC-22: not met (`partial`).** I can't count it as met while the report says `partial`.
+**AC-22: met, after VEIN-113.** The first draft found it `partial`; the history is kept below. `TestAC22RuleChecksGateBooking` (`src/server/internal/httpapi/vein113_acceptance_test.go`) now shows checks 1–3 pass for the person, then a duty rule failing at Block refuses the request (409 `trade_blocked`), while the same failure at Override or Warn lets it through (201).
 - **Where the gap came from.** VEIN-003 delivered checks 1–3 and deferred check 4 ("the rule checks allow it") to Plan 7. None of VEIN-073 to VEIN-081, and none of the trade tickets, lists AC-22 in its `acs`. So nothing closed the deferral.
 - **What Plan 7 delivered.** VEIN-073 to VEIN-081 build and prove the rule checks themselves:
   - `rules.Evaluate` and `rules.Check`. Eligibility, overlap and the cutoff are always on at Block (`AC-44/eligibility, overlap and the cutoff are always on at Block`, `src/server/internal/rules/evaluate_test.go`).
@@ -96,7 +96,7 @@ Check: FAIL (partial: AC-22)
   - `TestAC25AFailingHolderCheckIsShownToTheRequester` (`trades_round2_test.go:196`): the holder's trade quota at Block refuses the request.
   - Pick: `TestAC29APickRechecksTheRequest` and `TestAC41QABlockOnRecheckDoesNotDecline`, where a rest rule at Block refuses the pick and Off lets it through.
   - Approval: `decide_test.go` "AC-38/a check failing at Block refuses even an override".
-- **What is missing.**
+- **What was missing (closed by VEIN-113).**
   1. No test is named for AC-22.
   2. The booking test never asserts that checks 1–3 pass, so the "rules alone refuse an otherwise eligible person" case rests on the fixture.
   3. The only test that an Override or Warn failure still allows booking is a pure `Evaluate` test (VEIN-074), not one that books.
@@ -217,13 +217,14 @@ Check: FAIL (partial: AC-22)
 | VEIN-110 | Export the roster and a person's data, and erase, in the browser | done | AC-51, AC-61 |
 | VEIN-111 | Prove notifications, audit and export end to end | done | AC-47, AC-50, AC-51, AC-61 |
 | VEIN-112 | Write the Stage 2 pilot runbook | done | AC-47, AC-49, AC-61 |
+| VEIN-113 | Prove the rule checks gate booking | done | AC-22 |
 
 ## Business fit
 
 | User story | Verdict | Evidence |
 |---|---|---|
 | As a staff member, I want to release a shift I cannot work and pick who takes it | met | AC-26, AC-27, AC-29, AC-30, AC-31 pass. Journey test `TestAC36*` (VEIN-097: release, request, pick, approve) |
-| As a staff member, I want to see the open shifts I can book, and why I cannot book the others | partly met | AC-18–AC-20, AC-23–AC-25, AC-28 pass. AC-22 is `partial` (see above), although `TestAC41ABlockedRequestShowsItsChecks` and `TestAC25QAThePanelShowsEveryFailingCheck` show rule failures blocking a booking, with their limit and actual value |
+| As a staff member, I want to see the open shifts I can book, and why I cannot book the others | met | AC-18–AC-25, AC-28 pass, AC-22 through `TestAC22RuleChecksGateBooking` (VEIN-113); also `TestAC41ABlockedRequestShowsItsChecks` and `TestAC25QAThePanelShowsEveryFailingCheck` show rule failures blocking a booking, with their limit and actual value |
 | As an approver, I want only rule-checked requests in one queue | met | AC-33, AC-34, AC-36–AC-39, AC-41–AC-46 pass. `decide_test.go` AC-38, `TestAC37OnlyARuleOverrideHolderOverrides` |
 | As an approver, I want to post vacancies and reassign shifts in an emergency | met (see the AC-40 deviation below) | AC-32, AC-40, AC-56 pass. `reassign_test.go` AC-40 |
 | As a roster manager, I want to import the Excel roster I already build | met | AC-13–AC-17, AC-51 pass. Roster journey (VEIN-052) |
@@ -363,15 +364,12 @@ Check: FAIL (partial: AC-22)
 
 ## Recommendation
 
-Reject, with one item to change. AC-22 must reach `pass` in the coverage report. Add a test named for AC-22, on PostgreSQL or over the API, that:
-- asserts a person who passes checks 1–3 is refused booking only because a rule check fails at Block;
-- asserts the same person may book when the only failures are Override or Warn;
-- is listed in a ticket's `acs`, so VEIN-003's deferral is closed.
+Accept, with the follow-ups above. Every AC passes (`Check: PASS`, 62 of 62) and every user story is met. The one item the first draft rejected on, AC-22's traceability, was closed by VEIN-113 with no production change.
 
-The product already behaves this way (`TestAC41ABlockedRequestShowsItsChecks`, `TestAC25AFailingHolderCheckIsShownToTheRequester`, the AC-41 pick and AC-38 approval tests), so this is a traceability fix, not new code. Every other AC passes and every other user story is met. When AC-22 passes, the evidence supports Accept with the follow-ups above. Before then, the product owner should rule on:
-- the AC-40 deviations (overlap never overridable; Warn passes without an override);
-- the AC-21 empty history;
-- the two AC-61 reason questions.
+Before accepting, the product owner should rule on:
+- the AC-40 deviations (an overlap is never overridable; a Warn failure passes without an override);
+- the AC-21 empty history for an Open-for-me viewer;
+- the two AC-61 reason questions (a listing's reason kept in the audit log; a decline reason kept on a trade request).
 
 VEIN-069 stays pending until the user approves the CI dependencies. It carries no AC and does not change this recommendation.
 
@@ -382,4 +380,4 @@ VEIN-069 stays pending until the user approves the CI dependencies. It carries n
 - **Date:** YYYY-MM-DD
 - **Notes:** ...conditions, or the follow-up tickets created from a rejection
 
-Recommendation: Reject — 1 items
+Recommendation: Accept with follow-ups
