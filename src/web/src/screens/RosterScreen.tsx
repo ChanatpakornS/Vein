@@ -216,11 +216,7 @@ function RosterView({
         />
       )}
       {roster.canManage && roster.status === 'published' && (
-        <RosterExport
-          key={`${roster.unitId} ${roster.month}`}
-          unitId={roster.unitId}
-          month={roster.month}
-        />
+        <RosterExport unitId={roster.unitId} month={roster.month} />
       )}
       {roster.canManage && <RosterImport roster={roster} types={types} reloading={reloading} />}
       {mine.length > 0 && (

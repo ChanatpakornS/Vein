@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import { browser } from '../browser';
@@ -114,5 +114,25 @@ describe('AC-51 a Roster Manager exports a published month', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'The roster file could not be saved. Please try again.',
     );
+  });
+
+  it('AC-51 a double click exports once', async () => {
+    const save = vi.spyOn(browser, 'save').mockImplementation(() => undefined);
+    const seen = open('published', {
+      [`GET ${rosterPath()}/export`]: () =>
+        json({ fileName: 'Ward 5 2026-11.xlsx', file: 'UEsDBA==' }),
+    });
+    renderAt(<RosterScreen />, `/roster?month=${month}`);
+    const button = await screen.findByRole('button', { name: 'Download the roster as Excel' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(save).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      expect(button).toBeEnabled();
+    });
+    expect(seen.filter((r) => r.path === `${rosterPath()}/export`)).toHaveLength(1);
+    expect(save).toHaveBeenCalledTimes(1);
   });
 });

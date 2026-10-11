@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useRosterExport } from '../api/roster';
 import { browser } from '../browser';
@@ -17,6 +17,9 @@ export function RosterExport({ unitId, month }: { unitId: string; month: string 
   const { t, i18n } = useTranslation();
   const download = useRosterExport();
   const [saveFailed, setSaveFailed] = useState(false);
+  // busy holds the export from its click, before its pending state is
+  // published, so a double click asks for the file once.
+  const busy = useRef(false);
   async function save() {
     const lang = i18n.language === 'en' ? 'en' : 'th';
     const got = await download.mutateAsync({ unitId, month, lang }).catch(() => null);
@@ -44,8 +47,14 @@ export function RosterExport({ unitId, month }: { unitId: string; month: string 
         disabled={download.isPending}
         className="self-start rounded border border-input bg-background px-3 py-1 disabled:opacity-50"
         onClick={() => {
+          if (busy.current) {
+            return;
+          }
+          busy.current = true;
           setSaveFailed(false);
-          void save();
+          void save().finally(() => {
+            busy.current = false;
+          });
         }}
       >
         {t('roster.export')}
