@@ -44,18 +44,3 @@ func TestAC47EveryKindLINECarriesHasWords(t *testing.T) {
 		}
 	})
 }
-
-// AC-11: Thai dates carry the Buddhist-era year.
-func TestAC11DatesInThaiAndEnglish(t *testing.T) {
-	for _, c := range []struct{ date, lang, want string }{
-		{"2026-11-12", "th", "12 พ.ย. 2569"}, {"2026-01-01", "th", "1 ม.ค. 2569"}, {"2026-11-12", "en", "12 Nov 2026"},
-		{"not a date", "th", "not a date"},
-	} {
-		if got := formatDate(c.date, c.lang); got != c.want {
-			t.Errorf("AC-11: formatDate(%q, %s) = %q, want %q", c.date, c.lang, got, c.want)
-		}
-	}
-	if got := formatMonth("2026-12", "th"); got != "ธันวาคม 2569" {
-		t.Errorf("AC-11: formatMonth = %q", got)
-	}
-}

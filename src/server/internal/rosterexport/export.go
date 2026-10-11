@@ -11,6 +11,7 @@ import (
 
 	"github.com/xuri/excelize/v2"
 
+	"github.com/ChanatpakornS/Vein/src/server/internal/datefmt"
 	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
 )
 
@@ -38,6 +39,7 @@ type Row struct {
 
 // words are the workbook's texts in one language.
 type words struct {
+	lang                                                                        string
 	sheet                                                                       string
 	date, code, shift, starts, ends, staffID, holder, rostered, traded, vacancy string
 	yes                                                                         string
@@ -45,12 +47,30 @@ type words struct {
 }
 
 var languages = map[string]words{
-	"th": {sheet: "ตารางเวร", date: "วันที่", code: "รหัส", shift: "เวร", starts: "เริ่ม", ends: "สิ้นสุด",
+	"th": {lang: "th", sheet: "ตารางเวร", date: "วันที่", code: "รหัส", shift: "เวร", starts: "เริ่ม", ends: "สิ้นสุด",
 		staffID: "รหัสพนักงาน", holder: "ผู้ถือเวร", rostered: "ตามตารางเดิม", traded: "แลกแล้ว",
 		vacancy: "ว่าง", yes: "ใช่", title: "ตารางเวร %s เดือน %s"},
-	"en": {sheet: "Roster", date: "Date", code: "Code", shift: "Shift", starts: "Starts", ends: "Ends",
+	"en": {lang: "en", sheet: "Roster", date: "Date", code: "Code", shift: "Shift", starts: "Starts", ends: "Ends",
 		staffID: "Staff ID", holder: "Holder", rostered: "Rostered", traded: "Traded",
 		vacancy: "Vacancy", yes: "Yes", title: "Roster of %s, %s"},
+}
+
+// month writes m in w's language: Thai with the Buddhist-era year, English
+// as YYYY-MM.
+func (w words) month(m roster.Month) string {
+	if w.lang == "th" {
+		return datefmt.Month(m.String(), w.lang)
+	}
+	return m.String()
+}
+
+// day writes date, YYYY-MM-DD, in w's language: Thai with the
+// Buddhist-era year, English as it is.
+func (w words) day(date string) string {
+	if w.lang == "th" {
+		return datefmt.Date(date, w.lang)
+	}
+	return date
 }
 
 // textFormat is Excel's built-in number format "@", text.
@@ -58,7 +78,9 @@ const textFormat = 49
 
 // Workbook returns an .xlsx of unit unitName's roster for month m in
 // language lang, th or en, any other language as th: a title line, a
-// header, and rows in their order. A vacancy's holder reads as the
+// header, and rows in their order. In Thai the month and dates carry the
+// Buddhist-era year (AC-11), such as 1 พ.ย. 2569; in English they stay ISO,
+// such as 2026-11-01, which sorts as text. A vacancy's holder reads as the
 // language's word for it. Every cell is written as text or a plain value,
 // never as a formula, whatever a name begins with.
 func Workbook(lang, unitName string, m roster.Month, rows []Row) ([]byte, error) {
@@ -92,7 +114,7 @@ func write(w words, unitName string, m roster.Month, rows []Row) (out []byte, er
 	if err := f.SetColStyle(w.sheet, "A:I", text); err != nil {
 		return nil, err
 	}
-	if err := f.SetCellStr(w.sheet, "A1", fmt.Sprintf(w.title, unitName, m)); err != nil {
+	if err := f.SetCellStr(w.sheet, "A1", fmt.Sprintf(w.title, unitName, w.month(m))); err != nil {
 		return nil, err
 	}
 	header := []any{w.date, w.code, w.shift, w.starts, w.ends, w.staffID, w.holder, w.rostered, w.traded}
@@ -107,7 +129,7 @@ func write(w words, unitName string, m roster.Month, rows []Row) (out []byte, er
 		if r.Traded {
 			traded = w.yes
 		}
-		line := []any{r.Date, r.Code, r.Label, r.Starts, r.Ends, r.HolderStaffID, holder, rostered, traded}
+		line := []any{w.day(r.Date), r.Code, r.Label, r.Starts, r.Ends, r.HolderStaffID, holder, rostered, traded}
 		if err := f.SetSheetRow(w.sheet, fmt.Sprintf("A%d", i+3), &line); err != nil {
 			return nil, err
 		}

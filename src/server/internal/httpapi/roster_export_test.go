@@ -10,6 +10,7 @@ import (
 
 	"github.com/xuri/excelize/v2"
 
+	"github.com/ChanatpakornS/Vein/src/server/internal/datefmt"
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rosterexport"
@@ -61,8 +62,13 @@ func TestAC51ARosterManagerExportsThePublishedMonth(t *testing.T) {
 	})
 	t.Run("AC-51/in the organisation's language unless asked", func(t *testing.T) {
 		got := decodeBody[templateBody](t, tr.manager.mustDo(http.MethodGet, path, nil, http.StatusOK))
-		if rows := exportedRows(t, got, "ตารางเวร"); len(rows) != 3 || rows[1][6] != "Cat" || rows[1][8] != "ใช่" {
-			t.Errorf("rows = %q", rows)
+		rows := exportedRows(t, got, "ตารางเวร")
+		if len(rows) != 3 || rows[1][6] != "Cat" || rows[1][8] != "ใช่" {
+			t.Fatalf("rows = %q", rows)
+		}
+		// AC-11: a Thai file's dates carry the Buddhist-era year.
+		if want := datefmt.Date(tr.month.Date(10), "th"); rows[1][0] != want {
+			t.Errorf("date = %q, want %q", rows[1][0], want)
 		}
 	})
 	t.Run("AC-51/someone without roster.manage at the unit is refused", func(t *testing.T) {

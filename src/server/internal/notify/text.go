@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
-	"time"
 
+	"github.com/ChanatpakornS/Vein/src/server/internal/datefmt"
 	"github.com/ChanatpakornS/Vein/src/server/internal/notice"
 )
 
@@ -35,44 +35,10 @@ type shiftParts struct {
 	Unit string
 }
 
-// thaiMonths and englishMonths are the months' short names.
-var (
-	thaiMonths = [12]string{"ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."}
-	thaiFull   = [12]string{"มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม",
-		"กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"}
-)
-
-// formatDate writes date, YYYY-MM-DD, as people read it in lang: Thai with
-// the Buddhist-era year (AC-11), such as 12 พ.ย. 2569, or English, such as
-// 12 Nov 2026. A date it cannot read is written as it is.
-func formatDate(date, lang string) string {
-	d, err := time.Parse(time.DateOnly, date)
-	if err != nil {
-		return date
-	}
-	if lang == "th" {
-		return fmt.Sprintf("%d %s %d", d.Day(), thaiMonths[d.Month()-1], d.Year()+543)
-	}
-	return d.Format("2 Jan 2006")
-}
-
-// formatMonth writes month, YYYY-MM, as people read it in lang, such as
-// พฤศจิกายน 2569 or November 2026.
-func formatMonth(month, lang string) string {
-	d, err := time.Parse("2006-01", month)
-	if err != nil {
-		return month
-	}
-	if lang == "th" {
-		return fmt.Sprintf("%s %d", thaiFull[d.Month()-1], d.Year()+543)
-	}
-	return d.Format("January 2006")
-}
-
 // label names a shift in lang: its code, date and unit, such as
 // ช 12 พ.ย. 2569 Ward 5A.
 func label(p shiftParts, lang string) string {
-	return strings.Join([]string{p.Code, formatDate(p.Date, lang), p.Unit}, " ")
+	return strings.Join([]string{p.Code, datefmt.Date(p.Date, lang), p.Unit}, " ")
 }
 
 // words are each kind's message, in Thai and English; %[1]s is the shift,
@@ -129,7 +95,7 @@ func messageText(k notice.Kind, lang string, a about, appURL string) (string, bo
 		return digestText(lang, a, appURL), true
 	case notice.KindRosterPublished:
 		q := url.Values{"unit": {a.UnitID}, "month": {a.Month}}
-		return fmt.Sprintf(words[lang][k], a.UnitName, formatMonth(a.Month, lang)) + "\n" + appURL + "/roster?" + q.Encode(), true
+		return fmt.Sprintf(words[lang][k], a.UnitName, datefmt.Month(a.Month, lang)) + "\n" + appURL + "/roster?" + q.Encode(), true
 	}
 	w, ok := words[lang][k]
 	if !ok {
