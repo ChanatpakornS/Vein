@@ -82,3 +82,6 @@ func WriteReassignment(ctx context.Context, tx pgx.Tx, s roster.Shift, l Listing
 	return writeDecision(ctx, tx, decided{listing: l, shift: s, outcome: outcomeReassigned, by: approverID, taker: takerID,
 		reason: reason, at: at})
 }
+
+// RollbackOnly is rollbackOnly, for the tests.
+func RollbackOnly(op string, err error) error { return rollbackOnly(op, err) }

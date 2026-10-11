@@ -49,8 +49,9 @@ type Vacancy struct {
 // (roster.ErrRankNotInTrack), a bad date (roster.ErrInvalidDate), and a
 // shift whose cutoff has passed (ErrCutoffPassed), before it writes
 // anything. The caller checks that the poster holds vacancy.post at
-// v.UnitID. It holds the organisation's lock, as every roster write does,
-// and records vacancy.posted.
+// v.UnitID. It holds the organisation's lock and counts a change to the
+// roster (roster.Touch), as every roster write does, and records
+// vacancy.posted.
 func PostVacancy(ctx context.Context, tx pgx.Tx, posterID string, v Vacancy, now time.Time) (Listing, roster.Shift, error) {
 	if err := db.CheckID(posterID); err != nil {
 		return Listing{}, roster.Shift{}, fmt.Errorf("poster: %w", err)
@@ -115,6 +116,12 @@ func PostVacancy(ctx context.Context, tx pgx.Tx, posterID string, v Vacancy, now
 	s, err := roster.AddVacancy(ctx, tx, r, roster.NewShift{Date: v.Date, TypeID: st.ID, TrackID: st.TrackID, MinRankID: rank,
 		StartsAt: start, EndsAt: end})
 	if err != nil {
+		return Listing{}, roster.Shift{}, err
+	}
+	// A vacancy changes the roster, so a Roster Manager saving the roster
+	// as read before is told it is stale (ErrStaleRoster), as after every
+	// roster write.
+	if _, err := roster.Touch(ctx, tx, r.ID, r.Revision); err != nil {
 		return Listing{}, roster.Shift{}, err
 	}
 	l, err := insertListing(ctx, tx, s.ID, KindVacancy, posterID, 0, "")

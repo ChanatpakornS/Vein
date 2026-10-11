@@ -166,8 +166,8 @@ func Candidates(ctx context.Context, tx pgx.Tx, shiftID string, now time.Time) (
 // It takes the organisation's lock, then the shift's, then the listing's
 // (the package's lock order), so that no trade, roster edit or release
 // changes the shift or the taker's schedule between the check and the
-// change. An active listing of the shift expires first, its requests
-// declined as listing_expired. The shift is handed over and the decision
+// change. An active listing of the shift expires first, by the approver
+// (expireFor), its requests declined as listing_expired. The shift is handed over and the decision
 // stored, with no listing or request; the old holder, the new one and the
 // approvers of both home units are told, but not the approver who
 // reassigned it, and shift.reassigned is recorded.
@@ -240,28 +240,56 @@ func Reassign(ctx context.Context, tx pgx.Tx, approverID, shiftID, takerID strin
 		}
 		override = true
 	}
+	// Every refusal is above. From the first write on, every error goes
+	// through rollbackOnly, so the caller never commits half a reassignment.
 	if listed {
-		if _, err := closeListing(ctx, tx, vein, l, s, EventExpire, DeclinedExpired, now); err != nil {
-			return roster.Shift{}, rules.Report{}, err
+		if err := expireFor(ctx, tx, approverID, l, s, now); err != nil {
+			return roster.Shift{}, rules.Report{}, rollbackOnly("expire listing", err)
 		}
 	}
 	after, err := hand(ctx, tx, s, taker.ID, now)
 	if err != nil {
-		return roster.Shift{}, rules.Report{}, err
+		return roster.Shift{}, rules.Report{}, rollbackOnly("hand", err)
 	}
 	if err := writeDecision(ctx, tx, decided{shift: s, outcome: outcomeReassigned, by: approverID, taker: taker.ID,
 		reason: reason, override: override, report: report, at: now}); err != nil {
-		return roster.Shift{}, rules.Report{}, err
+		return roster.Shift{}, rules.Report{}, rollbackOnly("write decision", err)
 	}
 	if err := tellReassigned(ctx, tx, c.rules.Tree(), s, taker, approverID); err != nil {
-		return roster.Shift{}, rules.Report{}, err
+		return roster.Shift{}, rules.Report{}, rollbackOnly("tell", err)
 	}
 	err = record(ctx, tx, audit.Person(approverID), "shift.reassigned", s, map[string]string{"holderId": s.HolderID},
 		map[string]string{"holderId": taker.ID, "reason": reason, "override": strconv.FormatBool(override)})
 	if err != nil {
-		return roster.Shift{}, rules.Report{}, err
+		return roster.Shift{}, rules.Report{}, rollbackOnly("record", err)
 	}
 	return after, report, nil
+}
+
+// expireFor expires listing l of shift s, locked and active, for approver
+// approverID, who reassigns s at now: its live requests are declined as
+// listing_expired, each with a request.declined record by the approver,
+// as an approval records those it declines. The approver is the actor, so
+// they are not told, even when l was routed to them (AC-40).
+func expireFor(ctx context.Context, tx pgx.Tx, approverID string, l Listing, s roster.Shift, now time.Time) error {
+	requests, err := Requests(ctx, tx, l.ID)
+	if err != nil {
+		return err
+	}
+	if _, err := closeListing(ctx, tx, audit.Person(approverID), l, s, EventExpire, DeclinedExpired, now); err != nil {
+		return err
+	}
+	for _, r := range requests {
+		if !r.State.Live() {
+			continue
+		}
+		if err := record(ctx, tx, audit.Person(approverID), "request.declined", s,
+			map[string]string{"requestId": r.ID, "state": string(r.State)},
+			map[string]string{"requestId": r.ID, "state": string(RequestDeclined), "reason": DeclinedExpired}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // tellReassigned tells the old holder of shift s, as it was before, the
@@ -287,4 +315,18 @@ func tellReassigned(ctx context.Context, tx pgx.Tx, tree *org.Tree, s roster.Shi
 	}
 	_, err := notice.About(ctx, tx, notice.KindShiftReassigned, s.ID, without(unique(told), approverID))
 	return err
+}
+
+// rollbackOnly wraps err, from step op of a change that has already
+// written, so that KeepsWrites never tells the caller to commit it: a
+// refusal KeepsWrites keeps is wrapped with %v, losing its identity, and
+// any other error, such as ErrAlreadyDecided, keeps it. Nil stays nil.
+func rollbackOnly(op string, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case KeepsWrites(err):
+		return fmt.Errorf("reassign: %s: %v", op, err) // %v on purpose: the writes before must roll back
+	}
+	return fmt.Errorf("reassign: %s: %w", op, err)
 }
