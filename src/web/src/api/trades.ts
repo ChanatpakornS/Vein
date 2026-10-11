@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useChange } from './admin';
 import { ApiError, api, unwrap } from './client';
 import { noticeKeys } from './notices';
+import type { Session } from './client';
 import type { components } from './schema';
 import { isID, veinKeys } from './veins';
 
@@ -10,6 +11,10 @@ export type RuleResult = components['schemas']['RuleResult'];
 export type Listing = components['schemas']['Listing'];
 export type TradeRequest = components['schemas']['TradeRequest'];
 export type Trade = components['schemas']['Trade'];
+export type Approval = components['schemas']['Approval'];
+export type Decision = components['schemas']['Decision'];
+export type Candidate = components['schemas']['Candidate'];
+type Permission = components['schemas']['Permission'];
 
 // tradeKeys are the query keys of trading's data (Plan 8). Every change
 // reloads them all, with the listing views and the notices, so that a
@@ -17,6 +22,9 @@ export type Trade = components['schemas']['Trade'];
 export const tradeKeys = {
   all: ['trades'] as const,
   panel: (shiftId: string) => ['trades', 'panel', shiftId] as const,
+  approvals: ['trades', 'approvals'] as const,
+  decision: (listingId: string) => ['trades', 'decision', listingId] as const,
+  candidates: (shiftId: string) => ['trades', 'candidates', shiftId] as const,
 };
 
 // changed are the keys a trade's change reloads beside tradeKeys.all.
@@ -88,6 +96,134 @@ export function usePick() {
       ),
     changed,
   );
+}
+
+// useApprovals is the approver's queue (AC-18, AC-33); enabled waits for
+// the session to say they approve.
+export function useApprovals(enabled = true) {
+  return useQuery({
+    queryKey: tradeKeys.approvals,
+    queryFn: async () => unwrap(await api.GET('/approvals')),
+    enabled,
+  });
+}
+
+// useDecision is a listing as its approver decides it, each request routed
+// to them rechecked (AC-36 to AC-39). Asking declines a request no longer
+// eligible, and it names staff, so the cache drops it with its screen.
+export function useDecision(listingId: string) {
+  return useQuery({
+    queryKey: tradeKeys.decision(listingId),
+    queryFn: async () =>
+      unwrap(await api.GET('/listings/{id}/decision', { params: { path: { id: listingId } } })),
+    enabled: isID(listingId),
+    gcTime: 0,
+  });
+}
+
+// Approve is an approval of a listing's request, with an override and its
+// reason where a check needs one (AC-36, AC-37).
+export type Approve = { listingId: string; requestId: string; override?: boolean; reason?: string };
+
+// useApprove approves a request (AC-32, AC-36, AC-37).
+export function useApprove() {
+  return useChange(
+    tradeKeys.all,
+    async ({ listingId, ...body }: Approve) =>
+      unwrap(
+        await api.POST('/listings/{id}/approve', { params: { path: { id: listingId } }, body }),
+      ),
+    changed,
+  );
+}
+
+// Reject is a rejection of a pending release's picked request (AC-39).
+export type Reject = { listingId: string; requestId: string; reason?: string };
+
+// useReject rejects a pending release's picked request (AC-39).
+export function useReject() {
+  return useChange(
+    tradeKeys.all,
+    async ({ listingId, ...body }: Reject) =>
+      unwrap(
+        await api.POST('/listings/{id}/reject', { params: { path: { id: listingId } }, body }),
+      ),
+    changed,
+  );
+}
+
+// NewVacancy is an unassigned shift to post at a unit; its minimum rank is
+// the track's lowest when left out (AC-32).
+export type NewVacancy = { unitId: string; date: string; shiftTypeId: string; minRankId?: string };
+
+// usePostVacancy posts an unassigned shift at a unit, listed open (AC-32).
+export function usePostVacancy() {
+  return useChange(
+    tradeKeys.all,
+    async ({ unitId, ...body }: NewVacancy) =>
+      unwrap(await api.POST('/units/{id}/vacancies', { params: { path: { id: unitId } }, body })),
+    changed,
+  );
+}
+
+// useCandidates is who a shift inside its cutoff may be reassigned to,
+// each with their results (AC-40). It names staff, so the cache drops it
+// with its screen.
+export function useCandidates(shiftId: string) {
+  return useQuery({
+    queryKey: tradeKeys.candidates(shiftId),
+    queryFn: async () =>
+      unwrap(await api.GET('/shifts/{id}/candidates', { params: { path: { id: shiftId } } })),
+    enabled: isID(shiftId),
+    gcTime: 0,
+  });
+}
+
+// Reassign is a shift's emergency reassignment to a person, with a reason
+// (AC-40).
+export type Reassign = { shiftId: string; personId: string; reason: string; override?: boolean };
+
+// useReassign reassigns a shift inside its cutoff (AC-40).
+export function useReassign() {
+  return useChange(
+    tradeKeys.all,
+    async ({ shiftId, ...body }: Reassign) =>
+      unwrap(await api.POST('/shifts/{id}/reassign', { params: { path: { id: shiftId } }, body })),
+    changed,
+  );
+}
+
+// holds reports whether the session's person holds permission at some
+// unit, which decides what the app offers them; the API decides what they
+// may do.
+export function holds(session: Session | null | undefined, permission: Permission): boolean {
+  return session?.grants.some((g) => g.permissions.includes(permission)) ?? false;
+}
+
+// holdsAt reports whether the session's person holds permission at the
+// unit whose path from the root is path: a grant at a unit holds for its
+// whole subtree, and IDs compare regardless of case, as the API's do.
+export function holdsAt(
+  session: Session | null | undefined,
+  permission: Permission,
+  path: readonly { id: string }[],
+): boolean {
+  const ids = new Set(path.map((u) => u.id.toLowerCase()));
+  return (
+    session?.grants.some(
+      (g) => g.permissions.includes(permission) && ids.has(g.unitId.toLowerCase()),
+    ) ?? false
+  );
+}
+
+// decisionLink is the page where an approver decides listing id.
+export function decisionLink(id: string): string {
+  return `/approvals/decide?${new URLSearchParams({ listing: id }).toString()}`;
+}
+
+// reassignLink is the page where an approver reassigns shift id.
+export function reassignLink(id: string): string {
+  return `/shifts/reassign?${new URLSearchParams({ id }).toString()}`;
 }
 
 // reportOf is the report a refusal carries in its params, such as

@@ -1,9 +1,11 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../api/client';
 import {
+  reassignLink,
   reportOf,
   useCancelListing,
   usePick,
@@ -55,20 +57,26 @@ type Actions = {
 // came from is gone, such as a listing cancelled meanwhile. A change that
 // goes through moves focus to a line saying what happened. A shift whose
 // panel the API does not answer, beyond the person's reach, shows none.
+// Inside the cutoff, a person who may reassign the shift (mayReassign) is
+// led to reassign it (AC-40); the panel reads the clock once, when it
+// opens.
 export function TradePanel({
   shiftId,
   zone,
   holder,
   names,
+  mayReassign,
 }: {
   shiftId: string;
   zone: string;
   holder: boolean;
   names: Names;
+  mayReassign: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const trade = useTrade(shiftId);
   const titleId = useId();
+  const [openedAt] = useState(() => Date.now());
   const release = useRelease();
   const cancel = useCancelListing();
   const pick = usePick();
@@ -165,6 +173,11 @@ export function TradePanel({
             <ReleaseForm trade={tr} busy={busy} actions={actions} />
           ) : (
             <p>{t('trade.notListed')}</p>
+          )}
+          {mayReassign && new Date(tr.cutoffAt).getTime() <= openedAt && (
+            <Link href={reassignLink(shiftId)} className="self-start underline">
+              {t('trade.reassign')}
+            </Link>
           )}
         </>
       )}

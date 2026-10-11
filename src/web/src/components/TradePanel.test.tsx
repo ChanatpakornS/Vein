@@ -653,3 +653,53 @@ describe('AC-25 to AC-52 the trade panel, as it answers each change', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('This shift is already listed.');
   });
 });
+
+describe('AC-40 the trade panel inside the cutoff', () => {
+  beforeEach(() => {
+    setLanguage('en');
+  });
+
+  const past = '2020-01-01T08:00:00+07:00';
+
+  // reassigner serves Ann's morning's page to Paula, who may reassign shifts
+  // at unitId, with the trade panel the given one.
+  function reassigner(unitId: string, panel: ReturnType<typeof trade>) {
+    return serve({
+      'GET /api/v1/session': () =>
+        json(
+          session({
+            person: { id: '00000000-0000-4000-8000-000000000039', staffId: 'P0009', name: 'Paula' },
+            units: [ward.id],
+            grants: [{ unitId, permissions: ['shift.reassign'] }],
+          }),
+        ),
+      'GET /api/v1/units': () => json(units),
+      'GET /api/v1/tracks': () => json([nursing]),
+      'GET /api/v1/shift-types': () => json([morning]),
+      [`GET ${veinPath()}`]: () => json(detail()),
+      [`GET ${tradePath()}`]: () => json(panel),
+    });
+  }
+
+  it('AC-40 leads a person who may reassign shifts to reassign one inside its cutoff', async () => {
+    reassigner(medicine.id, trade({ cutoffAt: past }));
+    show();
+    expect(
+      await screen.findByRole('link', { name: 'Reassign this shift in an emergency' }),
+    ).toHaveAttribute('href', `/shifts/reassign?id=${annMorning.id}`);
+  });
+
+  it('AC-40 offers no reassignment before the cutoff', async () => {
+    reassigner(ward.id, trade({ cutoffAt: '2999-01-01T08:00:00+07:00' }));
+    show();
+    expect(await screen.findByText(/Trading stops at/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Reassign/ })).not.toBeInTheDocument();
+  });
+
+  it('AC-40 offers no reassignment to a person who may not reassign', async () => {
+    openAs(cat, { [`GET ${tradePath()}`]: () => json(trade({ cutoffAt: past })) });
+    show();
+    expect(await screen.findByText(/Trading stops at/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Reassign/ })).not.toBeInTheDocument();
+  });
+});

@@ -1,0 +1,167 @@
+'use client';
+
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useId, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useShiftTypes, useTracks, useUnits } from '../api/admin';
+import { useSession } from '../api/queries';
+import { holdsAt, usePostVacancy } from '../api/trades';
+import { unitPath, veinLink } from '../api/veins';
+import { ErrorMessage } from '../components/ErrorMessage';
+import { UnitSelect } from '../components/UnitSelect';
+import { useFocusOnError } from '../components/useFocusOnError';
+
+const field = 'rounded border border-slate-400 px-3 py-2';
+
+// VacancyScreen posts an unassigned shift (AC-32): a unit where the person
+// may post one, its date, a shift type that applies there, and its minimum
+// rank, by default the lowest of the type's track. It is listed open, for
+// eligible people to request; an approver's approval of a request is the
+// pick. What is missing is asked for without asking the API; posted, it
+// opens the shift. It waits for the session to know where the person may
+// post.
+export function VacancyScreen() {
+  const { t } = useTranslation();
+  const router = useRouter();
+  const session = useSession();
+  const units = useUnits();
+  const types = useShiftTypes();
+  const tracks = useTracks();
+  const post = usePostVacancy();
+  const [unitId, setUnitId] = useState('');
+  const [date, setDate] = useState('');
+  const [typeId, setTypeId] = useState('');
+  const [rankId, setRankId] = useState('');
+  const [missing, setMissing] = useState(false);
+  const ids = { date: useId(), type: useId(), rank: useId(), missing: useId() };
+  const alert = useRef<HTMLParagraphElement>(null);
+  useFocusOnError(post.error, () => alert.current);
+  const all = units.data ?? [];
+  const postable = all.filter((u) => holdsAt(session.data, 'vacancy.post', unitPath(all, u.id)));
+  // here are the chosen unit and the units above it, where a shift type
+  // applies to its shifts.
+  const here = new Set(unitPath(all, unitId).map((u) => u.id));
+  const typesHere = unitId
+    ? (types.data ?? []).filter((st) => !st.unitId || here.has(st.unitId))
+    : [];
+  const type = typesHere.find((st) => st.id === typeId);
+  const ranks = [...(tracks.data?.find((tr) => tr.id === type?.trackId)?.ranks ?? [])].sort(
+    (a, b) => a.level - b.level,
+  );
+  const error = session.error ?? units.error ?? types.error ?? tracks.error;
+  const loading = !error && (session.isPending || units.isPending || types.isPending);
+  return (
+    <section className="flex flex-col gap-4">
+      <Link href="/approvals" className="self-start underline">
+        {t('vacancy.back')}
+      </Link>
+      <h1 className="text-xl font-semibold">{t('vacancy.title')}</h1>
+      <ErrorMessage error={error} />
+      {loading && <p role="status">{t('app.loading')}</p>}
+      {!loading && !error && postable.length === 0 && <p>{t('vacancy.nowhere')}</p>}
+      {!loading && postable.length > 0 && (
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (post.isPending) {
+              return;
+            }
+            if (unitId === '' || date === '' || !type) {
+              setMissing(true);
+              return;
+            }
+            setMissing(false);
+            post.mutate(
+              { unitId, date, shiftTypeId: typeId, ...(rankId ? { minRankId: rankId } : {}) },
+              {
+                onSuccess: (posted) => {
+                  router.push(veinLink(posted.shift.id));
+                },
+              },
+            );
+          }}
+        >
+          <UnitSelect
+            label={t('vacancy.unit')}
+            units={postable}
+            value={unitId}
+            onChange={(id) => {
+              setUnitId(id);
+              setTypeId('');
+              setRankId('');
+            }}
+            none={t('vacancy.chooseUnit')}
+          />
+          <label htmlFor={ids.date} className="font-medium">
+            {t('vacancy.date')}
+          </label>
+          <input
+            id={ids.date}
+            type="date"
+            value={date}
+            onChange={(e) => {
+              setDate(e.target.value);
+            }}
+            className={field}
+          />
+          <label htmlFor={ids.type} className="font-medium">
+            {t('vacancy.type')}
+          </label>
+          <select
+            id={ids.type}
+            value={type ? typeId : ''}
+            onChange={(e) => {
+              setTypeId(e.target.value);
+              setRankId('');
+            }}
+            className={field}
+          >
+            <option value="">{t('vacancy.chooseType')}</option>
+            {typesHere.map((st) => (
+              <option key={st.id} value={st.id}>
+                {st.code} {st.label}
+              </option>
+            ))}
+          </select>
+          <label htmlFor={ids.rank} className="font-medium">
+            {t('vacancy.minRank')}
+          </label>
+          <select
+            id={ids.rank}
+            value={rankId}
+            onChange={(e) => {
+              setRankId(e.target.value);
+            }}
+            className={field}
+          >
+            <option value="">
+              {ranks[0]
+                ? t('vacancy.lowestRank', { rank: ranks[0].name })
+                : t('vacancy.lowestRankOfType')}
+            </option>
+            {ranks.slice(1).map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+          {missing && (
+            <p id={ids.missing} role="alert" className="text-red-700">
+              {t('vacancy.missing')}
+            </p>
+          )}
+          <ErrorMessage error={post.error} ref={alert} />
+          <button
+            type="submit"
+            disabled={post.isPending}
+            className="self-start rounded border border-slate-400 px-4 py-2 disabled:opacity-50"
+          >
+            {t('vacancy.post')}
+          </button>
+        </form>
+      )}
+    </section>
+  );
+}

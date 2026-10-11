@@ -17,8 +17,18 @@ export type Names = {
 // RuleReport shows a check's outcome, its symbol and words (AC-29: pass,
 // warnings, needs an override; AC-41: blocked), and, expandable, every
 // failing check with its limit and actual value (AC-25, AC-42). A blocked
-// or overridable report opens with its detail shown.
-export function RuleReport({ report, names }: { report: Report; names: Names }) {
+// or overridable report opens with its detail shown. An approver reads
+// another person's report (theirs), whose eligibility checks name that
+// person rather than the reader (AC-38, AC-40).
+export function RuleReport({
+  report,
+  names,
+  theirs = false,
+}: {
+  report: Report;
+  names: Names;
+  theirs?: boolean;
+}) {
   const { t } = useTranslation();
   const failing = report.results.filter((r) => !r.passed);
   return (
@@ -29,7 +39,7 @@ export function RuleReport({ report, names }: { report: Report; names: Names }) 
           <summary className="cursor-pointer text-sm">{t('trade.detail')}</summary>
           <ul className="ms-4 list-disc text-sm">
             {failing.map((r, i) => (
-              <li key={i}>{failureText(t, r, names)}</li>
+              <li key={i}>{failureText(t, r, names, theirs)}</li>
             ))}
           </ul>
         </details>
@@ -41,15 +51,17 @@ export function RuleReport({ report, names }: { report: Report; names: Names }) 
 // failureText is one failing check in words, with its actual value and its
 // limit: an eligibility check by what failed, its values named, any other
 // by its rule, a shift-type quota with its codes, and for the holder when
-// it is the holder's (the quotas).
-function failureText(t: TFunction, r: RuleResult, names: Names): string {
+// it is the holder's (the quotas). An eligibility check of theirs reads
+// trade.theirCheck rather than the reader's trade.check.
+function failureText(t: TFunction, r: RuleResult, names: Names, theirs: boolean): string {
+  const checks = theirs ? 'trade.theirCheck' : 'trade.check';
   const name = t(`trade.rule.${r.rule}`, { defaultValue: r.rule });
   const rule = r.rule === 'type_quota' && r.detail ? `${name} (${r.detail})` : name;
   const text =
     r.rule === 'eligibility'
       ? t('trade.failedCheck', {
           rule,
-          check: t(`trade.check.${r.detail ?? 'other'}`, { defaultValue: t('trade.check.other') }),
+          check: t(`${checks}.${r.detail ?? 'other'}`, { defaultValue: t(`${checks}.other`) }),
           actual: eligibilityValue(t, r.detail, r.actual, names),
           limit: eligibilityValue(t, r.detail, r.limit, names),
         })

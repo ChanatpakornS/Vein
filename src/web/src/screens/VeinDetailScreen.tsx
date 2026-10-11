@@ -7,6 +7,7 @@ import type { TFunction } from 'i18next';
 import { useShiftTypes, useTracks, useUnits, type ShiftType, type Track } from '../api/admin';
 import { ApiError } from '../api/client';
 import { useSession } from '../api/queries';
+import { holdsAt } from '../api/trades';
 import { dayLink, isID, unitPath, useVein, type VeinChange, type VeinEvent } from '../api/veins';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { ShiftBadge } from '../components/ShiftBadge';
@@ -19,7 +20,8 @@ import { formatDate, formatInstant, isDate, isTimeZone } from '../i18n/format';
 // rank, holder and status, the on-top amount of its listing, and its
 // history, oldest first, its trades' actions included; a published shift
 // has its trade panel (AC-25 to AC-30), once the session says whether the
-// reader holds it, with IDs compared regardless of case as the API does.
+// reader holds it, with IDs compared regardless of case as the API does,
+// and whether they may reassign it at its unit (AC-40).
 // Dates are in the reader's language, in Thai with Buddhist-era years
 // (AC-11); times are in the organisation's time zone (AC-57). A shift the
 // person may not see reads as one that does not exist, as the API answers
@@ -101,6 +103,11 @@ export function VeinDetailScreen() {
                 v.holder.id.toLowerCase() === session.data.person.id.toLowerCase()
               }
               names={{ units: units.data ?? [], tracks: tracks.data ?? [], trackId: v.trackId }}
+              mayReassign={holdsAt(
+                session.data,
+                'shift.reassign',
+                unitPath(units.data ?? [], v.unitId),
+              )}
             />
           )}
           <Link href={dayLink(v.date)} className="self-start underline">

@@ -727,6 +727,73 @@
     },
     "noReport": {
       "trade_blocked": "A rule does not allow this trade."
+    },
+    "reassign": "Reassign this shift in an emergency",
+    "theirCheck": {
+      "boundary": "outside their trading boundary",
+      "level": "above their unit's level",
+      "track": "another profession's shift",
+      "rank": "their rank is below the shift's minimum",
+      "other": "not eligible"
     }
+  },
+  "approvals": {
+    "home": "Back to home",
+    "title": "Approvals",
+    "notApprover": "You do not approve trades.",
+    "none": "Nothing is waiting for you.",
+    "release": "{{unit}} · {{holder}} → {{taker}}",
+    "vacancy_one": "{{unit}} · Vacancy · 1 request",
+    "vacancy_other": "{{unit}} · Vacancy · {{count}} requests",
+    "postVacancy": "Post a vacancy"
+  },
+  "decision": {
+    "back": "Back to approvals",
+    "title": "Decide a trade",
+    "notFound": "This listing does not exist, or it is not yours to decide.",
+    "vacancy": "A vacancy: approving a request gives it the shift.",
+    "release": "{{holder}} gives this shift.",
+    "none": "No request is waiting.",
+    "reason": "Reason (optional)",
+    "overrideReason": "Reason (needed to override)",
+    "noOverride": "A rule needs an override, which needs the Rule Override permission.",
+    "approve": "Approve",
+    "approveName": "Approve {{name}}",
+    "approveOverride": "Approve with override",
+    "approveOverrideName": "Approve {{name}} with override",
+    "reject": "Reject",
+    "approved": "Approved: {{name}} now holds the shift.",
+    "rejected": "Rejected: the shift is offered again.",
+    "shift": "Open the shift"
+  },
+  "vacancy": {
+    "back": "Back to approvals",
+    "title": "Post a vacancy",
+    "nowhere": "You may not post a vacancy at any unit.",
+    "unit": "Unit",
+    "chooseUnit": "Choose a unit",
+    "date": "Date",
+    "type": "Shift type",
+    "chooseType": "Choose a shift type",
+    "minRank": "Minimum rank",
+    "lowestRank": "Lowest rank ({{rank}})",
+    "lowestRankOfType": "The track's lowest rank",
+    "missing": "Choose a unit, a date and a shift type.",
+    "post": "Post the vacancy"
+  },
+  "reassign": {
+    "back": "Back to the shift",
+    "title": "Reassign a shift",
+    "holder": "Held by {{name}}",
+    "choose": "Who takes it",
+    "choosePerson": "Choose who takes the shift.",
+    "none": "No one can be reassigned this shift.",
+    "reason": "Reason",
+    "override": "A rule fails for this person: you override it.",
+    "overlap": "No override puts a person on two shifts at once.",
+    "outOfReach": "This person is out of the shift’s reach, which no override changes.",
+    "submit": "Reassign",
+    "submitOverride": "Reassign with override",
+    "done": "Reassigned: {{name}} now holds the shift."
   }
 }
