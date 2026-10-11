@@ -483,15 +483,8 @@ func listenAddr(getenv func(string) string) (string, error) {
 // trade.SweepEvery when unset, and 0 to turn the sweep off. It returns an
 // error naming the variable if it is not a duration or is negative.
 func sweepInterval(getenv func(string) string) (time.Duration, error) {
-	v := strings.TrimSpace(getenv("VEIN_SWEEP_INTERVAL"))
-	if v == "" {
-		return trade.SweepEvery, nil
-	}
-	d, err := time.ParseDuration(v)
-	if err != nil || d < 0 {
-		return 0, errors.New("VEIN_SWEEP_INTERVAL must be a duration, such as 1m, or 0 to turn the sweep off")
-	}
-	return d, nil
+	return interval(getenv, "VEIN_SWEEP_INTERVAL", trade.SweepEvery, 0,
+		"VEIN_SWEEP_INTERVAL must be a duration, such as 1m, or 0 to turn the sweep off")
 }
 
 // notifyInterval returns how often serve does the notification work
@@ -499,15 +492,8 @@ func sweepInterval(getenv func(string) string) (time.Duration, error) {
 // when unset, and 0 to turn the notifier off. It returns an error naming
 // the variable if it is not a duration or is negative.
 func notifyInterval(getenv func(string) string) (time.Duration, error) {
-	v := strings.TrimSpace(getenv("VEIN_NOTIFY_INTERVAL"))
-	if v == "" {
-		return notify.Every, nil
-	}
-	d, err := time.ParseDuration(v)
-	if err != nil || d < 0 {
-		return 0, errors.New("VEIN_NOTIFY_INTERVAL must be a duration, such as 30s, or 0 to turn the notifier off")
-	}
-	return d, nil
+	return interval(getenv, "VEIN_NOTIFY_INTERVAL", notify.Every, 0,
+		"VEIN_NOTIFY_INTERVAL must be a duration, such as 30s, or 0 to turn the notifier off")
 }
 
 // anonymiseInterval returns how often serve anonymises the staff
@@ -516,13 +502,22 @@ func notifyInterval(getenv func(string) string) (time.Duration, error) {
 // returns an error naming the variable if it is not a duration or is
 // negative.
 func anonymiseInterval(getenv func(string) string) (time.Duration, error) {
-	v := strings.TrimSpace(getenv("VEIN_ANONYMISE_INTERVAL"))
+	return interval(getenv, "VEIN_ANONYMISE_INTERVAL", pdpa.Every, 0,
+		"VEIN_ANONYMISE_INTERVAL must be a duration, such as 1h, or 0 to turn the anonymiser off")
+}
+
+// interval returns how often serve runs a job, from the variable name: a
+// Go duration, def when unset, and 0 to turn the job off. It returns an
+// error with msg if the value is not a duration, is negative, or is
+// positive but under least.
+func interval(getenv func(string) string, name string, def, least time.Duration, msg string) (time.Duration, error) {
+	v := strings.TrimSpace(getenv(name))
 	if v == "" {
-		return pdpa.Every, nil
+		return def, nil
 	}
 	d, err := time.ParseDuration(v)
-	if err != nil || d < 0 {
-		return 0, errors.New("VEIN_ANONYMISE_INTERVAL must be a duration, such as 1h, or 0 to turn the anonymiser off")
+	if err != nil || d < 0 || (d > 0 && d < least) {
+		return 0, errors.New(msg)
 	}
 	return d, nil
 }

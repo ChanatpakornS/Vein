@@ -427,3 +427,128 @@ func TestAC61AnonymiseOrgsCarriesOnPastAFailure(t *testing.T) {
 		}
 	})
 }
+
+// AC-61: the anonymiser refuses an interval that is not positive, which
+// would make its ticker panic, logs why, and runs no round.
+func TestAC61StartAnonymiserRefusesANonPositiveInterval(t *testing.T) {
+	for _, interval := range []time.Duration{0, -time.Second} {
+		t.Run(fmt.Sprintf("AC-61/refuses %v", interval), func(t *testing.T) {
+			var logs syncBuffer
+			var calls atomic.Int32
+			due := func(ctx context.Context, now time.Time) ([]string, error) {
+				calls.Add(1)
+				return nil, nil
+			}
+			wait := pdpa.StartAnonymiser(context.Background(), nil, interval, time.Now, due,
+				slog.New(slog.NewTextHandler(&logs, nil)))
+			stopped := make(chan struct{})
+			go func() { wait(); close(stopped) }()
+			select {
+			case <-stopped:
+			case <-time.After(5 * time.Second):
+				t.Fatal("wait did not return for a refused interval")
+			}
+			if calls.Load() != 0 {
+				t.Errorf("the anonymiser ran %d rounds, want none", calls.Load())
+			}
+			if out := logs.String(); !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "interval") {
+				t.Errorf("logs = %q, want an error about the interval", out)
+			}
+		})
+	}
+}
+
+// AC-61: a shutdown in the middle of an organisation commits what that
+// organisation erased, records the organisations it skips, and logs only
+// the round's real failures.
+func TestAC61AShutdownMidRoundKeepsItsErasures(t *testing.T) {
+	yearOn := time.Now().AddDate(1, 0, 1)
+	erased := func(t *testing.T, f fixture) bool {
+		t.Helper()
+		return f.count(t, "SELECT count(*) FROM persons WHERE id = $1 AND erased_at IS NOT NULL") == 1
+	}
+	t.Run("AC-61/a cancel in the middle of an organisation commits its erasures", func(t *testing.T) {
+		pool := testdb.New(t)
+		a, b := newFixture(t, pool), newFixture(t, pool)
+		a.deactivate(t, a.ann)
+		b.deactivate(t, b.ann)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		pdpa.ReplaceAnonymiseLapsed(t, func(ctx context.Context, tx pgx.Tx, now time.Time) (int, error) {
+			n, err := pdpa.AnonymiseLapsed(ctx, tx, now)
+			cancel()
+			return n, err
+		})
+		n, err := pdpa.AnonymiseOrgs(ctx, pool, yearOn, []string{a.org.ID, b.org.ID})
+		if n != 1 {
+			t.Errorf("anonymised %d, want 1", n)
+		}
+		if !erased(t, a) || erased(t, b) {
+			t.Errorf("erased: first organisation's Ann %v, second's %v; want only the first's", erased(t, a), erased(t, b))
+		}
+		if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "stopped before organisation "+b.org.ID) {
+			t.Errorf("error = %v, want it stopped before organisation %s", err, b.org.ID)
+		}
+	})
+	t.Run("AC-61/an organisation that does not finish after a cancel is a failure", func(t *testing.T) {
+		pool := testdb.New(t)
+		a := newFixture(t, pool)
+		a.deactivate(t, a.ann)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		pdpa.SetFinishFor(t, 50*time.Millisecond)
+		pdpa.ReplaceAnonymiseLapsed(t, func(ctx context.Context, tx pgx.Tx, now time.Time) (int, error) {
+			n, err := pdpa.AnonymiseLapsed(ctx, tx, now)
+			cancel()
+			<-ctx.Done()
+			return n, err
+		})
+		n, err := pdpa.AnonymiseOrgs(ctx, pool, yearOn, []string{a.org.ID})
+		if n != 0 || erased(t, a) {
+			t.Errorf("anonymised %d, Ann erased %v; want the unfinished organisation rolled back", n, erased(t, a))
+		}
+		if err == nil || errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "did not finish") ||
+			!strings.Contains(err.Error(), a.org.ID) {
+			t.Errorf("error = %v, want a failure to log, not a cancellation, naming organisation %s", err, a.org.ID)
+		}
+	})
+	t.Run("AC-61/a round that overlaps shutdown logs its real failures", func(t *testing.T) {
+		pool := testdb.New(t)
+		a, b, c := newFixture(t, pool), newFixture(t, pool), newFixture(t, pool)
+		for _, f := range []fixture{a, b, c} {
+			f.deactivate(t, f.ann)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		failure := errors.New("one organisation would not erase")
+		var calls atomic.Int32
+		pdpa.ReplaceAnonymiseLapsed(t, func(ctx context.Context, tx pgx.Tx, now time.Time) (int, error) {
+			if calls.Add(1) == 1 {
+				return 0, failure
+			}
+			n, err := pdpa.AnonymiseLapsed(ctx, tx, now)
+			cancel()
+			return n, err
+		})
+		var logs syncBuffer
+		due := func(ctx context.Context, now time.Time) ([]string, error) {
+			return []string{a.org.ID, b.org.ID, c.org.ID}, nil
+		}
+		wait := pdpa.StartAnonymiser(ctx, pool, time.Hour, func() time.Time { return yearOn }, due,
+			slog.New(slog.NewTextHandler(&logs, nil)))
+		wait()
+		out := logs.String()
+		if !strings.Contains(out, "level=ERROR") || !strings.Contains(out, failure.Error()) {
+			t.Errorf("logs = %q, want the first organisation's failure logged", out)
+		}
+		if strings.Contains(out, "context canceled") || strings.Contains(out, "stopped before") {
+			t.Errorf("logs = %q, want the shutdown left out", out)
+		}
+		if !strings.Contains(out, "count=1") {
+			t.Errorf("logs = %q, want the second organisation's erasure counted", out)
+		}
+		if erased(t, a) || !erased(t, b) || erased(t, c) {
+			t.Errorf("erased: %v, %v, %v; want only the second organisation's Ann", erased(t, a), erased(t, b), erased(t, c))
+		}
+	})
+}

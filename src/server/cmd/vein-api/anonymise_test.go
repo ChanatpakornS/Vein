@@ -18,6 +18,7 @@ func TestAC61AnonymiseIntervalIsReadFromVEIN_ANONYMISE_INTERVAL(t *testing.T) {
 		{"AC-61/unset, every hour", "", pdpa.Every},
 		{"AC-61/0 turns the anonymiser off", "0", 0},
 		{"AC-61/a duration", "15m", 15 * time.Minute},
+		{"AC-61/one second, the shortest", "1s", time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := anonymiseInterval(func(string) string { return tc.value })
@@ -34,14 +35,16 @@ func TestAC61AnonymiseIntervalIsReadFromVEIN_ANONYMISE_INTERVAL(t *testing.T) {
 			}
 		})
 	}
-	t.Run("AC-61/serve refuses a bad one at startup", func(t *testing.T) {
-		err := serveRefused(t, envOf(map[string]string{
-			"VEIN_DATABASE_URL":       "postgres://nobody@127.0.0.1:1/none",
-			"VEIN_ADDR":               "127.0.0.1:0",
-			"VEIN_ANONYMISE_INTERVAL": "yearly",
-		}))
-		if err == nil || !strings.Contains(err.Error(), "VEIN_ANONYMISE_INTERVAL") {
-			t.Errorf("serve = %v, want an error naming VEIN_ANONYMISE_INTERVAL", err)
-		}
-	})
+	for _, bad := range []string{"yearly"} {
+		t.Run("AC-61/serve refuses "+bad+" at startup", func(t *testing.T) {
+			err := serveRefused(t, envOf(map[string]string{
+				"VEIN_DATABASE_URL":       "postgres://nobody@127.0.0.1:1/none",
+				"VEIN_ADDR":               "127.0.0.1:0",
+				"VEIN_ANONYMISE_INTERVAL": bad,
+			}))
+			if err == nil || !strings.Contains(err.Error(), "VEIN_ANONYMISE_INTERVAL") {
+				t.Errorf("serve = %v, want an error naming VEIN_ANONYMISE_INTERVAL", err)
+			}
+		})
+	}
 }
