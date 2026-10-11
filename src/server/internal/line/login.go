@@ -1,6 +1,6 @@
 // Package line links people's LINE accounts (AC-09): the consent flow with
-// LINE Login, and the links it makes. Sending messages through LINE comes
-// with notifications (Plans 5 and 9).
+// LINE Login, and the links it makes; and sends them messages through the
+// Messaging API (Messenger, AC-47), which internal/push uses.
 package line
 
 import (
