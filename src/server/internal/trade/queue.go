@@ -15,21 +15,31 @@ import (
 )
 
 // Queue returns the listings awaiting a decision that are routed to
-// approver approverID (AC-18's approvals queue, AC-33, AC-34): each
-// pending release whose routing, leaving out its holder and its picked
-// requester, reaches them, and each open vacancy with a live request whose
-// routing does. Soonest shift first. It reads without locking.
+// approver approverID (AC-18's approvals queue, AC-33, AC-34), as Approve
+// routes each decision: a pending release whose routing, leaving out its
+// holder and its picked requester, reaches them; and an open vacancy with
+// an active request whose routing, leaving out that request's requester,
+// does. Only listings of published rosters are queued, as only those can
+// be decided. Soonest shift first. It reads without locking.
 func Queue(ctx context.Context, tx pgx.Tx, approverID string) ([]Listing, error) {
 	if err := db.CheckID(approverID); err != nil {
 		return nil, fmt.Errorf("queue: %w", err)
 	}
+	// takers is the picked requester of a release, or the requester of each
+	// active request of a vacancy.
 	rows, err := tx.Query(ctx, `
 		SELECT l.id::text, l.shift_id::text, l.kind, l.listed_by::text, coalesce(l.on_top, 0), coalesce(l.reason, ''), l.state,
 		       coalesce(l.picked_request_id::text, ''), l.created_at, l.closed_at,
-		       s.unit_id::text, coalesce(s.holder_id::text, ''), coalesce(r.requester_id::text, '')
+		       s.unit_id::text, coalesce(s.holder_id::text, ''),
+		       CASE WHEN l.kind = 'vacancy' THEN ARRAY(
+		           SELECT q.requester_id::text FROM trade_requests q
+		           WHERE q.org_id = l.org_id AND q.listing_id = l.id AND q.state = 'active' ORDER BY q.created_at, q.id)
+		       ELSE ARRAY(
+		           SELECT r.requester_id::text FROM trade_requests r WHERE r.org_id = l.org_id AND r.id = l.picked_request_id)
+		       END
 		FROM listings l
 		JOIN shifts s ON s.org_id = l.org_id AND s.id = l.shift_id
-		LEFT JOIN trade_requests r ON r.org_id = l.org_id AND r.id = l.picked_request_id
+		JOIN rosters ro ON ro.org_id = s.org_id AND ro.id = s.roster_id AND ro.status = 'published'
 		WHERE l.state = 'pending'
 		   OR (l.kind = 'vacancy' AND l.state = 'open' AND EXISTS (
 		       SELECT 1 FROM trade_requests q WHERE q.org_id = l.org_id AND q.listing_id = l.id AND q.state = 'active'))
@@ -38,14 +48,15 @@ func Queue(ctx context.Context, tx pgx.Tx, approverID string) ([]Listing, error)
 		return nil, fmt.Errorf("queue: %w", err)
 	}
 	type due struct {
-		l                         Listing
-		unitID, holder, requester string
+		l              Listing
+		unitID, holder string
+		takers         []string
 	}
 	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (due, error) {
 		var d due
 		var closed *time.Time // an active listing has none
 		err := row.Scan(&d.l.ID, &d.l.ShiftID, &d.l.Kind, &d.l.ListedBy, &d.l.OnTop, &d.l.Reason, &d.l.State, &d.l.PickedRequestID,
-			&d.l.CreatedAt, &closed, &d.unitID, &d.holder, &d.requester)
+			&d.l.CreatedAt, &closed, &d.unitID, &d.holder, &d.takers)
 		return d, err
 	})
 	if err != nil {
@@ -64,12 +75,18 @@ func Queue(ctx context.Context, tx pgx.Tx, approverID string) ([]Listing, error)
 	}
 	var out []Listing
 	for _, d := range all {
-		to, err := Route(tree, holders, d.unitID, d.holder, d.requester)
-		if err != nil {
-			return nil, err
+		if len(d.takers) == 0 {
+			d.takers = []string{""} // a pending release whose pick is gone: routed as no one's
 		}
-		if slices.ContainsFunc(to, func(id string) bool { return strings.EqualFold(id, approverID) }) {
-			out = append(out, d.l)
+		for _, taker := range d.takers {
+			to, err := Route(tree, holders, d.unitID, d.holder, taker)
+			if err != nil {
+				return nil, err
+			}
+			if slices.ContainsFunc(to, func(id string) bool { return strings.EqualFold(id, approverID) }) {
+				out = append(out, d.l)
+				break
+			}
 		}
 	}
 	return out, nil

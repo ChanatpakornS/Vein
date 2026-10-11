@@ -443,8 +443,9 @@ func TestDecisionRefusalsAnswerWithTheirCodes(t *testing.T) {
 	}
 }
 
-// keepsApproval, keepsRejection: a refused approval keeps what its recheck
-// or expiry wrote, and only then; a refused rejection keeps only an expiry.
+// trade.KeepsWrites, which approveListing keeps writes by, and
+// keepsRejection: a refused approval keeps what its recheck or expiry
+// wrote, and only then; a refused rejection keeps only an expiry.
 func TestDecisionsKeepWritesOnlyAfterTheRefusalsThatCarryThem(t *testing.T) {
 	for _, c := range []struct {
 		err             error
@@ -464,8 +465,8 @@ func TestDecisionsKeepWritesOnlyAfterTheRefusalsThatCarryThem(t *testing.T) {
 	} {
 		t.Run(c.err.Error(), func(t *testing.T) {
 			err := fmt.Errorf("wrapped: %w", c.err)
-			if got := keepsApproval(err); got != c.approve {
-				t.Errorf("keepsApproval = %v, want %v", got, c.approve)
+			if got := trade.KeepsWrites(err); got != c.approve {
+				t.Errorf("KeepsWrites = %v, want %v", got, c.approve)
 			}
 			if got := keepsRejection(err); got != c.reject {
 				t.Errorf("keepsRejection = %v, want %v", got, c.reject)

@@ -322,11 +322,13 @@ func Approve(ctx context.Context, tx pgx.Tx, approverID, listingID, requestID st
 	if err != nil {
 		return Listing{}, rules.Report{}, err
 	}
+	// Every refusal is above. From the hand-over on, every error goes
+	// through rollbackOnly, so the caller never commits half an approval.
 	if _, err := hand(ctx, tx, s, r.RequesterID, now); err != nil {
-		return Listing{}, rules.Report{}, err
+		return Listing{}, rules.Report{}, rollbackOnly("approve: hand", err)
 	}
 	if _, err := closeRequest(ctx, tx, r.ID, RequestApproved, "", now); err != nil {
-		return Listing{}, rules.Report{}, err
+		return Listing{}, rules.Report{}, rollbackOnly("approve: close request", err)
 	}
 	var declined []string
 	for _, x := range live {
@@ -334,13 +336,13 @@ func Approve(ctx context.Context, tx pgx.Tx, approverID, listingID, requestID st
 			continue
 		}
 		if _, err := closeRequest(ctx, tx, x.Request.ID, RequestDeclined, DeclinedTaken, now); err != nil {
-			return Listing{}, rules.Report{}, err
+			return Listing{}, rules.Report{}, rollbackOnly("approve: decline request", err)
 		}
 		declined = append(declined, x.Request.RequesterID)
 		if err := record(ctx, tx, audit.Person(approverID), "request.declined", s,
 			map[string]string{"requestId": x.Request.ID, "state": string(x.Request.State)},
 			map[string]string{"requestId": x.Request.ID, "state": string(RequestDeclined), "reason": DeclinedTaken}); err != nil {
-			return Listing{}, rules.Report{}, err
+			return Listing{}, rules.Report{}, rollbackOnly("approve: record decline", err)
 		}
 	}
 	before := l.State
@@ -348,32 +350,32 @@ func Approve(ctx context.Context, tx pgx.Tx, approverID, listingID, requestID st
 		UPDATE listings SET state = $2, picked_request_id = $3, closed_at = $4 WHERE id = $1 AND state = $5
 		RETURNING `+listingColumns, l.ID, to, r.ID, now, before))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Listing{}, rules.Report{}, ErrAlreadyDecided
+		return Listing{}, rules.Report{}, rollbackOnly("approve: listing", ErrAlreadyDecided)
 	}
 	if err != nil {
-		return Listing{}, rules.Report{}, fmt.Errorf("approve: %w", err)
+		return Listing{}, rules.Report{}, rollbackOnly("approve: listing", err)
 	}
 	if err := writeDecision(ctx, tx, decided{listing: l, shift: s, request: r, outcome: outcomeApproved, by: approverID,
 		reason: reason, override: override, report: *report, at: now}); err != nil {
-		return Listing{}, rules.Report{}, err
+		return Listing{}, rules.Report{}, rollbackOnly("approve: write decision", err)
 	}
 	if _, err := notice.About(ctx, tx, notice.KindTradeApproved, s.ID, nonEmpty([]string{s.HolderID, r.RequesterID})); err != nil {
-		return Listing{}, rules.Report{}, err
+		return Listing{}, rules.Report{}, rollbackOnly("approve: tell", err)
 	}
 	if _, err := notice.About(ctx, tx, notice.KindTradeDeclined, s.ID, declined); err != nil {
-		return Listing{}, rules.Report{}, err
+		return Listing{}, rules.Report{}, rollbackOnly("approve: tell declined", err)
 	}
 	// The approvers the trade was routed to, as Pick and MakeRequest routed
 	// it: those of the shift's unit, but for its holder and the taker.
 	routed, err := Approvers(ctx, tx, c.rules.Tree(), s.UnitID, s.HolderID, r.RequesterID)
 	if err != nil {
-		return Listing{}, rules.Report{}, err
+		return Listing{}, rules.Report{}, rollbackOnly("approve: route", err)
 	}
 	if _, err := notice.About(ctx, tx, notice.KindTradeApproved, s.ID, without(routed, approverID)); err != nil {
-		return Listing{}, rules.Report{}, err
+		return Listing{}, rules.Report{}, rollbackOnly("approve: tell approvers", err)
 	}
 	if err := tellHomeApprovers(ctx, tx, c.rules.Tree(), s, r.RequesterID, approverID, routed); err != nil {
-		return Listing{}, rules.Report{}, err
+		return Listing{}, rules.Report{}, rollbackOnly("approve: tell home approvers", err)
 	}
 	after := map[string]string{"listingId": l.ID, "state": string(to), "holderId": r.RequesterID, "requestId": r.ID,
 		"override": strconv.FormatBool(override)}
@@ -382,7 +384,7 @@ func Approve(ctx context.Context, tx pgx.Tx, approverID, listingID, requestID st
 	}
 	if err := record(ctx, tx, audit.Person(approverID), "listing.approved", s,
 		map[string]string{"listingId": l.ID, "state": string(before), "holderId": s.HolderID}, after); err != nil {
-		return Listing{}, rules.Report{}, err
+		return Listing{}, rules.Report{}, rollbackOnly("approve: record", err)
 	}
 	return approved, *report, nil
 }

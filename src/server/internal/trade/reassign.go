@@ -248,24 +248,24 @@ func Reassign(ctx context.Context, tx pgx.Tx, approverID, shiftID, takerID strin
 	// through rollbackOnly, so the caller never commits half a reassignment.
 	if listed {
 		if err := expireFor(ctx, tx, audit.Person(approverID), l, s, now); err != nil {
-			return roster.Shift{}, rules.Report{}, rollbackOnly("expire listing", err)
+			return roster.Shift{}, rules.Report{}, rollbackOnly("reassign: expire listing", err)
 		}
 	}
 	after, err := hand(ctx, tx, s, taker.ID, now)
 	if err != nil {
-		return roster.Shift{}, rules.Report{}, rollbackOnly("hand", err)
+		return roster.Shift{}, rules.Report{}, rollbackOnly("reassign: hand", err)
 	}
 	if err := writeDecision(ctx, tx, decided{shift: s, outcome: outcomeReassigned, by: approverID, taker: taker.ID,
 		reason: reason, override: override, report: report, at: now}); err != nil {
-		return roster.Shift{}, rules.Report{}, rollbackOnly("write decision", err)
+		return roster.Shift{}, rules.Report{}, rollbackOnly("reassign: write decision", err)
 	}
 	if err := tellReassigned(ctx, tx, c.rules.Tree(), s, taker, approverID); err != nil {
-		return roster.Shift{}, rules.Report{}, rollbackOnly("tell", err)
+		return roster.Shift{}, rules.Report{}, rollbackOnly("reassign: tell", err)
 	}
 	err = record(ctx, tx, audit.Person(approverID), "shift.reassigned", s, map[string]string{"holderId": s.HolderID},
 		map[string]string{"holderId": taker.ID, "reason": reason, "override": strconv.FormatBool(override)})
 	if err != nil {
-		return roster.Shift{}, rules.Report{}, rollbackOnly("record", err)
+		return roster.Shift{}, rules.Report{}, rollbackOnly("reassign: record", err)
 	}
 	return after, report, nil
 }
@@ -331,15 +331,16 @@ func tellReassigned(ctx context.Context, tx pgx.Tx, tree *org.Tree, s roster.Shi
 }
 
 // rollbackOnly wraps err, from step op of a change that has already
-// written, so that KeepsWrites never tells the caller to commit it: a
-// refusal KeepsWrites keeps is wrapped with %v, losing its identity, and
-// any other error, such as ErrAlreadyDecided, keeps it. Nil stays nil.
+// written, such as "approve: hand" or "reassign: hand", so that
+// KeepsWrites never tells the caller to commit it: a refusal KeepsWrites
+// keeps is wrapped with %v, losing its identity, and any other error, such
+// as ErrAlreadyDecided, keeps it. Nil stays nil.
 func rollbackOnly(op string, err error) error {
 	switch {
 	case err == nil:
 		return nil
 	case KeepsWrites(err):
-		return fmt.Errorf("reassign: %s: %v", op, err) // %v on purpose: the writes before must roll back
+		return fmt.Errorf("%s: %v", op, err) // %v on purpose: the writes before must roll back
 	}
-	return fmt.Errorf("reassign: %s: %w", op, err)
+	return fmt.Errorf("%s: %w", op, err)
 }
