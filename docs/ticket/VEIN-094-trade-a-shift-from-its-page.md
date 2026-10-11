@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 13)
 acs: [AC-21, AC-25, AC-26, AC-27, AC-28, AC-29, AC-30, AC-41, AC-52]
 deferred: []
 depends_on: [VEIN-093]
-status: dev
+status: done
 ---
 
 # VEIN-094 — Trade a shift from its page
@@ -88,56 +88,92 @@ The vein detail gains a trade panel, for a published shift.
 - A holder whose cutoff has passed sees "This shift is not offered for trade." beside "Trading stops at …" in the present tense.
 
 
+### Round 2
+
+**Commits:** `f51dba5` VEIN-094 fix: keep trade refusals when the listing goes, name eligibility values, wait for the session
+
+**Files:**
+- /home/user/Vein/src/web/src/components/TradePanel.tsx
+- /home/user/Vein/src/web/src/components/RuleReport.tsx
+- /home/user/Vein/src/web/src/components/TradePanel.test.tsx
+- /home/user/Vein/src/web/src/screens/VeinDetailScreen.tsx
+- /home/user/Vein/src/web/src/i18n/en.json, /home/user/Vein/src/web/src/i18n/th.json
+
+**Checks:** (all run this round)
+- In src/web: `pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:api && pnpm test:json && pnpm build` → exit 0. 50 files and 708 tests pass, including all 20 QA tests in TradePanel.qa.test.tsx, and the static export builds.
+- From the repo root: `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py ... --ticket VEIN-094 --check` → exit 0. Check: PASS, 9 of 9 ACs pass (Postgres at 55432 was already up).
+- Go was not touched, so no Go checks were run.
+
+**Feedback addressed:**
+- **Blocking 1 (QA AC-25):** `RuleReport` now takes a `names` prop (units, tracks and the shift's trackId), which `VeinDetailScreen` passes in. A failed eligibility check now reads `{{rule}}: {{check}} — {{actual}}, limit {{limit}}`. The values become names: rank level to the rank's name in the shift's track, track ID to the track's name, boundary or unit ID to the unit's name, and unit depth to "unit level N". Anything unknown shows as `?`. Thai and English both have the text. New tests cover track, boundary, level and the Thai text, and the QA test passes.
+- **Blocking 2 (QA AC-52 and review 1):** The five changes, their refusal, the `ErrorMessage` and the refusal's `RuleReport` now all live in `TradePanel`, which stays mounted. `ListingView` and `ReleaseForm` get the `actions` and `busy` as props. QA's three AC-52 tests pass. A new test covers `already_listed` when the refetch now shows a listing.
+- **Blocking 3 (review 2):** The panel renders only once `session.data` is loaded. Holder IDs are compared with `toLowerCase()` on both sides. New tests cover a delayed session (no requester view meanwhile) and an uppercase session ID.
+- **Review 3:** A Request with no checks to explain the refusal now uses `aria-disabled`, with `aria-describedby` pointing to a new `trade.cannotRequest` hint, and clicks on it do nothing. Where a "Your checks" report is shown, the button stays `disabled`. QA's AC-25 test asserts `toBeDisabled()` in that case.
+- **Review 4:** There is a `tabIndex={-1}` `role="status"` line in the panel. When a change succeeds, it shows `trade.done.{released,cancelled,picked,requested,withdrawn}` and takes focus. The loading line now has `role="status"`.
+- **Review 5:** A refusal with no report uses scope `trade.noReport`, so `trade_blocked` without a report reads "A rule does not allow this trade." with no pointer to checks.
+- **Review 6:** The release form's submit handler returns while a change is pending. A required reason of only spaces is now caught in the form: it shows "Please give a reason." as an alert, sets `aria-invalid`, focuses the field and makes no API call. QA's reason_required test still passes, now through this local check.
+- **Review 7:** New tests cover:
+  - a 401 `no_session` on a change: the session goes null and the panel is hidden
+  - a 404 on withdraw: the alert shows and the panel refetches
+  - a double submit of the release form and a double click on Request: one POST each
+  - focus after success, for both Request and Release
+
+  The developer-written eligibility test from round 1 was updated to the new wording.
+
+**Plan deviations:**
+- Where a report explains the refusal, Request keeps the native `disabled`, and `aria-disabled` is used only when no report is shown. This keeps QA's `toBeDisabled()` assertion valid and keeps the report as the explanation.
+- The blank-reason check reuses the existing `error.reason_required` text.
+
+No QA file was edited, nothing is held back, and there is no held diff.
+
+**Not done:** None.
+
 ## QA
 
-### Round 1
+### Round 2
 
-**Verdict:** FAIL
+**Verdict:** PASS
 
-Four of my acceptance tests fail, all on production code. The rest of the suite passes, and nothing outside this ticket broke.
+Both round-1 findings are fixed. The full web suite passes with nothing skipped, and the coverage check passes. My 4 tests that failed in round 1 now pass.
 
 **Commands:** (in /home/user/Vein/src/web, then the repo root)
 - `pnpm format:check` → exit 0
 - `pnpm lint` → exit 0
 - `pnpm typecheck` → exit 0
 - `pnpm check:api` → exit 0
-- `pnpm test:json` → exit 1 (694 tests: 690 pass, 4 fail, all 4 in my new file; 50 files; nothing skipped)
+- `pnpm test:json` → exit 0: 50 files, 708 tests, 708 pass. The JSON report shows 0 pending and 0 todo.
 - `pnpm build` → exit 0
-- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-094 --check` → exit 1 (Postgres at 127.0.0.1:55432 was already up)
+- I ran `TradePanel.qa.test.tsx` together with `TradePanel.test.tsx` 3 more times → 54/54 pass each time, so not flaky.
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-094 --check` → exit 0 (Postgres at 127.0.0.1:55432 was already up)
 
-**Tests added:** 20 tests in /home/user/Vein/src/web/src/components/TradePanel.qa.test.tsx, all under `VEIN-094 QA trade panel`. Commit `324f1ef`; only that file is committed, nothing pushed.
+**Tests added:** None this round. I found nothing in the ACs that no test proves, so nothing new is committed. My round-1 file, /home/user/Vein/src/web/src/components/TradePanel.qa.test.tsx (commit `324f1ef`, 20 tests), is unchanged at f51dba5.
 
 | AC | Tests | Result |
 |---|---|---|
-| AC-21 | `AC-21/no on-top row when the shift has no listing` | pass |
-| AC-25 | `AC-25/every failing check is listed, the passing ones are not` | pass |
-| AC-25 | `AC-25/a failed eligibility check shows its limit and actual value` | **fail** |
-| AC-26 | `AC-26/on-top at the limit 100000 is sent as a whole number`, `AC-26/on-top field off sends no on-top amount`, `AC-26/a refused reason_required shows in the reader's words`, `AC-26/after release the panel reloads and shows the listing open` | pass |
+| AC-21 | `VEIN-094 QA trade panel > AC-21/no on-top row when the shift has no listing`, plus the developer's AC-21 tests | pass |
+| AC-25 | `AC-25/a failed eligibility check shows its limit and actual value` (failed in round 1), `AC-25/every failing check is listed, the passing ones are not`, plus the developer's checks naming track, boundary, level and rank, and the Thai version | pass |
+| AC-26 | `AC-26/on-top at the limit 100000 is sent as a whole number`, `AC-26/on-top field off sends no on-top amount`, `AC-26/a refused reason_required shows in the reader's words`, `AC-26/after release the panel reloads and shows the listing open`, plus the developer's blank-reason and double-submit tests | pass |
 | AC-27 | `AC-27/no Offer button for a shift already listed` | pass |
-| AC-28 | `AC-28/after requesting, Cat sees her live request and no second Request`, `AC-28/a picked requester can still withdraw before approval`, `AC-28/no Request on a pending listing for someone without a request` | pass |
-| AC-29 | `AC-29/a warning request has expandable rule detail` | pass |
+| AC-28 | `AC-28/after requesting, Cat sees her live request and no second Request`, `AC-28/a picked requester can still withdraw before approval`, `AC-28/no Request on a pending listing for someone without a request`, plus the developer's double-click test | pass |
+| AC-29 | `AC-29/a warning request has expandable rule detail`, plus the developer's tests for waiting on the session and for an ID in a different case | pass |
 | AC-30 | `AC-30/after cancelling, the panel reloads and the listing is gone` | pass |
-| AC-41 | `AC-41/Override allows the holder to pick`, `AC-41/a pick refused with trade_blocked shows the failing checks`, `AC-41/Thai holder sees a refused release in Thai` | pass |
-| AC-52 | `AC-52/a pick after the requester withdrew says already decided and refreshes` | pass |
-| AC-52 | `AC-52/a request on a listing just cancelled says already decided with the refreshed view`, `AC-52/a withdrawal after approval says already decided with the refreshed view`, `AC-52/the holder's cancel after approval says already decided with the refreshed view` | **fail** (3) |
+| AC-41 | `AC-41/Override allows the holder to pick`, `AC-41/a pick refused with trade_blocked shows the failing checks`, `AC-41/Thai holder sees a refused release in Thai`, plus the developer's test for a `trade_blocked` refusal that carries no report | pass |
+| AC-52 | `AC-52/a pick after the requester withdrew says already decided and refreshes`, plus 3 tests that failed in round 1: `AC-52/a request on a listing just cancelled says already decided with the refreshed view`, `AC-52/a withdrawal after approval says already decided with the refreshed view`, `AC-52/the holder's cancel after approval says already decided with the refreshed view` | pass |
 
-The developer's 20 tests in `TradePanel.test.tsx` cover the other cases and all pass. The 4 failures were the same on 3 separate runs, so they are not flaky.
+**How the round-2 changes meet the ACs:**
+- **AC-25:** `RuleReport.tsx` now shows each eligibility failure's limit and actual value as names, using the organisation's units and tracks:
+  - rank: the rank name at that level in the shift's track
+  - track: the track name
+  - boundary: the unit name
+  - level: "unit level N"
+- **AC-52:** the changes and their refusal now live in `TradePanel`. The `already_decided` alert stays on screen when the refreshed view no longer has a listing.
+- `VeinDetailScreen.tsx` shows the panel only once the session has loaded, and compares the holder's ID ignoring case. The developer's tests cover both.
 
-**Blocking findings:**
-1. **AC-25** — The story says every failing check shows "its limit and actual value". For an eligibility failure the API sends them (rank: `limit:"2"`, `actual:"1"`; level: depths; track: track IDs; boundary: unit IDs), but `failureText` in `src/web/src/components/RuleReport.tsx` drops them for `rule === 'eligibility'`. The screen only shows "Eligibility: your rank is below the shift's minimum", with no limit and no actual value. The screen already loads the tracks and units, so the rank levels and IDs could be turned into names. The developer listed this as a follow-up, but it is inside AC-25 as written. — `AC-25/a failed eligibility check shows its limit and actual value`
-2. **AC-52** — The story says the second of two conflicting actions gets "already decided" with a refreshed view. When the conflict ends the listing (it is cancelled or approved), the refreshed `GET /shifts/{id}/trade` has no `listing`. `ListingView` unmounts, and the mutation hooks live inside it, so the `already_decided` alert is never shown. The user just sees "This shift is not offered for trade." with no reason why. This happens for:
-   - a request on a listing cancelled meanwhile
-   - a withdrawal after approval
-   - the holder's cancel after approval
+**Regressions:** None. All 708 tests pass, the developer's earlier tests included.
 
-   The alert only shows when the listing survives the refetch, which is the only case the developer's test covers. The cause is the mutation hooks and their error state being kept inside `ListingView` in `src/web/src/components/TradePanel.tsx`, rather than in `TradePanel`. — `AC-52/a request on a listing just cancelled says already decided with the refreshed view`, `AC-52/a withdrawal after approval says already decided with the refreshed view`, `AC-52/the holder's cancel after approval says already decided with the refreshed view`
+**Coverage check:** Check: PASS
 
-**Regressions:** None.
-
-**Coverage check:** Check: FAIL (VEIN-094 AC-25 fail; VEIN-094 AC-52 fail)
-
-**Line coverage:** not measured (the vitest run has no coverage reporter); no Go code changed in this ticket.
-
+**Line coverage:** not measured (the vitest run has no coverage reporter). No Go code changed in this ticket.
 
 ## Feedback
 
@@ -157,3 +193,12 @@ QA verdict: FAIL (324f1ef, 20 tests; 4 fail on production code). The code review
 - Review 6: the release form ignores a second submit while pending and checks a whitespace-only reason locally when a reason is required.
 - Review 7: add tests for a 401 and a 404 on a change, a double click while pending, and focus after success.
 
+### Round 2
+
+Verified by the orchestrator at `f51dba5`, with QA's round-2 report above (PASS; QA's four round-1 failures now pass). The three blocking items and the five ride-along items are fixed, with tests.
+
+- In src/web, `pnpm format:check`, `lint`, `typecheck`, `check:api`, `test:json` and `build` all exit 0 (708 tests)
+- `ac_coverage.py --ticket VEIN-094 --check` (QA's run): Check: PASS
+- No Go code changed
+
+No blocking items remain.
