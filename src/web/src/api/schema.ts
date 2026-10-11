@@ -887,7 +887,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** The audit log the caller may read, newest first, 50 at a time (AC-50): the events of every unit where they hold audit.view and the units below it, and, at the root, those of the whole organisation. ?unit= narrows it to one unit and those below, which needs audit.view there; ?from= and ?to=, YYYY-MM-DD in the organisation's time zone, inclusive, at most 42 days, default the last 7 days; ?action= one action or the family it begins, such as listing; ?before= the ID of the last event of the page before. A malformed action or event ID answers 400 bad_request, a bad range 422. */
+    /** The audit log the caller may read, newest first, 50 at a time (AC-50): the events of every unit where they hold audit.view and the units below it, and, at the root, those of the whole organisation. ?unit= narrows it to one unit and those below, which needs audit.view there; ?from= and ?to=, YYYY-MM-DD in the organisation's time zone, inclusive, at most 42 days, ?to= by default today and ?from= six days before ?to=; ?action= one action or the family it begins, such as listing; ?before= the ID of the last event of the page before, and one the caller cannot read gives an empty page. A malformed action or event ID answers 400 bad_request, a bad range 422. */
     get: operations['listAuditEvents'];
     put?: never;
     post?: never;

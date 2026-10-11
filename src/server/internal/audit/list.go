@@ -55,21 +55,22 @@ type Entry struct {
 }
 
 // List returns the events of the organisation tx is scoped to that q
-// names, newest first (AC-50). An event ID of Before that is not the
-// organisation's reads as no page, and a unit that is not as none.
+// names, newest first (AC-50). A unit or Before that is not an ID is
+// ErrInvalidQuery. A Before that names no event q could read, such as
+// another organisation's or one outside q's units, reads as no page, the
+// same whichever it is.
 func List(ctx context.Context, tx pgx.Tx, q Query) ([]Entry, error) {
 	if q.Limit < 1 || q.Limit > MaxListed || !q.To.After(q.From) ||
 		(q.Action != "" && !actionPrefix.MatchString(q.Action)) {
 		return nil, fmt.Errorf("list audit events: %w", ErrInvalidQuery)
 	}
-	units := make([]string, 0, len(q.Units))
 	for _, id := range q.Units {
-		if db.CheckID(id) == nil {
-			units = append(units, id)
+		if db.CheckID(id) != nil {
+			return nil, fmt.Errorf("list audit events: unit %q: %w", id, ErrInvalidQuery)
 		}
 	}
 	if q.Before != "" && db.CheckID(q.Before) != nil {
-		return nil, nil
+		return nil, fmt.Errorf("list audit events: before: %w", ErrInvalidQuery)
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT e.id::text, e.occurred_at, coalesce(e.actor_person_id::text, ''), e.actor_name, e.action,
@@ -78,11 +79,13 @@ func List(ctx context.Context, tx pgx.Tx, q Query) ([]Entry, error) {
 		FROM audit_events e
 		WHERE e.occurred_at >= $1 AND e.occurred_at < $2
 		  AND (e.scope_unit_id = ANY ($3::uuid[]) OR ($4 AND e.scope_unit_id IS NULL))
-		  AND ($5 = '' OR e.action = $5 OR e.action LIKE $5 || '.%')
+		  AND ($5 = '' OR e.action = $5 OR starts_with(e.action, $5 || '.'))
 		  AND (NULLIF($6, '') IS NULL
-		       OR (e.occurred_at, e.id) < (SELECT b.occurred_at, b.id FROM audit_events b WHERE b.id = NULLIF($6, '')::uuid))
+		       OR (e.occurred_at, e.id) < (SELECT b.occurred_at, b.id FROM audit_events b
+		                                   WHERE b.id = NULLIF($6, '')::uuid
+		                                     AND (b.scope_unit_id = ANY ($3::uuid[]) OR ($4 AND b.scope_unit_id IS NULL))))
 		ORDER BY e.occurred_at DESC, e.id DESC
-		LIMIT $7`, q.From, q.To, units, q.Unscoped, q.Action, q.Before, q.Limit)
+		LIMIT $7`, q.From, q.To, q.Units, q.Unscoped, q.Action, q.Before, q.Limit)
 	if err != nil {
 		return nil, fmt.Errorf("list audit events: %w", err)
 	}

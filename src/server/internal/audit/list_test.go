@@ -104,6 +104,33 @@ func TestAC50ListReadsTheEventsInScope(t *testing.T) {
 			t.Errorf("pages = %v, %v", actions(first), actions(next))
 		}
 	})
+	t.Run("AC-50/an action family is a literal prefix, _ no wildcard", func(t *testing.T) {
+		// As a LIKE pattern, list_ng.% would match listing.approved.
+		if got := list(t, audit.Query{Units: all, Unscoped: true, From: start, To: end, Action: "list_ng", Limit: 10}); len(got) != 0 {
+			t.Errorf("events = %v, want none", actions(got))
+		}
+	})
+	t.Run("AC-50/a page cursor outside the reader's scope reads nothing", func(t *testing.T) {
+		var newer, unscoped string
+		for _, e := range list(t, audit.Query{Units: all, Unscoped: true, From: start, To: end, Limit: 10}) {
+			switch e.Action {
+			case "shift.updated":
+				newer = e.ID
+			case "org.created":
+				unscoped = e.ID
+			}
+		}
+		// Both are newer than the ward's events, which a cursor that
+		// ignored the scope would page on to.
+		for _, before := range []string{newer, unscoped} {
+			if got := list(t, audit.Query{Units: []string{ward.ID}, From: start, To: end, Before: before, Limit: 10}); len(got) != 0 {
+				t.Errorf("before %s: events = %v, want none", before, actions(got))
+			}
+		}
+		if got := list(t, audit.Query{Units: []string{ward.ID}, Unscoped: true, From: start, To: end, Before: unscoped, Limit: 10}); !slices.Equal(actions(got), []string{"listing.approved", "listing.released"}) {
+			t.Errorf("before an organisation-wide event, read as unscoped: events = %v", actions(got))
+		}
+	})
 	t.Run("AC-50/a time range leaves out the rest", func(t *testing.T) {
 		if got := list(t, audit.Query{Units: all, Unscoped: true, From: end, To: end.Add(time.Hour), Limit: 10}); len(got) != 0 {
 			t.Errorf("events = %v, want none", actions(got))
@@ -121,6 +148,8 @@ func TestAC50ListReadsTheEventsInScope(t *testing.T) {
 			{Units: all, From: start, To: end, Limit: audit.MaxListed + 1},
 			{Units: all, From: end, To: start, Limit: 10},
 			{Units: all, From: start, To: end, Limit: 10, Action: "Listing"},
+			{Units: all, From: start, To: end, Limit: 10, Before: "nope"},
+			{Units: append([]string{"nope"}, all...), From: start, To: end, Limit: 10},
 		} {
 			testdb.InOrg(t, pool, o.ID, func(tx pgx.Tx) error {
 				if _, err := audit.List(ctx, tx, q); !errors.Is(err, audit.ErrInvalidQuery) {
