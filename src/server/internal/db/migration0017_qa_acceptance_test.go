@@ -64,15 +64,83 @@ func TestAC21Migration0017AuditTargetsIndex(t *testing.T) {
 			t.Errorf("valid %v ready %v unique %v method %s table %s", valid, ready, unique, method, table)
 		}
 	})
+	// Case 3 plans on a copy of audit_events that it fills itself, so the
+	// plan does not depend on the shared table's statistics (VEIN-098). On a
+	// young shared table, which other packages fill while this one runs, the
+	// planner's estimates for audit_events_target and audit_events_time tie,
+	// and it sometimes picks the smaller one. The copy has audit_events'
+	// columns, its other indexes under their own names, its tenant policy,
+	// and migration 0017's index from the migration's own statement.
 	t.Run("AC-21/case 3: audit.About's query, as the application role, uses the index", func(t *testing.T) {
-		for _, q := range []string{"SET LOCAL ROLE vein_app", "SET LOCAL enable_seqscan = off",
-			"SELECT set_config('app.org_id', '05500000-0000-4000-8000-0000000000aa', true)"} {
+		src, err := os.ReadFile("migrations/0017_audit_targets.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(src), "ON audit_events (") {
+			t.Fatalf("migration = %s", src)
+		}
+		target := strings.ReplaceAll(string(src), "ON audit_events (", "ON qa098_events (")
+		rows, err := tx.Query(ctx, `SELECT indexdef FROM pg_indexes
+			WHERE schemaname = 'public' AND tablename = 'audit_events' AND indexname <> 'audit_events_target'
+			ORDER BY indexname`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		others, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(others) == 0 {
+			t.Fatal("audit_events has no other index")
+		}
+		var policy string
+		if err := tx.QueryRow(ctx, `SELECT qual FROM pg_policies
+			WHERE schemaname = 'public' AND tablename = 'audit_events' AND policyname = 'tenant_isolation'`).Scan(&policy); err != nil {
+			t.Fatal(err)
+		}
+		setup := []string{"CREATE TEMP TABLE qa098_events (LIKE audit_events INCLUDING DEFAULTS) ON COMMIT DROP"}
+		for _, def := range others {
+			if !strings.Contains(def, " ON public.audit_events USING ") {
+				t.Fatalf("index definition = %s", def)
+			}
+			setup = append(setup, strings.Replace(def, " ON public.audit_events USING ", " ON qa098_events USING ", 1))
+		}
+		setup = append(setup,
+			target,
+			// Four organisations, each with 2000 events about 200 targets,
+			// half of them shifts, ten events each, in time order; the
+			// shift the query asks about is one of org ...aa's.
+			`INSERT INTO qa098_events (org_id, occurred_at, actor_kind, actor_name, action, target_type, target_id)
+			 SELECT ('05500000-0000-4000-8000-0000000000' || o.hex)::uuid,
+			        timestamptz '2026-01-01' + (k.n * interval '1 minute'),
+			        'system', 'Vein',
+			        CASE WHEN k.n % 2 = 0 THEN 'shift.created' ELSE 'roster.published' END,
+			        CASE WHEN k.n % 2 = 0 THEN 'shift' ELSE 'roster' END,
+			        ('05500000-0000-4000-8000-' || lpad(to_hex(k.n % 200 + 257), 12, '0'))::uuid
+			 FROM (VALUES ('aa'), ('ab'), ('ac'), ('ad')) AS o(hex), generate_series(0, 1999) AS k(n)`,
+			"ALTER TABLE qa098_events ENABLE ROW LEVEL SECURITY",
+			"CREATE POLICY tenant_isolation ON qa098_events USING ("+policy+") WITH CHECK ("+policy+")",
+			"GRANT SELECT ON qa098_events TO vein_app",
+			"ANALYZE qa098_events",
+			"SET LOCAL ROLE vein_app",
+			"SET LOCAL enable_seqscan = off",
+			"SELECT set_config('app.org_id', '05500000-0000-4000-8000-0000000000aa', true)",
+		)
+		for _, q := range setup {
 			if _, err := tx.Exec(ctx, q); err != nil {
-				t.Fatal(err)
+				t.Fatalf("%s: %v", q, err)
 			}
 		}
+		var n int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM qa098_events
+			WHERE target_type = 'shift' AND target_id = '05500000-0000-4000-8000-000000000101'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 10 {
+			t.Fatalf("the application role sees %d events about the shift; want 10, its own organisation's only", n)
+		}
 		plan := qa055Plan(t, tx, `SELECT id::text, occurred_at, actor_name, action, coalesce(before, '{}'), coalesce(after, '{}')
-			FROM audit_events
+			FROM qa098_events
 			WHERE target_type = 'shift' AND target_id = '05500000-0000-4000-8000-000000000101'
 			ORDER BY occurred_at, id`)
 		if !strings.Contains(plan, "audit_events_target") {
