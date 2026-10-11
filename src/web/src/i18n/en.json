@@ -756,6 +756,8 @@
     "none": "No request is waiting.",
     "reason": "Reason (optional)",
     "overrideReason": "Reason (needed to override)",
+    "reasonName": "Reason for {{name}} (optional)",
+    "overrideReasonName": "Reason for {{name}} (needed to override)",
     "noOverride": "A rule needs an override, which needs the Rule Override permission.",
     "approve": "Approve",
     "approveName": "Approve {{name}}",

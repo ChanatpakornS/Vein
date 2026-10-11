@@ -375,6 +375,8 @@ describe('AC-36 to AC-39 and AC-55 a decision', () => {
       await screen.findByText('A vacancy: approving a request gives it the shift.'),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Reason for Cat (optional)')).toBeInTheDocument();
+    expect(screen.getByLabelText('Reason for Dee (optional)')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Approve Dee' }));
     await screen.findByText('Approved: Dee now holds the shift.');
     expect(posts(seen).map((r) => r.body)).toEqual([{ requestId: deesRequest.id }]);
@@ -671,6 +673,25 @@ describe('AC-40 an emergency reassignment', () => {
       expect(done).toHaveFocus();
     });
     expect(posts(seen).map((r) => r.body)).toEqual([{ personId: dee.id, reason: 'Ann is sick' }]);
+  });
+
+  it('AC-40 names each candidate’s choice by their name, described by their checks', async () => {
+    reassignAs(['shift.reassign'], {
+      [candidatesPath]: () =>
+        json({
+          mayOverride: false,
+          candidates: [
+            { person: dee, report: pass },
+            { person: cat, report: blocked },
+          ],
+        }),
+    });
+    open();
+    const deeChoice = await screen.findByRole('radio', { name: 'Dee' });
+    expect(deeChoice).toHaveAccessibleDescription(expect.stringContaining('Every check passes'));
+    expect(screen.getByRole('radio', { name: 'Cat' })).toHaveAccessibleDescription(
+      expect.stringContaining('A rule does not allow it'),
+    );
   });
 
   it('AC-40 asks for a person and a reason without asking the API', async () => {

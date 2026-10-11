@@ -238,7 +238,13 @@ function RequestDecision({
       {decidable(d) && (
         <>
           <label htmlFor={ids.reason}>
-            {outcome === 'override' ? t('decision.overrideReason') : t('decision.reason')}
+            {outcome === 'override'
+              ? vacancy
+                ? t('decision.overrideReasonName', { name })
+                : t('decision.overrideReason')
+              : vacancy
+                ? t('decision.reasonName', { name })
+                : t('decision.reason')}
           </label>
           <textarea
             id={ids.reason}

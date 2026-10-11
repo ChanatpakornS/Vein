@@ -62,7 +62,13 @@ export function ReassignScreen() {
   const [reason, setReason] = useState('');
   const [missing, setMissing] = useState<'person' | 'reason' | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  const ids = { reason: useId(), missing: useId(), hint: useId() };
+  const ids = {
+    reason: useId(),
+    missing: useId(),
+    hint: useId(),
+    person: useId(),
+    report: useId(),
+  };
   const reasonField = useRef<HTMLTextAreaElement>(null);
   const alert = useRef<HTMLParagraphElement>(null);
   useFocusOnError(reassign.error, () => alert.current);
@@ -154,8 +160,10 @@ export function ReassignScreen() {
             <legend className="font-medium">{t('reassign.choose')}</legend>
             {c.candidates.length === 0 && <p>{t('reassign.none')}</p>}
             {c.candidates.map((x) => (
-              <label key={x.person.id} className="flex gap-2 py-2">
+              <div key={x.person.id} className="flex gap-2 py-2">
                 <input
+                  id={`${ids.person}-${x.person.id}`}
+                  aria-describedby={`${ids.report}-${x.person.id}`}
                   type="radio"
                   name="person"
                   value={x.person.id}
@@ -167,11 +175,15 @@ export function ReassignScreen() {
                     }
                   }}
                 />
-                <span className="flex flex-col gap-1">
-                  <span className="font-medium">{x.person.name}</span>
-                  <RuleReport report={x.report} names={names} theirs />
-                </span>
-              </label>
+                <div className="flex flex-col gap-1">
+                  <label htmlFor={`${ids.person}-${x.person.id}`} className="font-medium">
+                    {x.person.name}
+                  </label>
+                  <div id={`${ids.report}-${x.person.id}`}>
+                    <RuleReport report={x.report} names={names} theirs />
+                  </div>
+                </div>
+              </div>
             ))}
           </fieldset>
           {missing === 'person' && (
