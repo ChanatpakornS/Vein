@@ -28,8 +28,9 @@ const digestSettle = time.Minute
 
 // ErrNotDigested reports subscriptions DigestDue could not give a digest
 // to. Each was undone on its own, so the digests it gave the others stand:
-// the caller commits them and reports the error, and the next round tries
-// the failed subscriptions again, as their day is not recorded.
+// the caller commits them and reports the error. A failed subscription's
+// day is spent but its window kept, so it is not retried at every tick,
+// and what it would have listed comes in its next digest.
 var ErrNotDigested = errors.New("trade: some digests could not be given")
 
 // digestWindow is what every digest of one DigestDue looks at: the local
@@ -57,9 +58,12 @@ type digestWindow struct {
 // digestSettle.
 //
 // Each person's digest is given in a savepoint. One that fails is undone
-// on its own, its day not recorded, and the others go on: the error then
-// wraps ErrNotDigested and every person's error, and the count is of the
-// digests that stand. Any other error leaves tx to be rolled back.
+// on its own and the others go on. Its day is then recorded, with the
+// window it would have covered left where it was, so a subscription that
+// keeps failing is tried once a day, not at every tick, and its listings
+// roll into its next digest. The error then wraps ErrNotDigested and every
+// person's error, and the count is of the digests that stand. Any other
+// error leaves tx to be rolled back.
 func DigestDue(ctx context.Context, tx pgx.Tx, now time.Time) (int, error) {
 	return digestDue(ctx, tx, now, digest)
 }
@@ -104,6 +108,9 @@ func digestDue(ctx context.Context, tx pgx.Tx, now time.Time, one digestFunc) (i
 			if ctx.Err() != nil {
 				// The savepoint could not be rolled back, so tx is lost.
 				return n, fmt.Errorf("digest due: person %s: %w", d.PersonID, err)
+			}
+			if serr := notice.DigestSent(ctx, tx, d.PersonID, w.today, d.Since); serr != nil {
+				return n, fmt.Errorf("digest due: person %s: %w", d.PersonID, errors.Join(err, serr))
 			}
 			errs = append(errs, fmt.Errorf("person %s: %w", d.PersonID, err))
 			continue

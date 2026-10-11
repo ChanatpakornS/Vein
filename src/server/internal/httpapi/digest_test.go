@@ -39,11 +39,36 @@ func TestAC49APersonChoosesTheirDigestOverTheAPI(t *testing.T) {
 			}
 		})
 	}
-	for _, bad := range []digestBody{{Subscribed: true, SendAt: "25:00"}, {Subscribed: true}, {SendAt: "6pm"}} {
+	for _, bad := range []digestBody{{Subscribed: true, SendAt: "25:00"}, {Subscribed: true}, {Subscribed: true, SendAt: "6pm"}} {
 		t.Run("AC-49/refuses "+bad.SendAt, func(t *testing.T) {
 			expectError(t, c.do(http.MethodPut, "/api/v1/digest", bad), http.StatusUnprocessableEntity, "digest_time_invalid")
 		})
 	}
+	t.Run("AC-49/a body without subscribed is refused, and opts no one out", func(t *testing.T) {
+		c.mustDo(http.MethodPut, "/api/v1/digest", digestBody{Subscribed: true, SendAt: "07:30"}, http.StatusOK)
+		for _, body := range []any{
+			map[string]any{"sendAt": "07:30"},
+			map[string]any{"subscribed": nil, "sendAt": "07:30"},
+		} {
+			expectError(t, c.do(http.MethodPut, "/api/v1/digest", body), http.StatusBadRequest, "bad_request")
+		}
+		want := digestBody{Subscribed: true, SendAt: "07:30"}
+		if got := decodeBody[digestBody](t, c.mustDo(http.MethodGet, "/api/v1/digest", nil, http.StatusOK)); got != want {
+			t.Errorf("GET = %+v, want %+v", got, want)
+		}
+	})
+	t.Run("AC-49/opting out needs no time", func(t *testing.T) {
+		for _, body := range []any{
+			map[string]any{"subscribed": false},
+			map[string]any{"subscribed": false, "sendAt": "6pm"},
+		} {
+			c.mustDo(http.MethodPut, "/api/v1/digest", digestBody{Subscribed: true, SendAt: "07:30"}, http.StatusOK)
+			want := digestBody{SendAt: "18:00"}
+			if got := decodeBody[digestBody](t, c.mustDo(http.MethodPut, "/api/v1/digest", body, http.StatusOK)); got != want {
+				t.Errorf("PUT %v = %+v, want %+v", body, got, want)
+			}
+		}
+	})
 	t.Run("AC-49/without a session", func(t *testing.T) {
 		expectError(t, f.client(t).do(http.MethodGet, "/api/v1/digest", nil), http.StatusUnauthorized, "no_session")
 	})

@@ -220,7 +220,8 @@ func TestAC49AnInactivePersonGetsNoDigestAndTheDayIsRecorded(t *testing.T) {
 }
 
 // AC-49: one person's digest that fails is undone on its own: the others'
-// digests stand, and the failed one is tried again at the next round.
+// digests stand, and the failed one's day is spent but not its window, so
+// it is not retried at every tick and its listings come the next day.
 func TestAC49AFailedDigestLeavesTheOthersToStand(t *testing.T) {
 	f := newFixture(t)
 	f.in(t, func(ctx context.Context, tx pgx.Tx) error {
@@ -262,15 +263,22 @@ func TestAC49AFailedDigestLeavesTheOthersToStand(t *testing.T) {
 	if named, _ := f.digests(t, f.ann); len(named) != 0 {
 		t.Errorf("Ann's digests = %v, want hers undone", named)
 	}
-	if on := f.lastSentOn(t, f.ann); on != "" {
-		t.Errorf("Ann's last_sent_on = %q, want none, so the next round tries again", on)
-	}
-	if n := f.digestDue(t, at(1, 18)); n != 1 {
-		t.Errorf("the next DigestDue = %d, want Ann's", n)
-	}
-	if named, _ := f.digests(t, f.ann); len(named) != 1 || !slices.Equal(named[0], []string{cats}) {
-		t.Errorf("Ann's digests = %v, want Cat's shift", named)
-	}
+	t.Run("AC-49/the failed day is spent, so the next round does not retry it", func(t *testing.T) {
+		if on := f.lastSentOn(t, f.ann); on != "2026-11-01" {
+			t.Errorf("Ann's last_sent_on = %q, want 2026-11-01", on)
+		}
+		if n := f.digestDue(t, at(1, 18).Add(30*time.Second)); n != 0 {
+			t.Errorf("the next DigestDue the same day = %d, want 0", n)
+		}
+	})
+	t.Run("AC-49/the failed day's listings roll into the next digest", func(t *testing.T) {
+		if n := f.digestDue(t, at(2, 18)); n != 1 {
+			t.Errorf("DigestDue the next day = %d, want Ann's", n)
+		}
+		if named, _ := f.digests(t, f.ann); len(named) != 1 || !slices.Equal(named[0], []string{cats}) {
+			t.Errorf("Ann's digests = %v, want Cat's shift", named)
+		}
+	})
 }
 
 // AC-49: the person changes their digest time.
@@ -308,4 +316,39 @@ func TestAC49ThePersonChangesTheirDigestTime(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// AC-49: "new" is newly listed. A listing the person could not request
+// when it was listed, here because its shift was beyond the digest's 42
+// days, is not in a later digest once it becomes requestable: the
+// digest lists what was listed since the last one, as the ticket reads.
+func TestAC49ADigestListsOnlyNewlyListedNotNewlyRequestable(t *testing.T) {
+	f := newFixture(t)
+	f.in(t, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := rbac.Assign(ctx, tx, f.cat.ID, f.cat.HomeUnitID, rbac.RoleRef{Builtin: rbac.Staff}); err != nil {
+			return err
+		}
+		return notice.Subscribe(ctx, tx, f.cat.ID, notice.DefaultDigestAt, time.Time{})
+	})
+	far := f.shift(t, f.ward, f.ann, f.morning, 20)
+	if _, err := f.release(t, f.ann, far, trade.Offer{}, at(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	f.passes(t, 2*time.Minute)
+	// On 15 September the 20th of November is beyond the 42 days.
+	early := time.Date(2026, time.September, 15, 18, 0, 0, 0, bangkok)
+	if n := f.digestDue(t, early); n != 0 {
+		t.Fatalf("DigestDue on 15 September = %d, want 0: the 20th is too far ahead", n)
+	}
+	near := f.shift(t, f.ward, f.ann, f.morning, 10)
+	if _, err := f.release(t, f.ann, near, trade.Offer{}, at(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	f.passes(t, 2*time.Minute)
+	if n := f.digestDue(t, at(1, 18)); n != 1 {
+		t.Fatalf("DigestDue on 1 November = %d, want 1: Cat's", n)
+	}
+	if named, _ := f.digests(t, f.cat); len(named) != 1 || !slices.Equal(named[0], []string{near}) {
+		t.Errorf("Cat's digests = %v, want only the 10th, newly listed, not the 20th, newly requestable", named)
+	}
 }

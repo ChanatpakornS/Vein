@@ -871,7 +871,7 @@ export interface paths {
     };
     /** Whether the caller opted in to the daily digest of new listings and vacancies they can book, and when it comes, HH:MM in the organisation's time zone, 18:00 unless they changed it (AC-49) */
     get: operations['getDigest'];
-    /** Opt in to the daily digest at sendAt, change its time, or opt out (AC-49). A sendAt that is not HH:MM, 00:00 to 23:59, answers 422 digest_time_invalid, even when opting out. */
+    /** Opt in to the daily digest at sendAt, change its time, or opt out (AC-49). subscribed is required: a body without it answers 400 bad_request. To opt in, a sendAt that is not HH:MM, 00:00 to 23:59, answers 422 digest_time_invalid; opting out ignores sendAt. */
     put: operations['setDigest'];
     post?: never;
     delete?: never;
@@ -1617,6 +1617,11 @@ export interface components {
     Digest: {
       subscribed: boolean;
       sendAt: string;
+    };
+    SetDigest: {
+      subscribed: boolean;
+      /** @description Required to opt in or change the time; ignored when opting out. */
+      sendAt?: string;
     };
     Notifications: {
       unread: number;
@@ -3426,7 +3431,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        'application/json': components['schemas']['Digest'];
+        'application/json': components['schemas']['SetDigest'];
       };
     };
     responses: {
