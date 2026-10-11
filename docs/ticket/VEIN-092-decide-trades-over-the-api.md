@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 11)
 acs: [AC-32, AC-33, AC-36, AC-37, AC-38, AC-39, AC-40, AC-55, AC-58]
 deferred: []
 depends_on: [VEIN-091]
-status: todo
+status: dev
 ---
 
 # VEIN-092 — Decide trades over the API
