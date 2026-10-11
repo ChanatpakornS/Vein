@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 13)
 acs: [AC-21, AC-25, AC-26, AC-27, AC-28, AC-29, AC-30, AC-41, AC-52]
 deferred: []
 depends_on: [VEIN-093]
-status: qa
+status: dev
 ---
 
 # VEIN-094 — Trade a shift from its page
@@ -90,8 +90,70 @@ The vein detail gains a trade panel, for a published shift.
 
 ## QA
 
-Pending.
+### Round 1
+
+**Verdict:** FAIL
+
+Four of my acceptance tests fail, all on production code. The rest of the suite passes, and nothing outside this ticket broke.
+
+**Commands:** (in /home/user/Vein/src/web, then the repo root)
+- `pnpm format:check` → exit 0
+- `pnpm lint` → exit 0
+- `pnpm typecheck` → exit 0
+- `pnpm check:api` → exit 0
+- `pnpm test:json` → exit 1 (694 tests: 690 pass, 4 fail, all 4 in my new file; 50 files; nothing skipped)
+- `pnpm build` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-094 --check` → exit 1 (Postgres at 127.0.0.1:55432 was already up)
+
+**Tests added:** 20 tests in /home/user/Vein/src/web/src/components/TradePanel.qa.test.tsx, all under `VEIN-094 QA trade panel`. Commit `324f1ef`; only that file is committed, nothing pushed.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-21 | `AC-21/no on-top row when the shift has no listing` | pass |
+| AC-25 | `AC-25/every failing check is listed, the passing ones are not` | pass |
+| AC-25 | `AC-25/a failed eligibility check shows its limit and actual value` | **fail** |
+| AC-26 | `AC-26/on-top at the limit 100000 is sent as a whole number`, `AC-26/on-top field off sends no on-top amount`, `AC-26/a refused reason_required shows in the reader's words`, `AC-26/after release the panel reloads and shows the listing open` | pass |
+| AC-27 | `AC-27/no Offer button for a shift already listed` | pass |
+| AC-28 | `AC-28/after requesting, Cat sees her live request and no second Request`, `AC-28/a picked requester can still withdraw before approval`, `AC-28/no Request on a pending listing for someone without a request` | pass |
+| AC-29 | `AC-29/a warning request has expandable rule detail` | pass |
+| AC-30 | `AC-30/after cancelling, the panel reloads and the listing is gone` | pass |
+| AC-41 | `AC-41/Override allows the holder to pick`, `AC-41/a pick refused with trade_blocked shows the failing checks`, `AC-41/Thai holder sees a refused release in Thai` | pass |
+| AC-52 | `AC-52/a pick after the requester withdrew says already decided and refreshes` | pass |
+| AC-52 | `AC-52/a request on a listing just cancelled says already decided with the refreshed view`, `AC-52/a withdrawal after approval says already decided with the refreshed view`, `AC-52/the holder's cancel after approval says already decided with the refreshed view` | **fail** (3) |
+
+The developer's 20 tests in `TradePanel.test.tsx` cover the other cases and all pass. The 4 failures were the same on 3 separate runs, so they are not flaky.
+
+**Blocking findings:**
+1. **AC-25** — The story says every failing check shows "its limit and actual value". For an eligibility failure the API sends them (rank: `limit:"2"`, `actual:"1"`; level: depths; track: track IDs; boundary: unit IDs), but `failureText` in `src/web/src/components/RuleReport.tsx` drops them for `rule === 'eligibility'`. The screen only shows "Eligibility: your rank is below the shift's minimum", with no limit and no actual value. The screen already loads the tracks and units, so the rank levels and IDs could be turned into names. The developer listed this as a follow-up, but it is inside AC-25 as written. — `AC-25/a failed eligibility check shows its limit and actual value`
+2. **AC-52** — The story says the second of two conflicting actions gets "already decided" with a refreshed view. When the conflict ends the listing (it is cancelled or approved), the refreshed `GET /shifts/{id}/trade` has no `listing`. `ListingView` unmounts, and the mutation hooks live inside it, so the `already_decided` alert is never shown. The user just sees "This shift is not offered for trade." with no reason why. This happens for:
+   - a request on a listing cancelled meanwhile
+   - a withdrawal after approval
+   - the holder's cancel after approval
+
+   The alert only shows when the listing survives the refetch, which is the only case the developer's test covers. The cause is the mutation hooks and their error state being kept inside `ListingView` in `src/web/src/components/TradePanel.tsx`, rather than in `TradePanel`. — `AC-52/a request on a listing just cancelled says already decided with the refreshed view`, `AC-52/a withdrawal after approval says already decided with the refreshed view`, `AC-52/the holder's cancel after approval says already decided with the refreshed view`
+
+**Regressions:** None.
+
+**Coverage check:** Check: FAIL (VEIN-094 AC-25 fail; VEIN-094 AC-52 fail)
+
+**Line coverage:** not measured (the vitest run has no coverage reporter); no Go code changed in this ticket.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+QA verdict: FAIL (324f1ef, 20 tests; 4 fail on production code). The code review found 7 items: 1 matches QA's AC-52 failure, 1 more blocks, and 5 ride along.
+
+**Blocking**
+1. QA AC-25: an eligibility failure shows which check failed but not its limit and actual value, though the API sends them (rank levels, unit depths, track IDs, unit IDs). Show both, turned into names (rank, track, unit) with the tracks and units the screen already loads. QA's test `AC-25/a failed eligibility check shows its limit and actual value` must pass.
+2. QA AC-52 and review 1: when a conflicting action ends the listing (cancelled, approved), the refetch has no listing, `ListingView` unmounts with its mutations, and the `already_decided` alert never shows. Keep the mutations and their error in `TradePanel`, which stays mounted, and render the alert and any report there. QA's three AC-52 tests must pass.
+3. Review 2: the holder view depends on the session, so while it loads (or if it fails) the holder sees the requester view. Render the panel only once the session has loaded, and compare IDs case-insensitively as the server does.
+
+**Ride along**
+- Review 3: a refused Request with no report to show is a plain disabled button with no reason. Use `aria-disabled` with a short hint (new `trade.cannotRequest` in Thai and English), keeping the "Your checks" report where it exists.
+- Review 4: after a successful action, move focus to a status line that says what happened (one text per action, Thai and English), and give the loading line `role="status"`.
+- Review 5: `trade_blocked` with no report says "see the checks below" over nothing; use a text scoped to the no-report case.
+- Review 6: the release form ignores a second submit while pending and checks a whitespace-only reason locally when a reason is required.
+- Review 7: add tests for a 401 and a 404 on a change, a double click while pending, and focus after success.
+
