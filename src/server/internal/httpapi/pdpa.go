@@ -19,11 +19,16 @@ func getMyData(c *call) (int, any, error) {
 }
 
 // getPersonData answers everything Vein holds about a person (AC-61), for
-// someone who holds people.manage at their home unit to hand them when
-// they ask, and records who exported it in person.data_exported.
+// someone who holds people.manage at their home unit, and covers every role
+// the person is assigned (AC-06), to hand them when they ask, and records
+// who exported it in person.data_exported. It is also how a deactivated
+// person, who cannot sign in, gets their data until they are erased.
 func getPersonData(c *call) (int, any, error) {
 	p, err := c.managedPerson()
 	if err != nil {
+		return 0, nil, err
+	}
+	if err := c.checkCoversAssigned(p.ID); err != nil {
 		return 0, nil, err
 	}
 	d, err := pdpa.Export(c.ctx, c.tx, p.ID, c.now)
@@ -38,13 +43,18 @@ func getPersonData(c *call) (int, any, error) {
 }
 
 // erasePerson erases a person's data (AC-61), as pdpa.Erase does, for
-// someone who holds people.manage at their home unit, and answers the
-// person as the people list shows them. An active person is 409
-// person_active: they are deactivated first. Erasing a person erased
-// before changes nothing and records nothing.
+// someone who holds people.manage at their home unit and covers every role
+// the person is assigned (AC-06), read from their assignments as they are
+// inactive, and answers the person as the people list shows them. An
+// active person is 409 person_active: they are deactivated first. Erasing
+// a person erased before answers 200 the same, changes nothing and records
+// nothing.
 func erasePerson(c *call) (int, any, error) {
 	p, err := c.managedPerson()
 	if err != nil {
+		return 0, nil, err
+	}
+	if err := c.checkCoversAssigned(p.ID); err != nil {
 		return 0, nil, err
 	}
 	if _, err := pdpa.Erase(c.ctx, c.tx, audit.Person(c.principal.PersonID), p.ID); err != nil {

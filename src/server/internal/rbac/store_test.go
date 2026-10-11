@@ -3,6 +3,7 @@ package rbac_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -200,6 +201,29 @@ func TestAC06AssignmentsGrantTheirPermissionsOverTheSubtree(t *testing.T) {
 			}
 			if len(g) != 0 {
 				t.Errorf("GrantsOf an inactive person = %+v, want none", g)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("AC-06/an inactive person's assignments still give their grants", func(t *testing.T) {
+		err := testdb.InOrgRolledBack(t, pool, s.org.ID, func(tx pgx.Tx) error {
+			active, err := rbac.GrantsOf(ctx, tx, s.ann.ID)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "UPDATE persons SET active = false WHERE id = $1", s.ann.ID); err != nil {
+				return err
+			}
+			g, err := rbac.AssignedGrantsOf(ctx, tx, s.ann.ID)
+			if err != nil {
+				return err
+			}
+			if len(active) == 0 || fmt.Sprint(g) != fmt.Sprint(active) {
+				t.Errorf("AssignedGrantsOf an inactive person = %+v, want %+v", g, active)
 			}
 			return nil
 		})

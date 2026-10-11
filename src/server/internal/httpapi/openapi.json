@@ -233,7 +233,7 @@
         "operationId": "getPersonData",
         "x-vein-access": "permitted",
         "x-vein-permission": "people.manage",
-        "summary": "Everything Vein holds about a person (AC-61), to hand them when they ask: their row, units, roles, LINE link, digest, shifts, listings, requests, notices and the audit events they made; never a password's hash, a code or a session. Needs people.manage at their home unit (403 forbidden); a person who is not the organisation's answers 404 not_found. Records person.data_exported.",
+        "summary": "Everything Vein holds about a person (AC-61), to hand them when they ask: their row, units, roles, LINE link, digest, shifts, listings, requests, the trade decisions they took, gave or took a shift in, notices, and the audit events they made or that are about them; never a password's hash, a code or a session. A deactivated person cannot sign in to getMyData, so until they are erased this is the only way they get their data. Needs people.manage at their home unit, and cover of every role they are assigned, active or not (AC-06) (403 forbidden); a person who is not the organisation's answers 404 not_found. Records person.data_exported.",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
         "responses": {
           "200": { "description": "The person's data", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PersonalData" } } } },
@@ -248,7 +248,7 @@
         "operationId": "erasePerson",
         "x-vein-access": "permitted",
         "x-vein-permission": "people.manage",
-        "summary": "Erase a person's data (AC-61): delete their password and codes, sessions, LINE link, digest, roles and notices, clear the reasons they wrote on their listings, and anonymise their name and staff ID, so rosters and trades keep their shape; the audit log keeps the names it holds, and records person.erased. Needs people.manage at their home unit (403 forbidden). An active person answers 409 person_active: deactivate them first. Erasing a person erased before changes nothing.",
+        "summary": "Erase a person's data (AC-61): delete their password and codes, sessions, LINE link, digest, roles and notices, clear the reasons they wrote on their listings, replace those they wrote deciding a trade with (erased), and anonymise their name and staff ID, so rosters and trades keep their shape; the audit log keeps the names it holds, and records person.erased. Needs people.manage at their home unit, and cover of every role they are assigned, though they are inactive (AC-06) (403 forbidden). An active person answers 409 person_active: deactivate them first. Erasing a person erased before answers 200 with the person, changes nothing and records no event.",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
         "responses": {
           "200": { "description": "The person, erased", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PersonDetail" } } } },
@@ -263,7 +263,7 @@
       "get": {
         "operationId": "getMyData",
         "x-vein-access": "member",
-        "summary": "Everything Vein holds about the signed-in person (AC-61), as getPersonData answers it, for them to download.",
+        "summary": "Everything Vein holds about the signed-in person (AC-61), as getPersonData answers it, for them to download. A deactivated person cannot sign in: they get their data through someone who manages people (getPersonData) until they are erased.",
         "responses": {
           "200": { "description": "Your data", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PersonalData" } } } },
           "401": { "$ref": "#/components/responses/Error" }
@@ -1390,7 +1390,7 @@
       "PersonalData": {
         "type": "object",
         "description": "Everything Vein holds about a person (AC-61). Times are UTC.",
-        "required": ["exportedAt", "person", "units", "roles", "shifts", "listings", "requests", "notices", "actions"],
+        "required": ["exportedAt", "person", "units", "roles", "shifts", "listings", "requests", "decisions", "notices", "actions"],
         "properties": {
           "exportedAt": { "type": "string", "format": "date-time" },
           "person": {
@@ -1416,8 +1416,9 @@
           "shifts": { "type": "array", "items": { "type": "object", "required": ["date", "unit", "code", "startsAt", "endsAt", "holds", "rostered"], "properties": { "date": { "type": "string", "format": "date" }, "unit": { "type": "string" }, "code": { "type": "string" }, "startsAt": { "type": "string", "format": "date-time" }, "endsAt": { "type": "string", "format": "date-time" }, "holds": { "type": "boolean" }, "rostered": { "type": "boolean" } } } },
           "listings": { "type": "array", "items": { "$ref": "#/components/schemas/PersonalTrade" } },
           "requests": { "type": "array", "items": { "$ref": "#/components/schemas/PersonalTrade" } },
+          "decisions": { "type": "array", "description": "The trade decisions the person took as an approver (asDecider), or gave (asHolder) or took (asTaker) a shift in. reason is the decider's.", "items": { "type": "object", "required": ["date", "unit", "outcome", "asDecider", "asHolder", "asTaker", "override", "decidedAt"], "properties": { "date": { "type": "string", "format": "date" }, "unit": { "type": "string" }, "outcome": { "type": "string" }, "asDecider": { "type": "boolean" }, "asHolder": { "type": "boolean" }, "asTaker": { "type": "boolean" }, "reason": { "type": "string" }, "override": { "type": "boolean" }, "decidedAt": { "type": "string", "format": "date-time" } } } },
           "notices": { "type": "array", "items": { "type": "object", "required": ["kind", "createdAt", "pushState"], "properties": { "kind": { "type": "string" }, "createdAt": { "type": "string", "format": "date-time" }, "readAt": { "type": "string", "format": "date-time" }, "pushState": { "type": "string" } } } },
-          "actions": { "type": "array", "items": { "type": "object", "required": ["at", "action", "target"], "properties": { "at": { "type": "string", "format": "date-time" }, "action": { "type": "string" }, "target": { "type": "string" } } } }
+          "actions": { "type": "array", "description": "The audit events the person made (made is true) and those about them, whose target is the person, such as a role given them, their deactivation or their erasure. Who made an event about them is not said.", "items": { "type": "object", "required": ["at", "action", "target", "made"], "properties": { "at": { "type": "string", "format": "date-time" }, "action": { "type": "string" }, "target": { "type": "string" }, "made": { "type": "boolean" } } } }
         }
       },
       "PersonalTrade": {

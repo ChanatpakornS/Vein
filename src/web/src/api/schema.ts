@@ -198,7 +198,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Everything Vein holds about a person (AC-61), to hand them when they ask: their row, units, roles, LINE link, digest, shifts, listings, requests, notices and the audit events they made; never a password's hash, a code or a session. Needs people.manage at their home unit (403 forbidden); a person who is not the organisation's answers 404 not_found. Records person.data_exported. */
+    /** Everything Vein holds about a person (AC-61), to hand them when they ask: their row, units, roles, LINE link, digest, shifts, listings, requests, the trade decisions they took, gave or took a shift in, notices, and the audit events they made or that are about them; never a password's hash, a code or a session. A deactivated person cannot sign in to getMyData, so until they are erased this is the only way they get their data. Needs people.manage at their home unit, and cover of every role they are assigned, active or not (AC-06) (403 forbidden); a person who is not the organisation's answers 404 not_found. Records person.data_exported. */
     get: operations['getPersonData'];
     put?: never;
     post?: never;
@@ -217,7 +217,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Erase a person's data (AC-61): delete their password and codes, sessions, LINE link, digest, roles and notices, clear the reasons they wrote on their listings, and anonymise their name and staff ID, so rosters and trades keep their shape; the audit log keeps the names it holds, and records person.erased. Needs people.manage at their home unit (403 forbidden). An active person answers 409 person_active: deactivate them first. Erasing a person erased before changes nothing. */
+    /** Erase a person's data (AC-61): delete their password and codes, sessions, LINE link, digest, roles and notices, clear the reasons they wrote on their listings, replace those they wrote deciding a trade with (erased), and anonymise their name and staff ID, so rosters and trades keep their shape; the audit log keeps the names it holds, and records person.erased. Needs people.manage at their home unit, and cover of every role they are assigned, though they are inactive (AC-06) (403 forbidden). An active person answers 409 person_active: deactivate them first. Erasing a person erased before answers 200 with the person, changes nothing and records no event. */
     post: operations['erasePerson'];
     delete?: never;
     options?: never;
@@ -232,7 +232,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Everything Vein holds about the signed-in person (AC-61), as getPersonData answers it, for them to download. */
+    /** Everything Vein holds about the signed-in person (AC-61), as getPersonData answers it, for them to download. A deactivated person cannot sign in: they get their data through someone who manages people (getPersonData) until they are erased. */
     get: operations['getMyData'];
     put?: never;
     post?: never;
@@ -1265,6 +1265,20 @@ export interface components {
       }[];
       listings: components['schemas']['PersonalTrade'][];
       requests: components['schemas']['PersonalTrade'][];
+      /** @description The trade decisions the person took as an approver (asDecider), or gave (asHolder) or took (asTaker) a shift in. reason is the decider's. */
+      decisions: {
+        /** Format: date */
+        date: string;
+        unit: string;
+        outcome: string;
+        asDecider: boolean;
+        asHolder: boolean;
+        asTaker: boolean;
+        reason?: string;
+        override: boolean;
+        /** Format: date-time */
+        decidedAt: string;
+      }[];
       notices: {
         kind: string;
         /** Format: date-time */
@@ -1273,11 +1287,13 @@ export interface components {
         readAt?: string;
         pushState: string;
       }[];
+      /** @description The audit events the person made (made is true) and those about them, whose target is the person, such as a role given them, their deactivation or their erasure. Who made an event about them is not said. */
       actions: {
         /** Format: date-time */
         at: string;
         action: string;
         target: string;
+        made: boolean;
       }[];
     };
     PersonalTrade: {

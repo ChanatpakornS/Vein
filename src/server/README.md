@@ -276,7 +276,7 @@ With Docker, `docker compose down -v` resets everything.
 | `internal/org` | Organisations, the unit tree, trading boundaries, settings and the setup checklist |
 | `internal/track` | Profession tracks and rank ladders |
 | `internal/people` | Staff and unit memberships, and applying an import |
-| `internal/pdpa` | A person's data under PDPA (AC-61): exporting it, erasing it, and anonymising staff deactivated a year ago |
+| `internal/pdpa` | A person's data under PDPA (AC-61): exporting it, erasing it, and anonymising staff deactivated a year ago. A deactivated person cannot sign in, so until they are erased they get their export only through someone who manages people (`GET /api/v1/people/{id}/data`) |
 | `internal/sheet` | Reading the first sheet of an `.xlsx` file within set bounds, which both imports share |
 | `internal/staffimport` | Reading an `.xlsx` staff list and matching its tracks, ranks and units |
 | `internal/roster` | Rosters and shifts: months, shift times in the organisation's time zone, the checks a shift passes, and what an import does |
@@ -549,7 +549,9 @@ hold it to.
    missing: 404 `not_found`.
 3. Creating, assigning or removing a role also calls
    `Grants.CheckGrantable`, and inviting a person `Grants.CheckCovers`, so
-   no one gives, takes away or resets more than they hold.
+   no one gives, takes away or resets more than they hold. Exporting or
+   erasing a person's data checks cover of the roles they are assigned
+   (`rbac.AssignedGrantsOf`), as an inactive person holds none.
 4. Record every change in the audit log with `call.record`, in the
    request's transaction (AC-50), with IDs and display names only.
 5. Return the package's errors. `errors.go` maps each one a handler may

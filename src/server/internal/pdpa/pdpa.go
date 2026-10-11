@@ -16,11 +16,16 @@ import (
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/audit"
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 )
 
 // ErasedName is the name an erased person's row keeps; the app shows its
 // own word for it.
 const ErasedName = "(erased)"
+
+// ErasedReason replaces the reasons an erased person wrote as a decider: a
+// reassignment or an override must keep one (trade_decisions_reason_required).
+const ErasedReason = "(erased)"
 
 // Lapse is how long after their deactivation Vein anonymises a person.
 const Lapse = "1 year"
@@ -35,17 +40,18 @@ var vein = audit.Actor{Kind: audit.ActorSystem, Name: "Vein"}
 // Data is everything Vein holds about a person, as Export gathers it. Times
 // are UTC; the app shows them in the organisation's time zone.
 type Data struct {
-	ExportedAt time.Time    `json:"exportedAt"`
-	Person     PersonData   `json:"person"`
-	Units      []UnitData   `json:"units"`
-	Roles      []RoleData   `json:"roles"`
-	LINE       *LINEData    `json:"line,omitempty"`
-	Digest     *DigestData  `json:"digest,omitempty"`
-	Shifts     []ShiftData  `json:"shifts"`
-	Listings   []TradeData  `json:"listings"`
-	Requests   []TradeData  `json:"requests"`
-	Notices    []NoticeData `json:"notices"`
-	Actions    []ActionData `json:"actions"`
+	ExportedAt time.Time      `json:"exportedAt"`
+	Person     PersonData     `json:"person"`
+	Units      []UnitData     `json:"units"`
+	Roles      []RoleData     `json:"roles"`
+	LINE       *LINEData      `json:"line,omitempty"`
+	Digest     *DigestData    `json:"digest,omitempty"`
+	Shifts     []ShiftData    `json:"shifts"`
+	Listings   []TradeData    `json:"listings"`
+	Requests   []TradeData    `json:"requests"`
+	Decisions  []DecisionData `json:"decisions"`
+	Notices    []NoticeData   `json:"notices"`
+	Actions    []ActionData   `json:"actions"`
 }
 
 // PersonData is the person's own row.
@@ -111,6 +117,21 @@ type TradeData struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
+// DecisionData is a trade decision the person took as an approver, or
+// gave or took a shift in, with the shift's date and unit. Reason is the
+// decider's.
+type DecisionData struct {
+	Date      string    `json:"date"`
+	Unit      string    `json:"unit"`
+	Outcome   string    `json:"outcome"`
+	AsDecider bool      `json:"asDecider"`
+	AsHolder  bool      `json:"asHolder"`
+	AsTaker   bool      `json:"asTaker"`
+	Reason    string    `json:"reason,omitempty"`
+	Override  bool      `json:"override"`
+	DecidedAt time.Time `json:"decidedAt"`
+}
+
 // NoticeData is a notice the person got.
 type NoticeData struct {
 	Kind      string     `json:"kind"`
@@ -119,17 +140,22 @@ type NoticeData struct {
 	PushState string     `json:"pushState"`
 }
 
-// ActionData is an audit event the person made.
+// ActionData is an audit event the person made (Made), or one about them:
+// whose target is their person row, such as a role given them, their
+// deactivation or their erasure. Who made an event about them is left out,
+// as that is another person's data.
 type ActionData struct {
 	At     time.Time `json:"at"`
 	Action string    `json:"action"`
 	Target string    `json:"target"`
+	Made   bool      `json:"made"`
 }
 
 // Export returns everything Vein holds about person personID of the
 // organisation tx is scoped to, at now (AC-61): their row, units, roles,
-// LINE link, digest, shifts, listings, requests, notices and the audit
-// events they made. Secrets are not data about the person and are left
+// LINE link, digest, shifts, listings, requests, the trade decisions they
+// took, gave or took a shift in, notices, and the audit events they made or
+// that are about them (ActionData). Secrets are not data about the person and are left
 // out: a password's hash, codes and sessions; whether they have a password
 // is said. A person who is not the organisation's, or an ID that is not a
 // UUID, returns an error wrapping db.ErrNotFound.
@@ -215,6 +241,17 @@ func Export(ctx context.Context, tx pgx.Tx, personID string, now time.Time) (Dat
 		}); err != nil {
 		return Data{}, err
 	}
+	if d.Decisions, err = collect(ctx, tx, `
+		SELECT s.shift_date::text, u.name, d.outcome, d.decided_by = $1, coalesce(d.holder_id = $1, false), d.taker_id = $1,
+		       coalesce(d.reason, ''), d.override, d.decided_at
+		FROM trade_decisions d JOIN shifts s ON s.org_id = d.org_id AND s.id = d.shift_id
+		JOIN units u ON u.org_id = s.org_id AND u.id = s.unit_id
+		WHERE d.decided_by = $1 OR d.holder_id = $1 OR d.taker_id = $1 ORDER BY d.decided_at, d.id`, personID,
+		func(r pgx.CollectableRow, x *DecisionData) error {
+			return r.Scan(&x.Date, &x.Unit, &x.Outcome, &x.AsDecider, &x.AsHolder, &x.AsTaker, &x.Reason, &x.Override, &x.DecidedAt)
+		}); err != nil {
+		return Data{}, err
+	}
 	if d.Notices, err = collect(ctx, tx, `
 		SELECT kind, created_at, read_at, push_state FROM notifications WHERE person_id = $1 ORDER BY created_at, id`, personID,
 		func(r pgx.CollectableRow, x *NoticeData) error {
@@ -223,8 +260,9 @@ func Export(ctx context.Context, tx pgx.Tx, personID string, now time.Time) (Dat
 		return Data{}, err
 	}
 	if d.Actions, err = collect(ctx, tx, `
-		SELECT occurred_at, action, target_label FROM audit_events WHERE actor_person_id = $1 ORDER BY occurred_at, id`, personID,
-		func(r pgx.CollectableRow, x *ActionData) error { return r.Scan(&x.At, &x.Action, &x.Target) }); err != nil {
+		SELECT occurred_at, action, target_label, coalesce(actor_person_id = $1, false) FROM audit_events
+		WHERE actor_person_id = $1 OR (target_type = 'person' AND target_id = $1) ORDER BY occurred_at, id`, personID,
+		func(r pgx.CollectableRow, x *ActionData) error { return r.Scan(&x.At, &x.Action, &x.Target, &x.Made) }); err != nil {
 		return Data{}, err
 	}
 	return d, nil
@@ -255,13 +293,14 @@ func collect[T any](ctx context.Context, tx pgx.Tx, query, personID string, scan
 // reports whether it did: a person erased before is left as they are. It
 // deletes their password and codes, sessions, LINE link and link requests,
 // digest subscription, role assignments and notices; clears the reasons
-// they wrote on their listings; and anonymises their row, whose name
+// they wrote on their listings, and replaces those they wrote deciding a
+// trade with ErasedReason; and anonymises their row, whose name
 // becomes ErasedName and whose staff ID becomes erased- and their ID's hex,
 // so the rosters, trades and decisions that name them keep their shape. The
 // names the audit log copied in stay, as AC-61 allows, and a person.erased
 // event records the erasure. An active person returns ErrStillActive; one
 // who is not the organisation's, an error wrapping db.ErrNotFound. Their row
-// is locked until tx ends.
+// and the organisation (org.LockOrg) are locked until tx ends.
 func Erase(ctx context.Context, tx pgx.Tx, actor audit.Actor, personID string) (bool, error) {
 	if err := db.CheckID(personID); err != nil {
 		return false, fmt.Errorf("erase person data: %w", err)
@@ -284,6 +323,21 @@ func Erase(ctx context.Context, tx pgx.Tx, actor audit.Actor, personID string) (
 	if active {
 		return false, ErrStillActive
 	}
+	// Lock order (trade/state.go): the person's row, FOR NO KEY UPDATE, as a
+	// deactivation takes it, then the organisation, then the UPDATE of the
+	// row, which locks it as FOR UPDATE does, as it changes the staff ID. That
+	// UPDATE comes before the deletes: it waits out a trade action in flight
+	// that key-share locks the row to tell them something, so the deletes see
+	// what it committed; and the organisation's lock keeps Approve, Reassign
+	// and the sweeps out until tx ends.
+	if err := org.LockOrg(ctx, tx); err != nil {
+		return false, fmt.Errorf("erase person data: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE persons SET name = $2, staff_id = 'erased-' || replace(id::text, '-', ''), erased_at = now()
+		WHERE id = $1`, personID, ErasedName); err != nil {
+		return false, fmt.Errorf("erase person data: %w", err)
+	}
 	for _, q := range []string{
 		"DELETE FROM credentials WHERE person_id = $1",
 		"DELETE FROM sessions WHERE person_id = $1",
@@ -293,12 +347,14 @@ func Erase(ctx context.Context, tx pgx.Tx, actor audit.Actor, personID string) (
 		"DELETE FROM role_assignments WHERE person_id = $1",
 		"DELETE FROM notifications WHERE person_id = $1",
 		"UPDATE listings SET reason = NULL WHERE listed_by = $1 AND reason IS NOT NULL",
-		`UPDATE persons SET name = '` + ErasedName + `', staff_id = 'erased-' || replace(id::text, '-', ''), erased_at = now()
-		 WHERE id = $1`,
 	} {
 		if _, err := tx.Exec(ctx, q, personID); err != nil {
 			return false, fmt.Errorf("erase person data: %w", err)
 		}
+	}
+	if _, err := tx.Exec(ctx, "UPDATE trade_decisions SET reason = $2 WHERE decided_by = $1 AND reason IS NOT NULL",
+		personID, ErasedReason); err != nil {
+		return false, fmt.Errorf("erase person data: %w", err)
 	}
 	if err := audit.Record(ctx, tx, actor, audit.Event{Action: "person.erased", TargetType: "person", TargetID: personID,
 		TargetLabel: name, ScopeUnitID: home}); err != nil {
@@ -310,7 +366,10 @@ func Erase(ctx context.Context, tx pgx.Tx, actor audit.Actor, personID string) (
 // AnonymiseLapsed erases, as Vein, the data of each person of the
 // organisation tx is scoped to who was deactivated a Lapse or more before
 // now and is not yet erased (AC-61), skipping one another transaction
-// holds, and returns how many it erased.
+// holds, and returns how many it erased. Each erasure runs in a savepoint:
+// one that fails is rolled back alone, and the others go on, so one person
+// does not hold up the organisation's run. The error joins each failure's,
+// naming the person; the caller commits what was erased all the same.
 func AnonymiseLapsed(ctx context.Context, tx pgx.Tx, now time.Time) (int, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT id::text FROM persons
@@ -325,16 +384,26 @@ func AnonymiseLapsed(ctx context.Context, tx pgx.Tx, now time.Time) (int, error)
 		return 0, fmt.Errorf("anonymise lapsed people: %w", err)
 	}
 	n := 0
+	var failed error
 	for _, id := range ids {
-		erased, err := Erase(ctx, tx, vein, id)
+		var erased bool
+		err := db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
+			var err error
+			erased, err = Erase(ctx, sp, vein, id)
+			return err
+		})
 		if err != nil {
-			return n, fmt.Errorf("anonymise lapsed people: %w", err)
+			failed = errors.Join(failed, fmt.Errorf("anonymise lapsed person %s: %w", id, err))
+			if ctx.Err() != nil {
+				return n, failed
+			}
+			continue
 		}
 		if erased {
 			n++
 		}
 	}
-	return n, nil
+	return n, failed
 }
 
 // LapsedOrgs returns the organisations with someone to anonymise at now,

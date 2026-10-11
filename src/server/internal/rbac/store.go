@@ -386,6 +386,20 @@ func checkOthers(ctx context.Context, tx pgx.Tx, personID string) error {
 // not active, or not the organisation's, has none, as does an ID that is not
 // a UUID: it names no one, so it returns no grants and no error.
 func GrantsOf(ctx context.Context, tx pgx.Tx, personID string) (Grants, error) {
+	return grantsOf(ctx, tx, personID, true)
+}
+
+// AssignedGrantsOf returns the grants person personID's assignments give,
+// as GrantsOf does, whether or not they are active: what acting on an
+// inactive person must cover, as they keep their assignments until they
+// are erased.
+func AssignedGrantsOf(ctx context.Context, tx pgx.Tx, personID string) (Grants, error) {
+	return grantsOf(ctx, tx, personID, false)
+}
+
+// grantsOf returns person personID's grants, none if activeOnly and they
+// are not active.
+func grantsOf(ctx context.Context, tx pgx.Tx, personID string, activeOnly bool) (Grants, error) {
 	if err := db.CheckID(personID); err != nil {
 		return nil, nil
 	}
@@ -393,11 +407,11 @@ func GrantsOf(ctx context.Context, tx pgx.Tx, personID string) (Grants, error) {
 		SELECT ra.unit_id::text, coalesce(ra.builtin_role, ''),
 		       coalesce(array_agg(rp.permission) FILTER (WHERE rp.permission IS NOT NULL), '{}')
 		FROM role_assignments ra
-		JOIN persons p ON p.org_id = ra.org_id AND p.id = ra.person_id AND p.active
+		JOIN persons p ON p.org_id = ra.org_id AND p.id = ra.person_id AND (p.active OR NOT $2)
 		LEFT JOIN role_permissions rp ON rp.org_id = ra.org_id AND rp.role_id = ra.role_id
 		WHERE ra.person_id = $1
 		GROUP BY ra.id, ra.unit_id, ra.builtin_role
-		ORDER BY ra.id`, personID)
+		ORDER BY ra.id`, personID, activeOnly)
 	if err != nil {
 		return nil, fmt.Errorf("grants: %w", err)
 	}
