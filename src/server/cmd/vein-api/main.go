@@ -498,12 +498,13 @@ func notifyInterval(getenv func(string) string) (time.Duration, error) {
 
 // anonymiseInterval returns how often serve anonymises the staff
 // deactivated a year ago (AC-61), from VEIN_ANONYMISE_INTERVAL: a Go
-// duration, pdpa.Every when unset, and 0 to turn the anonymiser off. It
-// returns an error naming the variable if it is not a duration or is
-// negative.
+// duration of at least a second, pdpa.Every when unset, and 0 to turn the
+// anonymiser off. It returns an error naming the variable if it is not a
+// duration, is negative, or is under a second, which would run the
+// anonymiser's rounds back to back.
 func anonymiseInterval(getenv func(string) string) (time.Duration, error) {
-	return interval(getenv, "VEIN_ANONYMISE_INTERVAL", pdpa.Every, 0,
-		"VEIN_ANONYMISE_INTERVAL must be a duration, such as 1h, or 0 to turn the anonymiser off")
+	return interval(getenv, "VEIN_ANONYMISE_INTERVAL", pdpa.Every, time.Second,
+		"VEIN_ANONYMISE_INTERVAL must be a duration of at least 1s, such as 1h, or 0 to turn the anonymiser off")
 }
 
 // interval returns how often serve runs a job, from the variable name: a

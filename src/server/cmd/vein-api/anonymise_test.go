@@ -27,7 +27,7 @@ func TestAC61AnonymiseIntervalIsReadFromVEIN_ANONYMISE_INTERVAL(t *testing.T) {
 			}
 		})
 	}
-	for _, bad := range []string{"yearly", "-1h", "60"} {
+	for _, bad := range []string{"yearly", "-1h", "60", "1ns", "999ms"} {
 		t.Run("AC-61/refuses "+bad, func(t *testing.T) {
 			if _, err := anonymiseInterval(func(string) string { return bad }); err == nil ||
 				!strings.Contains(err.Error(), "VEIN_ANONYMISE_INTERVAL") {
@@ -35,7 +35,7 @@ func TestAC61AnonymiseIntervalIsReadFromVEIN_ANONYMISE_INTERVAL(t *testing.T) {
 			}
 		})
 	}
-	for _, bad := range []string{"yearly"} {
+	for _, bad := range []string{"yearly", "1ns"} {
 		t.Run("AC-61/serve refuses "+bad+" at startup", func(t *testing.T) {
 			err := serveRefused(t, envOf(map[string]string{
 				"VEIN_DATABASE_URL":       "postgres://nobody@127.0.0.1:1/none",
