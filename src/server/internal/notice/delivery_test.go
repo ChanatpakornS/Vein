@@ -2,6 +2,9 @@ package notice_test
 
 import (
 	"context"
+	"fmt"
+	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -34,6 +37,17 @@ func pushStates(ctx context.Context, t *testing.T, tx pgx.Tx, personID string, k
 	return got
 }
 
+// distinctIDs returns n distinct well-formed shift IDs, in order. Digest
+// stores the IDs it is given; the shifts are read through row-level
+// security when the digest is shown.
+func distinctIDs(n int) []string {
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("00000000-0000-4000-9000-%012d", i+1)
+	}
+	return ids
+}
+
 // AC-47, AC-48: LINE carries every kind of notice but a withdrawal and a
 // Roster Manager's flag, which stay in the app.
 func TestAC47AC48WhichNoticesLINECarries(t *testing.T) {
@@ -46,10 +60,11 @@ func TestAC47AC48WhichNoticesLINECarries(t *testing.T) {
 		{notice.KindTradeCancelled, true}, {notice.KindTradeExpired, true}, {notice.KindTradeFYI, true},
 		{notice.KindShiftReassigned, true}, {notice.KindTradeReminder, true}, {notice.KindDigest, true},
 		{notice.KindTradeWithdrawn, false}, {notice.KindShiftFlagged, false},
+		{notice.Kind("trade.unknown"), false}, {notice.Kind(""), false},
 	} {
 		name := "AC-47/" + string(c.kind) + " goes through LINE"
 		if !c.line {
-			name = "AC-48/" + string(c.kind) + " stays in the app"
+			name = "AC-48/" + fmt.Sprintf("%q", c.kind) + " stays in the app"
 		}
 		t.Run(name, func(t *testing.T) {
 			if got := c.kind.ByLINE(); got != c.line {
@@ -113,10 +128,7 @@ func TestAC49ADigestNamesTheFirstShiftsAndCountsThemAll(t *testing.T) {
 	ctx := context.Background()
 	testdb.InOrg(t, pool, f.org.ID, func(tx pgx.Tx) error {
 		shift := f.shiftIn(ctx, t, tx)
-		ids := make([]string, notice.MaxDigested+2)
-		for i := range ids {
-			ids[i] = shift
-		}
+		ids := distinctIDs(notice.MaxDigested + 2)
 		given, err := notice.Digest(ctx, tx, f.ann.ID, ids)
 		if err != nil || !given {
 			t.Fatalf("Digest = %v, %v; want given", given, err)
@@ -181,4 +193,117 @@ func TestAC49ADigestNamesTheFirstShiftsAndCountsThemAll(t *testing.T) {
 			t.Errorf("err = %v, want notifications_payload_check", err)
 		}
 	})
+}
+
+// quoted matches each single-quoted literal of a constraint's definition.
+var quoted = regexp.MustCompile(`'([^']*)'`)
+
+// constraintLiterals returns the single-quoted literals of notifications'
+// constraint name, as pg_get_constraintdef prints it.
+func constraintLiterals(ctx context.Context, t *testing.T, tx pgx.Tx, name string) []string {
+	t.Helper()
+	var def string
+	if err := tx.QueryRow(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_constraint
+		WHERE conrelid = 'notifications'::regclass AND conname = $1`, name).Scan(&def); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	var lits []string
+	for _, m := range quoted.FindAllStringSubmatch(def, -1) {
+		lits = append(lits, m[1])
+	}
+	return lits
+}
+
+// AC-47, AC-48: every kind the database knows is given in the push state
+// Go picks for it, and the database accepts it, so the kinds LINE carries
+// in Go and the in-app-only kinds in SQL cannot drift apart.
+func TestAC47AC48EveryKindIsStoredInThePushStateGoPicks(t *testing.T) {
+	pool := testdb.New(t)
+	f := newFixture(t, pool)
+	ctx := context.Background()
+	testdb.InOrg(t, pool, f.org.ID, func(tx pgx.Tx) error {
+		kinds := constraintLiterals(ctx, t, tx, "notifications_kind_check")
+		inAppOnly := slices.DeleteFunc(constraintLiterals(ctx, t, tx, "notifications_in_app_only"),
+			func(s string) bool { return s == notice.PushNone })
+		if len(kinds) < 14 || len(inAppOnly) == 0 {
+			t.Fatalf("kinds %v, in-app only %v: the constraints were not read", kinds, inAppOnly)
+		}
+		shift := f.shiftIn(ctx, t, tx)
+		for _, k := range kinds {
+			kind := notice.Kind(k)
+			want := notice.PushPending
+			if slices.Contains(inAppOnly, k) {
+				want = notice.PushNone
+			}
+			name := "AC-47/" + k + " is queued for LINE"
+			if want == notice.PushNone {
+				name = "AC-48/" + k + " stays in the app"
+			}
+			t.Run(name, func(t *testing.T) {
+				if got := kind.ByLINE(); got != (want == notice.PushPending) {
+					t.Fatalf("ByLINE = %v, but notifications_in_app_only wants push_state %s", got, want)
+				}
+				var err error
+				switch kind {
+				case notice.KindRosterPublished:
+					_, err = notice.RosterPublished(ctx, tx, f.roster.ID)
+				case notice.KindDigest:
+					_, err = notice.Digest(ctx, tx, f.ann.ID, []string{shift})
+				default:
+					_, err = notice.About(ctx, tx, kind, shift, []string{f.ann.ID})
+				}
+				if err != nil {
+					t.Fatalf("the database refused %s: %v", k, err)
+				}
+				if got := pushStates(ctx, t, tx, f.ann.ID, kind); got[want] != 1 || len(got) != 1 {
+					t.Errorf("push states = %v, want one %s", got, want)
+				}
+			})
+		}
+		return nil
+	})
+}
+
+// AC-49: a digest names and counts each shift once, in the order first
+// given, however often it was given.
+func TestAC49ADigestCountsEachShiftOnce(t *testing.T) {
+	pool := testdb.New(t)
+	f := newFixture(t, pool)
+	ctx := context.Background()
+	ids := distinctIDs(notice.MaxDigested + 1)
+	cases := []struct {
+		name  string
+		given []string
+		named []string
+		total int
+	}{
+		{"AC-49/a repeated shift is named once", []string{ids[0], ids[1], ids[0], ids[2], ids[1]}, ids[:3], 3},
+		{"AC-49/one shift given twelve times counts one", slices.Repeat(ids[:1], 12), ids[:1], 1},
+		{"AC-49/repeats do not push a shift out of the first ten", append(slices.Repeat(ids[:1], notice.MaxDigested), ids...),
+			ids[:notice.MaxDigested], notice.MaxDigested + 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := testdb.InOrgRolledBack(t, pool, f.org.ID, func(tx pgx.Tx) error {
+				if given, err := notice.Digest(ctx, tx, f.ann.ID, c.given); err != nil || !given {
+					t.Fatalf("Digest = %v, %v; want given", given, err)
+				}
+				list, _, err := notice.List(ctx, tx, f.ann.ID)
+				if err != nil || len(list) != 1 {
+					t.Fatalf("List = %+v, %v", list, err)
+				}
+				if list[0].Count != c.total {
+					t.Errorf("Count = %d, want %d", list[0].Count, c.total)
+				}
+				named, total, err := notice.DigestShifts(ctx, tx, list[0].ID)
+				if err != nil || total != c.total || !slices.Equal(named, c.named) {
+					t.Errorf("DigestShifts = %v, %d, %v; want %v, %d", named, total, err, c.named, c.total)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }

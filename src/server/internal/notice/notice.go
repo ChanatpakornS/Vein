@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -68,20 +69,46 @@ const (
 // they can book (AC-49). It names no shift; Digest lists them.
 const KindDigest Kind = "digest.daily"
 
-// inAppOnly are the kinds LINE never carries: a withdrawn request (AC-48)
-// and a Roster Manager's flag, which AC-47 does not list.
-var inAppOnly = []Kind{KindTradeWithdrawn, KindShiftFlagged}
+// byLINE are the kinds LINE carries besides the app (AC-47). Every other
+// kind stays in the app: a withdrawn request (AC-48), a Roster Manager's
+// flag, which AC-47 does not list, and any kind not named here, so a new
+// kind is never pushed until it is added. migration 0021's
+// notifications_in_app_only refuses the in-app-only kinds it names.
+var byLINE = []Kind{KindRosterPublished, KindTradeRequested, KindTradePicked, KindTradeApproved, KindTradeRejected,
+	KindTradeDeclined, KindTradeCancelled, KindTradeExpired, KindTradeFYI, KindShiftReassigned, KindTradeReminder,
+	KindDigest}
 
 // ByLINE reports whether LINE carries notices of kind k, besides the app.
-func (k Kind) ByLINE() bool { return !slices.Contains(inAppOnly, k) }
+func (k Kind) ByLINE() bool { return slices.Contains(byLINE, k) }
+
+// The push states of a notice on its way to LINE (migration 0021).
+const (
+	// PushNone is a notice for the app alone, which LINE never carries.
+	PushNone = "none"
+	// PushPending is a notice waiting to be pushed, from push_after on.
+	PushPending = "pending"
+	// PushSending is a notice claimed by a push that has not reported
+	// back; it is claimed again after push_after.
+	PushSending = "sending"
+	// PushSent is a notice LINE took, at pushed_at.
+	PushSent = "sent"
+	// PushUnlinked is a notice to a person with no LINE linked (AC-10).
+	PushUnlinked = "unlinked"
+	// PushNoChannel is a notice of an organisation that has not connected
+	// its LINE Official Account (AC-08).
+	PushNoChannel = "no_channel"
+	// PushFailed is a notice LINE refused for good, or whose every try
+	// failed.
+	PushFailed = "failed"
+)
 
 // pushState is the push_state a new notice of kind k starts in: pending
 // for LINE, none for the app alone (migration 0021).
 func pushState(k Kind) string {
 	if k.ByLINE() {
-		return "pending"
+		return PushPending
 	}
-	return "none"
+	return PushNone
 }
 
 // Notice is one notice to one person.
@@ -166,9 +193,10 @@ type digestPayload struct {
 
 // Digest gives active person personID their daily digest (AC-49): the
 // first MaxDigested of shiftIDs, the shifts of the listings they can book,
-// soonest first, and how many there are in all. It reports whether it gave
-// one: an empty shiftIDs or an inactive person gives none. An ID that is
-// not a UUID returns an error wrapping db.ErrNotFound.
+// soonest first, and how many there are in all. A shift given more than
+// once is named and counted once, where it was first given. It reports
+// whether it gave one: an empty shiftIDs or an inactive person gives none.
+// An ID that is not a UUID returns an error wrapping db.ErrNotFound.
 func Digest(ctx context.Context, tx pgx.Tx, personID string, shiftIDs []string) (bool, error) {
 	if err := db.CheckID(personID); err != nil {
 		return false, fmt.Errorf("notify digest: %w", err)
@@ -178,6 +206,7 @@ func Digest(ctx context.Context, tx pgx.Tx, personID string, shiftIDs []string) 
 			return false, fmt.Errorf("notify digest: shift: %w", err)
 		}
 	}
+	shiftIDs = distinct(shiftIDs)
 	if len(shiftIDs) == 0 {
 		return false, nil
 	}
@@ -192,6 +221,20 @@ func Digest(ctx context.Context, tx pgx.Tx, personID string, shiftIDs []string) 
 		return false, fmt.Errorf("notify digest: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// distinct returns ids without repeats, each where it first appears. A
+// UUID is the same in either case.
+func distinct(ids []string) []string {
+	seen := make(map[string]bool, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if key := strings.ToLower(id); !seen[key] {
+			seen[key] = true
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // DigestShifts returns the shift IDs digest notice id names, in its order,
