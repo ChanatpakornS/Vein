@@ -27,7 +27,13 @@ export function AccountScreen() {
     pending: false,
     error: null,
   });
-  const ids = { optIn: useId(), time: useId(), digest: useId(), data: useId() };
+  const ids = {
+    optIn: useId(),
+    time: useId(),
+    saveError: useId(),
+    digest: useId(),
+    data: useId(),
+  };
   const shown = edit ?? {
     subscribed: digest.data?.subscribed ?? false,
     sendAt: digest.data?.sendAt ?? defaultDigestAt,
@@ -78,20 +84,26 @@ export function AccountScreen() {
               id={ids.time}
               type="time"
               required={shown.subscribed}
+              disabled={!shown.subscribed}
+              aria-describedby={setDigest.error ? ids.saveError : undefined}
               value={shown.sendAt}
               className="self-start rounded border border-input bg-background px-2 py-1"
               onChange={(e) => {
                 setEdit({ ...shown, sendAt: e.target.value });
               }}
             />
-            <ErrorMessage error={setDigest.error} />
-            {setDigest.isSuccess && !edit && (
-              <p role="status" className="font-medium">
-                {setDigest.data.subscribed
-                  ? t('account.digest.on', { time: setDigest.data.sendAt })
-                  : t('account.digest.off')}
-              </p>
-            )}
+            <ErrorMessage id={ids.saveError} error={setDigest.error} />
+            {/* The live region is in the page before it has anything to
+                say, so a screen reader hears the saved setting. */}
+            <div aria-live="polite" className="font-medium">
+              {setDigest.isSuccess && !edit && (
+                <p role="status">
+                  {setDigest.data.subscribed
+                    ? t('account.digest.on', { time: setDigest.data.sendAt })
+                    : t('account.digest.off')}
+                </p>
+              )}
+            </div>
             <button
               type="submit"
               disabled={setDigest.isPending}
@@ -114,19 +126,20 @@ export function AccountScreen() {
           className="self-start rounded border border-input bg-background px-4 py-2"
           onClick={() => {
             setDownload({ pending: true, error: null });
-            fetchMyData().then(
-              (data) => {
+            // A failure to read the data or to save the file, such as a
+            // browser that blocks the download, is shown either way.
+            fetchMyData()
+              .then((data) => {
                 browser.saveText(
                   dataFileName(data),
                   JSON.stringify(data, null, 2),
                   'application/json',
                 );
                 setDownload({ pending: false, error: null });
-              },
-              (error: unknown) => {
+              })
+              .catch((error: unknown) => {
                 setDownload({ pending: false, error });
-              },
-            );
+              });
           }}
         >
           {t('account.data.download')}

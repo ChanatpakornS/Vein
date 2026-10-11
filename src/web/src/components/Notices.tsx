@@ -52,6 +52,9 @@ export function Notices() {
           {list.map((n) => {
             const href = noticeLink(n, approver);
             const textId = `${titleId}-${n.id}`;
+            // A digest that does not say how many shifts it names reads as
+            // a notice, not as "0 new open shifts".
+            const uncounted = n.kind === 'digest.daily' && typeof n.count !== 'number';
             return (
               <li key={n.id} className={n.read ? 'text-slate-600' : 'font-medium'}>
                 {!n.read && <span className="sr-only">{t('notices.unread')} </span>}
@@ -61,7 +64,7 @@ export function Notices() {
                         unit: n.roster.unitName,
                         month: formatMonth(n.roster.month, lng),
                       })
-                    : n.kind !== 'roster.published'
+                    : n.kind !== 'roster.published' && !uncounted
                       ? // A kind newer than this app reads as one it cannot show yet.
                         t(`notices.kinds.${n.kind}`, {
                           defaultValue: t('notices.other'),

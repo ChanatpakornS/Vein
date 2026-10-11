@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
-import type { PersonalData } from '../api/account';
+import { dataFileName, type PersonalData } from '../api/account';
 import { browser } from '../browser';
 import { setLanguage } from '../i18n';
 import { apiError, json } from '../test/fetch';
@@ -98,6 +98,105 @@ describe('AC-49 the person chooses their daily digest', () => {
     );
   });
 
+  it('AC-49 shows the saved setting while the digest has not reloaded', async () => {
+    let reads = 0;
+    serve({
+      'GET /api/v1/session': () => json(session()),
+      'GET /api/v1/digest': () => {
+        reads++;
+        return reads === 1
+          ? json({ subscribed: false, sendAt: '18:00' })
+          : new Promise<Response>(() => undefined);
+      },
+      'PUT /api/v1/digest': async (request) => json(await request.json()),
+    });
+    renderAt(<AccountScreen />, '/account');
+    await userEvent.click(await screen.findByLabelText('Send me the daily digest'));
+    await userEvent.clear(screen.getByLabelText('Send it at'));
+    await userEvent.type(screen.getByLabelText('Send it at'), '07:30');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'You will get the digest every day at 07:30.',
+    );
+    expect(screen.getByLabelText('Send me the daily digest')).toBeChecked();
+    expect(screen.getByLabelText('Send it at')).toHaveValue('07:30');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
+  it('AC-49 keeps the saved setting when the digest cannot be reloaded', async () => {
+    let reads = 0;
+    serve({
+      'GET /api/v1/session': () => json(session()),
+      'GET /api/v1/digest': () => {
+        reads++;
+        return reads === 1
+          ? json({ subscribed: false, sendAt: '18:00' })
+          : apiError(500, 'internal');
+      },
+      'PUT /api/v1/digest': async (request) => json(await request.json()),
+    });
+    renderAt(<AccountScreen />, '/account');
+    await userEvent.click(await screen.findByLabelText('Send me the daily digest'));
+    await userEvent.clear(screen.getByLabelText('Send it at'));
+    await userEvent.type(screen.getByLabelText('Send it at'), '07:30');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'You will get the digest every day at 07:30.',
+    );
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    });
+    expect(screen.getByLabelText('Send me the daily digest')).toBeChecked();
+    expect(screen.getByLabelText('Send it at')).toHaveValue('07:30');
+  });
+
+  it('AC-49 the time cannot be changed while opted out', async () => {
+    serve({
+      'GET /api/v1/session': () => json(session()),
+      'GET /api/v1/digest': () => json({ subscribed: false, sendAt: '18:00' }),
+    });
+    renderAt(<AccountScreen />, '/account');
+    const optIn = await screen.findByLabelText('Send me the daily digest');
+    expect(screen.getByLabelText('Send it at')).toBeDisabled();
+    await userEvent.click(optIn);
+    expect(screen.getByLabelText('Send it at')).toBeEnabled();
+    await userEvent.click(optIn);
+    expect(screen.getByLabelText('Send it at')).toBeDisabled();
+  });
+
+  it('AC-49 the saved setting is told in a live region already in the page', async () => {
+    serve({
+      'GET /api/v1/session': () => json(session()),
+      'GET /api/v1/digest': () => json({ subscribed: true, sendAt: '07:30' }),
+      'PUT /api/v1/digest': async (request) => json(await request.json()),
+    });
+    renderAt(<AccountScreen />, '/account');
+    await screen.findByLabelText('Send me the daily digest');
+    const live = document.querySelector('[aria-live="polite"]');
+    expect(live).toBeInTheDocument();
+    expect(live).toBeEmptyDOMElement();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(live).toHaveTextContent('You will get the digest every day at 07:30.');
+    });
+  });
+
+  it('AC-49 a refused time describes the time field', async () => {
+    serve({
+      'GET /api/v1/session': () => json(session()),
+      'GET /api/v1/digest': () => json({ subscribed: true, sendAt: '07:30' }),
+      'PUT /api/v1/digest': () => apiError(422, 'digest_time_invalid'),
+    });
+    renderAt(<AccountScreen />, '/account');
+    await screen.findByLabelText('Send me the daily digest');
+    expect(screen.getByLabelText('Send it at')).not.toHaveAttribute('aria-describedby');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByRole('alert');
+    expect(screen.getByLabelText('Send it at')).toHaveAccessibleDescription(
+      'The digest time is HH:MM, from 00:00 to 23:59.',
+    );
+  });
+
   it('AC-49 the dashboard leads to the account', async () => {
     serve({ 'GET /api/v1/session': () => json(session()) });
     renderAt(<HomeScreen />, '/');
@@ -165,5 +264,29 @@ describe('AC-61 the person downloads their data', () => {
     renderAt(<AccountScreen />, '/account');
     await userEvent.click(await screen.findByRole('button', { name: 'Download my data' }));
     expect(await screen.findByRole('alert')).toBeInTheDocument();
+  });
+  it('AC-61 says so when the file cannot be saved', async () => {
+    vi.spyOn(browser, 'saveText').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    serve({
+      'GET /api/v1/session': () => json(session()),
+      'GET /api/v1/digest': () => json({ subscribed: false, sendAt: '18:00' }),
+      'GET /api/v1/my-data': () => json(myData),
+    });
+    renderAt(<AccountScreen />, '/account');
+    const button = await screen.findByRole('button', { name: 'Download my data' });
+    await userEvent.click(button);
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(button).toBeEnabled();
+  });
+
+  it('AC-61 names the file for the day it is in Bangkok', () => {
+    expect(dataFileName({ ...myData, exportedAt: '2026-11-11T18:30:00Z' })).toBe(
+      'vein-data-A0001-2026-11-12.json',
+    );
+    expect(dataFileName({ ...myData, exportedAt: '2026-11-12T16:59:59Z' })).toBe(
+      'vein-data-A0001-2026-11-12.json',
+    );
   });
 });

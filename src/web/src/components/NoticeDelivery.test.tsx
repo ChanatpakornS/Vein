@@ -58,6 +58,26 @@ describe('AC-47 AC-49 the notices LINE also carries, in the app', () => {
     );
   });
 
+  it('AC-49 a digest with no count reads as a notice, not as none', async () => {
+    const uncounted: Notice = {
+      id: digest.id,
+      kind: 'digest.daily',
+      createdAt: digest.createdAt,
+      read: false,
+    };
+    serve({
+      'GET /api/v1/session': () => json(session()),
+      'GET /api/v1/notifications': () => json({ unread: 1, notices: [uncounted] }),
+    });
+    renderAt(<HomeScreen />, '/');
+    expect(await screen.findByText('A notice Vein cannot show yet.')).toBeInTheDocument();
+    expect(screen.queryByText(/^0 new open shifts/)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'See open shifts' })).toHaveAttribute(
+      'href',
+      '/shifts?tab=open',
+    );
+  });
+
   it('AC-49 says it in Thai', async () => {
     setLanguage('th');
     serve({

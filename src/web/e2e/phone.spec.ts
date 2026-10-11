@@ -73,9 +73,25 @@ const api: Api = {
     defaultLanguage: 'th',
     timeZone: 'Asia/Bangkok',
   },
+  // The roster notice, and the two LINE also carries (AC-47, AC-49), whose
+  // Thai lines are long.
   'GET /api/v1/notifications': {
-    unread: 1,
+    unread: 3,
     notices: [
+      {
+        id: '00000000-0000-4000-8000-000000000072',
+        kind: 'trade.reminder',
+        createdAt: '2026-11-02T20:00:00+07:00',
+        read: false,
+        shiftId: shift.id,
+      },
+      {
+        id: '00000000-0000-4000-8000-000000000073',
+        kind: 'digest.daily',
+        createdAt: '2026-11-02T18:00:00+07:00',
+        read: false,
+        count: 12,
+      },
       {
         id: '00000000-0000-4000-8000-000000000071',
         kind: 'roster.published',
@@ -185,6 +201,10 @@ const pages: [string, string, RegExp, (page: Page) => Promise<void>][] = [
         .filter({ hasText: me.name });
       await expect(row).toHaveCount(1);
       await expect(row).toContainText(night.code);
+      await expect(
+        page.getByText('อีก 12 ชั่วโมงจะถึงเวลาปิดรับการแลกเวรที่รอคุณดำเนินการ'),
+      ).toBeVisible();
+      await expect(page.getByText('มีเวรว่างใหม่ 12 เวรที่คุณขอรับได้')).toBeVisible();
     },
   ],
   [
