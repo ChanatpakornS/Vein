@@ -8,13 +8,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ChanatpakornS/Vein/src/server/internal/audit"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
 )
 
-// qa055Plan returns the plan of query, one line per row.
-func qa055Plan(t *testing.T, tx pgx.Tx, query string) string {
+// qa055Plan returns the plan of query, run with args, one line per row.
+func qa055Plan(t *testing.T, tx pgx.Tx, query string, args ...any) string {
 	t.Helper()
-	rows, err := tx.Query(context.Background(), "EXPLAIN "+query)
+	rows, err := tx.Query(context.Background(), "EXPLAIN "+query, args...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,6 +24,50 @@ func qa055Plan(t *testing.T, tx pgx.Tx, query string) string {
 		t.Fatal(err)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// genericPlan returns query's generic plan, the one a prepared statement
+// reused with any arguments gets, one line per row. query's parameters are
+// left unbound, so it is sent as is, outside pgx's argument handling.
+func genericPlan(t *testing.T, tx pgx.Tx, query string) string {
+	t.Helper()
+	results, err := tx.Conn().PgConn().Exec(context.Background(), "EXPLAIN (GENERIC_PLAN) "+query).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, r := range results {
+		for _, row := range r.Rows {
+			lines = append(lines, string(row[0]))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// migration0017 returns migration 0017's statement with its table renamed
+// to table and its index to index.
+func migration0017(t *testing.T, table, index string) string {
+	t.Helper()
+	src, err := os.ReadFile("migrations/0017_audit_targets.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stmt := string(src)
+	if !strings.Contains(stmt, "CREATE INDEX audit_events_target ON audit_events (") {
+		t.Fatalf("migration = %s", stmt)
+	}
+	return strings.NewReplacer("audit_events_target", index, "ON audit_events (", "ON "+table+" (").Replace(stmt)
+}
+
+// execAll runs stmts in tx in order and stops the test at the first that
+// fails.
+func execAll(t *testing.T, tx pgx.Tx, stmts ...string) {
+	t.Helper()
+	for _, q := range stmts {
+		if _, err := tx.Exec(context.Background(), q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
 }
 
 // AC-21: migration 0017's index, the sql-tester's cases 1 to 4: on the
@@ -70,43 +115,75 @@ func TestAC21Migration0017AuditTargetsIndex(t *testing.T) {
 	// planner's estimates for audit_events_target and audit_events_time tie,
 	// and it sometimes picks the smaller one. The copy has audit_events'
 	// columns, its other indexes under their own names, its tenant policy,
-	// and migration 0017's index from the migration's own statement.
+	// and migration 0017's index from the migration's own statement. The
+	// case runs in a savepoint that is rolled back when it ends, pass or
+	// fail, which undoes its role, its settings and the copy before case 4.
 	t.Run("AC-21/case 3: audit.About's query, as the application role, uses the index", func(t *testing.T) {
-		src, err := os.ReadFile("migrations/0017_audit_targets.sql")
+		execAll(t, tx, "SAVEPOINT qa098")
+		t.Cleanup(func() { _, _ = tx.Exec(ctx, "ROLLBACK TO SAVEPOINT qa098") })
+
+		// The source table's row-level security and its one policy, which
+		// the copy takes as they are.
+		var rls bool
+		if err := tx.QueryRow(ctx, "SELECT relrowsecurity FROM pg_class WHERE oid = 'audit_events'::regclass").Scan(&rls); err != nil {
+			t.Fatal(err)
+		}
+		if !rls {
+			t.Fatal("audit_events does not have row-level security enabled")
+		}
+		type policy struct {
+			Name, Cmd       string
+			Roles           []string
+			Qual, WithCheck *string
+		}
+		rows, err := tx.Query(ctx, `SELECT policyname::text, cmd, roles::text[], qual, with_check FROM pg_policies
+			WHERE schemaname = 'public' AND tablename = 'audit_events'`)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(src), "ON audit_events (") {
-			t.Fatalf("migration = %s", src)
+		policies, err := pgx.CollectRows(rows, pgx.RowToStructByPos[policy])
+		if err != nil {
+			t.Fatal(err)
 		}
-		target := strings.ReplaceAll(string(src), "ON audit_events (", "ON qa098_events (")
-		rows, err := tx.Query(ctx, `SELECT indexdef FROM pg_indexes
+		if len(policies) != 1 {
+			t.Fatalf("audit_events has %d policies; want tenant_isolation only: %+v", len(policies), policies)
+		}
+		p := policies[0]
+		if p.Name != "tenant_isolation" || p.Cmd != "ALL" || strings.Join(p.Roles, ",") != "public" || p.Qual == nil || p.WithCheck == nil {
+			t.Fatalf("audit_events' policy is not the tenant_isolation policy for ALL to public with USING and WITH CHECK: %s %s %v %v %v",
+				p.Name, p.Cmd, p.Roles, p.Qual, p.WithCheck)
+		}
+
+		// The source table's other indexes; the ones the planner weighs
+		// against audit_events_target must all be there.
+		rows, err = tx.Query(ctx, `SELECT indexname::text, indexdef FROM pg_indexes
 			WHERE schemaname = 'public' AND tablename = 'audit_events' AND indexname <> 'audit_events_target'
 			ORDER BY indexname`)
 		if err != nil {
 			t.Fatal(err)
 		}
-		others, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		type index struct{ Name, Def string }
+		others, err := pgx.CollectRows(rows, pgx.RowToStructByPos[index])
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(others) == 0 {
-			t.Fatal("audit_events has no other index")
-		}
-		var policy string
-		if err := tx.QueryRow(ctx, `SELECT qual FROM pg_policies
-			WHERE schemaname = 'public' AND tablename = 'audit_events' AND policyname = 'tenant_isolation'`).Scan(&policy); err != nil {
-			t.Fatal(err)
-		}
-		setup := []string{"CREATE TEMP TABLE qa098_events (LIKE audit_events INCLUDING DEFAULTS) ON COMMIT DROP"}
-		for _, def := range others {
-			if !strings.Contains(def, " ON public.audit_events USING ") {
-				t.Fatalf("index definition = %s", def)
+		copied := map[string]bool{}
+		setup := []string{"CREATE TEMP TABLE qa098_events (LIKE audit_events INCLUDING DEFAULTS)"}
+		for _, ix := range others {
+			if !strings.Contains(ix.Def, " ON public.audit_events USING ") {
+				t.Fatalf("index definition = %s", ix.Def)
 			}
-			setup = append(setup, strings.Replace(def, " ON public.audit_events USING ", " ON qa098_events USING ", 1))
+			setup = append(setup, strings.Replace(ix.Def, " ON public.audit_events USING ", " ON qa098_events USING ", 1))
+			copied[ix.Name] = true
 		}
+		for _, want := range []string{"audit_events_pkey", "audit_events_time", "audit_events_actor", "audit_events_scope_unit"} {
+			if !copied[want] {
+				t.Fatalf("audit_events has no index %s to copy; it has %+v", want, others)
+			}
+		}
+
 		setup = append(setup,
-			target,
+			migration0017(t, "qa098_events", "audit_events_target"),
 			// Four organisations, each with 2000 events about 200 targets,
 			// half of them shifts, ten events each, in time order; the
 			// shift the query asks about is one of org ...aa's.
@@ -119,18 +196,14 @@ func TestAC21Migration0017AuditTargetsIndex(t *testing.T) {
 			        ('05500000-0000-4000-8000-' || lpad(to_hex(k.n % 200 + 257), 12, '0'))::uuid
 			 FROM (VALUES ('aa'), ('ab'), ('ac'), ('ad')) AS o(hex), generate_series(0, 1999) AS k(n)`,
 			"ALTER TABLE qa098_events ENABLE ROW LEVEL SECURITY",
-			"CREATE POLICY tenant_isolation ON qa098_events USING ("+policy+") WITH CHECK ("+policy+")",
+			"CREATE POLICY tenant_isolation ON qa098_events USING ("+*p.Qual+") WITH CHECK ("+*p.WithCheck+")",
 			"GRANT SELECT ON qa098_events TO vein_app",
 			"ANALYZE qa098_events",
 			"SET LOCAL ROLE vein_app",
-			"SET LOCAL enable_seqscan = off",
 			"SELECT set_config('app.org_id', '05500000-0000-4000-8000-0000000000aa', true)",
 		)
-		for _, q := range setup {
-			if _, err := tx.Exec(ctx, q); err != nil {
-				t.Fatalf("%s: %v", q, err)
-			}
-		}
+		execAll(t, tx, setup...)
+
 		var n int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM qa098_events
 			WHERE target_type = 'shift' AND target_id = '05500000-0000-4000-8000-000000000101'`).Scan(&n); err != nil {
@@ -139,39 +212,40 @@ func TestAC21Migration0017AuditTargetsIndex(t *testing.T) {
 		if n != 10 {
 			t.Fatalf("the application role sees %d events about the shift; want 10, its own organisation's only", n)
 		}
-		plan := qa055Plan(t, tx, `SELECT id::text, occurred_at, actor_name, action, coalesce(before, '{}'), coalesce(after, '{}')
-			FROM qa098_events
-			WHERE target_type = 'shift' AND target_id = '05500000-0000-4000-8000-000000000101'
-			ORDER BY occurred_at, id`)
-		if !strings.Contains(plan, "audit_events_target") {
-			t.Errorf("plan does not use audit_events_target:\n%s", plan)
+
+		// audit.About's own text, on the copy, planned both for the
+		// arguments it is given and as the generic plan a reused prepared
+		// statement gets.
+		if !strings.Contains(audit.AboutSQL, "FROM audit_events\n") {
+			t.Fatalf("audit.AboutSQL = %s", audit.AboutSQL)
 		}
-		if _, err := tx.Exec(ctx, "RESET ROLE"); err != nil {
-			t.Fatal(err)
+		about := strings.Replace(audit.AboutSQL, "FROM audit_events\n", "FROM qa098_events\n", 1)
+		for name, plan := range map[string]string{
+			"custom":  qa055Plan(t, tx, about, "shift", "05500000-0000-4000-8000-000000000101"),
+			"generic": genericPlan(t, tx, about),
+		} {
+			if !strings.Contains(plan, "audit_events_target") {
+				t.Errorf("%s plan does not use audit_events_target:\n%s", name, plan)
+			}
 		}
 	})
 	t.Run("AC-21/case 4: the migration's statement over a populated copy keeps its rows and builds a valid, used index", func(t *testing.T) {
-		src, err := os.ReadFile("migrations/0017_audit_targets.sql")
-		if err != nil {
+		// Case 3's role and settings end with its savepoint, pass or fail.
+		var role, org string
+		if err := tx.QueryRow(ctx, "SELECT current_user::text, coalesce(current_setting('app.org_id', true), '')").Scan(&role, &org); err != nil {
 			t.Fatal(err)
 		}
-		stmt := string(src)
-		if !strings.Contains(stmt, "ON audit_events (") {
-			t.Fatalf("migration = %s", stmt)
+		if role == "vein_app" || org != "" {
+			t.Fatalf("case 3 left role %s and app.org_id %q behind", role, org)
 		}
-		stmt = strings.NewReplacer("audit_events_target", "qa055_copy_target", "ON audit_events (", "ON qa055_copy (").Replace(stmt)
-		for _, q := range []string{
-			"CREATE TEMP TABLE qa055_copy (LIKE audit_events INCLUDING DEFAULTS) ON COMMIT DROP",
+		execAll(t, tx,
+			"CREATE TEMP TABLE qa055_copy (LIKE audit_events INCLUDING DEFAULTS)",
 			`INSERT INTO qa055_copy (org_id, actor_kind, actor_name, action, target_type, target_id)
 			 SELECT gen_random_uuid(), 'system', 'Vein', 'shift.created', 'shift', gen_random_uuid() FROM generate_series(1, 2000)`,
-			stmt,
+			migration0017(t, "qa055_copy", "qa055_copy_target"),
 			"ANALYZE qa055_copy",
 			"SET LOCAL enable_seqscan = off",
-		} {
-			if _, err := tx.Exec(ctx, q); err != nil {
-				t.Fatalf("%s: %v", q, err)
-			}
-		}
+		)
 		var n int
 		var valid bool
 		if err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM qa055_copy),
