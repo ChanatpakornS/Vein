@@ -98,7 +98,7 @@ it builds on real code instead of guesses.
 | 6 | Pilot hosting | AC-60, AC-62 | Stage 1 runs for a pilot ward, with CI, backups, monitoring and Thai-region hosting | [In progress](2026-10-10-vein-m1-plan-6-pilot-hosting.md) (VEIN-064–VEIN-072; all done but VEIN-069, which waits on the user's CI approval) |
 | 7 | Rule engine | AC-41–46 | Rule settings with inheritance, locks and the stricter-value rule; every M1 rule tested at its limits | [Done](2026-10-10-vein-m1-plan-7-rule-engine.md) (VEIN-073–VEIN-081) |
 | 8 | Trading | AC-25–40, AC-52–56, AC-59, Stage 2 parts of AC-18–20 | Release → request → pick → approve works end to end, plus vacancies, override, expiry and emergency reassignment | [Done](2026-10-10-vein-m1-plan-8-trading.md) (VEIN-082–VEIN-097) |
-| 9 | Notifications, audit, export, PDPA | AC-47–51, AC-61 | LINE and in-app notifications, the daily digest, audit viewer, Excel export, and PDPA export and deletion; Stage 2 pilot | Not written |
+| 9 | Notifications, audit, export, PDPA | AC-47–51, AC-61 | LINE and in-app notifications, the daily digest, audit viewer, Excel export, and PDPA export and deletion; Stage 2 pilot | [Written](2026-10-11-vein-m1-plan-9-notifications-audit-export-pdpa.md) (VEIN-098–VEIN-112) |
 
 **Rules for every plan:**
 - Deliver it through the delivery workflow (`AGENTS.md`, `implement` skill):

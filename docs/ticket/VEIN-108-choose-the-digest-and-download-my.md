@@ -1,0 +1,51 @@
+---
+id: VEIN-108
+title: Choose the digest and download my data in the browser
+story: docs/stories/2026-10-03-vein-m1-design.md
+plan: docs/plans/2026-10-11-vein-m1-plan-9-notifications-audit-export-pdpa.md (Task 10)
+acs: [AC-47, AC-49, AC-61]
+deferred: []
+depends_on: [VEIN-107]
+status: todo
+---
+
+# VEIN-108 — Choose the digest and download my data in the browser
+
+## Goal
+
+The person's side in the browser (D15).
+
+## Acceptance criteria in scope
+
+| AC | What this ticket must prove | Deferred to |
+|---|---|---|
+| AC-47 | Task 10 of plan 9 | AC-61 manager export and erase → Task 12 |
+| AC-49 | Task 10 of plan 9 | AC-61 manager export and erase → Task 12 |
+| AC-61 | Task 10 of plan 9 | AC-61 manager export and erase → Task 12 |
+
+## Design notes
+
+- Needs a user answer: No (defaults in docs/raw/2026-10-11-plan-9-open-questions-defaults.md; the M1 design gate is waived).
+- Size M. The full steps and verified code are in the plan, Task 10.
+
+- **`/account`** (`AccountScreen`): opt in to the daily digest, pick its
+  time, or opt out (AC-49); download everything Vein holds about you as a
+  JSON file (AC-61). `browser.saveText` saves text in UTF-8.
+- **The dashboard** gains links only, in its own style (`AccountLinks`):
+  My account, and the audit log for whoever holds `audit.view`.
+- **Notices**: a reminder reads as one and leads to its shift (AC-47); a
+  digest says how many open shifts it names and leads to Open for me
+  (AC-49). The trade notices' QA test lists the reminder among the kinds
+  that lead to a shift.
+
+## Implementation
+
+Pending.
+
+## QA
+
+Pending.
+
+## Feedback
+
+None yet.
