@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 13)
 acs: [AC-21, AC-25, AC-26, AC-27, AC-28, AC-29, AC-30, AC-41, AC-52]
 deferred: []
 depends_on: [VEIN-093]
-status: todo
+status: dev
 ---
 
 # VEIN-094 — Trade a shift from its page
