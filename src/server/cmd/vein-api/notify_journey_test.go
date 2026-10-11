@@ -15,6 +15,7 @@ import (
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/line"
 	"github.com/ChanatpakornS/Vein/src/server/internal/line/linetest"
+	"github.com/ChanatpakornS/Vein/src/server/internal/notice"
 	"github.com/ChanatpakornS/Vein/src/server/internal/notify"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
@@ -57,12 +58,12 @@ func TestAC47AC51AC61ATradeIsToldInLINEExportedAuditedAndErased(t *testing.T) {
 		t.Fatal(err)
 	}
 	// serve's notifier is off and its push is off: the only LINE here is
-	// the messenger below.
+	// the messenger below. linePush is what serve builds its messenger with.
 	if v := envOf(env)("VEIN_NOTIFY_INTERVAL"); v != "0" {
 		t.Fatalf("VEIN_NOTIFY_INTERVAL = %q, want 0: serve's notifier must stay off", v)
 	}
-	if v := envOf(env)("VEIN_LINE_PUSH"); v != "" {
-		t.Fatalf("VEIN_LINE_PUSH = %q, want unset: serve must not push to LINE", v)
+	if m, err := linePush(envOf(env)); m != nil || err != nil {
+		t.Fatalf("linePush = %T, %v; want no messenger and no error: serve must not push to LINE", m, err)
 	}
 	addr, _, _ := startServe(t, envOf(env))
 	newBrowser := func() *browser {
@@ -130,6 +131,16 @@ func TestAC47AC51AC61ATradeIsToldInLINEExportedAuditedAndErased(t *testing.T) {
 			}
 		}
 	}
+	// pendingFor counts person personID's notices waiting for LINE.
+	pendingFor := func(t *testing.T, personID string) int {
+		t.Helper()
+		var n int
+		testdb.InOrg(t, pool, orgID, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, "SELECT count(*) FROM notifications WHERE person_id = $1 AND push_state = $2",
+				personID, notice.PushPending).Scan(&n)
+		})
+		return n
+	}
 	step("AC-08/the Org Admin sets up a ward, staff, roles, and connects LINE", func(t *testing.T) {
 		_, raw := admin.expect(http.MethodGet, "/api/v1/units", nil, http.StatusOK)
 		units := decodeAs[[]struct {
@@ -137,6 +148,17 @@ func TestAC47AC51AC61ATradeIsToldInLINEExportedAuditedAndErased(t *testing.T) {
 		}](t, raw)
 		if len(units) == 0 {
 			t.Fatalf("units = %s, want the root unit", raw)
+		}
+		// The morning on the 10th starts at 08:00 Bangkok time; it must be
+		// clear of the org's trade cutoff for the trades to be possible.
+		_, raw = admin.expect(http.MethodGet, "/api/v1/settings", nil, http.StatusOK)
+		cutoff := decodeAs[struct {
+			TradeCutoffHours int `json:"tradeCutoffHours"`
+		}](t, raw).TradeCutoffHours
+		starts := time.Date(month.Year, month.Month, 10, 8, 0, 0, 0, loc)
+		if closes := starts.Add(-time.Duration(cutoff) * time.Hour); !time.Now().Add(time.Hour).Before(closes) {
+			t.Fatalf("trade cutoff = %d hours: the morning of %s closes to trades at %s, too soon for the journey",
+				cutoff, month.Date(10), closes)
 		}
 		_, raw = admin.expect(http.MethodPost, "/api/v1/units", map[string]string{"parentId": units[0].ID, "name": "Ward 5"}, http.StatusCreated)
 		wardID = decodeAs[struct {
@@ -213,7 +235,7 @@ func TestAC47AC51AC61ATradeIsToldInLINEExportedAuditedAndErased(t *testing.T) {
 		}
 		for _, staffID := range []string{"N001", "N002"} {
 			got := messenger.To(lineOf[staffID])
-			if len(got) != 1 || !strings.Contains(got[0].Text, "https://"+slug+".vein.example/roster?month="+month.String()) {
+			if len(got) != 1 || !strings.Contains(got[0].Text, appURL(slug)+"/roster?month="+month.String()) {
 				t.Errorf("%s's LINE = %+v, want the roster's link", staffID, got)
 			}
 		}
@@ -241,12 +263,19 @@ func TestAC47AC51AC61ATradeIsToldInLINEExportedAuditedAndErased(t *testing.T) {
 		if d := round(t); d.Sent != 4 || d.Failed != 0 || d.Retrying != 0 {
 			t.Errorf("round = %+v, want Malee's and Nok's two trade notices each sent", d)
 		}
-		link := "https://" + slug + ".vein.example/shifts/detail?id=" + shiftID
-		for staffID, want := range map[string]int{"N001": 3, "N002": 3} {
+		rosterLink := appURL(slug) + "/roster?month=" + month.String()
+		link := appURL(slug) + "/shifts/detail?id=" + shiftID
+		// Each has the roster's message, then two of the trade's, each
+		// leading to the shift. Who is told what is checked notice by notice
+		// in notify_journey_qa_test.go.
+		for _, staffID := range []string{"N001", "N002"} {
 			got := messenger.To(lineOf[staffID])
-			if len(got) != want {
-				t.Errorf("%s's LINE has %d messages, want %d: %+v", staffID, len(got), want, got)
+			if len(got) != 3 {
+				t.Errorf("%s's LINE has %d messages, want 3: %+v", staffID, len(got), got)
 				continue
+			}
+			if !strings.Contains(got[0].Text, rosterLink) {
+				t.Errorf("%s's first message %q, want the roster's link", staffID, got[0].Text)
 			}
 			for _, p := range got[1:] {
 				if !strings.Contains(p.Text, link) {
@@ -305,7 +334,7 @@ func TestAC47AC51AC61ATradeIsToldInLINEExportedAuditedAndErased(t *testing.T) {
 	})
 
 	step("AC-61/Malee downloads her data; once she leaves, it is erased and the log keeps her name", func(t *testing.T) {
-		need(t, "people", people["N001"])
+		need(t, "people", people["N001"], "shiftID", shiftID, "listingID", listingID)
 		_, raw := malee.expect(http.MethodGet, "/api/v1/my-data", nil, http.StatusOK)
 		mine := decodeAs[struct {
 			Person struct {
@@ -321,6 +350,23 @@ func TestAC47AC51AC61ATradeIsToldInLINEExportedAuditedAndErased(t *testing.T) {
 		if mine.Person.Name != "Malee" || mine.LINE == nil || mine.LINE.UserID != lineOf["N001"] ||
 			len(mine.Listings) != 1 || mine.Listings[0].Reason != "Family" {
 			t.Errorf("Malee's data = %s, want her name, LINE and listing with its reason", raw)
+		}
+		// Nok puts the morning she took up for trade and picks Malee's
+		// request: Malee's notice of the pick waits for the next round, which
+		// does not come before she is erased.
+		_, raw = nok.expect(http.MethodPost, "/api/v1/shifts/"+shiftID+"/release", map[string]string{"reason": "Exam"},
+			http.StatusCreated)
+		again := decodeAs[journeyListing](t, raw).ID
+		_, raw = malee.expect(http.MethodPost, "/api/v1/listings/"+again+"/requests", nil, http.StatusCreated)
+		hers := decodeAs[struct {
+			Request struct {
+				ID string `json:"id"`
+			} `json:"request"`
+		}](t, raw).Request.ID
+		need(t, "listing", again, "request", hers)
+		nok.expect(http.MethodPost, "/api/v1/listings/"+again+"/pick", map[string]string{"requestId": hers}, http.StatusOK)
+		if n := pendingFor(t, people["N001"]); n == 0 {
+			t.Fatal("Malee has no notice waiting for LINE, want the pick's: the check below would prove nothing")
 		}
 		// An active person is deactivated before she is erased.
 		admin.expect(http.MethodPost, "/api/v1/people/"+people["N001"]+"/erase", nil, http.StatusConflict)
@@ -345,16 +391,39 @@ func TestAC47AC51AC61ATradeIsToldInLINEExportedAuditedAndErased(t *testing.T) {
 				inLog++
 			}
 		}
+		if inLog == 0 {
+			t.Errorf("Malee's data after erasure = %s, want actions the audit log names her in", raw)
+		}
 		if erased.Person.Name == "Malee" || erased.Person.StaffID == "N001" || erased.LINE != nil ||
 			strings.Count(string(raw), "Malee") != inLog || strings.Contains(string(raw), lineOf["N001"]) ||
 			strings.Contains(string(raw), "Family") {
 			t.Errorf("Malee's data after erasure = %s, want her name but in the audit log, her LINE and reason gone", raw)
 		}
 		_, raw = admin.expect(http.MethodGet, "/api/v1/audit-events?action=listing.released", nil, http.StatusOK)
-		if !strings.Contains(string(raw), `"name":"Malee"`) {
+		released := 0
+		for _, e := range decodeAs[struct {
+			Events []struct {
+				Actor struct {
+					Name string `json:"name"`
+				} `json:"actor"`
+				Target struct {
+					ID string `json:"id"`
+				} `json:"target"`
+				After map[string]string `json:"after"`
+			} `json:"events"`
+		}](t, raw).Events {
+			if e.Target.ID == shiftID && e.After["listingId"] == listingID && e.Actor.Name == "Malee" {
+				released++
+			}
+		}
+		if released != 1 {
 			t.Errorf("audit log = %s, want Malee's release still in her name", raw)
 		}
-		// Nothing after her erasure reaches her old LINE.
+		// Her notice that was waiting went with her LINE link: the next round
+		// sends nothing to her old LINE.
+		if n := pendingFor(t, people["N001"]); n != 0 {
+			t.Errorf("Malee has %d notices left after her erasure, want none", n)
+		}
 		before := len(messenger.To(lineOf["N001"]))
 		round(t)
 		if got := len(messenger.To(lineOf["N001"])); got != before {
