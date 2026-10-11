@@ -694,7 +694,7 @@
     },
     "detail": "Which checks failed",
     "failed": "{{rule}}: {{actual}}, limit {{limit}}",
-    "failedCheck": "{{rule}}: {{check}}",
+    "failedCheck": "{{rule}}: {{check}} — {{actual}}, limit {{limit}}",
     "forHolder": "For the holder: {{text}}",
     "hours_one": "{{count}} hour",
     "hours_other": "{{count}} hours",
@@ -715,6 +715,18 @@
       "track": "another profession's shift",
       "rank": "your rank is below the shift's minimum",
       "other": "not eligible"
+    },
+    "depth": "unit level {{depth}}",
+    "cannotRequest": "You cannot request this shift.",
+    "done": {
+      "released": "Your shift is offered for trade.",
+      "cancelled": "The listing is cancelled.",
+      "picked": "You picked a request; it now waits for an approver.",
+      "requested": "Your request is sent.",
+      "withdrawn": "Your request is withdrawn."
+    },
+    "noReport": {
+      "trade_blocked": "A rule does not allow this trade."
     }
   }
 }

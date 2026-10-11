@@ -1,7 +1,7 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { setLanguage } from '../i18n';
-import { morning, nursing, units, ward } from '../test/admin';
+import { medicine, morning, nursing, units, ward } from '../test/admin';
 import { apiError, json, type Reply } from '../test/fetch';
 import { renderAt } from '../test/render';
 import { ann } from '../test/roster';
@@ -35,6 +35,31 @@ function openAs(person: { id: string; name: string }, replies: Record<string, Re
 
 function show() {
   renderAt(<VeinDetailScreen />, `/shifts/detail?id=${annMorning.id}`);
+}
+
+// eligibility is a failed eligibility check; a test adds which and its values.
+const eligibility = {
+  rule: 'eligibility',
+  side: 'taker',
+  severity: 'block',
+  passed: false,
+} as const;
+
+// later is a reply that waits for its release, and release lets it answer.
+function later(reply: () => Response): { reply: Reply; release: () => void } {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    reply: async () => {
+      await gate;
+      return reply();
+    },
+    release: () => {
+      release();
+    },
+  };
 }
 
 describe('AC-26 to AC-30 the trade panel', () => {
@@ -147,9 +172,62 @@ describe('AC-26 to AC-30 the trade panel', () => {
     });
     show();
     expect(
-      await screen.findByText("Eligibility: your rank is below the shift's minimum"),
+      await screen.findByText("Eligibility: your rank is below the shift's minimum — PN, limit RN"),
     ).toBeInTheDocument();
     expect(screen.getByText('For the holder: Trades this month: 5, limit 4')).toBeInTheDocument();
+  });
+
+  it('AC-25 names the tracks, units and levels a failed eligibility check compares', async () => {
+    const other = '00000000-0000-4000-8000-000000000019';
+    openAs(cat, {
+      'GET /api/v1/tracks': () => json([nursing, { id: other, name: 'Pharmacy', ranks: [] }]),
+      [`GET ${tradePath()}`]: () =>
+        json(
+          trade({
+            listing,
+            canRequest: false,
+            myReport: {
+              outcome: 'block',
+              results: [
+                { ...eligibility, detail: 'track', limit: nursing.id, actual: other },
+                { ...eligibility, detail: 'boundary', limit: medicine.id, actual: ward.id },
+                { ...eligibility, detail: 'level', limit: '2', actual: '1' },
+              ],
+            },
+          }),
+        ),
+    });
+    show();
+    expect(
+      await screen.findByText("Eligibility: another profession's shift — Pharmacy, limit Nursing"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Eligibility: outside your trading boundary — Ward 5, limit Medicine'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Eligibility: above your unit's level — unit level 1, limit unit level 2"),
+    ).toBeInTheDocument();
+  });
+
+  it('AC-25 reads a failed eligibility check’s values in Thai', async () => {
+    setLanguage('th');
+    openAs(cat, {
+      [`GET ${tradePath()}`]: () =>
+        json(
+          trade({
+            listing,
+            canRequest: false,
+            myReport: {
+              outcome: 'block',
+              results: [{ ...eligibility, detail: 'rank', limit: '2', actual: '1' }],
+            },
+          }),
+        ),
+    });
+    show();
+    expect(
+      await screen.findByText('คุณสมบัติ: ระดับของคุณต่ำกว่าระดับขั้นต่ำของเวร — PN เกณฑ์ RN'),
+    ).toBeInTheDocument();
   });
 
   it('AC-28 lets Cat withdraw her request', async () => {
@@ -381,5 +459,197 @@ describe('AC-21 the detail of a traded shift', () => {
     show();
     expect(await screen.findByText('This shift is not offered for trade.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Offer this shift' })).not.toBeInTheDocument();
+  });
+});
+
+describe('AC-25 to AC-52 the trade panel, as it answers each change', () => {
+  beforeEach(() => {
+    setLanguage('en');
+  });
+
+  it('AC-29 shows the holder no trade panel until it knows who is reading', async () => {
+    const who = later(() =>
+      json(session({ person: { ...ann, staffId: 'N0009' }, units: [ward.id] })),
+    );
+    openAs(ann, {
+      'GET /api/v1/session': who.reply,
+      [`GET ${tradePath()}`]: () => json(trade({ listing, requests: [catsRequest] })),
+    });
+    show();
+    await screen.findByRole('heading', { name: 'History' });
+    expect(screen.queryByRole('heading', { name: 'Trade' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Request this shift' })).not.toBeInTheDocument();
+    who.release();
+    expect(await screen.findByRole('button', { name: 'Pick Cat' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Request this shift' })).not.toBeInTheDocument();
+  });
+
+  it('AC-29 knows the holder whatever the case of their ID', async () => {
+    openAs(
+      { ...ann, id: ann.id.toUpperCase() },
+      { [`GET ${tradePath()}`]: () => json(trade({ listing, requests: [catsRequest] })) },
+    );
+    show();
+    expect(await screen.findByRole('button', { name: 'Pick Cat' })).toBeEnabled();
+  });
+
+  it('AC-25 says why Request is refused when no checks explain it', async () => {
+    const seen = openAs(cat, {
+      [`GET ${tradePath()}`]: () => json(trade({ listing, canRequest: false })),
+    });
+    show();
+    const ask = await screen.findByRole('button', { name: 'Request this shift' });
+    expect(ask).toHaveAttribute('aria-disabled', 'true');
+    expect(ask).toHaveAccessibleDescription('You cannot request this shift.');
+    await userEvent.click(ask);
+    expect(seen.some((r) => r.method === 'POST')).toBe(false);
+  });
+
+  it('AC-28 moves focus to what happened after a request is sent', async () => {
+    let asked = false;
+    openAs(cat, {
+      [`GET ${tradePath()}`]: () =>
+        json(
+          asked
+            ? trade({ listing, myRequest: catsAsk })
+            : trade({ listing, myReport: pass, canRequest: true }),
+        ),
+      [`POST /api/v1/listings/${listing.id}/requests`]: () => {
+        asked = true;
+        return json({ request: catsAsk, report: pass }, 201);
+      },
+    });
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: 'Request this shift' }));
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveFocus();
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('Your request is sent.');
+  });
+
+  it('AC-26 moves focus to what happened after the holder offers the shift', async () => {
+    let listed = false;
+    openAs(ann, {
+      [`GET ${tradePath()}`]: () => json(listed ? trade({ listing }) : trade({ canRelease: true })),
+      [`POST ${veinPath()}/release`]: () => {
+        listed = true;
+        return json(listing, 201);
+      },
+    });
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: 'Offer this shift' }));
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveFocus();
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('Your shift is offered for trade.');
+  });
+
+  it('AC-41 says a rule refused the trade, and points at no checks it lacks', async () => {
+    openAs(cat, {
+      [`GET ${tradePath()}`]: () => json(trade({ listing, myReport: pass, canRequest: true })),
+      [`POST /api/v1/listings/${listing.id}/requests`]: () => apiError(409, 'trade_blocked'),
+    });
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: 'Request this shift' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('A rule does not allow this trade.');
+    expect(alert).not.toHaveTextContent('below');
+  });
+
+  it('AC-26 asks for a reason without asking the API when only spaces are given', async () => {
+    const seen = openAs(ann, {
+      [`GET ${tradePath()}`]: () =>
+        json(trade({ canRelease: true, toggles: { reasonRequired: true, onTop: false } })),
+    });
+    show();
+    await userEvent.type(await screen.findByLabelText('Reason'), '   ');
+    await userEvent.click(screen.getByRole('button', { name: 'Offer this shift' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Please give a reason.');
+    expect(screen.getByLabelText('Reason')).toHaveAttribute('aria-invalid', 'true');
+    expect(seen.some((r) => r.method === 'POST')).toBe(false);
+  });
+
+  it('AC-26 offers the shift once, however often the holder submits', async () => {
+    const answer = later(() => json(listing, 201));
+    const seen = openAs(ann, {
+      [`GET ${tradePath()}`]: () => json(trade({ canRelease: true })),
+      [`POST ${veinPath()}/release`]: answer.reply,
+    });
+    show();
+    const offer = await screen.findByRole('button', { name: 'Offer this shift' });
+    const form = offer.closest('form');
+    expect(form).not.toBeNull();
+    if (form) {
+      fireEvent.submit(form);
+      await waitFor(() => {
+        expect(offer).toBeDisabled();
+      });
+      fireEvent.submit(form);
+    }
+    answer.release();
+    await waitFor(() => {
+      expect(offer).toBeEnabled();
+    });
+    expect(seen.filter((r) => r.method === 'POST').length).toBe(1);
+  });
+
+  it('AC-28 sends one request for a double click', async () => {
+    const answer = later(() => json({ request: catsAsk, report: pass }, 201));
+    const seen = openAs(cat, {
+      [`GET ${tradePath()}`]: () => json(trade({ listing, myReport: pass, canRequest: true })),
+      [`POST /api/v1/listings/${listing.id}/requests`]: answer.reply,
+    });
+    show();
+    await userEvent.dblClick(await screen.findByRole('button', { name: 'Request this shift' }));
+    answer.release();
+    await screen.findByRole('status');
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('Your request is sent.');
+    });
+    expect(seen.filter((r) => r.method === 'POST').length).toBe(1);
+  });
+
+  it('AC-41 hides the panel when a change finds the session has ended', async () => {
+    openAs(cat, {
+      [`GET ${tradePath()}`]: () => json(trade({ listing, myReport: pass, canRequest: true })),
+      [`POST /api/v1/listings/${listing.id}/requests`]: () => apiError(401, 'no_session'),
+    });
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: 'Request this shift' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: 'Trade' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('AC-52 says a request that is gone is not found, and shows the panel as it now is', async () => {
+    let gone = false;
+    const seen = openAs(cat, {
+      [`GET ${tradePath()}`]: () =>
+        json(gone ? trade({ listing, canRequest: true }) : trade({ listing, myRequest: catsAsk })),
+      [`POST /api/v1/requests/${catsAsk.id}/withdraw`]: () => {
+        gone = true;
+        return apiError(404, 'not_found');
+      },
+    });
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: 'Withdraw my request' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not found.');
+    expect(await screen.findByRole('button', { name: 'Request this shift' })).toBeEnabled();
+    expect(seen.filter((r) => r.method === 'GET' && r.path === tradePath()).length).toBe(2);
+  });
+
+  it('AC-52 says the shift is already listed when an offer finds it listed', async () => {
+    let listed = false;
+    openAs(ann, {
+      [`GET ${tradePath()}`]: () => json(listed ? trade({ listing }) : trade({ canRelease: true })),
+      [`POST ${veinPath()}/release`]: () => {
+        listed = true;
+        return apiError(409, 'already_listed');
+      },
+    });
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: 'Offer this shift' }));
+    expect(await screen.findByText('Offered for trade')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('This shift is already listed.');
   });
 });

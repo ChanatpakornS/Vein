@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../api/client';
 import {
@@ -16,15 +16,32 @@ import {
 } from '../api/trades';
 import { formatInstant } from '../i18n/format';
 import { ErrorMessage } from './ErrorMessage';
-import { RuleReport } from './RuleReport';
+import { RuleReport, type Names } from './RuleReport';
 import { useFocusOnError } from './useFocusOnError';
 
-const button = 'self-start rounded border border-slate-400 px-4 py-2 disabled:opacity-50';
+const button =
+  'self-start rounded border border-slate-400 px-4 py-2 disabled:opacity-50 aria-disabled:opacity-50';
 const input = 'rounded border border-slate-400 px-2 py-1';
 
 // maxOnTop and maxReason are the API's limits on a release (AC-26).
 const maxOnTop = 100_000;
 const maxReason = 500;
+
+// Done is the change that last went through, which the status line names.
+type Done = 'released' | 'cancelled' | 'picked' | 'requested' | 'withdrawn';
+
+// Release is what the holder offers their shift with (AC-26).
+type Release = { shiftId: string; onTop?: number; reason?: string };
+
+// Actions are the panel's changes, as its views start them. Each one is
+// ignored while a change is pending.
+type Actions = {
+  release: (r: Release) => void;
+  cancel: (listingId: string) => void;
+  pick: (listingId: string, requestId: string) => void;
+  ask: (listingId: string) => void;
+  withdraw: (requestId: string) => void;
+};
 
 // TradePanel is a published shift's trading (AC-25 to AC-30): the holder
 // releases it, with an on-top amount and a reason where its toggles ask
@@ -33,20 +50,87 @@ const maxReason = 500;
 // results before requesting it (AC-28), a greyed Request when a check
 // blocks them (AC-25), and withdraws their request. A refusal shows in the
 // reader's language, with the failing checks when it carries them (AC-41);
-// the panel then shows the listing as it now is (AC-52). A shift whose
+// the panel then shows the listing as it now is (AC-52). The panel owns
+// the changes and their refusal, so a refusal still shows when the view it
+// came from is gone, such as a listing cancelled meanwhile. A change that
+// goes through moves focus to a line saying what happened. A shift whose
 // panel the API does not answer, beyond the person's reach, shows none.
 export function TradePanel({
   shiftId,
   zone,
   holder,
+  names,
 }: {
   shiftId: string;
   zone: string;
   holder: boolean;
+  names: Names;
 }) {
   const { t, i18n } = useTranslation();
   const trade = useTrade(shiftId);
   const titleId = useId();
+  const release = useRelease();
+  const cancel = useCancelListing();
+  const pick = usePick();
+  const ask = useRequestListing();
+  const withdraw = useWithdrawRequest();
+  const changes = [release, cancel, pick, ask, withdraw];
+  const busy = changes.some((c) => c.isPending);
+  const error =
+    release.error ?? cancel.error ?? pick.error ?? ask.error ?? withdraw.error ?? undefined;
+  const failed = reportOf(error);
+  const alert = useRef<HTMLParagraphElement>(null);
+  useFocusOnError(error, () => alert.current);
+  const [done, setDone] = useState<Done | null>(null);
+  const status = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (done) {
+      status.current?.focus();
+    }
+  }, [done]);
+  // start runs a change unless one is pending, after clearing every
+  // change's last refusal and the last success, so only the newest shows.
+  const start = (run: (ok: { onSuccess: () => void }) => void, what: Done) => {
+    if (busy) {
+      return;
+    }
+    for (const c of changes) {
+      c.reset();
+    }
+    setDone(null);
+    run({
+      onSuccess: () => {
+        setDone(what);
+      },
+    });
+  };
+  const actions: Actions = {
+    release: (r) => {
+      start((ok) => {
+        release.mutate(r, ok);
+      }, 'released');
+    },
+    cancel: (listingId) => {
+      start((ok) => {
+        cancel.mutate(listingId, ok);
+      }, 'cancelled');
+    },
+    pick: (listingId, requestId) => {
+      start((ok) => {
+        pick.mutate({ listingId, requestId }, ok);
+      }, 'picked');
+    },
+    ask: (listingId) => {
+      start((ok) => {
+        ask.mutate(listingId, ok);
+      }, 'requested');
+    },
+    withdraw: (requestId) => {
+      start((ok) => {
+        withdraw.mutate(requestId, ok);
+      }, 'withdrawn');
+    },
+  };
   if (trade.error instanceof ApiError && trade.error.code === 'not_found') {
     return null;
   }
@@ -57,16 +141,28 @@ export function TradePanel({
         {t('trade.title')}
       </h2>
       <ErrorMessage error={trade.error} />
-      {trade.isPending && trade.fetchStatus !== 'idle' && <p>{t('app.loading')}</p>}
+      {trade.isPending && trade.fetchStatus !== 'idle' && <p role="status">{t('app.loading')}</p>}
+      <p ref={status} tabIndex={-1} role="status">
+        {done && t(`trade.done.${done}`)}
+      </p>
+      <ErrorMessage error={error} ref={alert} {...(failed ? {} : { scope: 'trade.noReport' })} />
+      {failed && <RuleReport report={failed} names={names} />}
       {tr && (
         <>
           <p className="text-sm text-slate-600">
             {t('trade.cutoff', { at: formatInstant(tr.cutoffAt, zone, i18n.language) })}
           </p>
           {tr.listing ? (
-            <ListingView trade={tr} listing={tr.listing} holder={holder} />
+            <ListingView
+              trade={tr}
+              listing={tr.listing}
+              holder={holder}
+              names={names}
+              busy={busy}
+              actions={actions}
+            />
           ) : tr.canRelease ? (
-            <ReleaseForm trade={tr} />
+            <ReleaseForm trade={tr} busy={busy} actions={actions} />
           ) : (
             <p>{t('trade.notListed')}</p>
           )}
@@ -77,21 +173,30 @@ export function TradePanel({
 }
 
 // ReleaseForm releases the holder's shift (AC-26): the on-top field only
-// where it is on, and a reason that is required where the toggles say.
-function ReleaseForm({ trade }: { trade: Trade }) {
+// where it is on, and a reason that is required where the toggles say. A
+// required reason of only spaces is asked for without asking the API.
+function ReleaseForm({ trade, busy, actions }: { trade: Trade; busy: boolean; actions: Actions }) {
   const { t } = useTranslation();
-  const release = useRelease();
   const [onTop, setOnTop] = useState('');
   const [reason, setReason] = useState('');
-  const ids = { onTop: useId(), reason: useId() };
-  const alert = useRef<HTMLParagraphElement>(null);
-  useFocusOnError(release.error, () => alert.current);
+  const [missing, setMissing] = useState(false);
+  const ids = { onTop: useId(), reason: useId(), missing: useId() };
+  const reasonField = useRef<HTMLTextAreaElement>(null);
   return (
     <form
       className="flex flex-col gap-2"
       onSubmit={(e) => {
         e.preventDefault();
-        release.mutate({
+        if (busy) {
+          return;
+        }
+        if (trade.toggles.reasonRequired && reason.trim() === '') {
+          setMissing(true);
+          reasonField.current?.focus();
+          return;
+        }
+        setMissing(false);
+        actions.release({
           shiftId: trade.shiftId,
           ...(trade.toggles.onTop && onTop.trim() !== '' ? { onTop: Number(onTop) } : {}),
           ...(reason.trim() !== '' ? { reason: reason.trim() } : {}),
@@ -121,16 +226,23 @@ function ReleaseForm({ trade }: { trade: Trade }) {
       </label>
       <textarea
         id={ids.reason}
+        ref={reasonField}
         maxLength={maxReason}
         required={trade.toggles.reasonRequired}
+        aria-invalid={missing || undefined}
+        aria-describedby={missing ? ids.missing : undefined}
         value={reason}
         onChange={(e) => {
           setReason(e.target.value);
         }}
         className={input}
       />
-      <ErrorMessage error={release.error} ref={alert} />
-      <button type="submit" disabled={release.isPending} className={button}>
+      {missing && (
+        <p id={ids.missing} role="alert" className="text-red-700">
+          {t('error.reason_required')}
+        </p>
+      )}
+      <button type="submit" disabled={busy} className={button}>
         {t('trade.release')}
       </button>
     </form>
@@ -138,42 +250,33 @@ function ReleaseForm({ trade }: { trade: Trade }) {
 }
 
 // ListingView is a listed shift: its state and offer, then the holder's
-// requests to pick from, or the person's own results and request.
+// requests to pick from, or the person's own results and request. A
+// Request the API refuses with no checks to explain it says why in a hint.
 function ListingView({
   trade,
   listing: l,
   holder,
+  names,
+  busy,
+  actions,
 }: {
   trade: Trade;
   listing: Listing;
   holder: boolean;
+  names: Names;
+  busy: boolean;
+  actions: Actions;
 }) {
   const { t } = useTranslation();
-  const cancel = useCancelListing();
-  const pick = usePick();
-  const ask = useRequestListing();
-  const withdraw = useWithdrawRequest();
-  const changes = [cancel, pick, ask, withdraw];
-  const busy = changes.some((c) => c.isPending);
-  const error = cancel.error ?? pick.error ?? ask.error ?? withdraw.error;
-  const failed = reportOf(error);
-  const alert = useRef<HTMLParagraphElement>(null);
-  useFocusOnError(error, () => alert.current);
-  // forget clears every change's last refusal, so only the newest shows.
-  const forget = () => {
-    for (const c of changes) {
-      c.reset();
-    }
-  };
+  const hintId = useId();
   const mine = trade.myRequest;
   const open = l.state === 'open';
+  const unexplained = !trade.canRequest && !trade.myReport;
   return (
     <div className="flex flex-col gap-3">
       <p>{t(`trade.state.${l.state}`)}</p>
       {l.onTop !== undefined && <p>{t('trade.offer', { amount: l.onTop })}</p>}
       {l.reason && <p className="text-sm">{t('trade.because', { reason: l.reason })}</p>}
-      <ErrorMessage error={error} ref={alert} />
-      {failed && <RuleReport report={failed} />}
       {holder ? (
         <>
           <h3 className="font-medium">{t('trade.requests')}</h3>
@@ -181,7 +284,7 @@ function ListingView({
             {trade.requests.map((r) => (
               <li key={r.id} className="flex flex-col gap-1 py-2">
                 <span className="font-medium">{r.requester.name}</span>
-                {r.report && <RuleReport report={r.report} />}
+                {r.report && <RuleReport report={r.report} names={names} />}
                 {r.state === 'picked' && <span className="text-sm">{t('trade.picked')}</span>}
                 {open && (
                   <button
@@ -189,8 +292,7 @@ function ListingView({
                     disabled={busy || r.report?.outcome === 'block'}
                     className={button}
                     onClick={() => {
-                      forget();
-                      pick.mutate({ listingId: l.id, requestId: r.id });
+                      actions.pick(l.id, r.id);
                     }}
                   >
                     {t('trade.pick', { name: r.requester.name })}
@@ -206,8 +308,7 @@ function ListingView({
               disabled={busy}
               className={button}
               onClick={() => {
-                forget();
-                cancel.mutate(l.id);
+                actions.cancel(l.id);
               }}
             >
               {t('trade.cancel')}
@@ -219,7 +320,7 @@ function ListingView({
           {trade.myReport && (
             <>
               <h3 className="font-medium">{t('trade.yourChecks')}</h3>
-              <RuleReport report={trade.myReport} />
+              <RuleReport report={trade.myReport} names={names} />
             </>
           )}
           {mine ? (
@@ -230,8 +331,7 @@ function ListingView({
                 disabled={busy}
                 className={button}
                 onClick={() => {
-                  forget();
-                  withdraw.mutate(mine.id);
+                  actions.withdraw(mine.id);
                 }}
               >
                 {t('trade.withdraw')}
@@ -239,17 +339,27 @@ function ListingView({
             </>
           ) : (
             open && (
-              <button
-                type="button"
-                disabled={!trade.canRequest || busy}
-                className={button}
-                onClick={() => {
-                  forget();
-                  ask.mutate(l.id);
-                }}
-              >
-                {t('trade.ask')}
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={busy || (!trade.canRequest && !unexplained)}
+                  aria-disabled={unexplained || undefined}
+                  aria-describedby={unexplained ? hintId : undefined}
+                  className={button}
+                  onClick={() => {
+                    if (trade.canRequest) {
+                      actions.ask(l.id);
+                    }
+                  }}
+                >
+                  {t('trade.ask')}
+                </button>
+                {unexplained && (
+                  <p id={hintId} className="text-sm">
+                    {t('trade.cannotRequest')}
+                  </p>
+                )}
+              </>
             )
           )}
         </>

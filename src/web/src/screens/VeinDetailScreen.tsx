@@ -18,11 +18,13 @@ import { formatDate, formatInstant, isDate, isTimeZone } from '../i18n/format';
 // its unit with the units above it, date, type and times, track and minimum
 // rank, holder and status, the on-top amount of its listing, and its
 // history, oldest first, its trades' actions included; a published shift
-// has its trade panel (AC-25 to AC-30). Dates are in the reader's
-// language, in Thai with Buddhist-era years (AC-11); times are in the
-// organisation's time zone (AC-57). A shift the person may not see
-// reads as one that does not exist, as the API answers it. It reads the
-// query string, so its page renders it inside a Suspense boundary.
+// has its trade panel (AC-25 to AC-30), once the session says whether the
+// reader holds it, with IDs compared regardless of case as the API does.
+// Dates are in the reader's language, in Thai with Buddhist-era years
+// (AC-11); times are in the organisation's time zone (AC-57). A shift the
+// person may not see reads as one that does not exist, as the API answers
+// it. It reads the query string, so its page renders it inside a Suspense
+// boundary.
 export function VeinDetailScreen() {
   const { t, i18n } = useTranslation();
   const lng = i18n.language;
@@ -90,11 +92,15 @@ export function VeinDetailScreen() {
               </>
             )}
           </dl>
-          {v.rosterStatus === 'published' && (
+          {v.rosterStatus === 'published' && session.data && (
             <TradePanel
               shiftId={v.id}
               zone={zone}
-              holder={v.holder !== undefined && v.holder.id === session.data?.person.id}
+              holder={
+                v.holder !== undefined &&
+                v.holder.id.toLowerCase() === session.data.person.id.toLowerCase()
+              }
+              names={{ units: units.data ?? [], tracks: tracks.data ?? [], trackId: v.trackId }}
             />
           )}
           <Link href={dayLink(v.date)} className="self-start underline">
