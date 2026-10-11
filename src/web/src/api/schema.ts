@@ -880,6 +880,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/audit-events': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The audit log the caller may read, newest first, 50 at a time (AC-50): the events of every unit where they hold audit.view and the units below it, and, at the root, those of the whole organisation. ?unit= narrows it to one unit and those below, which needs audit.view there; ?from= and ?to=, YYYY-MM-DD in the organisation's time zone, inclusive, at most 42 days, default the last 7 days; ?action= one action or the family it begins, such as listing; ?before= the ID of the last event of the page before. A malformed action or event ID answers 400 bad_request, a bad range 422. */
+    get: operations['listAuditEvents'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/line/link': {
     parameters: {
       query?: never;
@@ -1613,6 +1630,39 @@ export interface components {
       shiftId?: string;
       /** @description How many listings a digest names (AC-49); absent for other kinds */
       count?: number;
+    };
+    AuditEvents: {
+      events: components['schemas']['AuditEvent'][];
+      /** @description Older events follow: ?before= the last one's ID reads them */
+      more: boolean;
+    };
+    AuditEvent: {
+      /** Format: uuid */
+      id: string;
+      /** Format: date-time */
+      at: string;
+      actor: {
+        /** @enum {string} */
+        kind: 'person' | 'operator' | 'system';
+        /** @description The actor's name as it was when they acted */
+        name: string;
+      };
+      action: string;
+      target: {
+        type: string;
+        /** Format: uuid */
+        id?: string;
+        label: string;
+      };
+      /** Format: uuid */
+      unitId?: string;
+      unitName?: string;
+      before: {
+        [key: string]: string;
+      };
+      after: {
+        [key: string]: string;
+      };
     };
     Digest: {
       subscribed: boolean;
@@ -3447,6 +3497,37 @@ export interface operations {
       400: components['responses']['Error'];
       401: components['responses']['Error'];
       413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  listAuditEvents: {
+    parameters: {
+      query?: {
+        unit?: string;
+        from?: string;
+        to?: string;
+        action?: string;
+        before?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of events */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AuditEvents'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
       422: components['responses']['Error'];
     };
   };

@@ -462,7 +462,7 @@ func TestAC58EveryPermittedRouteRefusesAMissingPermissionWith403(t *testing.T) {
 				if method == http.MethodPut {
 					body = `{"severity":"block","limit":600}`
 				}
-			case "GET /approvals":
+			case "GET /approvals", "GET /audit-events":
 			case "GET /listings/{id}/decision":
 				full = strings.ReplaceAll(full, "{id}", a.listing(target))
 			case "POST /listings/{id}/approve", "POST /listings/{id}/reject":

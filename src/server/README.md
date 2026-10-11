@@ -284,7 +284,7 @@ With Docker, `docker compose down -v` resets everything.
 | `internal/shifttype` | Shift types and which one a roster code means at a unit |
 | `internal/auth` | Password and code hashing, credentials, sessions |
 | `internal/rbac` | The permission catalogue, built-in and custom roles, assignments |
-| `internal/audit` | The append-only audit log's writer |
+| `internal/audit` | The append-only audit log's writer, and its reader for the audit viewer (`GET /api/v1/audit-events`, AC-50) |
 | `internal/line` | LINE Login, the people's LINE links and the organisation's LINE channels, and the Messaging API that pushes messages (`Messenger`); `internal/line/linetest` stands in for LINE in tests |
 | `internal/notify` | The notification work no request does: the reminders before the cutoff, the daily digests, pushing the outbox's notices to LINE, and the loop that serve runs |
 | `internal/eligibility` | Who may book a shift (structural checks) |

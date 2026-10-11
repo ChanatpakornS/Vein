@@ -1031,6 +1031,29 @@
         }
       }
     },
+    "/audit-events": {
+      "get": {
+        "operationId": "listAuditEvents",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "audit.view",
+        "summary": "The audit log the caller may read, newest first, 50 at a time (AC-50): the events of every unit where they hold audit.view and the units below it, and, at the root, those of the whole organisation. ?unit= narrows it to one unit and those below, which needs audit.view there; ?from= and ?to=, YYYY-MM-DD in the organisation's time zone, inclusive, at most 42 days, default the last 7 days; ?action= one action or the family it begins, such as listing; ?before= the ID of the last event of the page before. A malformed action or event ID answers 400 bad_request, a bad range 422.",
+        "parameters": [
+          { "name": "unit", "in": "query", "schema": { "type": "string", "format": "uuid" } },
+          { "name": "from", "in": "query", "schema": { "type": "string", "format": "date" } },
+          { "name": "to", "in": "query", "schema": { "type": "string", "format": "date" } },
+          { "name": "action", "in": "query", "schema": { "type": "string" } },
+          { "name": "before", "in": "query", "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "A page of events", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuditEvents" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/line/link": {
       "post": {
         "operationId": "startLineLink",
@@ -1869,6 +1892,44 @@
           },
           "shiftId": { "type": "string", "format": "uuid", "description": "The shift a trade notice is about; absent once the shift is removed" },
           "count": { "type": "integer", "minimum": 1, "description": "How many listings a digest names (AC-49); absent for other kinds" }
+        }
+      },
+      "AuditEvents": {
+        "type": "object",
+        "required": ["events", "more"],
+        "properties": {
+          "events": { "type": "array", "items": { "$ref": "#/components/schemas/AuditEvent" } },
+          "more": { "type": "boolean", "description": "Older events follow: ?before= the last one's ID reads them" }
+        }
+      },
+      "AuditEvent": {
+        "type": "object",
+        "required": ["id", "at", "actor", "action", "target", "before", "after"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "at": { "type": "string", "format": "date-time" },
+          "actor": {
+            "type": "object",
+            "required": ["kind", "name"],
+            "properties": {
+              "kind": { "type": "string", "enum": ["person", "operator", "system"] },
+              "name": { "type": "string", "description": "The actor's name as it was when they acted" }
+            }
+          },
+          "action": { "type": "string" },
+          "target": {
+            "type": "object",
+            "required": ["type", "label"],
+            "properties": {
+              "type": { "type": "string" },
+              "id": { "type": "string", "format": "uuid" },
+              "label": { "type": "string" }
+            }
+          },
+          "unitId": { "type": "string", "format": "uuid" },
+          "unitName": { "type": "string" },
+          "before": { "type": "object", "additionalProperties": { "type": "string" } },
+          "after": { "type": "object", "additionalProperties": { "type": "string" } }
         }
       },
       "Digest": {
