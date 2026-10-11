@@ -99,15 +99,19 @@ func overlaps(report rules.Report) bool {
 // outcomeOrder ranks outcomes from the best, for sorting candidates.
 var outcomeOrder = map[rules.Outcome]int{rules.Pass: 0, rules.Warned: 1, rules.NeedOverride: 2, rules.Blocked: 3}
 
-// Candidates returns the people an approver may reassign shift shiftID to
-// at now, each with their rule results (AC-40): every active person of
-// the shift's track but its holder whose membership reaches the shift
-// (withinReach), best outcome first, then by name. Their results leave out
-// the cutoff and the trade quota, and the shift's active listing, which a
-// reassignment expires. It refuses a shift whose cutoff has not been
+// Candidates returns the people approver approverID may reassign shift
+// shiftID to at now, each with their rule results (AC-40): every active
+// person of the shift's track whose membership reaches the shift
+// (withinReach), but its holder and the approver, whom Reassign refuses
+// as taker (ErrConflict), best outcome first, then by name. Their results
+// leave out the cutoff and the trade quota, and the shift's active
+// listing, which a reassignment expires. It refuses a shift whose cutoff has not been
 // reached (ErrNotUrgent) or that has started (ErrStarted). It reads
 // without locking.
-func Candidates(ctx context.Context, tx pgx.Tx, shiftID string, now time.Time) ([]Candidate, error) {
+func Candidates(ctx context.Context, tx pgx.Tx, approverID, shiftID string, now time.Time) ([]Candidate, error) {
+	if err := db.CheckID(approverID); err != nil {
+		return nil, fmt.Errorf("approver: %w", err)
+	}
 	s, err := urgentShift(ctx, tx, shiftID, now, noLock)
 	if err != nil {
 		return nil, err
@@ -130,7 +134,7 @@ func Candidates(ctx context.Context, tx pgx.Tx, shiftID string, now time.Time) (
 	}
 	var out []Candidate
 	for _, p := range persons {
-		if !p.Active || !strings.EqualFold(p.TrackID, s.TrackID) || isHolder(s, p.ID) {
+		if !p.Active || !strings.EqualFold(p.TrackID, s.TrackID) || isHolder(s, p.ID) || strings.EqualFold(p.ID, approverID) {
 			continue
 		}
 		report, err := reassignCheck(ctx, c, s, p.ID, except)

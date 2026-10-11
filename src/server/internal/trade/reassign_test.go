@@ -3,6 +3,7 @@ package trade_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -33,14 +34,22 @@ func (f fixture) reassign(t *testing.T, approver people.Person, shiftID string, 
 	return s, report, refused
 }
 
-// candidates returns the names of trade.Candidates for shiftID.
+// candidates returns the names of trade.Candidates for shiftID, for Pat,
+// Ward 5A's approver.
 func (f fixture) candidates(t *testing.T, shiftID string, now time.Time) ([]string, error) {
+	t.Helper()
+	return f.candidatesFor(t, f.pat, shiftID, now)
+}
+
+// candidatesFor returns the names of trade.Candidates for shiftID, for
+// approver.
+func (f fixture) candidatesFor(t *testing.T, approver people.Person, shiftID string, now time.Time) ([]string, error) {
 	t.Helper()
 	var names []string
 	var refused error
 	f.in(t, func(ctx context.Context, tx pgx.Tx) error {
 		var cs []trade.Candidate
-		cs, refused = trade.Candidates(ctx, tx, shiftID, now)
+		cs, refused = trade.Candidates(ctx, tx, approver.ID, shiftID, now)
 		for _, c := range cs {
 			names = append(names, c.Person.Name)
 		}
@@ -91,21 +100,27 @@ func TestAC40AnApproverReassignsAShift(t *testing.T) {
 			t.Errorf("Reassign = %v, want ErrStarted", err)
 		}
 	})
-	t.Run("AC-40/candidates are the track's people within reach, but the holder", func(t *testing.T) {
-		got, err := f.candidates(t, shift, urgent)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := map[string]bool{"Cat": true, "Dee": true, "Oli": true, "Pat": true, "Sam": true}
-		if len(got) != len(want) {
-			t.Errorf("Candidates = %v, want %v", got, want)
-		}
-		for _, n := range got {
-			if !want[n] {
-				t.Errorf("Candidates has %s; Ann holds the shift and Eve is beyond Medicine's boundary", n)
+	for _, c := range []struct {
+		name     string
+		approver people.Person
+		want     []string
+	}{
+		{"AC-40/candidates are the track's people within reach, but the holder and the approver", f.pat,
+			[]string{"Cat", "Dee", "Oli", "Sam"}},
+		{"AC-40/another approver sees Pat, but not themselves", f.sam, []string{"Cat", "Dee", "Oli", "Pat"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := f.candidatesFor(t, c.approver, shift, urgent)
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-	})
+			slices.Sort(got)
+			if !slices.Equal(got, c.want) {
+				t.Errorf("Candidates for %s = %v, want %v; Ann holds the shift and Eve is beyond Medicine's boundary",
+					c.approver.Name, got, c.want)
+			}
+		})
+	}
 	t.Run("AC-40/a reason is required", func(t *testing.T) {
 		if _, _, err := f.reassign(t, f.pat, shift, f.cat, trade.Decision{Reason: " "}, urgent); !errors.Is(err, trade.ErrReasonRequired) {
 			t.Errorf("Reassign = %v, want ErrReasonRequired", err)
