@@ -14,7 +14,7 @@ type openShiftBody struct {
 	Report reportBody `json:"report"`
 	// CanRequest says the caller may request the listing now: they trade,
 	// nothing refuses them before the rules (trade.RequestRefused), and no
-	// check blocks them.
+	// check blocks them. Report is empty for a caller who does not trade.
 	CanRequest bool `json:"canRequest"`
 	// Requested says the caller has a live request for it.
 	Requested bool `json:"requested"`
@@ -32,14 +32,20 @@ type openShiftsBody struct {
 // counts (AC-19), the vein list's Open for me (AC-20, AC-25, AC-59). Each
 // shows as getTrade shows it to someone who is not its holder: its
 // listing without its reason, and the caller's results as requesterReport
-// gives them. Dates are checked as listMyShifts checks them.
+// gives them. For a caller without trade.participate the rules do not run
+// (trade.OpenUnchecked): each report is empty, and none is requestable.
+// Dates are checked as listMyShifts checks them.
 func listOpenShifts(c *call) (int, any, error) {
-	q := c.r.URL.Query()
-	offered, err := trade.OpenFor(c.ctx, c.tx, c.principal.PersonID, q.Get("from"), q.Get("to"), c.now)
+	participates, err := c.trades()
 	if err != nil {
 		return 0, nil, err
 	}
-	participates, err := c.trades()
+	open := trade.OpenFor
+	if !participates {
+		open = trade.OpenUnchecked
+	}
+	q := c.r.URL.Query()
+	offered, err := open(c.ctx, c.tx, c.principal.PersonID, q.Get("from"), q.Get("to"), c.now)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -50,7 +56,7 @@ func listOpenShifts(c *call) (int, any, error) {
 	b := openShiftsBody{TimeZone: loc.String(), Shifts: make([]openShiftBody, 0, len(offered))}
 	for _, o := range offered {
 		b.Shifts = append(b.Shifts, openShiftBody{Shift: withListing(veinOf(o.Shift, loc), o.Listing),
-			Report: reportOf(requesterReport(o.Report)), CanRequest: participates && o.CanRequest(), Requested: o.Requested})
+			Report: reportOf(requesterReport(o.Report)), CanRequest: o.CanRequest(), Requested: o.Requested})
 	}
 	return http.StatusOK, b, nil
 }

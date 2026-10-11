@@ -10,6 +10,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/audit"
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
+	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
 	"github.com/ChanatpakornS/Vein/src/server/internal/trade"
 )
@@ -266,14 +267,96 @@ func (c *call) seesEventReason(e audit.Recorded, s roster.Shift) (bool, error) {
 	}
 }
 
+// requestSight is who may see the requests of one shift in its history:
+// whom seesRequest allows, read once per call.
+type requestSight struct {
+	c        *call
+	s        roster.Shift
+	approver *bool
+	// requesters and holders are, by lower-cased request ID, who made it
+	// and who listed the shift it asks for, if a holder did.
+	requesters, holders map[string]string
+}
+
+// requestOf returns who made the request event e is about, and who listed
+// its shift, if a holder did; both empty for an event about no request,
+// or one that no longer exists.
+func (v *requestSight) requestOf(e audit.Recorded) (requester, holder string, err error) {
+	id := e.After["requestId"]
+	if id == "" {
+		id = e.Before["requestId"]
+	}
+	if id == "" {
+		return "", "", nil
+	}
+	key := strings.ToLower(id)
+	if r, ok := v.requesters[key]; ok {
+		return r, v.holders[key], nil
+	}
+	r, err := trade.GetRequest(v.c.ctx, v.c.tx, id)
+	if errors.Is(err, db.ErrNotFound) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	l, err := trade.Get(v.c.ctx, v.c.tx, r.ListingID)
+	if err != nil {
+		return "", "", err
+	}
+	if l.Kind == trade.KindRelease {
+		holder = l.ListedBy
+	}
+	v.requesters[key], v.holders[key] = r.RequesterID, holder
+	return r.RequesterID, holder, nil
+}
+
+// seesRequest reports whether the caller may see who made the request
+// event e is about, and the request itself (AC-21, AC-28), as the trade
+// panel shows a request: the shift's holder, now or when they released
+// it, the requester, and whoever holds trade.approve at the shift's unit.
+// It returns, too, who made the request; empty for an event about none,
+// which anyone may see.
+func (v *requestSight) seesRequest(e audit.Recorded) (requester string, sees bool, err error) {
+	requester, holder, err := v.requestOf(e)
+	if err != nil || requester == "" {
+		return "", true, err
+	}
+	me := v.c.principal.PersonID
+	is := func(id string) bool { return id != "" && strings.EqualFold(id, me) }
+	if is(requester) || is(holder) || is(v.s.HolderID) {
+		return requester, true, nil
+	}
+	if v.approver == nil {
+		tree, err := v.c.loadTree()
+		if err != nil {
+			return "", false, err
+		}
+		g, err := rbac.GrantsOf(v.c.ctx, v.c.tx, me)
+		if err != nil {
+			return "", false, err
+		}
+		ok, err := g.Allows(tree, rbac.ApproveTrade, v.s.UnitID)
+		if err != nil {
+			return "", false, err
+		}
+		v.approver = &ok
+	}
+	return requester, *v.approver, nil
+}
+
 // getShift answers one shift, with its active listing, and its history
 // (AC-21): the events about it, its trades' included, and its roster's
 // publishing, oldest first. A reason someone wrote shows only to whom
-// seesEventReason allows. A published shift is the
-// holder's, its unit's members' and whoever holds roster.view or
-// roster.manage at its unit; a Draft's, only whoever holds roster.manage
-// there. Any other shift answers 404 not_found, as one that does not exist
-// does, so that an ID says nothing of a shift the caller may not see.
+// seesEventReason allows. A request's events, and its requester's name on
+// any other event they acted on, show only to whom seesRequest allows.
+// A published shift is the holder's, its unit's members' and whoever holds
+// roster.view or roster.manage at its unit; a Draft's, only whoever holds
+// roster.manage there. A published shift with an active listing within
+// the caller's reach is theirs too, as its trade panel is (tradeShift,
+// AC-25), but with no history. Any other shift answers 404 not_found, as
+// one that does not exist does, so that an ID says nothing of a shift the
+// caller may not see.
 func getShift(c *call) (int, any, error) {
 	s, err := roster.GetShift(c.ctx, c.tx, c.r.PathValue("id"))
 	if err != nil {
@@ -283,7 +366,13 @@ func getShift(c *call) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	if err := c.shiftAccess(s, r); err != nil {
+	history := true
+	err = c.shiftAccess(s, r)
+	if errors.Is(err, errNotFound) && r.Status == roster.StatusPublished {
+		history = false
+		err = c.seesListed(s)
+	}
+	if err != nil {
 		return 0, nil, err
 	}
 	loc, err := c.location()
@@ -311,6 +400,9 @@ func getShift(c *call) (int, any, error) {
 		return 0, nil, err
 	}
 	b := veinDetailBody{veinBody: list[0], RosterStatus: r.Status, TimeZone: loc.String(), History: []historyBody{}}
+	if !history {
+		return http.StatusOK, b, nil
+	}
 	events, err := audit.About(c.ctx, c.tx, "shift", s.ID)
 	if err != nil {
 		return 0, nil, err
@@ -325,8 +417,19 @@ func getShift(c *call) (int, any, error) {
 		}
 	}
 	slices.SortStableFunc(events, func(a, b audit.Recorded) int { return a.At.Compare(b.At) })
+	sight := &requestSight{c: c, s: s, requesters: map[string]string{}, holders: map[string]string{}}
 	for _, e := range events {
+		requester, sees, err := sight.seesRequest(e)
+		if err != nil {
+			return 0, nil, err
+		}
+		if !sees && strings.HasPrefix(e.Action, "request.") {
+			continue
+		}
 		h := historyBody{At: e.At.In(loc), Action: e.Action, Actor: e.ActorName, Changes: []changeBody{}}
+		if !sees && strings.EqualFold(e.ActorID, requester) {
+			h.Actor = ""
+		}
 		for _, f := range historyFields {
 			from, to := e.Before[f.key], e.After[f.key]
 			if from == to {
@@ -354,6 +457,19 @@ func getShift(c *call) (int, any, error) {
 		b.History = append(b.History, h)
 	}
 	return http.StatusOK, b, nil
+}
+
+// seesListed returns nil if published shift s has an active listing
+// within the caller's reach (reaches), and errNotFound otherwise.
+func (c *call) seesListed(s roster.Shift) error {
+	_, listed, err := trade.ActiveFor(c.ctx, c.tx, s.ID)
+	if err != nil {
+		return err
+	}
+	if !listed {
+		return errNotFound
+	}
+	return c.reaches(s.UnitID)
 }
 
 // shiftAccess returns nil if the caller may see shift s of roster r, and

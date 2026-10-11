@@ -156,13 +156,13 @@ func requestable(ctx context.Context, tx pgx.Tx, personID string, l Listing, now
 	if err != nil {
 		return roster.Shift{}, err
 	}
-	var asked asked
+	var seen asked
 	if err := tx.QueryRow(ctx, `
 		SELECT coalesce(bool_or(state = 'rejected'), false), coalesce(bool_or(state IN ('active', 'picked')), false)
-		FROM trade_requests WHERE listing_id = $1 AND requester_id = $2`, l.ID, personID).Scan(&asked.rejected, &asked.live); err != nil {
+		FROM trade_requests WHERE listing_id = $1 AND requester_id = $2`, l.ID, personID).Scan(&seen.rejected, &seen.live); err != nil {
 		return roster.Shift{}, fmt.Errorf("requestable: %w", err)
 	}
-	if err := refusal(l, s, p, settings.TradeCutoffHours, now, asked); err != nil {
+	if err := refusal(l, s, p, settings.TradeCutoffHours, now, seen); err != nil {
 		return roster.Shift{}, err
 	}
 	return s, nil

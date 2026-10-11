@@ -574,6 +574,7 @@
     },
     "draft": "Draft, not published yet",
     "history": "History",
+    "someone": "Someone",
     "actions": {
       "created": "{{actor}} added this shift",
       "updated": "{{actor}} changed this shift",
@@ -588,6 +589,27 @@
       "state": "State",
       "onTop": "On top (baht)",
       "reason": "Reason"
+    },
+    "states": {
+      "open": "Open",
+      "pending": "Waiting for approval",
+      "approved": "Approved",
+      "cancelled": "Cancelled",
+      "expired": "Expired",
+      "active": "Active",
+      "picked": "Picked",
+      "withdrawn": "Withdrawn",
+      "rejected": "Rejected",
+      "declined": "Declined"
+    },
+    "reasonCodes": {
+      "listing_cancelled": "The listing was cancelled",
+      "listing_expired": "The trade cutoff passed",
+      "listing_taken": "Another request was approved",
+      "not_eligible": "No longer eligible",
+      "requester_inactive": "The requester was deactivated",
+      "shift_changed": "The shift was changed",
+      "holder_inactive": "The holder was deactivated"
     },
     "change": "{{field}}: {{from}} → {{to}}"
   },

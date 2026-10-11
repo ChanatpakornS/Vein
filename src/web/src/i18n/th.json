@@ -569,6 +569,7 @@
     },
     "draft": "ฉบับร่าง ยังไม่ประกาศ",
     "history": "ประวัติ",
+    "someone": "ผู้ใช้รายหนึ่ง",
     "actions": {
       "created": "{{actor}} เพิ่มเวรนี้",
       "updated": "{{actor}} แก้ไขเวรนี้",
@@ -583,6 +584,27 @@
       "state": "สถานะ",
       "onTop": "เงินเพิ่ม (บาท)",
       "reason": "เหตุผล"
+    },
+    "states": {
+      "open": "เปิดให้แลก",
+      "pending": "รออนุมัติ",
+      "approved": "อนุมัติแล้ว",
+      "cancelled": "ยกเลิกแล้ว",
+      "expired": "หมดเวลา",
+      "active": "รอการเลือก",
+      "picked": "ถูกเลือก",
+      "withdrawn": "ถอนแล้ว",
+      "rejected": "ไม่อนุมัติ",
+      "declined": "ถูกปฏิเสธ"
+    },
+    "reasonCodes": {
+      "listing_cancelled": "ประกาศถูกยกเลิก",
+      "listing_expired": "เลยเวลาปิดรับการแลกเวร",
+      "listing_taken": "มีคำขออื่นได้รับอนุมัติแล้ว",
+      "not_eligible": "ไม่ผ่านเงื่อนไขแล้ว",
+      "requester_inactive": "ผู้ขอถูกปิดการใช้งาน",
+      "shift_changed": "เวรถูกเปลี่ยนแปลง",
+      "holder_inactive": "ผู้รับเวรถูกปิดการใช้งาน"
     },
     "change": "{{field}}: {{from}} → {{to}}"
   },

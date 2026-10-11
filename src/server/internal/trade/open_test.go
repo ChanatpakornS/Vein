@@ -55,6 +55,32 @@ func (f fixture) mineOf(t *testing.T, p people.Person) trade.Mine {
 	return out
 }
 
+// AC-25: for someone who may not trade, Open for me lists the same
+// listings without checking them: no results, none requestable.
+func TestAC25OpenUncheckedListsWithoutResults(t *testing.T) {
+	f := newFixture(t)
+	shift := f.shift(t, f.ward, f.ann, f.morning, 10)
+	l, err := f.release(t, f.ann, shift, trade.Offer{}, at(1, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []trade.Offered
+	f.in(t, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		got, err = trade.OpenUnchecked(ctx, tx, f.cat.ID, "2026-11-01", "2026-11-30", at(1, 0))
+		return err
+	})
+	if len(got) != 1 || got[0].Listing.ID != l.ID || got[0].Shift.HolderName != "Ann" {
+		t.Fatalf("OpenUnchecked(Cat) = %+v, want Ann's release", got)
+	}
+	if got[0].Checked || len(got[0].Report.Results) != 0 || got[0].CanRequest() {
+		t.Errorf("OpenUnchecked(Cat)[0] = %+v, want unchecked, no results, not requestable", got[0])
+	}
+	if checked := f.openFor(t, f.cat); len(checked) != 1 || !checked[0].Checked || len(checked[0].Report.Results) == 0 {
+		t.Errorf("OpenFor(Cat) = %+v, want it checked, with results", checked)
+	}
+}
+
 // AC-20 and AC-25: Open for me lists the open listings within a person's
 // boundary, eligible or not, each with their results; never their own,
 // nor one beyond their boundary.

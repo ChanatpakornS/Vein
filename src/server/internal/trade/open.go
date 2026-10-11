@@ -25,6 +25,9 @@ import (
 type Offered struct {
 	Listing Listing
 	Shift   roster.Listed
+	// Checked says the rules ran (OpenFor); OpenUnchecked leaves Report
+	// empty.
+	Checked bool
 	// Report is every result, both sides; the holder's passing results
 	// describe the holder's schedule.
 	Report rules.Report
@@ -36,9 +39,10 @@ type Offered struct {
 	Refused error
 }
 
-// CanRequest reports whether the person may request the listing now: no
-// refusal before the rules, and no check blocking it (AC-25, AC-28).
-func (o Offered) CanRequest() bool { return o.Refused == nil && o.Report.CanRequest() }
+// CanRequest reports whether the person may request the listing now: the
+// rules ran, nothing refuses them before the rules, and no check blocks
+// them (AC-25, AC-28).
+func (o Offered) CanRequest() bool { return o.Checked && o.Refused == nil && o.Report.CanRequest() }
 
 // OpenFor returns the open listings of shifts dated from from to to, both
 // YYYY-MM-DD and inclusive, that person personID may see in Open for me at
@@ -51,6 +55,18 @@ func (o Offered) CanRequest() bool { return o.Refused == nil && o.Report.CanRequ
 // roster.CheckRange checks them; a person ID that is not a UUID, or of no
 // one, returns an error wrapping db.ErrNotFound. It reads without locking.
 func OpenFor(ctx context.Context, tx pgx.Tx, personID, from, to string, now time.Time) ([]Offered, error) {
+	return openFor(ctx, tx, personID, from, to, now, true)
+}
+
+// OpenUnchecked returns what OpenFor does without running the rules: each
+// Offered has an empty Report, and CanRequest false. It is Open for me for
+// someone who may not trade, who can request nothing (AC-25).
+func OpenUnchecked(ctx context.Context, tx pgx.Tx, personID, from, to string, now time.Time) ([]Offered, error) {
+	return openFor(ctx, tx, personID, from, to, now, false)
+}
+
+// openFor is OpenFor, running the rules only if check is set.
+func openFor(ctx context.Context, tx pgx.Tx, personID, from, to string, now time.Time, check bool) ([]Offered, error) {
 	if err := db.CheckID(personID); err != nil {
 		return nil, fmt.Errorf("open shifts: person: %w", err)
 	}
@@ -61,11 +77,31 @@ func OpenFor(ctx context.Context, tx pgx.Tx, personID, from, to string, now time
 	if err != nil {
 		return nil, err
 	}
+	c, err := newChecker(ctx, tx, now)
+	if err != nil {
+		return nil, err
+	}
+	tree := c.rules.Tree()
+	reach := boundaryCache{ReachTree: tree, nearest: map[string]string{}}
+	var units []string
+	for _, u := range tree.Units() {
+		in, err := InReach(reach, me.UnitIDs(), u.ID)
+		if err != nil {
+			return nil, err
+		}
+		if in {
+			units = append(units, u.ID)
+		}
+	}
+	if len(units) == 0 {
+		return nil, nil
+	}
 	rows, err := tx.Query(ctx, `
 		SELECT `+listingColumns+` FROM listings
 		WHERE state = 'open' AND shift_id IN (
 		    SELECT id FROM shifts WHERE track_id = $1 AND holder_id IS DISTINCT FROM $2
-		    AND shift_date BETWEEN $3::date AND $4::date)`, me.TrackID, personID, from, to)
+		    AND unit_id = ANY ($5::uuid[]) AND shift_date BETWEEN $3::date AND $4::date)`,
+		me.TrackID, personID, from, to, units)
 	if err != nil {
 		return nil, fmt.Errorf("open shifts: %w", err)
 	}
@@ -86,13 +122,9 @@ func OpenFor(ctx context.Context, tx pgx.Tx, personID, from, to string, now time
 	if err != nil {
 		return nil, err
 	}
-	c, err := newChecker(ctx, tx, now)
-	if err != nil {
-		return nil, err
-	}
 	var reached []roster.Listed
 	for _, s := range shifts {
-		in, err := InReach(c.rules.Tree(), me.UnitIDs(), s.UnitID)
+		in, err := InReach(reach, me.UnitIDs(), s.UnitID)
 		if err != nil {
 			return nil, err
 		}
@@ -115,21 +147,48 @@ func OpenFor(ctx context.Context, tx pgx.Tx, personID, from, to string, now time
 	if err != nil {
 		return nil, err
 	}
-	if err := c.rules.Preload(ctx, personID, first, last); err != nil {
-		return nil, err
+	if check {
+		if err := c.rules.Preload(ctx, personID, first, last); err != nil {
+			return nil, err
+		}
 	}
 	out := make([]Offered, 0, len(reached))
 	for _, s := range reached {
 		l := byShift[strings.ToLower(s.ID)]
-		report, err := c.check(ctx, s.Shift, personID, l.ID)
-		if err != nil {
-			return nil, err
-		}
 		a := mine[strings.ToLower(l.ID)]
-		out = append(out, Offered{Listing: l, Shift: s, Report: report, Requested: a.live,
-			Refused: refusal(l, s.Shift, me, c.rules.CutoffHours(), now, a)})
+		o := Offered{Listing: l, Shift: s, Checked: check, Requested: a.live,
+			Refused: refusal(l, s.Shift, me, c.rules.CutoffHours(), now, a)}
+		if check {
+			// An open listing is in neither side's trade count nor any
+			// pending take, so checking it as no listing ("") gives what
+			// Preview gives, from counts read once per person and month.
+			if o.Report, err = c.check(ctx, s.Shift, personID, ""); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, o)
 	}
 	return out, nil
+}
+
+// boundaryCache is a ReachTree that looks up each unit's nearest boundary
+// once.
+type boundaryCache struct {
+	ReachTree
+	nearest map[string]string
+}
+
+// NearestBoundary returns the tree's answer for id, read once.
+func (b boundaryCache) NearestBoundary(id string) (string, error) {
+	if n, ok := b.nearest[id]; ok {
+		return n, nil
+	}
+	n, err := b.ReachTree.NearestBoundary(id)
+	if err != nil {
+		return "", err
+	}
+	b.nearest[id] = n
+	return n, nil
 }
 
 // ReachTree is what InReach reads of the unit tree.

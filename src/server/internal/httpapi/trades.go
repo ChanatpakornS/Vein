@@ -193,21 +193,29 @@ func (c *call) tradeShift(id string) (roster.Shift, trade.Listing, bool, error) 
 	}
 	err = c.shiftAccess(s, r)
 	if errors.Is(err, errNotFound) && listed {
-		me, err := people.Get(c.ctx, c.tx, c.principal.PersonID)
-		if err != nil {
-			return roster.Shift{}, trade.Listing{}, false, err
-		}
-		ok, err := c.withinReach(me, s.UnitID)
-		if err != nil {
-			return roster.Shift{}, trade.Listing{}, false, err
-		}
-		if !ok {
-			return roster.Shift{}, trade.Listing{}, false, errNotFound
-		}
-	} else if err != nil {
+		err = c.reaches(s.UnitID)
+	}
+	if err != nil {
 		return roster.Shift{}, trade.Listing{}, false, err
 	}
 	return s, l, listed, nil
+}
+
+// reaches returns nil if unit unitID is within the caller's reach
+// (withinReach), and errNotFound otherwise.
+func (c *call) reaches(unitID string) error {
+	me, err := people.Get(c.ctx, c.tx, c.principal.PersonID)
+	if err != nil {
+		return err
+	}
+	ok, err := c.withinReach(me, unitID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errNotFound
+	}
+	return nil
 }
 
 // seesShift returns errNotFound unless the caller may see shift s for its
@@ -226,18 +234,7 @@ func (c *call) seesShift(s roster.Shift) error {
 	if err := c.shiftAccess(s, r); !errors.Is(err, errNotFound) {
 		return err
 	}
-	me, err := people.Get(c.ctx, c.tx, c.principal.PersonID)
-	if err != nil {
-		return err
-	}
-	ok, err := c.withinReach(me, s.UnitID)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return errNotFound
-	}
-	return nil
+	return c.reaches(s.UnitID)
 }
 
 // tradeListing returns errNotFound unless listing id exists and the caller

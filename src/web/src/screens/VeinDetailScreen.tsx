@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { useShiftTypes, useTracks, useUnits, type ShiftType, type Track } from '../api/admin';
 import { ApiError } from '../api/client';
 import { dayLink, isID, unitPath, useVein, type VeinChange, type VeinEvent } from '../api/veins';
@@ -88,15 +89,15 @@ export function VeinDetailScreen() {
                 <span className="block text-sm text-slate-600">
                   {formatInstant(e.at, zone, lng)}
                 </span>
-                {t(`vein.actions.${actionKey(e)}`, { actor: e.actor })}
+                {t(`vein.actions.${actionKey(e)}`, { actor: e.actor || t('vein.someone') })}
                 {e.changes.length > 0 && (
                   <ul className="ms-4 list-disc text-sm">
                     {e.changes.map((c) => (
                       <li key={c.field}>
                         {t('vein.change', {
                           field: t(`vein.fields.${c.field}`),
-                          from: valueOf(c, 'from', lng, types.data ?? [], tracks.data ?? []),
-                          to: valueOf(c, 'to', lng, types.data ?? [], tracks.data ?? []),
+                          from: valueOf(e, c, 'from', lng, types.data ?? [], tracks.data ?? [], t),
+                          to: valueOf(e, c, 'to', lng, types.data ?? [], tracks.data ?? [], t),
                         })}
                       </li>
                     ))}
@@ -126,15 +127,28 @@ function actionKey(e: VeinEvent): 'created' | 'updated' | 'published' | 'other' 
   }
 }
 
-// valueOf is one side of a change as the reader reads it: a date in their
-// language, a shift type by its code and label, a rank by its name, a
-// holder by the name the API gives, and — for none.
+// writtenReasons are the actions whose reason someone wrote, which reads
+// as it came; every other reason is one of Vein's own codes.
+const writtenReasons = new Set([
+  'listing.released',
+  'listing.approved',
+  'listing.rejected',
+  'shift.reassigned',
+]);
+
+// valueOf is one side of change c of event e as the reader reads it: a
+// date in their language, a shift type by its code and label, a rank by
+// its name, a holder by the name the API gives, a trade's state and Vein's
+// own reasons in their words, a reason someone wrote as it came, and — for
+// none. A state or code this app does not know reads as it came.
 function valueOf(
+  e: VeinEvent,
   c: VeinChange,
   side: 'from' | 'to',
   language: string,
   types: ShiftType[],
   tracks: Track[],
+  t: TFunction,
 ): string {
   const value = c[side];
   if (value === undefined || value === '') {
@@ -149,10 +163,14 @@ function valueOf(
     }
     case 'minRank':
       return tracks.flatMap((tr) => tr.ranks).find((r) => r.id === value)?.name ?? '?';
-    case 'holder':
     case 'state':
-    case 'onTop':
+      return t(`vein.states.${value}`, { defaultValue: value });
     case 'reason':
+      return writtenReasons.has(e.action)
+        ? value
+        : t(`vein.reasonCodes.${value}`, { defaultValue: value });
+    case 'holder':
+    case 'onTop':
       return value;
   }
 }
