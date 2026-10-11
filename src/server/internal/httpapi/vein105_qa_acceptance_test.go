@@ -2,12 +2,15 @@ package httpapi
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/xuri/excelize/v2"
 
+	"github.com/ChanatpakornS/Vein/src/server/internal/datefmt"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
 )
@@ -143,7 +146,13 @@ func TestAC51QA105AVacancyReadsAsSuch(t *testing.T) {
 	})
 	t.Run("AC-51/in Thai", func(t *testing.T) {
 		rows, _ := qa105Export(t, tr.rostered, tr.manager, "?lang=th")
-		if open := qa105Line(t, rows, tr.month.Date(20)); qa105Cell(open, 6) != "ว่าง" {
+		date := datefmt.Date(tr.month.Date(20), "th")
+		// AC-11: the Thai file's date carries the Buddhist-era year, not
+		// the Gregorian one.
+		if be, ce := fmt.Sprint(tr.month.Year+543), fmt.Sprint(tr.month.Year); !strings.HasSuffix(date, " "+be) || strings.Contains(date, ce) {
+			t.Errorf("Thai date = %q, want the Buddhist-era year %s", date, be)
+		}
+		if open := qa105Line(t, rows, date); qa105Cell(open, 6) != "ว่าง" {
 			t.Errorf("open vacancy = %q, want ว่าง", open)
 		}
 	})
