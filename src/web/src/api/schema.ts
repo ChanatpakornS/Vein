@@ -1207,7 +1207,7 @@ export interface components {
       secondaryUnitIds: string[];
       active: boolean;
       /** @description The person's data was erased (AC-61): the name and staff ID are anonymous, and the person stays inactive. */
-      erased?: boolean;
+      erased: boolean;
     };
     /** @description Everything Vein holds about a person (AC-61). Times are UTC. */
     PersonalData: {

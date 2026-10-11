@@ -1374,7 +1374,7 @@
       },
       "PersonDetail": {
         "type": "object",
-        "required": ["id", "staffId", "name", "trackId", "rankId", "homeUnitId", "secondaryUnitIds", "active"],
+        "required": ["id", "staffId", "name", "trackId", "rankId", "homeUnitId", "secondaryUnitIds", "active", "erased"],
         "properties": {
           "id": { "type": "string", "format": "uuid" },
           "staffId": { "type": "string" },
