@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 8)
 acs: [AC-31, AC-56]
 deferred: []
 depends_on: [VEIN-088]
-status: qa
+status: dev
 ---
 
 # VEIN-089 — Expire listings at the cutoff
@@ -96,8 +96,84 @@ Listings expire on time without anyone acting (D9).
 
 ## QA
 
-Pending.
+### Round 1
+
+**Verdict:** PASS
+
+Everything passes. AC-31 and AC-56 are both proven: the full suite passed twice with no skips and no failures, and the coverage check says PASS.
+
+**Commands:** (all from `/home/user/Vein/src/server` unless noted)
+- `gofmt -l .` → exit 0, nothing listed
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 -cover ./...` → exit 0, all 21 packages ok
+- Second run, `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 -json ./...` → exit 0, 7921 tests pass, 0 skip, 0 fail (no flakiness between the two runs)
+- From the repo root: `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-089 --check --list-tests` → exit 0
+- Query for `vein_scratch_%` roles and databases, after both runs → 0 roles, 0 databases
+
+**Tests added:** commit `0719cd7` ("VEIN-089 test: acceptance tests for AC-31, AC-56"), three files, no production code changed, nothing pushed.
+- `/home/user/Vein/src/server/internal/db/testdata/migration0020_cases.sql`
+  - This is the sql-tester script. It ran as written against the real schema with no fixes needed.
+  - I added two vacancy-with-no-requests organisations for AC-56: one at the cutoff (due) and one a second before it (not due).
+  - Every case label now starts with its AC id. There are 28 cases plus a total row.
+- `/home/user/Vein/src/server/internal/db/migration0020_qa_acceptance_test.go` — `TestAC31AC56AC58Migration0020Cases`
+  - It creates a fresh scratch database, migrates it with `db.Migrate`, and runs the script as the owner in one transaction that ends in ROLLBACK.
+  - The fresh database is what makes the unfiltered empty-array case hold.
+  - It follows the 0019 test's pattern: one subtest per case, a check that all 28 report exactly once, a total of 0 failures, and no fixtures and no `vein_app` role left after the ROLLBACK.
+  - I checked it really fails: I flipped one expected value, the test failed on that case, and I restored the file.
+- `/home/user/Vein/src/server/internal/trade/sweep_qa_acceptance_test.go`
+  - `TestAC31AnOpenReleaseExpiresAtTheExactCutoff`
+  - `TestAC31TheOrganisationsCutoffDecidesWhenAListingExpires`
+  - `TestAC56AVacancyExpiresAtTheCutoffAndItsApproversAreTold`
+  - `TestAC31TheSweepKeepsToEachOrganisationsOwnListings` — its fixtures are in January 2020, so `trade.Sweep` on the shared database touches no other test's November 2026 data.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-31 | `TestAC31AnOpenReleaseExpiresAtTheExactCutoff/AC-31/{one second before the cutoff the open listing stays open, at the cutoff the open listing expires, the holder keeps the shift, the live request is declined and the withdrawn one is left alone, the holder and the live requester are each told once}` | pass |
+| AC-31 | `TestAC31TheOrganisationsCutoffDecidesWhenAListingExpires/AC-31/{a 48-hour cutoff expires the listing two days before the shift, a 1-hour cutoff leaves the listing open a day before the shift}` | pass |
+| AC-31 | `TestAC31TheSweepKeepsToEachOrganisationsOwnListings/{AC-58/one organisation's expiry leaves another's due listing open, AC-31/the due organisations are B, not A…, AC-31/the sweep expires B's due listing and leaves its later one}` | pass |
+| AC-31 | `TestAC31AC56AC58Migration0020Cases/AC-31/0020 case 1–9, 12–15`: exact boundary, a second inside or outside, open and pending, approved/cancelled/expired not due, per-organisation cutoff of 1h and 48h, DISTINCT, empty array, NULL under STRICT | pass |
+| AC-31 | Developer's tests: `TestAC31AC56ListingsExpireAtTheCutoff`, `TestAC31TheSweepRacingApprove` (both orders), `TestAC31TheSweepSkipsAListingADecisionExpiredFirst`, `TestAC31TheSweepSkipsAListingAnotherTransactionHolds`, `TestAC31TheSweepExpiresEveryOrganisationsListings` | pass |
+| AC-56 | `TestAC56AVacancyExpiresAtTheCutoffAndItsApproversAreTold/AC-56/a vacancy with no requests expires and its approver is told`: the Ward 5B vacancy expires at the cutoff and not a second before; it stays vacant; Sam (the routed approver) is told once; Pat is not told; one `listing.expired` by system; no `request.declined` | pass |
+| AC-56 | `…/AC-56/a vacancy with a request expires and tells the requester and the approver` | pass |
+| AC-56 | `TestAC31AC56AC58Migration0020Cases/AC-56/0020 case 10, 11` | pass |
+| AC-56 | Developer's `TestAC31AC56ListingsExpireAtTheCutoff` (Pat told about the Ward 5A vacancy) | pass |
+| AC-58 (supporting) | `TestAC31AC56AC58Migration0020Cases/AC-58/0020 case 16–28`: RLS hides the fixture listings from `vein_app`; the function is SECURITY DEFINER, STRICT and STABLE; `search_path` is pinned; owner is the owner of orgs; returns `uuid[]`; no EXECUTE for PUBLIC; EXECUTE for `vein_app` only; it returns only IDs that exist | pass |
+
+**Regressions:** None
+
+**Coverage check:** `Check: PASS`. AC-31: 56 pass, AC-56: 37 pass, 0 skipped, 0 missing.
+
+**Line coverage** (reported, not a gate):
+- trade 83.2%, db 90.5%, cmd/vein-api 98.1%, httpapi 88.0%
+- org 94.0%, people 91.3%, track 95.2%, rules 92.6%, rosterimport 90.1%
+- roster 85.4%, auth 84.3%, audit 83.3%, line 81.8%, sheet 80.6%, shifttype 86.4%, eligibility 96.1%
+- notice 78.3%, rbac 74.8%, testdb 74.2%, names 100%, staffimport 100%
+
+**Not blocking, for your attention:**
+1. The ticket's own "Not done" note: from about 9 Nov 2026, `serve` runs the sweeper on the real clock against the shared test database. A `cmd/vein-api` serve test running at the same time as the trade tests could then expire their November 2026 fixtures mid-test. Today that is a month away. Both full runs passed, but this needs a follow-up before then.
+2. In the coverage report, `TestAC31AC56AC58Migration0020Cases` counts toward both AC-31 and AC-56 because its name carries both ids. That is the script's attribution by top-level name; the subtests carry the precise AC.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+QA verdict: PASS (0719cd7: the 0020 SQL cases wired into the db tests, and 4 sweep tests). The code review found 7 issues: 3 block this ticket, 3 ride along, and 1 is already covered by QA.
+
+**Blocking**
+1. Review 1: sweepers in tests sweep every organisation in the shared test database. `serve` sweeps on the real clock, so from November 2026 a `cmd/vein-api` test can expire the trade tests' fixtures, and the `StartSweeper` test's fixed clock can already expire other organisations' due listings. Let `StartSweeper` take an organisation lister (`nil` means `DueOrgs`) and have the trade test pass its own organisation. Let `serve` read `VEIN_SWEEP_INTERVAL`, where `0` turns the sweeper off, and set `0` in the cmd/vein-api test environment helper (keep one test that shows the sweeper runs when it is on). Start the sweeper only after `listen` succeeds. Document the variable where the other server variables are documented.
+2. Review 2: one failing listing rolls back its whole organisation's batch every minute, for ever. Run each listing's expiry in `db.InSavepoint`; on error, log it, collect it, carry on, and return the joined errors at the end. Test it.
+3. Review 4: a panic in the sweeper goroutine kills the server, and a partial failure hides the expiry count. Recover a panic in each sweep into a logged error, and log the count whenever it is above zero, even when there is also an error. Test the recovery.
+
+**Ride along**
+- Review 3: `SET LOCAL lock_timeout = '2s'` at the start of each organisation's sweep transaction, so a shift held by another transaction is skipped (through the savepoint) until the next sweep instead of stalling everything behind the organisation lock. Correct the doc comment: shifts are waited for up to the timeout, listings are skipped.
+- Review 5: `Sweep` stops at the top of its organisation loop once the context is cancelled.
+- Review 6: the sweeper test registers its stop and wait with `t.Cleanup` right after `StartSweeper`.
+
+**Covered already**
+- Review 7 (exact cutoff boundary): QA's `TestAC31AnOpenReleaseExpiresAtTheExactCutoff` and the 0020 SQL cases cover it.
+
+**Non-blocking, recorded**
+- The sweep handles an organisation's whole due set in one transaction; after a long outage that is one large transaction. Batching is left for later.
+- A decision at the cutoff (`decidable`) still expires through `closeListing` directly, so it writes no per-request `request.declined` rows, unlike the sweep and Reassign.
+
