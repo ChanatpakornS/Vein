@@ -3,16 +3,19 @@
 import Link from 'next/link';
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import { noticeLink, useNotices, useReadNotices } from '../api/notices';
-import { useOrg } from '../api/queries';
+import { approvalsPath, noticeLink, useNotices, useReadNotices } from '../api/notices';
+import { useOrg, useSession } from '../api/queries';
+import { holds } from '../api/trades';
 import { formatInstant, formatMonth, isMonth, isTimeZone } from '../i18n/format';
 import { ErrorMessage } from './ErrorMessage';
 import { LineBanner } from './LineBanner';
 
 // Notices lists the person's in-app notices, the unread ones first and
 // marked as such, each leading to what it is about: a published roster of one of
-// their units (AC-14), or the shift a trade notice is about, in its own
-// words (AC-27 to AC-40, AC-54). A person without LINE linked is prompted to link it
+// their units (AC-14), the shift a trade notice is about, in its own
+// words (AC-27 to AC-40, AC-54), or for an approver, the approvals queue
+// where a trade waits for them (AC-33). Each link is described by its
+// notice's words, so a screen reader can tell them apart. A person without LINE linked is prompted to link it
 // (AC-10); LINE delivery is Plan 9's.
 //
 // The API lists at most 50 notices, unread first, and counts every unread
@@ -25,6 +28,7 @@ export function Notices() {
   const org = useOrg();
   const notices = useNotices();
   const read = useReadNotices();
+  const approver = holds(useSession().data, 'trade.approve');
   const titleId = useId();
   const list = notices.data?.notices ?? [];
   const unread = list.filter((n) => !n.read).map((n) => n.id);
@@ -44,26 +48,38 @@ export function Notices() {
       {list.length > 0 && (
         <ul className="flex flex-col gap-2">
           {list.map((n) => {
-            const href = noticeLink(n);
+            const href = noticeLink(n, approver);
+            const textId = `${titleId}-${n.id}`;
             return (
               <li key={n.id} className={n.read ? 'text-slate-600' : 'font-medium'}>
                 {!n.read && <span className="sr-only">{t('notices.unread')} </span>}
-                {n.roster && isMonth(n.roster.month)
-                  ? t('notices.rosterPublished', {
-                      unit: n.roster.unitName,
-                      month: formatMonth(n.roster.month, lng),
-                    })
-                  : n.kind !== 'roster.published'
-                    ? t(`notices.kinds.${n.kind}`)
-                    : t('notices.other')}
+                <span id={textId}>
+                  {n.roster && isMonth(n.roster.month)
+                    ? t('notices.rosterPublished', {
+                        unit: n.roster.unitName,
+                        month: formatMonth(n.roster.month, lng),
+                      })
+                    : n.kind !== 'roster.published'
+                      ? // A kind newer than this app reads as one it cannot show yet.
+                        t(`notices.kinds.${n.kind}`, { defaultValue: t('notices.other') })
+                      : t('notices.other')}
+                </span>
                 {isTimeZone(zone) && (
                   <span className="block text-sm font-normal text-slate-600">
                     {formatInstant(n.createdAt, zone, lng)}
                   </span>
                 )}
                 {href && (
-                  <Link href={href} className="text-sm font-normal underline">
-                    {n.shiftId ? t('notices.openShift') : t('notices.open')}
+                  <Link
+                    href={href}
+                    aria-describedby={textId}
+                    className="text-sm font-normal underline"
+                  >
+                    {href === approvalsPath
+                      ? t('notices.openApprovals')
+                      : n.shiftId
+                        ? t('notices.openShift')
+                        : t('notices.open')}
                   </Link>
                 )}
               </li>

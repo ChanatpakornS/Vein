@@ -47,9 +47,10 @@ export function CalendarScreen() {
   // read, there is no month to open on: say so rather than a blank page.
   const badZone = org.data !== undefined && month === '';
   // Open shifts only add to the month: a failure to load them is said, and
-  // the person's own shifts still show.
-  const error = org.error ?? shifts.error ?? types.error ?? open.error;
-  const loading = !error && !badZone && (org.isPending || shifts.isLoading || types.isPending);
+  // the person's own shifts still show, saying loading until they do.
+  const blocking = org.error ?? shifts.error ?? types.error;
+  const error = blocking ?? open.error;
+  const loading = !blocking && !badZone && (org.isPending || shifts.isLoading || types.isPending);
   const before = month ? addMonths(month, -1) : '';
   const after = month ? addMonths(month, 1) : '';
   const byDate = new Map<string, Vein[]>();

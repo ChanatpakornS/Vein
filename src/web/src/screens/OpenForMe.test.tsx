@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { Session } from '../api/client';
-import type { MyTrades, OpenShift, Report } from '../api/trades';
+import { useRequestListing, type MyTrades, type OpenShift, type Report } from '../api/trades';
 import { Notices } from '../components/Notices';
 import { setLanguage } from '../i18n';
 import { morning, nursing, units, ward } from '../test/admin';
@@ -384,5 +385,314 @@ describe('AC-27 to AC-40 trade notices', () => {
     renderAt(<Notices />);
     expect(await screen.findByText('A listing was cancelled.')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Open the shift' })).not.toBeInTheDocument();
+  });
+});
+
+// never is a reply that never comes, to hold a request in flight.
+const never = () => new Promise<Response>(() => undefined);
+
+// Ask requests the listing of the shift Ann released, as the shift's page
+// does, so a test can see the listing views reload after a trade action.
+function Ask() {
+  const ask = useRequestListing();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        ask.mutate(listing.id);
+      }}
+    >
+      Ask
+    </button>
+  );
+}
+
+// asked serves Cat the listing views before and after Cat requests the
+// shift Ann released: the shift is then requested, and Cat's request is a
+// trade in progress.
+function asked() {
+  let requested = false;
+  serve({
+    'GET /api/v1/session': () =>
+      json(session({ person: { ...cat, staffId: 'N0032' }, units: [ward.id] })),
+    'GET /api/v1/units': () => json(units),
+    'GET /api/v1/shift-types': () => json([morning]),
+    'GET /api/v1/open-shifts': () =>
+      json({
+        timeZone: 'Asia/Bangkok',
+        shifts: [offered(releasedByAnn.shift, pass, requested)],
+      }),
+    'GET /api/v1/my-trades': () =>
+      json({
+        timeZone: 'Asia/Bangkok',
+        listings: [],
+        requests: requested ? [{ request: catsAsk, shift: releasedByAnn.shift }] : [],
+      }),
+    [`POST /api/v1/listings/${listing.id}/requests`]: () => {
+      requested = true;
+      return json(catsAsk, 201);
+    },
+  });
+}
+
+describe('AC-18 and AC-19 the listing views after a trade action', () => {
+  beforeEach(() => {
+    setLanguage('en');
+  });
+
+  it('AC-18 the dashboard reloads its open shifts and trades after the person requests a shift', async () => {
+    asked();
+    renderAt(
+      <>
+        <HomeScreen />
+        <Ask />
+      </>,
+    );
+    const soon = await screen.findByRole('region', { name: 'Open shifts you can request' });
+    await waitFor(() => {
+      expect(within(soon).getAllByRole('listitem')).toHaveLength(1);
+    });
+    const mine = screen.getByRole('region', { name: 'Your trades' });
+    expect(await within(mine).findByText('You have no trade in progress.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    expect(
+      await within(soon).findByText('No open shift you can request in the next six weeks.'),
+    ).toBeInTheDocument();
+    expect(await within(mine).findByText('You requested this shift.')).toBeInTheDocument();
+  });
+
+  it('AC-19 the calendar stops counting a shift once the person requests it', async () => {
+    asked();
+    renderAt(
+      <>
+        <CalendarScreen />
+        <Ask />
+      </>,
+      `/calendar?month=${month}`,
+    );
+    expect(
+      await screen.findByRole('link', {
+        name: 'Mon, Nov 2, 2026: no shift, 1 open shift you can request',
+      }),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    expect(
+      await screen.findByRole('link', { name: 'Mon, Nov 2, 2026: no shift' }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe('AC-18 every dashboard section says where it stands', () => {
+  beforeEach(() => {
+    setLanguage('en');
+  });
+
+  const badZone =
+    'The hospital’s time zone, Mars/Olympus, cannot be read, so its roster cannot be shown.';
+
+  it('AC-18 says the time zone cannot be read when the trades come in one the browser cannot read', async () => {
+    open([], {
+      timeZone: 'Mars/Olympus',
+      listings: [{ listing, shift: { ...annMorning, status: 'open' }, requests: 2 }],
+      requests: [{ request: catsAsk, shift: vein(listing.shiftId, morning, 6, ann) }],
+    });
+    renderAt(<HomeScreen />);
+    const action = await screen.findByRole('region', { name: 'Needs your action' });
+    expect(await within(action).findByRole('alert')).toHaveTextContent(badZone);
+    const mine = screen.getByRole('region', { name: 'Your trades' });
+    expect(within(mine).getByRole('alert')).toHaveTextContent(badZone);
+    expect(within(mine).queryByRole('listitem')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+  });
+
+  it('AC-18 says loading in each trades section while the trades are on their way', async () => {
+    serve({
+      'GET /api/v1/session': () => json(session({ units: [ward.id] })),
+      'GET /api/v1/my-trades': never,
+    });
+    renderAt(<HomeScreen />);
+    const action = await screen.findByRole('region', { name: 'Needs your action' });
+    expect(within(action).getByText('Loading…')).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('region', { name: 'Your trades' })).getByText('Loading…'),
+    ).toBeInTheDocument();
+  });
+
+  it('AC-18 says why in each trades section when the trades cannot be loaded', async () => {
+    serve({
+      'GET /api/v1/session': () => json(session({ units: [ward.id] })),
+      'GET /api/v1/my-trades': () => apiError(403, 'forbidden'),
+    });
+    renderAt(<HomeScreen />);
+    const action = await screen.findByRole('region', { name: 'Needs your action' });
+    expect(await within(action).findByRole('alert')).toBeInTheDocument();
+    const mine = screen.getByRole('region', { name: 'Your trades' });
+    expect(within(mine).getByRole('alert')).toBeInTheDocument();
+    expect(within(action).queryByText('Loading…')).not.toBeInTheDocument();
+    expect(within(mine).queryByText('Loading…')).not.toBeInTheDocument();
+  });
+
+  it('AC-18 says loading in the open shifts while the hospital is on its way', async () => {
+    serve({
+      'GET /api/v1/session': () => json(session({ units: [ward.id] })),
+      'GET /api/v1/org': never,
+    });
+    renderAt(<HomeScreen />);
+    const soon = await screen.findByRole('region', { name: 'Open shifts you can request' });
+    expect(within(soon).getByText('Loading…')).toBeInTheDocument();
+  });
+
+  it('AC-18 says the hospital’s time zone cannot be read in the open shifts', async () => {
+    serve({
+      'GET /api/v1/session': () => json(session({ units: [ward.id] })),
+      'GET /api/v1/org': () =>
+        json({
+          name: 'โรงพยาบาลวัฒนา',
+          slug: 'wattana',
+          defaultLanguage: 'th',
+          timeZone: 'Mars/Olympus',
+        }),
+    });
+    renderAt(<HomeScreen />);
+    const soon = await screen.findByRole('region', { name: 'Open shifts you can request' });
+    expect(await within(soon).findByRole('alert')).toHaveTextContent(badZone);
+    expect(within(soon).queryByText('Loading…')).not.toBeInTheDocument();
+  });
+
+  it('AC-18 says the time zone cannot be read when the open shifts come in one the browser cannot read', async () => {
+    serve({
+      'GET /api/v1/session': () => json(session({ units: [ward.id] })),
+      'GET /api/v1/units': () => json(units),
+      'GET /api/v1/shift-types': () => json([morning]),
+      'GET /api/v1/open-shifts': () => json({ timeZone: 'Mars/Olympus', shifts: [releasedByAnn] }),
+    });
+    renderAt(<HomeScreen />);
+    const soon = await screen.findByRole('region', { name: 'Open shifts you can request' });
+    expect(await within(soon).findByRole('alert')).toHaveTextContent(badZone);
+    expect(within(soon).queryByRole('listitem')).not.toBeInTheDocument();
+  });
+
+  it('AC-18 says the approvals count could not be loaded, and still leads to the queue', async () => {
+    serve({
+      'GET /api/v1/session': () =>
+        json(
+          session({
+            units: [ward.id],
+            grants: [{ unitId: ward.id, permissions: ['trade.approve'] }],
+          }),
+        ),
+      'GET /api/v1/approvals': () => apiError(403, 'forbidden'),
+    });
+    renderAt(<HomeScreen />);
+    expect(
+      await screen.findByText('The number of trades waiting could not be loaded.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Approvals' })).toHaveAttribute('href', '/approvals');
+  });
+
+  it('AC-18 says in Thai that the approvals count could not be loaded', async () => {
+    setLanguage('th');
+    serve({
+      'GET /api/v1/session': () =>
+        json(
+          session({
+            units: [ward.id],
+            grants: [{ unitId: ward.id, permissions: ['trade.approve'] }],
+          }),
+        ),
+      'GET /api/v1/approvals': () => apiError(403, 'forbidden'),
+    });
+    renderAt(<HomeScreen />);
+    expect(await screen.findByText('โหลดจำนวนรายการที่รออนุมัติไม่ได้')).toBeInTheDocument();
+  });
+});
+
+describe('AC-19 the calendar while open shifts fail', () => {
+  beforeEach(() => {
+    setLanguage('en');
+  });
+
+  it('AC-19 keeps saying loading while the person’s own shifts are on their way', async () => {
+    serve({
+      'GET /api/v1/session': () => json(session({ units: [ward.id] })),
+      'GET /api/v1/shift-types': () => json([morning]),
+      'GET /api/v1/my-shifts': never,
+      'GET /api/v1/open-shifts': () => apiError(403, 'forbidden'),
+    });
+    renderAt(<CalendarScreen />, `/calendar?month=${month}`);
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByText('Loading…')).toBeInTheDocument();
+  });
+});
+
+describe('AC-27 to AC-40 where a trade notice leads', () => {
+  beforeEach(() => {
+    setLanguage('en');
+  });
+
+  // notice serves one unread notice of kind about Ann's morning shift to a
+  // person holding permissions.
+  function notice(kind: string, permissions: Permissions = []) {
+    serve({
+      'GET /api/v1/session': () =>
+        json(session({ units: [ward.id], grants: [{ unitId: ward.id, permissions }] })),
+      'GET /api/v1/notifications': () =>
+        json({
+          unread: 1,
+          notices: [
+            {
+              id: '00000000-0000-4000-8000-000000000093',
+              kind,
+              createdAt: '2026-10-21T10:00:00+07:00',
+              read: false,
+              shiftId: annMorning.id,
+            },
+          ],
+        }),
+    });
+  }
+
+  it('AC-33 leads an approver from a trade waiting for approval to the approvals queue', async () => {
+    notice('trade.picked', ['trade.approve']);
+    renderAt(<Notices />);
+    expect(await screen.findByText('A trade waits for your approval.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open the approvals' })).toHaveAttribute(
+      'href',
+      '/approvals',
+    );
+  });
+
+  it('AC-33 names the approvals link of a notice in Thai', async () => {
+    setLanguage('th');
+    notice('trade.picked', ['trade.approve']);
+    renderAt(<Notices />);
+    expect(await screen.findByRole('link', { name: 'เปิดรายการรออนุมัติ' })).toHaveAttribute(
+      'href',
+      '/approvals',
+    );
+  });
+
+  it('AC-33 leads someone who does not approve from a picked trade to its shift', async () => {
+    notice('trade.picked');
+    renderAt(<Notices />);
+    expect(await screen.findByRole('link', { name: 'Open the shift' })).toHaveAttribute(
+      'href',
+      `/shifts/detail?id=${annMorning.id}`,
+    );
+  });
+
+  it('describes each notice’s link by the notice’s words', async () => {
+    notice('trade.approved');
+    renderAt(<Notices />);
+    expect(await screen.findByRole('link', { name: 'Open the shift' })).toHaveAccessibleDescription(
+      'A trade was approved.',
+    );
+  });
+
+  it('shows a notice of a kind it does not know as a notice it cannot show yet', async () => {
+    notice('trade.renamed');
+    renderAt(<Notices />);
+    expect(await screen.findByText('A notice Vein cannot show yet.')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('notices.kinds');
   });
 });

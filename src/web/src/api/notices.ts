@@ -6,6 +6,9 @@ import { veinLink } from './veins';
 
 export type Notice = components['schemas']['Notification'];
 
+// approvalsPath is the approver's queue of trades (AC-33).
+export const approvalsPath = '/approvals';
+
 // noticeKeys are the query keys of the person's in-app notices (AC-14).
 // Signing out forgets them with all other member data.
 export const noticeKeys = {
@@ -30,10 +33,14 @@ export function useReadNotices() {
 }
 
 // noticeLink is the page a notice leads to: for a roster notice, the
-// roster's unit and month; for a trade notice, its shift, unless the shift
-// is gone. Every link is a path of the app itself, built here, never a URL
-// the API sends.
-export function noticeLink(n: Notice): string | null {
+// roster's unit and month; for a trade waiting for approval, the approvals
+// queue when the reader approves trades (AC-33); for any other trade
+// notice, its shift, unless the shift is gone. Every link is a path of the
+// app itself, built here, never a URL the API sends.
+export function noticeLink(n: Notice, approver = false): string | null {
+  if (n.kind === 'trade.picked' && approver) {
+    return approvalsPath;
+  }
   if (n.shiftId) {
     return veinLink(n.shiftId);
   }

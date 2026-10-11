@@ -19,6 +19,11 @@ export type OpenShift = components['schemas']['OpenShift'];
 export type MyTrades = components['schemas']['MyTrades'];
 type Permission = components['schemas']['Permission'];
 
+// listed is how long the dashboard's trade queries stay fresh: remounting
+// it or returning to its window does not rerun the rules over six weeks of
+// open shifts, and every trade action still reloads them at once.
+const listed = 30_000;
+
 // tradeKeys are the query keys of trading's data (Plan 8). Every change
 // reloads them all, with the listing views and the notices, so that a
 // refusal such as already_decided shows the view as it now is (AC-52).
@@ -110,6 +115,7 @@ export function useApprovals(enabled = true) {
     queryKey: tradeKeys.approvals,
     queryFn: async () => unwrap(await api.GET('/approvals')),
     enabled,
+    staleTime: listed,
   });
 }
 
@@ -137,6 +143,7 @@ export function useOpenShifts(from: string, to: string, enabled = true) {
     queryFn: async () => unwrap(await api.GET('/open-shifts', { params: { query: { from, to } } })),
     enabled: enabled && isDate(from) && isDate(to),
     gcTime: 0,
+    staleTime: listed,
   });
 }
 
@@ -148,6 +155,7 @@ export function useMyTrades() {
     queryKey: tradeKeys.mine,
     queryFn: async () => unwrap(await api.GET('/my-trades')),
     gcTime: 0,
+    staleTime: listed,
   });
 }
 

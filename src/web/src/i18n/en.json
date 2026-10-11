@@ -38,6 +38,7 @@
     "openNone": "No open shift you can request in the next six weeks.",
     "openAll": "All open shifts",
     "approvalsHeading": "Approvals",
+    "approvalsUnknown": "The number of trades waiting could not be loaded.",
     "approvals_one": "Approvals (1 waiting)",
     "approvals_other": "Approvals ({{count}} waiting)"
   },
@@ -571,6 +572,7 @@
     "lineOnlyHere": "For now Vein can tell you only here in the app. Link LINE to get your notices in LINE too.",
     "linkLine": "Link LINE",
     "openShift": "Open the shift",
+    "openApprovals": "Open the approvals",
     "kinds": {
       "trade": {
         "requested": "Someone requested a shift you offered.",
