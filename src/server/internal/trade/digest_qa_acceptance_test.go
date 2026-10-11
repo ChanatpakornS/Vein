@@ -20,7 +20,9 @@ import (
 )
 
 // qaDigestStaff gives each of ps the Staff role at home and opts them in to
-// the digest at sendAt, an hour before the test's database clock.
+// the digest at sendAt, in a transaction committed before any listing the
+// test makes: the database's clock stamps the opt-in, so a listing made
+// afterwards is newer than it.
 func (f fixture) qaDigestStaff(t *testing.T, sendAt string, ps ...people.Person) {
 	t.Helper()
 	f.in(t, func(ctx context.Context, tx pgx.Tx) error {
@@ -203,6 +205,12 @@ func TestAC49QAAnotherOrganisationIsUntouched(t *testing.T) {
 			return err
 		}
 		if _, err := trade.Release(ctx, tx, bob.ID, foreign, trade.Offer{}, at(1, 0)); err != nil {
+			return err
+		}
+		// The database's clock stamps both the opt-in and the listing, the
+		// same instant in this transaction: move the opt-in back an hour so
+		// the listing is newer, and the listing back past the last minute.
+		if _, err := tx.Exec(ctx, "UPDATE digest_subscriptions SET opted_in_at = opted_in_at - interval '1 hour'"); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, "UPDATE listings SET created_at = created_at - interval '2 minutes'")
