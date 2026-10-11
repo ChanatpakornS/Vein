@@ -32,14 +32,22 @@ export function useReadNotices() {
   });
 }
 
-// noticeLink is the page a notice leads to: for a roster notice, the
-// roster's unit and month; for a trade waiting for approval, the approvals
-// queue when the reader approves trades (AC-33); for any other trade
-// notice, its shift, unless the shift is gone. Every link is a path of the
+// openPath is today's Open for me (AC-25), where a daily digest leads
+// (AC-49).
+export const openPath = '/shifts?tab=open';
+
+// noticeLink is the page a notice leads to: for a daily digest, Open for
+// me; for a roster notice, the roster's unit and month; for a trade
+// waiting for approval, the approvals queue when the reader approves trades
+// (AC-33); for any other trade notice, such as a reminder before its cutoff
+// (AC-47), its shift, unless the shift is gone. Every link is a path of the
 // app itself, built here, never a URL the API sends.
 export function noticeLink(n: Notice, approver = false): string | null {
   if (n.kind === 'trade.picked' && approver) {
     return approvalsPath;
+  }
+  if (n.kind === 'digest.daily') {
+    return openPath;
   }
   if (n.shiftId) {
     return veinLink(n.shiftId);

@@ -40,7 +40,27 @@
     "approvalsHeading": "Approvals",
     "approvalsUnknown": "The number of trades waiting could not be loaded.",
     "approvals_one": "Approvals (1 waiting)",
-    "approvals_other": "Approvals ({{count}} waiting)"
+    "approvals_other": "Approvals ({{count}} waiting)",
+    "account": "My account",
+    "audit": "Audit log"
+  },
+  "account": {
+    "home": "Back to home",
+    "title": "My account",
+    "digest": {
+      "title": "Daily digest",
+      "why": "Get one message a day, in LINE and in the app, listing new open shifts you can request.",
+      "optIn": "Send me the daily digest",
+      "time": "Send it at",
+      "save": "Save",
+      "on": "You will get the digest every day at {{time}}.",
+      "off": "You will not get the daily digest."
+    },
+    "data": {
+      "title": "My data",
+      "why": "Download everything Vein holds about you as a JSON file. To have your data erased, ask your hospital’s administrator.",
+      "download": "Download my data"
+    }
   },
   "notFound": {
     "title": "Page not found",
@@ -586,13 +606,19 @@
         "declined": "Your request was declined.",
         "cancelled": "A listing was cancelled.",
         "expired": "A listing expired at its cutoff.",
-        "fyi": "A trade involving your unit’s staff was decided."
+        "fyi": "A trade involving your unit’s staff was decided.",
+        "reminder": "A trade waiting for you reaches its cutoff in 12 hours."
       },
       "shift": {
         "reassigned": "A shift was reassigned.",
         "flagged": "A shift needs a new holder: its holder is inactive."
+      },
+      "digest": {
+        "daily_one": "1 new open shift you can request.",
+        "daily_other": "{{count}} new open shifts you can request."
       }
-    }
+    },
+    "openOpen": "See open shifts"
   },
   "vein": {
     "home": "Back to home",

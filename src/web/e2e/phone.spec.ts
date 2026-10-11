@@ -94,6 +94,20 @@ const api: Api = {
   'GET /api/v1/tracks': [nursing],
   'GET /api/v1/shift-types': [night],
   'GET /api/v1/my-shifts': veins,
+  // Plan 8's trades: the dashboard's trades and open shifts, and the
+  // shift's trade panel, none of them listed.
+  'GET /api/v1/my-trades': { timeZone: 'Asia/Bangkok', listings: [], requests: [] },
+  'GET /api/v1/open-shifts': { timeZone: 'Asia/Bangkok', shifts: [] },
+  [`GET /api/v1/shifts/${shift.id}/trade`]: {
+    shiftId: shift.id,
+    cutoffAt: '2026-11-03T08:00:00+07:00',
+    toggles: { reasonRequired: false, onTop: false },
+    canRelease: false,
+    canRequest: false,
+    requests: [],
+  },
+  // Plan 9's account: the daily digest, opted in.
+  'GET /api/v1/digest': { subscribed: true, sendAt: '07:30' },
   'GET /api/v1/unit-shifts': {
     timeZone: 'Asia/Bangkok',
     shifts: [
@@ -218,6 +232,19 @@ for (const [name, path, thai, rendered] of pages) {
     await settled(page);
   });
 }
+
+// The person's account, the daily digest and their data (AC-49, AC-61),
+// fits the phone too, and the dashboard leads to it.
+test('AC-12 my account fits a 360 px phone in Thai (AC-49, AC-61)', async ({ page }) => {
+  await open(page, '/');
+  await page.getByRole('link', { name: 'บัญชีของฉัน', exact: true }).tap();
+  await expect(page).toHaveURL(/\/account$/);
+  await expect(page.getByRole('heading', { name: 'บัญชีของฉัน', level: 1 })).toBeVisible();
+  await expect(page.getByLabel('รับสรุปประจำวัน')).toBeChecked();
+  await expect(page.getByLabel('เวลาส่ง')).toHaveValue('07:30');
+  await expect(page.getByRole('button', { name: 'ดาวน์โหลดข้อมูลของฉัน' })).toBeVisible();
+  await settled(page);
+});
 
 // lines is how many lines the text of a button takes.
 async function lines(button: Locator): Promise<number> {

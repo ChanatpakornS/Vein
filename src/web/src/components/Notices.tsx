@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import { approvalsPath, noticeLink, useNotices, useReadNotices } from '../api/notices';
+import { approvalsPath, noticeLink, openPath, useNotices, useReadNotices } from '../api/notices';
 import { useOrg, useSession } from '../api/queries';
 import { holds } from '../api/trades';
 import { formatInstant, formatMonth, isMonth, isTimeZone } from '../i18n/format';
@@ -16,7 +16,9 @@ import { LineBanner } from './LineBanner';
 // words (AC-27 to AC-40, AC-54), or for an approver, the approvals queue
 // where a trade waits for them (AC-33). Each link is described by its
 // notice's words, so a screen reader can tell them apart. A person without LINE linked is prompted to link it
-// (AC-10); LINE delivery is Plan 9's.
+// (AC-10); LINE carries the same notices (AC-47). A reminder before a cutoff
+// leads to its shift; a daily digest says how many new open shifts it names
+// and leads to Open for me (AC-49).
 //
 // The API lists at most 50 notices, unread first, and counts every unread
 // one. "Mark all as read" marks the unread ones shown; the list then
@@ -61,7 +63,10 @@ export function Notices() {
                       })
                     : n.kind !== 'roster.published'
                       ? // A kind newer than this app reads as one it cannot show yet.
-                        t(`notices.kinds.${n.kind}`, { defaultValue: t('notices.other') })
+                        t(`notices.kinds.${n.kind}`, {
+                          defaultValue: t('notices.other'),
+                          count: n.count ?? 0,
+                        })
                       : t('notices.other')}
                 </span>
                 {isTimeZone(zone) && (
@@ -77,9 +82,11 @@ export function Notices() {
                   >
                     {href === approvalsPath
                       ? t('notices.openApprovals')
-                      : n.shiftId
-                        ? t('notices.openShift')
-                        : t('notices.open')}
+                      : href === openPath
+                        ? t('notices.openOpen')
+                        : n.shiftId
+                          ? t('notices.openShift')
+                          : t('notices.open')}
                   </Link>
                 )}
               </li>

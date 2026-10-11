@@ -75,4 +75,19 @@ describe('AC-13 saving a downloaded file', () => {
       vi.useRealTimers();
     }
   });
+
+  it('AC-61 saves text in UTF-8, Thai and all', async () => {
+    const { blobs } = stub();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      expect(this.download).toBe('vein-data-A0001-2026-11-12.json');
+    });
+    browser.saveText('vein-data-A0001-2026-11-12.json', '{"name":"สมชาย"}', 'application/json');
+    expect(click).toHaveBeenCalledOnce();
+    expect(blobs[0]?.type).toBe('application/json');
+    const bytes = new Uint8Array(await (blobs[0] ?? new Blob()).arrayBuffer());
+    expect(new TextDecoder('utf-8', { fatal: true }).decode(bytes)).toBe('{"name":"สมชาย"}');
+    expect(bytes).toHaveLength(11 + 3 * 5);
+  });
 });
