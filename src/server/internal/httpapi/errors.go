@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/ChanatpakornS/Vein/src/server/internal/audit"
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/line"
 	"github.com/ChanatpakornS/Vein/src/server/internal/names"
+	"github.com/ChanatpakornS/Vein/src/server/internal/notice"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
@@ -123,6 +125,8 @@ var refusals = []refusal{
 		params: map[string]any{"entries": rules.MaxQuotas, "codes": rules.MaxQuotaCodes, "days": rules.MaxQuotaDays}}},
 	{rules.ErrInvalidProfile, &apiError{status: http.StatusUnprocessableEntity, code: "rule_defaults_invalid"}},
 	{rules.ErrLockedAbove, &apiError{status: http.StatusConflict, code: "rule_locked"}},
+	{audit.ErrInvalidQuery, errBadRequest},
+	{notice.ErrInvalidDigestTime, &apiError{status: http.StatusUnprocessableEntity, code: "digest_time_invalid"}},
 	{trade.ErrNotHolder, &apiError{status: http.StatusForbidden, code: "not_holder"}},
 	{trade.ErrNotRequester, &apiError{status: http.StatusForbidden, code: "not_requester"}},
 	{trade.ErrInactive, errPersonInactive},

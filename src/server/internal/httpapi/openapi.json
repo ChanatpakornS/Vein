@@ -1007,6 +1007,53 @@
         }
       }
     },
+    "/digest": {
+      "get": {
+        "operationId": "getDigest",
+        "x-vein-access": "member",
+        "summary": "Whether the caller opted in to the daily digest of new listings and vacancies they can book, and when it comes, HH:MM in the organisation's time zone, 18:00 unless they changed it (AC-49)",
+        "responses": {
+          "200": { "description": "The caller's digest", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Digest" } } } },
+          "401": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "put": {
+        "operationId": "setDigest",
+        "x-vein-access": "member",
+        "summary": "Opt in to the daily digest at sendAt, change its time, or opt out (AC-49). subscribed is required: a body without it answers 400 bad_request. To opt in, a sendAt that is not HH:MM, 00:00 to 23:59, answers 422 digest_time_invalid; opting out ignores sendAt.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SetDigest" } } } },
+        "responses": {
+          "200": { "description": "The caller's digest", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Digest" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/audit-events": {
+      "get": {
+        "operationId": "listAuditEvents",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "audit.view",
+        "summary": "The audit log the caller may read, newest first, 50 at a time (AC-50): the events of every unit where they hold audit.view and the units below it, and, at the root, those of the whole organisation. ?unit= narrows it to one unit and those below, which needs audit.view there; ?from= and ?to=, YYYY-MM-DD in the organisation's time zone, inclusive, at most 42 days, ?to= by default today and ?from= six days before ?to=; ?action= one action or the family it begins, such as listing; ?before= the ID of the last event of the page before, and one the caller cannot read gives an empty page. A malformed action or event ID answers 400 bad_request, a bad range 422.",
+        "parameters": [
+          { "name": "unit", "in": "query", "schema": { "type": "string", "format": "uuid" } },
+          { "name": "from", "in": "query", "schema": { "type": "string", "format": "date" } },
+          { "name": "to", "in": "query", "schema": { "type": "string", "format": "date" } },
+          { "name": "action", "in": "query", "schema": { "type": "string" } },
+          { "name": "before", "in": "query", "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "A page of events", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuditEvents" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/line/link": {
       "post": {
         "operationId": "startLineLink",
@@ -1829,7 +1876,7 @@
           "kind": {
             "type": "string",
             "enum": ["roster.published", "trade.requested", "trade.withdrawn", "trade.picked", "trade.approved", "trade.rejected", "trade.declined",
-              "trade.cancelled", "trade.expired", "trade.fyi", "shift.reassigned", "shift.flagged"]
+              "trade.cancelled", "trade.expired", "trade.fyi", "shift.reassigned", "shift.flagged", "trade.reminder", "digest.daily"]
           },
           "createdAt": { "type": "string", "format": "date-time" },
           "read": { "type": "boolean" },
@@ -1843,7 +1890,63 @@
               "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" }
             }
           },
-          "shiftId": { "type": "string", "format": "uuid", "description": "The shift a trade notice is about; absent once the shift is removed" }
+          "shiftId": { "type": "string", "format": "uuid", "description": "The shift a trade notice is about; absent once the shift is removed" },
+          "count": { "type": "integer", "minimum": 1, "description": "How many listings a digest names (AC-49); absent for other kinds" }
+        }
+      },
+      "AuditEvents": {
+        "type": "object",
+        "required": ["events", "more"],
+        "properties": {
+          "events": { "type": "array", "items": { "$ref": "#/components/schemas/AuditEvent" } },
+          "more": { "type": "boolean", "description": "Older events follow: ?before= the last one's ID reads them" }
+        }
+      },
+      "AuditEvent": {
+        "type": "object",
+        "required": ["id", "at", "actor", "action", "target", "before", "after"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "at": { "type": "string", "format": "date-time" },
+          "actor": {
+            "type": "object",
+            "required": ["kind", "name"],
+            "properties": {
+              "kind": { "type": "string", "enum": ["person", "operator", "system"] },
+              "name": { "type": "string", "description": "The actor's name as it was when they acted" }
+            }
+          },
+          "action": { "type": "string" },
+          "target": {
+            "type": "object",
+            "required": ["type", "label"],
+            "properties": {
+              "type": { "type": "string" },
+              "id": { "type": "string", "format": "uuid" },
+              "label": { "type": "string" }
+            }
+          },
+          "unitId": { "type": "string", "format": "uuid" },
+          "unitName": { "type": "string" },
+          "before": { "type": "object", "additionalProperties": { "type": "string" } },
+          "after": { "type": "object", "additionalProperties": { "type": "string" } }
+        }
+      },
+      "Digest": {
+        "type": "object",
+        "required": ["subscribed", "sendAt"],
+        "properties": {
+          "subscribed": { "type": "boolean" },
+          "sendAt": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+        }
+      },
+      "SetDigest": {
+        "type": "object",
+        "required": ["subscribed"],
+        "additionalProperties": false,
+        "properties": {
+          "subscribed": { "type": "boolean" },
+          "sendAt": { "type": "string", "description": "Required to opt in or change the time; ignored when opting out.", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
         }
       },
       "Notifications": {

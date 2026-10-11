@@ -99,7 +99,7 @@ and refuses to start on a bad one:
 | `VEIN_TLS_CACHE_DIR` | unset: plain HTTP | Production: serve HTTPS on `VEIN_HTTPS_ADDR` with a Let's Encrypt certificate for each organisation's address, kept in this directory, which must survive restarts; serve creates it (mode 0700) and refuses to start if it cannot write there. `VEIN_ADDR` then defaults to `:80` and only answers the certificate challenges and redirects an organisation's address to HTTPS (any other Host gets 404). HTTPS needs TLS 1.2 or later. A certificate is asked for only for `<slug>.<base domain>` with a slug an organisation has. Every HTTPS answer carries `Strict-Transport-Security`. Not with the base domain `localhost` or `VEIN_WEB_DEV_URL`. |
 | `VEIN_HTTPS_ADDR` | `:443` | Where HTTPS listens, with `VEIN_TLS_CACHE_DIR`. |
 | `VEIN_SWEEP_INTERVAL` | `1m` | How often the server expires the listings whose trade cutoff has come, in every organisation: a Go duration, such as `30s` or `1m`, or `0` to turn the sweep off. The sweep starts once the server listens. A failed sweep is logged and tried again at the next one. |
-| `VEIN_NOTIFY_INTERVAL` | `30s` | How often the server does the notification work of every organisation with some: pushing the notices that wait for LINE, and, from later tasks, the reminders before the cutoff and the daily digests. A Go duration, or `0` to turn the notifier off. It starts once the server listens; a failed round is logged and tried again at the next one. |
+| `VEIN_NOTIFY_INTERVAL` | `30s` | How often the server does the notification work of every organisation with some: reminding whoever a trade waits on 12 hours before its cutoff, giving the daily digests whose time has come, and pushing the notices that wait for LINE. A Go duration, or `0` to turn the notifier off. It starts once the server listens; a failed round is logged and tried again at the next one. |
 | `VEIN_LINE_PUSH` | unset: off | `on` to push notices to people's linked LINE accounts through each organisation's LINE Official Account (its Messaging API channel access token, `PUT /api/v1/settings/line`); `off` or unset to push nothing, so every notice stays in the app and waits, and is never sent once it is more than a day old. Off unless set, so no test or development server sends LINE a message. |
 | `VEIN_ACME_EMAIL` | unset | The contact Let's Encrypt writes to about the certificates; serve logs a warning at startup when it is empty. |
 | `VEIN_ACME_DIRECTORY` | Let's Encrypt | The ACME directory, an `https` URL; `https://acme-staging-v02.api.letsencrypt.org/directory` for a trial run, whose certificates no browser trusts. |
@@ -143,7 +143,9 @@ roster or the plan has changed since. They edit single shifts and publish
 the Draft (`POST /api/v1/rosters/{id}/publish`). Each active member of the
 unit then gets an in-app notice (`GET /api/v1/notifications`, the unread
 first, then the newest, 50 at most, and the unread count;
-`POST /api/v1/notifications/read` marks up to 50 read). Times are worked
+`POST /api/v1/notifications/read` marks up to 50 read). A person may opt
+in to a daily digest of the new listings and vacancies they can book, at
+18:00 or a time they choose (`GET` and `PUT /api/v1/digest`). Times are worked
 out and shown in the organisation's time zone, `Asia/Bangkok` by default.
 
 Staff then see their published shifts: their own over a range of up to 42
@@ -282,9 +284,9 @@ With Docker, `docker compose down -v` resets everything.
 | `internal/shifttype` | Shift types and which one a roster code means at a unit |
 | `internal/auth` | Password and code hashing, credentials, sessions |
 | `internal/rbac` | The permission catalogue, built-in and custom roles, assignments |
-| `internal/audit` | The append-only audit log's writer |
+| `internal/audit` | The append-only audit log's writer, and its reader for the audit viewer (`GET /api/v1/audit-events`, AC-50) |
 | `internal/line` | LINE Login, the people's LINE links and the organisation's LINE channels, and the Messaging API that pushes messages (`Messenger`); `internal/line/linetest` stands in for LINE in tests |
-| `internal/notify` | The notification work no request does: pushing the outbox's notices to LINE, and the loop that serve runs |
+| `internal/notify` | The notification work no request does: the reminders before the cutoff, the daily digests, pushing the outbox's notices to LINE, and the loop that serve runs |
 | `internal/eligibility` | Who may book a shift (structural checks) |
 | `internal/testdb` | Test helpers: pools on the migrated test database, and error assertions |
 | `compose.yaml`, `dev/initdb` | Local PostgreSQL: the Docker service and the role script |

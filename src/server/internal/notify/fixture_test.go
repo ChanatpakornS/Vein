@@ -179,3 +179,46 @@ func testLogger(t *testing.T) *slog.Logger {
 	t.Helper()
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
+
+// shiftAt commits Ann's shift starting at start, of a shift type of its
+// own, in Ward 5A's published roster for start's month, and returns its
+// ID.
+func (f fixture) shiftAt(t *testing.T, start time.Time) string {
+	t.Helper()
+	var id string
+	testdb.InOrg(t, f.pool, f.org.ID, func(tx pgx.Tx) error {
+		ctx := context.Background()
+		loc, err := roster.Location(f.org.TimeZone)
+		if err != nil {
+			return err
+		}
+		local := start.In(loc)
+		st, err := shifttype.Create(ctx, tx, shifttype.Fields{Code: "ด", Label: "Night", Start: local.Hour()*60 + local.Minute(),
+			Length: 8 * 60, Colour: "#000080", TrackID: f.ann.TrackID})
+		if err != nil {
+			return err
+		}
+		tree, err := org.LoadTree(ctx, tx)
+		if err != nil {
+			return err
+		}
+		m := roster.MonthAt(local, loc)
+		r, _, err := roster.Ensure(ctx, tx, f.ward.ID, m)
+		if err != nil {
+			return err
+		}
+		s, err := roster.Build(roster.Place{Tree: tree, UnitID: f.ward.ID, Month: m, Loc: loc}, local.Format(time.DateOnly), st,
+			f.ann, "")
+		if err != nil {
+			return err
+		}
+		added, err := roster.Add(ctx, tx, r, []roster.NewShift{s})
+		if err != nil {
+			return err
+		}
+		id = added[0].ID
+		_, _, err = roster.Publish(ctx, tx, r.ID)
+		return err
+	})
+	return id
+}
