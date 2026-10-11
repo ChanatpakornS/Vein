@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 9)
 acs: [AC-16, AC-17, AC-54]
 deferred: []
 depends_on: [VEIN-089]
-status: dev
+status: done
 ---
 
 # VEIN-090 — Cancel listings on roster changes and deactivation
@@ -106,6 +106,75 @@ VEIN-090 is done and committed, and all checks passed. No QA acceptance file nee
 - The roster routes return any `ShiftsChanged` error as is and roll back. No new HTTP error mapping was needed.
 
 
+### Round 2
+
+Both blocking items and ride-along item 3 are fixed and committed. Ride-along item 4 is finished but **held back uncommitted**, because it makes one QA assertion wrong.
+
+There is one important finding. The review's fix for item 2 (switch the person lock to `FOR NO KEY UPDATE`) is not enough on its own. The `persons` table has a BEFORE UPDATE trigger (`persons_id_immutable`) and a generated key column (`staff_id_key`, in `persons_staff_id_key_unique`). Because of that, every `UPDATE persons` locks the row as strongly as `FOR UPDATE`, whatever it sets. I reproduced this in a scratch database: a trigger alone or a generated column alone does not block, but the two together do, even with `BEFORE UPDATE OF id`. So I also changed the order in `setPersonActive`: trading is settled before the UPDATE that marks the person inactive.
+
+**Commits:** `a0b1c8f` VEIN-090 fix: lock shifts and persons FOR NO KEY UPDATE, settle trades before deactivating, audit counts
+
+**Files:**
+- /home/user/Vein/src/server/internal/roster/store.go: `LockShift` now takes `FOR NO KEY UPDATE`, and its doc says why.
+- /home/user/Vein/src/server/internal/people/manage.go: `SetActive` reads with `FOR NO KEY UPDATE`. Its doc notes that the UPDATE itself still locks as `FOR UPDATE`.
+- /home/user/Vein/src/server/internal/rbac/store.go: the persons-row locks in `CheckNotLastOrgAdmin` and `Unassign` are now `FOR NO KEY UPDATE`.
+- /home/user/Vein/src/server/internal/httpapi/people.go: `setPersonActive` now does these steps in order:
+  1. Runs `CheckNotLastOrgAdmin`, which takes the person lock.
+  2. Re-reads the person under that lock.
+  3. If they are still active, runs `trade.Deactivated`.
+  4. Runs `people.SetActive`, then `EndSessions`.
+
+  The `person.deactivated` After map now carries `withdrawn`, `cancelled` and `flagged` (review 3).
+- /home/user/Vein/src/server/internal/trade/release.go, reassign.go, changes.go: `closeListing`, `closeFor` and `cancelActive` take an optional `leftOut ...string`. `cancelHeld` passes the deactivated holder, so they are told nothing even though they are still active when `Deactivated` runs. The `Deactivated` doc now says it must be called before the persons UPDATE, and why.
+- /home/user/Vein/src/server/internal/trade/state.go: the lock-order doc now covers the key-share locks that notice inserts take, and the deactivation order.
+- /home/user/Vein/src/server/internal/trade/changes_round2_test.go (new):
+  - `TestAC17AChangeDoesNotDeadlockWithAPickThatTellsSomeone`
+  - `TestAC54ADeactivationDoesNotDeadlockWithAPickThatTellsThePerson`
+  - the helper `racePick`
+- /home/user/Vein/src/server/internal/httpapi/trade_changes_round2_test.go (new): `TestAC54ADeactivationRecordsWhatItDidToTrading`. It checks the audit counts, that the holder is not told about their own cancelled listing, and that a reactivation records no counts.
+- Held, not committed: changes.go `flagHeld` (review 4), plus `TestAC54AFlagLeavesOutTheActorAndCountsOnlyShiftsSomeoneWasToldOf` in changes_round2_test.go. Saved at /tmp/claude-0/-home-user-Vein/7106330e-5570-5329-9fb0-e141f6421103/scratchpad/vein090_held.diff; the working tree matches that file.
+
+**Before the fixes (tests first):**
+- The change test, before any fix: `tx1 = get listing: ERROR: deadlock detected (SQLSTATE 40P01)`.
+- The deactivation test, before any fix: `tx1 = get shift: ... 40P01`.
+- After the `LockShift` fix alone, the deactivation test still hit 40P01. It hit it again after also switching `SetActive` and then `CheckNotLastOrgAdmin` to `FOR NO KEY UPDATE`.
+- `pg_locks` showed the pick waiting on a tuple lock on `persons` (Cat's row, xmax = tx1) — the UPDATE's strong lock. The test passed only once the order was changed.
+- The audit test failed on the old `people.go` (After held only `active`).
+- With `leftOut` removed, the "Ann is not told" subtest failed (1 notice).
+- The held flag tests failed before the `flagHeld` change: Flagged was 1 instead of 0, Oli was told, and Rosa was told instead of Oli.
+
+**Lock-order tests still prove what they claim under `FOR NO KEY UPDATE`:**
+- `TestAC52ApproveLocksTheShiftBeforeTheListing`, `TestAC17ShiftsChangedLocksTheShiftBeforeTheListing` and `TestAC54DeactivatedLocksTheShiftBeforeTheListing`: tx1 holds `LockShift`, and the action waits in its own `LockShift`. Two `FOR NO KEY UPDATE` locks conflict, so `WaitUntilBlockedBy` still sees the wait and the `NOWAIT` listing probe still holds.
+- `TestAC31AListingThatFailsToExpireLeavesTheRestOfTheBatch`: the held shift is a raw `FOR UPDATE`, which conflicts with the sweep's `FOR NO KEY UPDATE`.
+- I found no test that relied on `LockShift` blocking a foreign-key key-share lock.
+
+**Checks:** all run this round from `src/server`.
+- Committed tree, before commit `a0b1c8f`:
+  - `gofmt -l .` → exit 0, printed nothing
+  - `go vet ./...` → exit 0
+  - `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, all 21 packages ok
+- Held diff plus a scratch edit of the QA file (gofmt, vet and the full suite again) → exit 0, all 21 packages ok. Afterwards I reverted the scratch edit, and `git checkout` restored the QA file exactly.
+- Leftover `vein_scratch_%` roles and databases → 0 and 0. I dropped my own scratch database, `vein_scratch_lk`.
+
+**Plan deviations:**
+1. **Deactivation order.** Item 2 needed more than the review's one-line fix: the order is now settle trades first, then mark the person inactive (reason above). `trade.Deactivated` now runs while the person is still active, and it explicitly leaves them out of the cancel notices. The withdraw, reopen and flag paths already left them out.
+2. **`Unassign` lock.** I also switched `rbac.Unassign`'s persons lock to `FOR NO KEY UPDATE`. Left as `FOR UPDATE`, Unassign, a deactivation and a pick could deadlock in a three-way cycle. It still excludes `CheckNotLastOrgAdmin`, and the rbac tests pass. No test is aimed at this change.
+3. **Review 4.** The deactivating actor is left out when routing, so routing passes them over for the next manager up. A shift counts as flagged only when `notice.About` told at least one person. I added no `Unrouted` count.
+
+**Feedback addressed:**
+- Blocking 1 (`LockShift` deadlocks with listing-only actions) → `FOR NO KEY UPDATE`, plus the concurrent pick-versus-change test.
+- Blocking 2 (deadlock on the person row) → `FOR NO KEY UPDATE` on all three person locks, `Deactivated` moved before the persons UPDATE, plus the concurrent pick-versus-deactivation test.
+- Review 3 (Deactivation counts thrown away) → the counts are now in `person.deactivated`'s After map, with an API test.
+- Review 4 (flag count and actor) → done but held uncommitted (see Not done).
+
+**Not done:**
+- Review 4 is held back because it contradicts a QA assertion. In /home/user/Vein/src/server/internal/trade/changes_qa_acceptance_test.go, in `TestAC54QADeactivationLeavesClosedTradesAlone`, subtest "AC-54/Ann's cancelled listing is not cancelled again":
+  - Line 198: `if got.Cancelled != 0 || got.Flagged != 1 {` must become `got.Flagged != 0`.
+  - Line 199: the message `want none cancelled, one flagged` should become `want none cancelled, none flagged`.
+  - Reason: in that fixture Oli is both the actor and the only person who manages Ward 5A. Review 4 leaves the actor out, so no one is told and the shift is not counted. The full suite passes with this edit. To land it, apply the held diff once QA has changed those lines.
+- Follow-up for the story review: any other future code that updates `persons` and then waits on listings will take the same strong row lock. The root cause is in the schema (the `persons_id_immutable` trigger plus the generated `staff_id_key`). Changing the schema is outside this ticket's scope.
+- Review items 5–7 ("recorded, not taken") are untouched, as instructed.
+
 ## QA
 
 ### Round 1
@@ -170,3 +239,14 @@ QA verdict: PASS (1158ac2, 9 tests). The code review found 7 items: 2 block this
 - Review 6: `removeShift` has no traded-shift guard, unlike import, and removing a traded shift cascades its `trade_decisions` rows, which lowers that month's trade quota count. This was already so before this ticket. Recorded for the story review.
 - Review 7: after a removal, a `trade.cancelled` notice has no shift (`shift_id` set NULL by design in 0019), so the recipient sees no date, and a cancel because of a change looks like a holder's own cancel. Recorded for the story review and the notice screens.
 
+### Round 2
+
+Verified by the orchestrator. Both blocking items and both ride-along items are fixed, with tests.
+
+- Blocking 1 and 2: `LockShift` and the person locks take `FOR NO KEY UPDATE`. The person UPDATE still takes a full row lock (the `persons_id_immutable` trigger together with the generated `staff_id_key`), so `setPersonActive` now settles trading before marking the person inactive. Both concurrent tests hit 40P01 before the fix and pass after it.
+- Ride-along 4 contradicted a QA assertion. It was held as a diff; QA kept AC-54's proof by adding a second Roster Manager to its fixture (`0d1aadb`), `git diff` was identical to the held diff, the full suite passed, and the change was committed.
+- `gofmt -l .` printed nothing, `go vet ./...` exit 0, `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` all 21 packages ok
+- `ac_coverage.py --ticket VEIN-090 --check`: Check: PASS
+- No `vein_scratch_%` roles or databases left
+
+No blocking items remain. Recorded for the story review: any future code that updates a `persons` row and then waits on a listing takes the same strong row lock, because of the trigger and generated column on `persons`.
