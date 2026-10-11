@@ -242,18 +242,25 @@ func GetShift(ctx context.Context, tx pgx.Tx, id string) (Shift, error) {
 // db.ErrNotFound. Whoever changes a shift's holder or content locks it
 // first, so a trade action that locks it sees what such a change did
 // (Plan 8, D20).
+//
+// The lock is FOR NO KEY UPDATE: it excludes every other LockShift, and
+// lets through the key-share lock a foreign key to the shift takes, such
+// as a notice's. So an action that holds a listing and tells someone about
+// its shift never waits on a transaction that holds the shift and waits
+// for that listing. A later DELETE of the shift still takes the full lock.
 func LockShift(ctx context.Context, tx pgx.Tx, id string) (Shift, error) {
 	return getShift(ctx, tx, id, true)
 }
 
-// getShift returns shift id, locked until tx ends when forUpdate is true.
+// getShift returns shift id, locked (see LockShift) until tx ends when
+// forUpdate is true.
 func getShift(ctx context.Context, tx pgx.Tx, id string, forUpdate bool) (Shift, error) {
 	if err := db.CheckID(id); err != nil {
 		return Shift{}, fmt.Errorf("shift: %w", err)
 	}
 	q := "SELECT " + shiftColumns + " FROM shifts WHERE id = $1"
 	if forUpdate {
-		q += " FOR UPDATE"
+		q += " FOR NO KEY UPDATE"
 	}
 	s, err := scanShift(tx.QueryRow(ctx, q, id))
 	if errors.Is(err, pgx.ErrNoRows) {

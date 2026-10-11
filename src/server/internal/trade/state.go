@@ -17,6 +17,14 @@
 // shift's listing, and holds them for the change. Every change of a
 // shift's holder (roster.Hand) holds the organisation's lock first. Actions that lock only the listing, such as
 // Pick, Cancel, Withdraw and MakeRequest, read the shift unlocked.
+//
+// Those actions tell people about the shift while they hold the listing,
+// and each notice's foreign keys take a key-share lock on the shift and on
+// the person. So roster.LockShift, and the person locks a deactivation
+// takes (rbac.CheckNotLastOrgAdmin, people.SetActive), are FOR NO KEY
+// UPDATE, which lets those through; and a deactivation settles trading
+// (Deactivated) before the UPDATE that marks the person inactive, which
+// locks their row as FOR UPDATE does.
 package trade
 
 import (

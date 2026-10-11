@@ -280,16 +280,16 @@ func expireFor(ctx context.Context, tx pgx.Tx, actor audit.Actor, l Listing, s r
 // closeFor closes listing l of shift s, locked, on event e for actor at
 // now, as closeListing does, its live requests declined with reason, each
 // with a request.declined record by actor, as an approval records those it
-// declines. The actor is not told, even when l was routed to them. A
-// listing no longer in the state it was read in returns ErrAlreadyDecided
-// and changes nothing (closeListing).
+// declines. The actor is not told, even when l was routed to them, nor
+// is anyone of leftOut. A listing no longer in the state it was read in
+// returns ErrAlreadyDecided and changes nothing (closeListing).
 func closeFor(ctx context.Context, tx pgx.Tx, actor audit.Actor, l Listing, s roster.Shift, e Event, reason string,
-	now time.Time) error {
+	now time.Time, leftOut ...string) error {
 	requests, err := Requests(ctx, tx, l.ID)
 	if err != nil {
 		return err
 	}
-	if _, err := closeListing(ctx, tx, actor, l, s, e, reason, now); err != nil {
+	if _, err := closeListing(ctx, tx, actor, l, s, e, reason, now, leftOut...); err != nil {
 		return err
 	}
 	for _, r := range requests {

@@ -288,14 +288,14 @@ func Cancel(ctx context.Context, tx pgx.Tx, holderID, listingID string, now time
 
 // closeListing moves listing l, of shift s, to the state event e leads
 // to, cancelled or expired; declines its live requests with declineReason;
-// tells everyone involved but the actor; and records listing.<state> as
+// tells everyone involved but the actor and leftOut; and records listing.<state> as
 // actor did it, with declineReason. A listing no longer active, or no
 // longer in the state l was read in, returns ErrAlreadyDecided and changes
 // nothing, so a caller that read l without lock cannot undo what another
 // action did since (AC-52). Requests are declined only with a reason: an
 // empty declineReason returns ErrReasonRequired and changes nothing.
 func closeListing(ctx context.Context, tx pgx.Tx, actor audit.Actor, l Listing, s roster.Shift, e Event, declineReason string,
-	now time.Time) (Listing, error) {
+	now time.Time, leftOut ...string) (Listing, error) {
 	to, err := Next(l.Kind, l.State, e)
 	if err != nil {
 		return Listing{}, err
@@ -329,7 +329,11 @@ func closeListing(ctx context.Context, tx pgx.Tx, actor audit.Actor, l Listing, 
 	if to == Expired {
 		kind = notice.KindTradeExpired
 	}
-	if _, err := notice.About(ctx, tx, kind, s.ID, without(involved, actor.PersonID)); err != nil {
+	involved = without(involved, actor.PersonID)
+	for _, id := range leftOut {
+		involved = without(involved, id)
+	}
+	if _, err := notice.About(ctx, tx, kind, s.ID, involved); err != nil {
 		return Listing{}, err
 	}
 	err = record(ctx, tx, actor, "listing."+string(to), s, map[string]string{"listingId": l.ID, "state": string(before)},

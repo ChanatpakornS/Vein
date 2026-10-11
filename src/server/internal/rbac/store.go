@@ -270,7 +270,7 @@ func Unassign(ctx context.Context, tx pgx.Tx, id string) (Assignment, error) {
 		if _, err := sp.Exec(ctx, `
 			SELECT p.id FROM persons p
 			WHERE p.id IN (SELECT person_id FROM role_assignments WHERE builtin_role = 'org_admin')
-			ORDER BY p.id FOR UPDATE`); err != nil {
+			ORDER BY p.id FOR NO KEY UPDATE`); err != nil {
 			return fmt.Errorf("lock Org Admins: %w", err)
 		}
 		if err := lockOrgAdminAssignments(ctx, sp); err != nil {
@@ -321,12 +321,16 @@ func Unassign(ctx context.Context, tx pgx.Tx, id string) (Assignment, error) {
 // removing or deactivating the last two Org Admins, the second waits for the
 // first, sees what it did, and is refused; and neither deadlocks the other,
 // because whoever holds the assignments' locks already holds every persons
-// row it needs.
+// row it needs. The persons rows are locked FOR NO KEY UPDATE, which still
+// excludes these locks and people.SetActive's, and lets through the
+// key-share lock that a foreign key to the person, such as a notice's,
+// takes: a trade action that holds a listing and tells the person
+// something never waits on a deactivation that waits for that listing.
 func CheckNotLastOrgAdmin(ctx context.Context, tx pgx.Tx, personID string) error {
 	if err := db.CheckID(personID); err != nil {
 		return fmt.Errorf("check last Org Admin: %w", err)
 	}
-	if _, err := tx.Exec(ctx, "SELECT id FROM persons WHERE id = $1 FOR UPDATE", personID); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT id FROM persons WHERE id = $1 FOR NO KEY UPDATE", personID); err != nil {
 		return fmt.Errorf("check last Org Admin: lock person: %w", err)
 	}
 	if err := lockOrgAdminAssignments(ctx, tx); err != nil {

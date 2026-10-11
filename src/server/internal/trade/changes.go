@@ -88,9 +88,10 @@ func BackToDraft(ctx context.Context, tx pgx.Tx, actorID, rosterID string, now t
 // cancelActive cancels shift s's active listing, if it has one, for actor
 // at now, its live requests declined with reason (closeFor). The caller
 // holds s's lock, so the unlocked read finds the listing to lock next; one
-// closed in between is no longer active once locked, and is left. It
-// reports whether it cancelled one.
-func cancelActive(ctx context.Context, tx pgx.Tx, actor audit.Actor, s roster.Shift, reason string, now time.Time) (bool, error) {
+// closed in between is no longer active once locked, and is left. No one
+// of leftOut is told. It reports whether it cancelled one.
+func cancelActive(ctx context.Context, tx pgx.Tx, actor audit.Actor, s roster.Shift, reason string, now time.Time,
+	leftOut ...string) (bool, error) {
 	l, ok, err := ActiveFor(ctx, tx, s.ID)
 	if err != nil || !ok {
 		return false, err
@@ -101,7 +102,7 @@ func cancelActive(ctx context.Context, tx pgx.Tx, actor audit.Actor, s roster.Sh
 	if !l.State.Active() {
 		return false, nil
 	}
-	if err := closeFor(ctx, tx, actor, l, s, EventCancel, reason, now); err != nil {
+	if err := closeFor(ctx, tx, actor, l, s, EventCancel, reason, now, leftOut...); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -118,8 +119,8 @@ type Deactivation struct {
 	Flagged int
 }
 
-// Deactivated settles trading for person personID, whom actorID has just
-// deactivated in tx, at now (AC-54):
+// Deactivated settles trading for person personID, whom actorID is
+// deactivating in tx, at now (AC-54):
 //
 //   - their live requests are withdrawn with the reason
 //     requester_inactive, the holder, or a vacancy's approvers, told, and a
@@ -131,9 +132,21 @@ type Deactivation struct {
 //     who manage it, as approvers are routed (Route), who decide who works
 //     it. The shifts keep their holder.
 //
+// The person is told nothing of any of it, whether or not tx has yet
+// marked them inactive.
+//
 // It takes the package's lock order: the organisation's lock, then, for
 // each listing, read unlocked, its shift's and then the listing's. Its
 // errors carry no writes to keep: the caller rolls tx back.
+//
+// Call it before the UPDATE that marks the person inactive
+// (people.SetActive), holding only the person's FOR NO KEY UPDATE lock
+// (rbac.CheckNotLastOrgAdmin) meanwhile. persons has a BEFORE UPDATE
+// trigger and a generated key column (staff_id_key), so Postgres locks the
+// row of every UPDATE of it as FOR UPDATE does, which blocks the key-share
+// lock that a notice's or a request's reference to the person takes. A
+// trade action holding a listing this waits for, and telling the person
+// something, would then deadlock with it.
 func Deactivated(ctx context.Context, tx pgx.Tx, actorID, personID string, now time.Time) (Deactivation, error) {
 	for _, id := range []string{actorID, personID} {
 		if err := db.CheckID(id); err != nil {
@@ -235,7 +248,8 @@ func cancelHeld(ctx context.Context, tx pgx.Tx, actor audit.Actor, personID stri
 		if !isHolder(s, personID) {
 			continue
 		}
-		cancelled, err := cancelActive(ctx, tx, actor, s, DeclinedHolderInactive, now)
+		// The holder is leaving, and is told nothing of it.
+		cancelled, err := cancelActive(ctx, tx, actor, s, DeclinedHolderInactive, now, personID)
 		if err != nil {
 			return 0, err
 		}
