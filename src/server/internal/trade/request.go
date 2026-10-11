@@ -82,33 +82,9 @@ func MakeRequest(ctx context.Context, tx pgx.Tx, requesterID, listingID string, 
 	if err != nil {
 		return Request{}, rules.Report{}, err
 	}
-	if l.State != Open {
-		return Request{}, rules.Report{}, ErrAlreadyDecided
-	}
-	s, err := publishedShift(ctx, tx, l.ShiftID)
+	s, err := requestable(ctx, tx, requesterID, l, now)
 	if err != nil {
 		return Request{}, rules.Report{}, err
-	}
-	if isHolder(s, requesterID) {
-		return Request{}, rules.Report{}, ErrOwnShift
-	}
-	if _, err := active(ctx, tx, requesterID); err != nil {
-		return Request{}, rules.Report{}, err
-	}
-	if err := beforeCutoff(ctx, tx, s, now); err != nil {
-		return Request{}, rules.Report{}, err
-	}
-	var rejected, live bool
-	if err := tx.QueryRow(ctx, `
-		SELECT coalesce(bool_or(state = 'rejected'), false), coalesce(bool_or(state IN ('active', 'picked')), false)
-		FROM trade_requests WHERE listing_id = $1 AND requester_id = $2`, l.ID, requesterID).Scan(&rejected, &live); err != nil {
-		return Request{}, rules.Report{}, fmt.Errorf("make request: %w", err)
-	}
-	switch {
-	case rejected:
-		return Request{}, rules.Report{}, ErrRejectedBefore
-	case live:
-		return Request{}, rules.Report{}, ErrAlreadyRequested
 	}
 	c, err := newChecker(ctx, tx, now)
 	if err != nil {
@@ -144,6 +120,64 @@ func MakeRequest(ctx context.Context, tx pgx.Tx, requesterID, listingID string, 
 		return Request{}, rules.Report{}, err
 	}
 	return r, report, nil
+}
+
+// requestRefusals are the refusals requestable gives.
+var requestRefusals = []error{ErrAlreadyDecided, ErrOwnShift, ErrInactive, ErrCutoffPassed, ErrRejectedBefore,
+	ErrAlreadyRequested}
+
+// requestable returns listing l's shift when person personID may ask for l
+// at now as far as the checks before the rules go, and otherwise the
+// refusal, in this order: a listing no longer open (ErrAlreadyDecided), the
+// holder (ErrOwnShift), a person who is not active (ErrInactive), a shift
+// whose cutoff has passed (ErrCutoffPassed), a person an approver rejected
+// for l (ErrRejectedBefore, AC-39) and a second live request
+// (ErrAlreadyRequested). It is the one place MakeRequest and Preview take
+// these checks from, so the trade panel offers a request only when
+// MakeRequest would let the rules decide it (AC-28). A shift whose roster
+// is not published reads as missing (db.ErrNotFound).
+func requestable(ctx context.Context, tx pgx.Tx, personID string, l Listing, now time.Time) (roster.Shift, error) {
+	if l.State != Open {
+		return roster.Shift{}, ErrAlreadyDecided
+	}
+	s, err := publishedShift(ctx, tx, l.ShiftID)
+	if err != nil {
+		return roster.Shift{}, err
+	}
+	if isHolder(s, personID) {
+		return roster.Shift{}, ErrOwnShift
+	}
+	if _, err := active(ctx, tx, personID); err != nil {
+		return roster.Shift{}, err
+	}
+	if err := beforeCutoff(ctx, tx, s, now); err != nil {
+		return roster.Shift{}, err
+	}
+	var rejected, live bool
+	if err := tx.QueryRow(ctx, `
+		SELECT coalesce(bool_or(state = 'rejected'), false), coalesce(bool_or(state IN ('active', 'picked')), false)
+		FROM trade_requests WHERE listing_id = $1 AND requester_id = $2`, l.ID, personID).Scan(&rejected, &live); err != nil {
+		return roster.Shift{}, fmt.Errorf("requestable: %w", err)
+	}
+	switch {
+	case rejected:
+		return roster.Shift{}, ErrRejectedBefore
+	case live:
+		return roster.Shift{}, ErrAlreadyRequested
+	}
+	return s, nil
+}
+
+// RequestRefused reports whether err is one of the refusals MakeRequest and
+// Preview give before the rules run: the person may not ask for the
+// listing now, whatever the rules say (AC-28).
+func RequestRefused(err error) bool {
+	for _, r := range requestRefusals {
+		if errors.Is(err, r) {
+			return true
+		}
+	}
+	return false
 }
 
 // nonEmpty returns ids without the empty ones, in a new slice.

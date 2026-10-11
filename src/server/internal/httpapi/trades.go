@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -158,7 +159,20 @@ func (c *call) withinReach(me people.Person, unitID string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	for _, u := range me.UnitIDs() {
+	return inReach(tree, me.UnitIDs(), unitID)
+}
+
+// reachTree is what inReach reads of the unit tree.
+type reachTree interface {
+	NearestBoundary(id string) (string, error)
+	Contains(ancestorID, id string) (bool, error)
+}
+
+// inReach reports whether unit unitID is inside the nearest trading
+// boundary of one of units. A unit tree does not know (org.ErrUnknownUnit)
+// is out of reach; any other error from tree is returned.
+func inReach(tree reachTree, units []string, unitID string) (bool, error) {
+	for _, u := range units {
 		b, err := tree.NearestBoundary(u)
 		if errors.Is(err, org.ErrUnknownUnit) {
 			continue
@@ -166,7 +180,11 @@ func (c *call) withinReach(me people.Person, unitID string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if in, err := tree.Contains(b, unitID); err == nil && in {
+		in, err := tree.Contains(b, unitID)
+		if err != nil && !errors.Is(err, org.ErrUnknownUnit) {
+			return false, err
+		}
+		if in {
 			return true, nil
 		}
 	}
@@ -212,9 +230,108 @@ func (c *call) tradeShift(id string) (roster.Shift, trade.Listing, bool, error) 
 	return s, l, listed, nil
 }
 
+// seesShift returns errNotFound unless the caller may see shift s for its
+// trades, as tradeShift allows for a listed shift: as shiftAccess allows,
+// or within the caller's reach (AC-22, AC-25). A shift of a roster that is
+// not published reads as missing. Every trade route asks it, so no answer
+// tells someone beyond reach that a listing or request exists (AC-58).
+func (c *call) seesShift(s roster.Shift) error {
+	r, err := roster.Get(c.ctx, c.tx, s.RosterID)
+	if err != nil {
+		return err
+	}
+	if r.Status != roster.StatusPublished {
+		return errNotFound
+	}
+	if err := c.shiftAccess(s, r); !errors.Is(err, errNotFound) {
+		return err
+	}
+	me, err := people.Get(c.ctx, c.tx, c.principal.PersonID)
+	if err != nil {
+		return err
+	}
+	ok, err := c.withinReach(me, s.UnitID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errNotFound
+	}
+	return nil
+}
+
+// tradeListing returns errNotFound unless listing id exists and the caller
+// may see its shift (seesShift), whatever state it is in.
+func (c *call) tradeListing(id string) error {
+	l, err := trade.Get(c.ctx, c.tx, id)
+	if err != nil {
+		return err
+	}
+	s, err := roster.GetShift(c.ctx, c.tx, l.ShiftID)
+	if err != nil {
+		return err
+	}
+	return c.seesShift(s)
+}
+
+// tradeRequest returns errNotFound unless request id exists and the caller
+// made it or may see its listing (tradeListing).
+func (c *call) tradeRequest(id string) error {
+	r, err := trade.GetRequest(c.ctx, c.tx, id)
+	if err != nil {
+		return err
+	}
+	if strings.EqualFold(r.RequesterID, c.principal.PersonID) {
+		return nil
+	}
+	return c.tradeListing(r.ListingID)
+}
+
+// seesReason reports whether the caller may read listing l's reason, which
+// may be personal: whoever listed it, the requester picked for it
+// (pickedBy), and, for a vacancy or a PENDING listing, the approvers it is
+// routed to (AC-33). The holder lists a release, so sees it too.
+func (c *call) seesReason(l trade.Listing, s roster.Shift, pickedBy string) (bool, error) {
+	me := c.principal.PersonID
+	if l.Reason == "" || strings.EqualFold(l.ListedBy, me) || (pickedBy != "" && strings.EqualFold(pickedBy, me)) {
+		return true, nil
+	}
+	if l.Kind != trade.KindVacancy && l.State != trade.Pending {
+		return false, nil
+	}
+	tree, err := c.loadTree()
+	if err != nil {
+		return false, err
+	}
+	approvers, err := trade.Approvers(c.ctx, c.tx, tree, s.UnitID, s.HolderID, pickedBy)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(approvers, func(id string) bool { return strings.EqualFold(id, me) }), nil
+}
+
+// requesterReport returns report as a requester sees it: their own
+// results, and of the holder's side only those that fail, which AC-25
+// shows as checks that stop the request. The holder's passing results
+// describe the holder's schedule, not the requester's.
+func requesterReport(report rules.Report) rules.Report {
+	out := rules.Report{Results: make([]rules.Result, 0, len(report.Results))}
+	for _, r := range report.Results {
+		if r.Side == rules.Holder && r.Passed {
+			continue
+		}
+		out.Results = append(out.Results, r)
+	}
+	return out
+}
+
 // getTrade answers a shift's trade panel for the caller (AC-25 to AC-29).
 // The holder's view rechecks the live requests first, declining any no
-// longer eligible (AC-53), so it writes, and commits what it wrote.
+// longer eligible (AC-53, plan decision D6), so it writes, and commits
+// what it wrote. Anyone else sees the listing without its reason unless
+// seesReason allows, their own live request, and, when they trade and the
+// listing is open, their results as requesterReport gives them, unless
+// they may not request it now whatever the rules say (trade.Preview).
 func getTrade(c *call) (int, any, error) {
 	s, l, listed, err := c.tradeShift(c.r.PathValue("id"))
 	if err != nil {
@@ -241,10 +358,9 @@ func getTrade(c *call) (int, any, error) {
 		return 0, nil, err
 	}
 	cutoff := s.StartsAt.Add(-time.Duration(settings.TradeCutoffHours) * time.Hour)
-	beforeCutoff := c.now.Before(cutoff)
 	holder := s.HolderID != "" && strings.EqualFold(s.HolderID, c.principal.PersonID)
 	b := tradeBody{ShiftID: s.ID, CutoffAt: cutoff.In(loc), Toggles: togglesBody(toggles), Requests: []requestBody{},
-		CanRelease: holder && participates && !listed && beforeCutoff}
+		CanRelease: holder && participates && !listed && c.now.Before(cutoff)}
 	if !listed {
 		return http.StatusOK, b, nil
 	}
@@ -268,21 +384,16 @@ func getTrade(c *call) (int, any, error) {
 		b.Listing = &lb
 		return http.StatusOK, b, nil
 	}
-	lb := listingOf(l, loc)
-	b.Listing = &lb
 	requests, err := trade.Requests(c.ctx, c.tx, l.ID)
 	if err != nil {
 		return 0, nil, err
 	}
-	refused := false
+	var pickedBy string
 	for _, r := range requests {
-		if !strings.EqualFold(r.RequesterID, c.principal.PersonID) {
-			continue
+		if l.PickedRequestID != "" && strings.EqualFold(r.ID, l.PickedRequestID) {
+			pickedBy = r.RequesterID
 		}
-		if r.State == trade.RequestRejected {
-			refused = true
-		}
-		if r.State.Live() {
+		if strings.EqualFold(r.RequesterID, c.principal.PersonID) && r.State.Live() {
 			rb, err := c.requestOf(r, nil, loc)
 			if err != nil {
 				return 0, nil, err
@@ -290,13 +401,28 @@ func getTrade(c *call) (int, any, error) {
 			b.MyRequest = &rb
 		}
 	}
-	report, err := trade.Preview(c.ctx, c.tx, c.principal.PersonID, l.ID, c.now)
+	lb := listingOf(l, loc)
+	sees, err := c.seesReason(l, s, pickedBy)
 	if err != nil {
 		return 0, nil, err
 	}
-	rb := reportOf(report)
+	if !sees {
+		lb.Reason = ""
+	}
+	b.Listing = &lb
+	if !participates || l.State != trade.Open || b.MyRequest != nil {
+		return http.StatusOK, b, nil
+	}
+	report, err := trade.Preview(c.ctx, c.tx, c.principal.PersonID, l.ID, c.now)
+	switch {
+	case trade.RequestRefused(err):
+		return http.StatusOK, b, nil
+	case err != nil:
+		return 0, nil, err
+	}
+	rb := reportOf(requesterReport(report))
 	b.MyReport = &rb
-	b.CanRequest = participates && l.State == trade.Open && b.MyRequest == nil && !refused && report.CanRequest() && beforeCutoff
+	b.CanRequest = report.CanRequest()
 	return http.StatusOK, b, nil
 }
 
@@ -306,14 +432,18 @@ type releaseBody struct {
 	Reason string `json:"reason"`
 }
 
-// releaseShift lists the caller's shift (AC-26, AC-27).
+// releaseShift lists the caller's shift (AC-26, AC-27). A shift the caller
+// may not see answers 404 not_found, as its panel does (tradeShift).
 func releaseShift(c *call) (int, any, error) {
 	in := c.body.(*releaseBody)
 	if err := c.mayTrade(); err != nil {
 		return 0, nil, err
 	}
-	l, err := trade.Release(c.ctx, c.tx, c.principal.PersonID, c.r.PathValue("id"),
-		trade.Offer{OnTop: in.OnTop, Reason: in.Reason}, c.now)
+	id := c.r.PathValue("id")
+	if _, _, _, err := c.tradeShift(id); err != nil {
+		return 0, nil, err
+	}
+	l, err := trade.Release(c.ctx, c.tx, c.principal.PersonID, id, trade.Offer{OnTop: in.OnTop, Reason: in.Reason}, c.now)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -324,12 +454,17 @@ func releaseShift(c *call) (int, any, error) {
 	return http.StatusCreated, listingOf(l, loc), nil
 }
 
-// cancelListing cancels the caller's listing (AC-30).
+// cancelListing cancels the caller's listing (AC-30). A listing the caller
+// may not see answers 404 not_found (tradeListing).
 func cancelListing(c *call) (int, any, error) {
 	if err := c.mayTrade(); err != nil {
 		return 0, nil, err
 	}
-	l, err := trade.Cancel(c.ctx, c.tx, c.principal.PersonID, c.r.PathValue("id"), c.now)
+	id := c.r.PathValue("id")
+	if err := c.tradeListing(id); err != nil {
+		return 0, nil, err
+	}
+	l, err := trade.Cancel(c.ctx, c.tx, c.principal.PersonID, id, c.now)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -347,12 +482,19 @@ type madeRequestBody struct {
 }
 
 // requestListing requests a listing for the caller (AC-28). A check that
-// blocks it answers 409 trade_blocked with the report (AC-41).
+// blocks it answers 409 trade_blocked with the report (AC-41). Either
+// report is as requesterReport gives it. A listing the caller may not see
+// answers 404 not_found (tradeListing).
 func requestListing(c *call) (int, any, error) {
 	if err := c.mayTrade(); err != nil {
 		return 0, nil, err
 	}
-	r, report, err := trade.MakeRequest(c.ctx, c.tx, c.principal.PersonID, c.r.PathValue("id"), c.now)
+	id := c.r.PathValue("id")
+	if err := c.tradeListing(id); err != nil {
+		return 0, nil, err
+	}
+	r, report, err := trade.MakeRequest(c.ctx, c.tx, c.principal.PersonID, id, c.now)
+	report = requesterReport(report)
 	if err != nil {
 		return 0, nil, withReport(err, report)
 	}
@@ -367,12 +509,17 @@ func requestListing(c *call) (int, any, error) {
 	return http.StatusCreated, madeRequestBody{Request: rb, Report: reportOf(report)}, nil
 }
 
-// withdrawRequest withdraws the caller's request (AC-28).
+// withdrawRequest withdraws the caller's request (AC-28). A request the
+// caller neither made nor may see answers 404 not_found (tradeRequest).
 func withdrawRequest(c *call) (int, any, error) {
 	if err := c.mayTrade(); err != nil {
 		return 0, nil, err
 	}
-	r, err := trade.Withdraw(c.ctx, c.tx, c.principal.PersonID, c.r.PathValue("id"), c.now)
+	id := c.r.PathValue("id")
+	if err := c.tradeRequest(id); err != nil {
+		return 0, nil, err
+	}
+	r, err := trade.Withdraw(c.ctx, c.tx, c.principal.PersonID, id, c.now)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -403,7 +550,8 @@ type pickedBody struct {
 // rechecks the live requests first: a picked request no longer eligible
 // is declined and answers 409 not_eligible, and one a check blocks 409
 // trade_blocked with the report (AC-41, AC-53). Either way the declines
-// the recheck wrote are committed (keepWrites).
+// the recheck wrote are committed; after any other error nothing is. A
+// listing the caller may not see answers 404 not_found (tradeListing).
 func pickRequest(c *call) (int, any, error) {
 	in := c.body.(*pickBody)
 	if in.RequestID == "" {
@@ -412,9 +560,15 @@ func pickRequest(c *call) (int, any, error) {
 	if err := c.mayTrade(); err != nil {
 		return 0, nil, err
 	}
-	l, report, err := trade.Pick(c.ctx, c.tx, c.principal.PersonID, c.r.PathValue("id"), in.RequestID, c.now)
+	id := c.r.PathValue("id")
+	if err := c.tradeListing(id); err != nil {
+		return 0, nil, err
+	}
+	l, report, err := trade.Pick(c.ctx, c.tx, c.principal.PersonID, id, in.RequestID, c.now)
 	if err != nil {
-		c.keepWrites(err)
+		// Pick writes before it refuses only in its recheck, which ends in
+		// one of these two (AC-53).
+		c.keepOnError = errors.Is(err, trade.ErrNotEligible) || errors.Is(err, trade.ErrBlocked)
 		return 0, nil, withReport(err, report)
 	}
 	loc, err := c.location()
@@ -424,21 +578,13 @@ func pickRequest(c *call) (int, any, error) {
 	return http.StatusOK, pickedBody{Listing: listingOf(l, loc), Report: reportOf(report)}, nil
 }
 
-// keepWrites commits the transaction despite err when err is a refusal
-// after which the trade package's writes stand (trade.KeepsWrites): the
-// declines of a recheck (AC-53) or a listing's expiry (AC-55).
-func (c *call) keepWrites(err error) {
-	if trade.KeepsWrites(err) {
-		c.keepOnError = true
-	}
-}
-
 // withReport returns err's API error with report among its params, so the
-// app shows the failing checks (AC-38, AC-41); err itself when the API
-// does not know it or the report has no results.
+// app shows the failing checks (AC-38, AC-41), when err is a block
+// (trade.ErrBlocked); err itself otherwise, or when the API does not know
+// it or the report has no results.
 func withReport(err error, report rules.Report) error {
 	ae, ok := toAPIError(err)
-	if !ok || len(report.Results) == 0 {
+	if !ok || !errors.Is(err, trade.ErrBlocked) || len(report.Results) == 0 {
 		return err
 	}
 	out := *ae
