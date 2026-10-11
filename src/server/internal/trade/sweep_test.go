@@ -1,11 +1,15 @@
 package trade_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -277,7 +281,8 @@ func TestAC31TheSweepExpiresEveryOrganisationsListings(t *testing.T) {
 	t.Run("AC-31/the sweeper expires the listing and stops with its context", func(t *testing.T) {
 		run, stop := context.WithCancel(ctx)
 		wait := trade.StartSweeper(run, f.pool, 10*time.Millisecond, func() time.Time { return at(9, 8) },
-			slog.New(slog.NewTextHandler(io.Discard, nil)))
+			f.only, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		t.Cleanup(func() { stop(); wait() })
 		deadline := time.Now().Add(5 * time.Second)
 		for f.state(t, l.ID) != trade.Expired && time.Now().Before(deadline) {
 			time.Sleep(10 * time.Millisecond)
@@ -288,4 +293,135 @@ func TestAC31TheSweepExpiresEveryOrganisationsListings(t *testing.T) {
 			t.Errorf("state = %s, want expired", got)
 		}
 	})
+}
+
+// only lists the fixture's organisation alone, so a sweeper in a test
+// leaves every other organisation in the shared test database alone.
+func (f fixture) only(context.Context, time.Time) ([]string, error) { return []string{f.org.ID}, nil }
+
+// lockedBuffer is a log destination the sweeper's goroutine writes while
+// the test reads it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// AC-31: a listing that fails to expire, here because another transaction
+// holds its shift past the sweep's lock timeout, is left for the next
+// sweep, and the rest of its organisation's due listings still expire.
+func TestAC31AListingThatFailsToExpireLeavesTheRestOfTheBatch(t *testing.T) {
+	f := newFixture(t)
+	shift := f.shift(t, f.ward, f.ann, f.morning, 10)
+	other := f.shift(t, f.ward, f.ann, f.afternoon, 10)
+	stuck, err := f.release(t, f.ann, shift, trade.Offer{}, at(1, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rest, err := f.release(t, f.ann, other, trade.Offer{}, at(1, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	tx1 := testdb.BeginInOrg(t, f.pool, f.org.ID, pgx.ReadCommitted)
+	if _, err := tx1.Exec(ctx, "SELECT 1 FROM shifts WHERE id = $1 FOR UPDATE", shift); err != nil {
+		t.Fatal(err)
+	}
+	run, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	n, err := trade.SweepOrgs(run, f.pool, at(9, 16), []string{f.org.ID})
+	if run.Err() != nil {
+		t.Fatalf("the sweep waited on the held shift until its context ended: %d, %v", n, err)
+	}
+	if n != 1 || err == nil || !strings.Contains(err.Error(), stuck.ID) {
+		t.Errorf("SweepOrgs = %d, %v; want 1 and an error naming listing %s", n, err, stuck.ID)
+	}
+	if err := tx1.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.state(t, stuck.ID) != trade.Open || f.state(t, rest.ID) != trade.Expired {
+		t.Errorf("states = %s, %s; want open, expired", f.state(t, stuck.ID), f.state(t, rest.ID))
+	}
+	if n, err := trade.SweepOrgs(ctx, f.pool, at(9, 17), []string{f.org.ID}); n != 1 || err != nil ||
+		f.state(t, stuck.ID) != trade.Expired {
+		t.Errorf("the next sweep = %d, %v, state %s; want 1, nil, expired", n, err, f.state(t, stuck.ID))
+	}
+}
+
+// AC-31: a panic in one sweep is logged as an error, and the sweeper, and
+// with it the server, carries on and sweeps again.
+func TestAC31TheSweeperRecoversAPanicAndSweepsAgain(t *testing.T) {
+	f := newFixture(t)
+	shift := f.shift(t, f.ward, f.ann, f.morning, 10)
+	l, err := f.release(t, f.ann, shift, trade.Offer{}, at(1, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	due := func(ctx context.Context, now time.Time) ([]string, error) {
+		if calls.Add(1) == 1 {
+			panic("the first sweep fails")
+		}
+		return f.only(ctx, now)
+	}
+	var logs lockedBuffer
+	run, stop := context.WithCancel(context.Background())
+	wait := trade.StartSweeper(run, f.pool, 10*time.Millisecond, func() time.Time { return at(9, 8) },
+		due, slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { stop(); wait() })
+	deadline := time.Now().Add(5 * time.Second)
+	for f.state(t, l.ID) != trade.Expired && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	stop()
+	wait()
+	if got := f.state(t, l.ID); got != trade.Expired {
+		t.Errorf("state = %s, want expired by a later sweep", got)
+	}
+	if got := logs.String(); !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "the first sweep fails") {
+		t.Errorf("log = %q, want the panic logged as an error", got)
+	}
+}
+
+// AC-31: a sweep that expires listings in one organisation and fails in
+// another logs both how many it expired and the failure.
+func TestAC31TheSweeperLogsTheCountWithAFailure(t *testing.T) {
+	f := newFixture(t)
+	shift := f.shift(t, f.ward, f.ann, f.morning, 10)
+	l, err := f.release(t, f.ann, shift, trade.Offer{}, at(1, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := func(context.Context, time.Time) ([]string, error) {
+		return []string{f.org.ID, "not-an-organisation"}, nil
+	}
+	var logs lockedBuffer
+	run, stop := context.WithCancel(context.Background())
+	wait := trade.StartSweeper(run, f.pool, time.Hour, func() time.Time { return at(9, 8) },
+		due, slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { stop(); wait() })
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(logs.String(), "level=ERROR") && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	stop()
+	wait()
+	if got := f.state(t, l.ID); got != trade.Expired {
+		t.Errorf("state = %s, want expired", got)
+	}
+	got := logs.String()
+	if !strings.Contains(got, "count=1") || !strings.Contains(got, "level=ERROR") {
+		t.Errorf("log = %q, want the count of 1 and the failure", got)
+	}
 }

@@ -911,9 +911,17 @@ func expectLine(t *testing.T, lines <-chan string, want string) {
 	}
 }
 
-// envOf returns a getenv that reads vars and reports every other key unset.
+// envOf returns a getenv that reads vars and reports every other key unset,
+// but for VEIN_SWEEP_INTERVAL, 0 unless vars sets it: serve's cutoff sweep
+// visits every organisation in the database, which in tests is shared, so
+// only a test that sets it, on a database of its own, turns it on.
 func envOf(vars map[string]string) func(string) string {
-	return func(key string) string { return vars[key] }
+	return func(key string) string {
+		if v, ok := vars[key]; ok || key != "VEIN_SWEEP_INTERVAL" {
+			return v
+		}
+		return "0"
+	}
 }
 
 // noEnv returns a getenv that fails the test when called, for a command that
