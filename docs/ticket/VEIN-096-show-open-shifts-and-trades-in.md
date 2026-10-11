@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 15)
 acs: [AC-18, AC-19, AC-20, AC-25]
 deferred: []
 depends_on: [VEIN-095]
-status: qa
+status: dev
 ---
 
 # VEIN-096 — Show open shifts and trades in the listing views
@@ -105,8 +105,83 @@ The open-shift and trade views are in place and committed. One QA test file stil
 
 ## QA
 
-Pending.
+### Round 1
+
+**Verdict:** PASS
+
+The developer's work meets AC-18, AC-19, AC-20 and AC-25. All checks pass, no test is skipped, and the coverage check passes.
+
+**The held edit to `VeinList.qa.test.tsx`:** it is correct. AC-20 names three tabs (Mine, Open for me, My unit's roster). `open` is now a real tab, so the unknown-tab case rightly moves to `&tab=offers`, which still falls back to Mine. The Thai tab list gains 'เปิดให้ฉัน'. All 13 tests in that file pass with it, so I committed only that file as `87e5fb0` "VEIN-096 test: the vein list has an Open for me tab".
+
+**Commands** (in `src/web`, with both commits in place):
+- `pnpm format:check` → exit 0
+- `pnpm lint` → exit 0
+- `pnpm typecheck` → exit 0
+- `pnpm check:api` → exit 0
+- `pnpm test:json` → exit 0: 55 files, 810 tests, all passed; 0 pending, 0 todo
+- `pnpm build` → exit 0
+- From the repo root: `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-096 --check --list-tests` → exit 0. Postgres was already up on 127.0.0.1:55432.
+
+On the first run, lint, typecheck and build failed. The cause was three type and lint errors in my own new test file, not production code. I fixed them and the second run is clean.
+
+**Tests added:** 17 tests in `/home/user/Vein/src/web/src/screens/OpenForMe.qa.test.tsx`, commit `5b33d61` "VEIN-096 test: acceptance tests for AC-18, AC-19, AC-20, AC-25". All pass. The names below are prefixed with their describe titles:
+- AC-20 QA:
+  - `AC-20/a vacancy row shows its type, times, unit, Vacancy and status, and no on-top when none is offered`
+  - `AC-20/the unit roster tab shows a listing's on-top amount too`
+  - `AC-20/choosing Open for me lists that day's open shifts, and the next day keeps the tab`
+- AC-25 QA:
+  - `AC-25/every failing check is shown with its limit and actual value, and the row is greyed` (rank, rest, and the holder's trade quota; a passing check is not listed)
+  - `AC-25/a requestable shift with warnings is not greyed`
+  - `AC-25/a shift the person has requested is greyed and says so`
+- AC-19 QA:
+  - `AC-19/a 31-day month asks for the whole month and counts only requestable shifts, by day` (blocked and already-requested shifts are not counted)
+  - `AC-19/a day with the person's own shift and open shifts shows both`
+  - `AC-19/February asks for its 28 days`
+- AC-18 QA:
+  - `AC-18/six weeks from today in the hospital's zone, not the browser's` (fake clock at 2026-10-31 18:30 UTC with the browser in New York; it asks for 2026-11-01 to 2026-12-12, and "All open shifts" links to `/shifts?date=2026-11-01&tab=open`)
+  - `AC-18/the five soonest are the first five requestable, leaving out blocked and requested ones`
+  - `AC-18/fewer than five requestable shows them all`
+  - `AC-18/an approver at another unit is led to an empty queue, with none waiting`
+  - `AC-18/a person who does not approve never asks for the approvals queue`
+  - `AC-18/one request to pick reads in the singular`
+- Trade notices QA, `en` and `th`: every trade and shift notice kind in the API's list has its own words and links to its shift.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-18 | 6 `AC-18 QA` tests above, plus the developer's 7 in `OpenForMe.test.tsx` and the existing `Dashboard.qa.test.tsx` | pass (82 tests counted by the script) |
+| AC-19 | 3 `AC-19 QA` tests above, plus the developer's 2 and the existing `Calendar.qa.test.tsx` | pass (52 tests) |
+| AC-20 | 3 `AC-20 QA` tests above, `VeinList.qa.test.tsx` with the committed edit, plus the developer's 6 | pass (75 tests) |
+| AC-25 | 3 `AC-25 QA` tests above, plus the developer's 2 | pass (76 tests) |
+
+**Blocking findings:** None.
+
+**Observation (not blocking):** AC-25 says "the Request button is disabled" in Open for me or the shift's page. The Open for me list has no Request button at all; requesting happens on the shift's page, which VEIN-095 covers. A shift that cannot be requested is greyed and its failing checks are listed. I take that as meeting the AC; the test checks that no Request button appears in the row.
+
+**Regressions:** None.
+
+**Coverage check:** `Check: PASS` (Summary: pass 4 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0)
+
+**Line coverage:** not measured; the web suite runs without `--coverage`, and no Go code was touched.
+
+I did not push or change any production code. The working tree is clean apart from regenerated build and test output.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+QA verdict: PASS (87e5fb0 commits the planned three-line edit to `VeinList.qa.test.tsx`; 5b33d61 adds 17 tests). The code review found 9 items: 2 block this ticket and 7 ride along.
+
+**Blocking**
+1. Review 1: `MyTrades` passes `/my-trades`' time zone to the rows without `isTimeZone`, so a zone the browser cannot read throws during render and takes the whole dashboard down. Guard it and show `roster.badZone` instead, as `NextWeek` and the vein rows do. Test it.
+2. Review 3: some dashboard states show a heading with nothing under it. `OpenSoon` shows nothing while the org loads or when its zone is unreadable; "Your trades" has no loading or error line of its own. Show loading, the error or the bad-zone alert in each section. Test the failing `/my-trades` case.
+
+**Ride along**
+- Review 2: an unknown notice kind falls back to `notices.other` instead of showing a raw key. Test it.
+- Review 4: give the dashboard's `/open-shifts`, `/my-trades` and `/approvals` queries a short `staleTime` so remounts and focus changes do not rerun the rules; actions still invalidate them.
+- Review 5: when `/approvals` fails for an approver, say the count could not load beside the link.
+- Review 6: on the calendar, an open-shifts error no longer hides the loading line of the person's own shifts.
+- Review 7: for a person who holds `trade.approve`, a `trade.picked` notice leads to the approvals queue rather than the shift detail.
+- Review 8: give each notice link an accessible description from its notice text, so several "Open the shift" links can be told apart.
+- Review 9: add tests for a refresh after a trade action, `/approvals` failing, and the cases above.
+
