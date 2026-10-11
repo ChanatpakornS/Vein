@@ -574,7 +574,19 @@
       "created": "{{actor}} เพิ่มเวรนี้",
       "updated": "{{actor}} แก้ไขเวรนี้",
       "published": "{{actor}} ประกาศตารางเวร",
-      "other": "{{actor}} เปลี่ยนแปลงเวรนี้"
+      "other": "{{actor}} เปลี่ยนแปลงเวรนี้",
+      "listing_released": "{{actor}} ประกาศแลกเวรนี้",
+      "listing_picked": "{{actor}} เลือกคำขอ",
+      "listing_reopened": "{{actor}} เปิดประกาศอีกครั้ง",
+      "listing_approved": "{{actor}} อนุมัติการแลก",
+      "listing_rejected": "{{actor}} ไม่อนุมัติการแลก",
+      "listing_cancelled": "{{actor}} ยกเลิกประกาศ",
+      "listing_expired": "ประกาศหมดอายุเมื่อถึงเวลาปิดรับ",
+      "request_created": "{{actor}} ขอรับเวรนี้",
+      "request_withdrawn": "{{actor}} ถอนคำขอ",
+      "request_declined": "คำขอถูกปฏิเสธ",
+      "vacancy_posted": "{{actor}} ประกาศเวรว่างนี้",
+      "shift_reassigned": "{{actor}} มอบเวรนี้ให้ผู้อื่น"
     },
     "fields": {
       "date": "วันที่",
@@ -606,7 +618,8 @@
       "shift_changed": "เวรถูกเปลี่ยนแปลง",
       "holder_inactive": "ผู้รับเวรถูกปิดการใช้งาน"
     },
-    "change": "{{field}}: {{from}} → {{to}}"
+    "change": "{{field}}: {{from}} → {{to}}",
+    "onTop": "เงินเพิ่ม"
   },
   "veins": {
     "home": "กลับหน้าแรก",
@@ -633,5 +646,69 @@
     "next": "เดือนถัดไป",
     "day": "{{date}}: {{codes}}",
     "dayFree": "{{date}}: ไม่มีเวร"
+  },
+  "trade": {
+    "title": "แลกเวร",
+    "cutoff": "ปิดรับการแลกเวลา {{at}}",
+    "notListed": "เวรนี้ไม่ได้ประกาศแลก",
+    "onTop": "เงินเพิ่มจากค่าเวร (บาท ไม่บังคับ)",
+    "reason": "เหตุผล (ไม่บังคับ)",
+    "reasonRequired": "เหตุผล",
+    "release": "ประกาศแลกเวรนี้",
+    "state": {
+      "open": "ประกาศแลกอยู่",
+      "pending": "รอผู้อนุมัติ",
+      "approved": "แลกแล้ว",
+      "cancelled": "ยกเลิกแล้ว",
+      "expired": "หมดอายุ"
+    },
+    "offer": "เงินเพิ่ม {{amount}} บาท",
+    "baht": "{{amount}} บาท",
+    "because": "เหตุผล: {{reason}}",
+    "requests": "คำขอ",
+    "noRequests": "ยังไม่มีผู้ขอ",
+    "pick": "เลือก {{name}}",
+    "picked": "ถูกเลือกแล้ว รอผู้อนุมัติ",
+    "cancel": "ยกเลิกประกาศ",
+    "yourChecks": "ผลการตรวจของคุณ",
+    "ask": "ขอรับเวรนี้",
+    "withdraw": "ถอนคำขอของฉัน",
+    "request": {
+      "active": "คุณขอรับเวรนี้แล้ว",
+      "picked": "ผู้ถือเวรเลือกคุณแล้ว รอผู้อนุมัติ",
+      "approved": "อนุมัติแล้ว",
+      "withdrawn": "ถอนแล้ว",
+      "rejected": "ไม่อนุมัติ",
+      "declined": "ถูกปฏิเสธ"
+    },
+    "outcome": {
+      "pass": "✅ ผ่านทุกข้อ",
+      "warn": "⚠️ ผ่าน แต่มีคำเตือน",
+      "override": "🔶 ต้องให้ผู้อนุมัติยกเว้นกฎ",
+      "block": "⛔ กฎไม่อนุญาต"
+    },
+    "detail": "ข้อที่ไม่ผ่าน",
+    "failed": "{{rule}}: {{actual}} เกณฑ์ {{limit}}",
+    "failedCheck": "{{rule}}: {{check}}",
+    "forHolder": "สำหรับผู้ถือเวร: {{text}}",
+    "hours_other": "{{count}} ชั่วโมง",
+    "rule": {
+      "eligibility": "คุณสมบัติ",
+      "overlap": "เวรซ้อนกัน",
+      "cutoff": "เวลาปิดรับการแลก",
+      "rest": "เวลาพักระหว่างเวร",
+      "duty": "เวลาทำงานต่อเนื่อง",
+      "week": "ชั่วโมงใน 7 วัน",
+      "days": "จำนวนวันติดต่อกัน",
+      "type_quota": "โควตาประเภทเวร",
+      "trade_quota": "จำนวนการแลกในเดือน"
+    },
+    "check": {
+      "boundary": "อยู่นอกขอบเขตการแลกของคุณ",
+      "level": "อยู่สูงกว่าระดับหน่วยของคุณ",
+      "track": "เป็นเวรของสายงานอื่น",
+      "rank": "ระดับของคุณต่ำกว่าระดับขั้นต่ำของเวร",
+      "other": "ไม่ผ่านคุณสมบัติ"
+    }
   }
 }

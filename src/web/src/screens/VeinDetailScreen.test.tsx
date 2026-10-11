@@ -164,7 +164,7 @@ describe('AC-21 a shift’s detail', () => {
         'State: Open → someday',
       ]),
     );
-    expect(screen.getByText(/^Someone changed this shift/)).toBeInTheDocument();
+    expect(screen.getByText(/^Someone reopened the listing/)).toBeInTheDocument();
   });
 
   it('AC-21 says a vacancy has no holder, and a Draft is not published', async () => {

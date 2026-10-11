@@ -579,7 +579,19 @@
       "created": "{{actor}} added this shift",
       "updated": "{{actor}} changed this shift",
       "published": "{{actor}} published the roster",
-      "other": "{{actor}} changed this shift"
+      "other": "{{actor}} changed this shift",
+      "listing_released": "{{actor}} offered this shift for trade",
+      "listing_picked": "{{actor}} picked a request",
+      "listing_reopened": "{{actor}} reopened the listing",
+      "listing_approved": "{{actor}} approved the trade",
+      "listing_rejected": "{{actor}} rejected the trade",
+      "listing_cancelled": "{{actor}} cancelled the listing",
+      "listing_expired": "The listing expired at the cutoff",
+      "request_created": "{{actor}} asked for this shift",
+      "request_withdrawn": "{{actor}} withdrew a request",
+      "request_declined": "A request was declined",
+      "vacancy_posted": "{{actor}} posted this vacancy",
+      "shift_reassigned": "{{actor}} reassigned this shift"
     },
     "fields": {
       "date": "Date",
@@ -611,7 +623,8 @@
       "shift_changed": "The shift was changed",
       "holder_inactive": "The holder was deactivated"
     },
-    "change": "{{field}}: {{from}} → {{to}}"
+    "change": "{{field}}: {{from}} → {{to}}",
+    "onTop": "On top"
   },
   "veins": {
     "home": "Back to home",
@@ -638,5 +651,70 @@
     "next": "Next month",
     "day": "{{date}}: {{codes}}",
     "dayFree": "{{date}}: no shift"
+  },
+  "trade": {
+    "title": "Trade",
+    "cutoff": "Trading stops at {{at}}.",
+    "notListed": "This shift is not offered for trade.",
+    "onTop": "On top of the shift's pay (baht, optional)",
+    "reason": "Reason (optional)",
+    "reasonRequired": "Reason",
+    "release": "Offer this shift",
+    "state": {
+      "open": "Offered for trade",
+      "pending": "Waiting for an approver",
+      "approved": "Traded",
+      "cancelled": "Cancelled",
+      "expired": "Expired"
+    },
+    "offer": "{{amount}} baht on top",
+    "baht": "{{amount}} baht",
+    "because": "Reason: {{reason}}",
+    "requests": "Requests",
+    "noRequests": "No one has asked for it yet.",
+    "pick": "Pick {{name}}",
+    "picked": "Picked; waiting for an approver",
+    "cancel": "Cancel the listing",
+    "yourChecks": "Your checks",
+    "ask": "Request this shift",
+    "withdraw": "Withdraw my request",
+    "request": {
+      "active": "You asked for this shift.",
+      "picked": "The holder picked you; waiting for an approver.",
+      "approved": "Approved.",
+      "withdrawn": "Withdrawn.",
+      "rejected": "Rejected.",
+      "declined": "Declined."
+    },
+    "outcome": {
+      "pass": "✅ Every check passes",
+      "warn": "⚠️ Passes, with warnings",
+      "override": "🔶 Needs an approver's override",
+      "block": "⛔ A rule does not allow it"
+    },
+    "detail": "Which checks failed",
+    "failed": "{{rule}}: {{actual}}, limit {{limit}}",
+    "failedCheck": "{{rule}}: {{check}}",
+    "forHolder": "For the holder: {{text}}",
+    "hours_one": "{{count}} hour",
+    "hours_other": "{{count}} hours",
+    "rule": {
+      "eligibility": "Eligibility",
+      "overlap": "Overlapping shifts",
+      "cutoff": "Trade cutoff",
+      "rest": "Rest between duties",
+      "duty": "Continuous duty",
+      "week": "Hours in 7 days",
+      "days": "Days in a row",
+      "type_quota": "Shift-type quota",
+      "trade_quota": "Trades this month"
+    },
+    "check": {
+      "boundary": "outside your trading boundary",
+      "level": "above your unit's level",
+      "track": "another profession's shift",
+      "rank": "your rank is below the shift's minimum",
+      "other": "not eligible"
+    }
   }
 }
