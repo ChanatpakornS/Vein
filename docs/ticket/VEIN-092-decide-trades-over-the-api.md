@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 11)
 acs: [AC-32, AC-33, AC-36, AC-37, AC-38, AC-39, AC-40, AC-55, AC-58]
 deferred: []
 depends_on: [VEIN-091]
-status: dev
+status: done
 ---
 
 # VEIN-092 — Decide trades over the API
@@ -119,71 +119,139 @@ All seven approver routes are in, every check below passed, and no QA test neede
 - `GET /approvals` reads people and requests once per listing; it is fine for now.
 
 
+### Round 2
+
+The flaky suite came from an older people test, not from this ticket's code. It is fixed, and the full suite then passed five runs in a row. All four blocking items and the five ride-along items are fixed. No QA test had to change.
+
+**Commits:**
+- `3caa364` VEIN-092 fix: run the 0011 migration tests on a scratch database
+- `7ccf9cd` VEIN-092 fix: route vacancy decisions per request, 404 a foreign request, lock before authorising
+
+**Files:**
+- Changed:
+  - /home/user/Vein/src/server/internal/testdb/testdb.go
+  - /home/user/Vein/src/server/internal/testdb/testdb_test.go
+  - /home/user/Vein/src/server/internal/people/staffid_test.go
+  - /home/user/Vein/src/server/internal/httpapi/decisions.go
+  - /home/user/Vein/src/server/internal/httpapi/decisions_test.go
+  - /home/user/Vein/src/server/internal/httpapi/openapi.json
+  - /home/user/Vein/src/server/internal/trade/queue.go
+  - /home/user/Vein/src/server/internal/trade/decide.go
+  - /home/user/Vein/src/server/internal/trade/reassign.go
+  - /home/user/Vein/src/web/src/api/schema.ts (regenerated)
+  - /home/user/Vein/src/web/src/i18n/en.json
+  - /home/user/Vein/src/web/src/i18n/th.json
+- New: /home/user/Vein/src/server/internal/httpapi/decisions_round2_test.go
+
+**Checks** (all run this round, on the committed tree):
+- `cd src/server && gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` five runs in a row (fix1 to fix5) → exit 0 each, 21 of 21 packages ok. httpapi took 137–144s; before the fix it took 155–157s.
+- During those five runs, the lock monitor recorded no wait on `persons` and no 0011 statement. The only waits over 2s were inside a `vein_scratch_` database's own pg_class lock test.
+- `ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-092 --check` → exit 0, pass 9, fail 0, Check: PASS. Its own full `go test` run passed too.
+- `vein_scratch_%` roles and databases left → 0 and 0
+- `cd src/web && pnpm gen:api` → exit 0
+- `pnpm format:check` → exit 0
+- `pnpm lint` → exit 0
+- `pnpm typecheck` → exit 0
+- `pnpm check:api` → exit 0
+- `pnpm test:json` → exit 0 (653 of 653 passed)
+- `pnpm build` → exit 0
+
+**Feedback addressed:**
+- **Blocking 1, flaky suite:**
+  - Root cause: I sampled `pg_stat_activity` and `pg_blocking_pids` every 0.5s during a full run at head and at base ffad6c7. The longest lock waits, up to 13.8s, were all behind one statement: the text of migration 0011.
+  - That statement comes from `TestAC05TheCaseMigrationRefusesCaseDuplicates` and `TestAC05TheCaseMigrationLocksPersonsBeforeItsCheck` (VEIN-028, internal/people). They drop `persons.staff_id_key` on the shared `vein_test` database and re-run 0011 in a transaction they roll back.
+  - The shared `persons` table now has 4.24M rows and grows by about 13k each run. So 0011's rewrite and unique-index build holds `persons` ACCESS EXCLUSIVE for about 15s, three times per run.
+  - A session lookup joins `persons`. I timed a lookup-shaped query while that test held the lock: it waited 14.5s, which is right at the 15s `requestTimeout` in api.go and gives the 503s QA saw.
+  - Base showed the same blockers, and httpapi took about the same time there (155.5s against 157s). So this ticket's code is not the cause, and its tests hold no long locks.
+  - Fix: a new `testdb.Scratch(t)` gives a test a migrated database of its own, dropped when the test ends; `TestScratchIsAMigratedDatabaseDroppedAtTheEnd` covers it. Both people tests now run there with the same assertions. They take 0.3s instead of about 15s each.
+- **Blocking 2, vacancy routing:**
+  - `trade.Queue` now routes each active request of a vacancy on its own, leaving out that request's requester, as approve does.
+  - The new `routedRequests` makes the decision view show only the requests routed to the caller. A caller who made every active request gets 403 `approver_conflict`; anyone else not routed gets 403 `forbidden`.
+  - Test: `TestAC33AC34AVacancyIsRoutedPerRequest`.
+- **Blocking 3, reassign leak:** a `not_eligible` refusal on reassign now carries only the eligibility checks the person fails (`failedEligibility`). Test: `TestAC40AReassignmentOutOfReachCarriesOnlyTheFailedEligibility`.
+- **Blocking 4, request of another listing:** `takerOf` checks that the request belongs to the listing and answers 404 `not_found` before any check of who may decide. Test: `TestAC33ARequestOfAnotherListingIsNotFound` (approve and reject on a vacancy, reject on a release).
+- **Review 4, lock first:** approve and reject now call `lockAndRegrant` first. It takes `org.LockOrg`, then reads the grants and the tree again. Test: `TestAC33ADecisionIsAuthorisedUnderTheOrganisationsLock`. A unit move holds the lock, the decision request waits behind it, and once the move commits the decision answers 403 and the listing stays pending. Before the fix it answered 200.
+- **Review 5, unpublished rosters:** the queue joins `rosters` and keeps only published ones. Test: `TestAC33TheQueueLeavesOutAListingOfADraftRoster`.
+- **Review 6, kept writes:**
+  - `keepsApproval` is deleted; approve uses `trade.KeepsWrites`. Its unit test now checks `trade.KeepsWrites` against the same cases.
+  - Every write in `Approve` after the hand-over now goes through `rollbackOnly`. That function's message prefix now comes from the caller, so Reassign passes `"reassign: …"`.
+- **Review 9, texts:** I reworded `approver_conflict` and `not_eligible` in English and Thai so they also fit a reassignment.
+- **Review 10, openapi:** the approvals, decision, approve, reject and reassign summaries now match the code:
+  - the routed-approver 403
+  - the 404 for a request, which comes before the party check
+  - the empty queue or 403 for callers above the nearest level
+  - the lock taken first
+  - what `not_eligible`'s report holds
+
+  `/approvals` cannot return 409 `person_inactive`, so I did not add it.
+
+**Plan deviations:**
+- The flakiness fix changes the test files of an earlier ticket (internal/people/staffid_test.go, VEIN-028) and adds a helper to internal/testdb. Both are dev files, not QA's.
+- Role assign and unassign do not take `LockOrg`. So `lockAndRegrant` fully closes the race against unit-tree edits, but only narrows it for grant changes, through the re-read.
+- For a vacancy, the decision view checks that the caller is active before the party check. For a release the party check still comes first. The openapi text records both orders.
+
+**Not done:**
+- The shared `vein_test` database is never cleaned (5.1 GB, 4.24M persons), so every test that scans a shared table gets slower each run. Resetting it, or cleaning up after tests, is a follow-up outside this ticket.
+- Not-taken reviews 7 and 8 were left alone, as instructed.
+
 ## QA
 
-### Round 1
+### Round 2
 
-**Verdict:** FAIL
+**Verdict:** PASS
 
-All nine ACs in scope pass, and so do my 25 new acceptance tests. The verdict is FAIL because the full Go suite is flaky at head: it failed 2 of 5 full runs at a175bfb. Both failures were 503 timeouts in roster-import tests that this ticket does not touch.
+Round 2 fixes the round-1 problem: the full Go suite passed 4 of 4 runs at head, where it failed 2 of 5 in round 1. All nine ACs in scope pass, no test was skipped, and the coverage check passes.
 
 **Commands:**
 - `cd src/server && gofmt -l .` → exit 0, printed nothing
 - `go vet ./...` → exit 0
-- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 -cover ./...` (run 1) → exit 1, `TestAC13AnImportSavesTheValidContentAsADraft` failed
-- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` (run 2) → exit 1, `TestAC16AReImportNeverOverwritesATradedShift` failed
-- Same command, runs 3, 4 and 5 → exit 0 each
-- `go test -race -count=1 ./internal/httpapi` (package alone) → exit 0
-- `go test -race -count=3 -run TestAC13AnImportSavesTheValidContentAsADraft ./internal/httpapi` → exit 0
-- Base ffad6c7 (temporary worktree), full `go test -race -count=1 ./...`, 3 runs → exit 0 each
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...`, runs 1–3 → exit 0, exit 0, exit 0. All 21 packages ok each time, 0 `--- SKIP`; httpapi took 142.6s, 142.4s and 137.4s.
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 -cover ./...` (run 4) → exit 0
 - `cd src/web && pnpm format:check` → exit 0
 - `pnpm lint` → exit 0
 - `pnpm typecheck` → exit 0
 - `pnpm check:api` → exit 0
-- `pnpm test:json` → exit 0 (653 tests, 653 passed, 0 skipped)
+- `pnpm test:json` → exit 0 (653 tests, 653 passed, 0 failed, 0 skipped)
 - `pnpm build` → exit 0
-- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-092 --check --list-tests` → exit 0, Check: PASS. Its own `go test -json ./...` run passed.
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-092 --check --list-tests` → exit 0
 - `vein_scratch_%` roles and databases left → 0 and 0
 
-**Tests added:** 7 test functions with 25 subtests, in `/home/user/Vein/src/server/internal/httpapi/decisions_qa_acceptance_test.go`, commit `1324537`:
-- `TestAC34QANoEligibleApproverLeftGoesToTheOrgAdmins`
-- `TestAC36QAApprovalDeclinesTheOthersAndSavesTheResults`
-- `TestAC39QARejectionKeepsTheOtherRequestsActive`
-- `TestAC37QAAnOverrideIsRecordedInTheAuditLog`
-- `TestAC40QAABlockFailureNeedsRuleOverrideToReassign`
-- `TestAC32QAAVacancyTakesTheMinimumRankGiven`
-- `TestAC58QADecisionRoutesStayInTheirOrganisation`
+**Tests added in round 2:** `TestAC58QAAnotherOrganisationsRequestIsNotFoundOnADecision` (subtests for approve and reject), in `/home/user/Vein/src/server/internal/httpapi/decisions_qa_acceptance_test.go`, commit `5b38b7c`. It names another organisation's request on this organisation's listing: both calls answer 404 `not_found`, and both organisations' listings stay pending. My round-1 tests (commit `1324537`) are unchanged and all pass.
 
 | AC | Tests | Result |
 |---|---|---|
-| AC-32 | `TestAC32AC40AC55...OverTheAPI/AC-32/*` (dev), `TestAC32QAAVacancyTakesTheMinimumRankGiven` (explicit minimum rank, missing type answers 400) | pass |
-| AC-33 | `TestAC33AC34OnlyARoutedApproverDecides/AC-33/*`, `TestAC33AC39DecideTradesOverTheAPI/AC-33/*`, `TestAC33AnInactiveApproverDoesNotDecide` (dev) | pass |
-| AC-34 (not in the ticket's list; tested because of the routing question) | `TestAC33AC34OnlyARoutedApproverDecides/AC-34/*` (dev), `TestAC34QANoEligibleApproverLeftGoesToTheOrgAdmins/AC-34/*` (the party gets approver_conflict; the Org Admin has it queued and approves it) | pass |
-| AC-36 | `TestAC33AC39.../AC-36/*` (dev), `TestAC36QAApprovalDeclinesTheOthersAndSavesTheResults/AC-36/*` (the other request is declined; the decision row is saved with results) | pass |
-| AC-37 | `TestAC37OnlyARuleOverrideHolderOverrides/AC-37/*` (dev), `TestAC37QAAnOverrideIsRecordedInTheAuditLog/AC-37/*` (a blank reason is refused; `listing.approved` audit has override=true and the reason; the decision row has override=true) | pass |
-| AC-38 | `TestAC38ABlockRefusesTheApprovalWithTheReport` (dev) | pass |
-| AC-39 | `TestAC33AC39.../AC-39/*` (dev), `TestAC39QARejectionKeepsTheOtherRequestsActive/AC-39/*` (no reason needed; the listing goes back to OPEN; the other request stays active and can be picked) | pass |
-| AC-40 | `TestAC40ReassignmentChecksAuthorityAndOverride/AC-40/*`, `TestAC32AC40AC55.../AC-40/*` (dev), `TestAC40QAABlockFailureNeedsRuleOverrideToReassign/AC-40/*` (a Block failure needs override and Rule Override; Olive overrides it; `shift.reassigned` is audited) | pass |
-| AC-55 | `TestAC32AC40AC55.../AC-55/*`, `TestAC55ARejectionAfterTheCutoffExpiresTheListing` (dev) | pass |
-| AC-58 | `TestAC58QADecisionRoutesStayInTheirOrganisation/AC-58/*`: decision, approve, reject, vacancy, candidates and reassign of another organisation all answer 404 not_found for that organisation's admin and approver; its queue is empty; the listing stays pending. Also the dev's 403 sweep. | pass |
+| AC-32 | `TestAC32AC40AC55...OverTheAPI/AC-32/*`, `TestAC32QAAVacancyTakesTheMinimumRankGiven` | pass |
+| AC-33 | `TestAC33AC34OnlyARoutedApproverDecides/*`, `TestAC33AC34AVacancyIsRoutedPerRequest/*`, `TestAC33ARequestOfAnotherListingIsNotFound/*`, `TestAC33ADecisionIsAuthorisedUnderTheOrganisationsLock/*`, `TestAC33TheQueueLeavesOutAListingOfADraftRoster`, `TestAC33AnInactiveApproverDoesNotDecide` | pass |
+| AC-34 (not in the ticket's list; tested for the routing question) | `TestAC34QANoEligibleApproverLeftGoesToTheOrgAdmins/*`, `TestAC33AC34AVacancyIsRoutedPerRequest/AC-34/*` | pass |
+| AC-36 | `TestAC33AC39DecideTradesOverTheAPI/AC-36/*`, `TestAC36QAApprovalDeclinesTheOthersAndSavesTheResults/*` | pass |
+| AC-37 | `TestAC37OnlyARuleOverrideHolderOverrides/*`, `TestAC37QAAnOverrideIsRecordedInTheAuditLog/*` | pass |
+| AC-38 | `TestAC38ABlockRefusesTheApprovalWithTheReport` | pass |
+| AC-39 | `TestAC33AC39.../AC-39/*`, `TestAC39QARejectionKeepsTheOtherRequestsActive/*` | pass |
+| AC-40 | `TestAC40ReassignmentChecksAuthorityAndOverride/*`, `TestAC40AReassignmentOutOfReachCarriesOnlyTheFailedEligibility`, `TestAC40QAABlockFailureNeedsRuleOverrideToReassign/*` | pass |
+| AC-55 | `TestAC32AC40AC55.../AC-55/*`, `TestAC55ARejectionAfterTheCutoffExpiresTheListing` | pass |
+| AC-58 | `TestAC58QADecisionRoutesStayInTheirOrganisation/*`, `TestAC58QAAnotherOrganisationsRequestIsNotFoundOnADecision/*`, the 403 sweep | pass |
 
-**Routed-approver restriction checked against the story (no conflict):** The story says the same thing as the code. AC-33 sends a trade to Approver holders "at the shift's unit or an ancestor, starting at the nearest level that has an eligible approver". AC-34 says a party cannot decide, and "if no eligible approver remains at any level, it goes to the Org Admins". So an Org Admin, or an approver above the nearest level, getting 403 while a nearer eligible approver exists is what the story asks for. The fallback works over HTTP: `TestAC34QANoEligibleApproverLeftGoesToTheOrgAdmins` makes the only approver the taker, and the Org Admin then has the trade in the queue and approves it.
+**Round-2 changes checked against the ACs:**
+- **Vacancy routing per request (queue and decision view).** Each active request is routed leaving out its own requester, so a nearest-level approver's own request goes up to the next level, as AC-33 and AC-34 say. `TestAC33AC34AVacancyIsRoutedPerRequest` proves this for the queue, the decision view and approve.
+- **Queue leaves out unpublished rosters.** This matches the decision view, which answers 404 for those listings; `TestAC33TheQueueLeavesOutAListingOfADraftRoster` proves it.
+- **Request of another listing answers 404, before any access check.** The developer's test covers another listing in the same organisation; my new test covers another organisation's request (AC-58).
+- **Reassign's `not_eligible` report.** It now carries only the failed eligibility checks, so no schedule results leak about a person out of reach. AC-40 still holds: the candidates list shows rule results, and Block needs Rule Override (my round-1 test still passes). `TestAC40AReassignmentOutOfReachCarriesOnlyTheFailedEligibility` proves it.
+- **Organisation lock and fresh grants before authorising approve and reject.** `TestAC33ADecisionIsAuthorisedUnderTheOrganisationsLock` proves it.
+- **Approve now keeps writes only through `trade.KeepsWrites`, with its writes after the hand-over going through `rollbackOnly`.** The developer's unit table is unchanged except for the function it calls; no case was removed or loosened.
+- **The flaky 503s.** The developer's cause holds up: the 0011 migration tests now run on a database of their own (`testdb.Scratch`). That commit, 3caa364, also changes `internal/testdb/testdb.go`, a test helper that is not a `_test.go` file. I reviewed it but did not change it.
+- **The routed-approver restriction** still matches AC-33 and AC-34: the nearest level that has an eligible approver decides, and the Org Admins decide only when no eligible approver is left at any level.
 
-**Blocking findings:**
-1. Full suite is flaky (not this ticket's code). Expected: every full run of `go test -race -count=1 ./...` passes. Actual: 2 of 5 full runs at head failed; the package alone and the 3 base runs passed.
-   - Run 1: `TestAC13AnImportSavesTheValidContentAsADraft` (roster_import_test.go:116), `POST .../rosters/2026-11/import = 503 unavailable`. The log shows `look up session: timeout: context deadline exceeded`, and the test took 16.2s.
-   - Run 2: `TestAC16AReImportNeverOverwritesATradedShift` (roster_import_test.go:324), `POST /api/v1/session/code = 503 unavailable`.
-   - Both look like the 2-second request timeout in `internal/httpapi/server.go:31` hitting under load when packages run in parallel. The httpapi package took about the same time at head and base (148–161s).
-   - With 3 clean base runs I cannot rule out that head made it more likely, but nothing in the diff touches roster import or sessions.
+**Blocking findings:** None.
 
-**Regressions:** None tied to this ticket. The flaky roster-import tests are in finding 1.
+**Regressions:** None.
 
 **Coverage check:** `Check: PASS` (Summary: pass 9 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0)
 
-**Line coverage** (from the `-cover` run): httpapi 87.0%, trade 80.4%, rbac 74.8%, roster 85.4%, rules 92.6%, org 94.0%, people 91.3%, auth 84.3%, db 90.5%, cmd/vein-api 98.2%.
+**Line coverage** (from run 4): httpapi 86.8%, trade 80.2%.
 
-Notes: I changed no production code and pushed nothing. The only commit is `1324537`, holding just the new test file; the temporary base worktree is removed.
-
+I changed no production code and pushed nothing. My only round-2 commit is `5b38b7c`, which holds just my test file.
 
 ## Feedback
 
@@ -208,3 +276,14 @@ QA verdict: FAIL (1324537, 7 tests, 25 subtests). All nine ACs pass, but the ful
 - Review 7 (several queries per listing in the approvals queue, no paging): recorded for later.
 - Review 8 (404 versus 403 tells a caller with no grant whether an ID exists): IDs are UUIDs and the order is documented; recorded.
 
+### Round 2
+
+Verified by the orchestrator at `7ccf9cd`, with QA's round-2 report above (PASS, `5b38b7c`). All four blocking items and the five ride-along items are fixed, with tests.
+
+- The flaky 503s came from the VEIN-028 people tests rerunning migration 0011 on the shared test database, which held `persons` exclusively for about 15 seconds. They now run on a database of their own (`testdb.Scratch`).
+- `gofmt -l .` printed nothing, `go vet ./...` exit 0, `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` passed twice here (and five times for the developer, four for QA), all 21 packages ok
+- In src/web, `pnpm format:check`, `lint`, `typecheck`, `check:api`, `test:json` and `build` all exit 0
+- `ac_coverage.py --ticket VEIN-092 --check`: Check: PASS
+- No `vein_scratch_%` roles or databases left
+
+No blocking items remain. Recorded for the story review: role assign and unassign do not take the organisation lock, so re-reading grants under it only narrows that race; the shared `vein_test` database is never cleaned (about 4.2M persons rows) and slows every run a little more; reassign's refusals share `not_eligible` and `approver_conflict` with approval, with texts reworded for both.
