@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 16)
 acs: [AC-18, AC-20, AC-25, AC-26, AC-28, AC-29, AC-33, AC-36]
 deferred: []
 depends_on: [VEIN-096]
-status: todo
+status: dev
 ---
 
 # VEIN-097 — Prove a trade end to end
