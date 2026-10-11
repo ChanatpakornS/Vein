@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 12)
 acs: [AC-18, AC-19, AC-20, AC-21, AC-25, AC-59]
 deferred: []
 depends_on: [VEIN-092]
-status: qa
+status: dev
 ---
 
 # VEIN-093 — List open shifts and trades over the API
@@ -94,8 +94,104 @@ The listing views learn about trades (D15).
 
 ## QA
 
-Pending.
+### Round 1
+
+**Verdict:** FAIL. A shift that a person in a sibling ward sees in Open for me still answers 404 when they open its detail, and AC-25 says the shift must show "in Open for me or its detail".
+
+**Commands:**
+- `cd src/server && gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 -cover ./...` → exit 1. All 21 packages pass except `internal/httpapi`, where only my new test `TestAC25QAAShiftOfAnotherUnitInOpenForMeOpensItsDetail/AC-25/its_detail_opens_for_Bea_at_Ward_5B` fails. Nothing was skipped.
+- `cd src/web && pnpm format:check` / `lint` / `typecheck` / `check:api` / `test:json` / `build` → exit 0 each. Vitest ran 653 tests: 653 passed, 0 failed, 0 pending.
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-093 --check --list-tests` → exit 1
+- Leftover `vein_scratch_%` roles and databases → 0 and 0
+
+**Tests added:** 4 tests, in `/home/user/Vein/src/server/internal/httpapi/open_qa_acceptance_test.go`, commit `a3f928b`. No trade-package test was needed.
+- `TestAC25QAAShiftOfAnotherUnitInOpenForMeOpensItsDetail`
+- `TestAC25QAAnUnbookableShiftIsShownWithEveryFailingCheck`
+- `TestAC21QAHistoryShowsATradesStateAndOnTop`
+- `TestAC58QAAnotherOrganisationsListingIsNotInOpenForMe`
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-18 | `TestAC18AC21TheListingViewsShowTrades/AC-18/*`, `TestAC18MineOf/*` | pass |
+| AC-19 | `TestAC18AC21TheListingViewsShowTrades/AC-19/*`, `TestAC20AC25OpenForMe/AC-19/*` | pass |
+| AC-20 | `TestAC18AC21TheListingViewsShowTrades/AC-20/*`, `TestAC20AC25OpenForMe`, `TestAC20OpenForMeLeavesOutPendingAndOtherTracks`, `TestAC20ActiveForShifts` | pass |
+| AC-21 | `TestAC18AC21.../AC-21/*`, `TestAC21QAHistoryShowsATradesStateAndOnTop/AC-21/*` (state, on-top amount, Vein's own reason codes), `TestAC21AboutNamesTheActor` | pass |
+| AC-25 | `TestAC25QAAnUnbookableShiftIsShownWithEveryFailingCheck/AC-25/*`, `TestAC20AC25OpenForMe/AC-25/*` | pass |
+| AC-25 | `TestAC25QAAShiftOfAnotherUnitInOpenForMeOpensItsDetail/AC-25/its_detail_opens_for_Bea_at_Ward_5B` | **fail** |
+| AC-59 | `TestAC59OpenForMeForAMonthTakesUnderASecond` | pass |
+| AC-58 | `TestAC58QAAnotherOrganisationsListingIsNotInOpenForMe/AC-58/*` | pass |
+
+**Blocking findings:**
+1. **AC-25** — the story says: "Given a shift inside a person's boundary that they cannot book, when it appears in Open for me **or its detail**, then it is greyed…".
+   - **Expected:** a listed shift the person sees in Open for me opens in its detail. The detail screen needs `GET /shifts/{id}` for the shift itself (unit, date, times, holder, status, on-top amount). The trade panel's body has only `shiftId`.
+   - **Actual:** I added Ward 5B under Surgery (AC-24's Cat/Ward 5A case) and Bea, with Staff at 5B.
+     - `GET /open-shifts` lists Ann's Ward 5A listing for Bea.
+     - `GET /shifts/{id}/trade` gives Bea her report.
+     - `GET /shifts/{id}` → `404 {"error":{"code":"not_found"}}`, because `getShift` uses only `shiftAccess` (`veins.go:363`).
+   - Dee is not affected: Staff at Surgery grants roster.view over Ward 5A.
+   - Plan Task 13 shows a 404 as "missing" (plan line ~10788), and no later task widens the access. The ticket has `deferred: []`, so this gap belongs to this ticket.
+   - The fix should widen access only for a shift with an active listing within the caller's reach, as `tradeShift` already does. The existing Stage 1 test "another ward's shift is not found" covers unlisted shifts, so it should keep passing.
+   - Failing test: `TestAC25QAAShiftOfAnotherUnitInOpenForMeOpensItsDetail/AC-25/its_detail_opens_for_Bea_at_Ward_5B`.
+
+**Judgements requested:**
+- **(a) History reasons. Not a defect against the story.**
+  - **What AC-21 requires:** the detail shows "unit path, date, type and times, track and minimum rank, holder, status, on-top amount and history". It requires the history and the on-top amount, but says nothing about who may read a free-text reason.
+  - **What the story says about reasons elsewhere:** AC-47 sends a rejection reason to the taker and the holder only, and AC-50 limits audit events to Org Admins and approvers in scope. Neither gives a unit-mate the holder's personal release reason.
+  - **What the plan's test expected:** its AC-21 test has Cat reading "Family" before she is picked. That is a plan-level expectation, and it contradicts the reason rule the trade panel already enforces (`seesReason`, introduced by the VEIN-091 fix). Showing the reason in history would leak what the panel hides.
+  - **What the code does:** the history shows each trade event, its state and its on-top amount to anyone who sees the shift, and Vein's own codes such as `listing_cancelled` to everyone. Personal reasons show only to their author and the people the reason rules allow, which fits the story. My test `TestAC21QAHistoryShowsATradesStateAndOnTop` covers this, plus the developer's release and rejection cases.
+  - **Not blocking:** the approval/reassignment branch of `seesEventReason` (holders before and after) is still untested, as the developer said.
+- **(b) GET /shifts/{id} for a listed shift from another unit.** Yes, AC-25 requires the detail to load. "Appears in Open for me or its detail" assumes the detail exists for that person and shows the failing checks there. AC-47's notices also link to "the vein detail". This is blocking finding 1.
+
+**Regressions:** None. Every failure is the new AC-25 test.
+
+**Coverage check:** `Check: FAIL (VEIN-093 AC-25 fail)`. AC-18, AC-19, AC-20, AC-21 and AC-59 pass; AC-25 has 34 pass, 2 fail (the failing test and its subtest).
+
+**Line coverage:** reported only, not a gate.
+| Package | Coverage |
+|---|---|
+| cmd/vein-api | 98.2% |
+| audit | 83.3% |
+| auth | 84.3% |
+| db | 90.5% |
+| eligibility | 96.1% |
+| httpapi | 86.6% |
+| line | 81.8% |
+| names | 100% |
+| notice | 78.3% |
+| org | 94.0% |
+| people | 91.3% |
+| rbac | 74.8% |
+| roster | 83.5% |
+| rosterimport | 90.1% |
+| rules | 92.6% |
+| sheet | 80.6% |
+| shifttype | 86.4% |
+| staffimport | 100% |
+| testdb | 74.9% |
+| track | 95.2% |
+| trade | 80.4% |
+
+No production code was changed and nothing was pushed.
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+QA verdict: FAIL (a3f928b, 4 tests). A listed shift that a person in a sibling ward sees in Open for me answers 404 on its detail, and AC-25 says it is shown "in Open for me or its detail". The code review found 9 items: 2 more block this ticket and 6 ride along. QA's two judgements are taken: history reasons follow the reason rules (not the plan's AC-21 test), and the detail must load.
+
+**Blocking**
+1. QA and review 5: `GET /shifts/{id}` answers 404 for a listed shift within the caller's reach that `shiftAccess` does not grant. Decision: a shift with an active listing within the caller's reach (the same check `tradeShift` uses) returns the shift and its listing, with an empty history unless `shiftAccess` passes. An unlisted shift of another ward stays 404. QA's failing test `TestAC25QAAShiftOfAnotherUnitInOpenForMeOpensItsDetail` must pass.
+2. Review 1: `GET /open-shifts` returns rule reports to callers without `trade.participate`, and runs every rule for them. For a non-participant return an empty report and skip the checks; say so in openapi.json.
+3. Review 2: the shift history shows other people's requests (`request.*` events with the requester's name and state, and the picked requester on `listing.picked`) to anyone who can open the shift, which contradicts the panel's rule that each person sees only their own request. Show those events, and the requester's name, only to the holder, that requester, and approvers at the shift's unit. Test it.
+
+**Ride along**
+- Review 3: Open for me checks each listing with its own ID as `exceptID`, which defeats the checker's cache; an open listing is in neither count, so check with `""` there and keep the real ID in `MakeRequest` and `Preview`.
+- Review 4: filter the Open for me query to units inside the caller's nearest boundaries before loading, keeping `InReach` as the check.
+- Review 6: translate history `state` values and Vein's own reason codes on the detail screen; show raw text only for a reason someone wrote.
+- Review 7: test the approval and reassignment branch of `seesEventReason` (holders before and after and the actor see it; an unrelated unit-mate does not; a vacancy approval with no holder before).
+- Review 8: rename `var asked asked` in request.go so it no longer shadows the type.
+- Review 9: look up each unit's nearest boundary once per Open for me call instead of once per shift.
+
