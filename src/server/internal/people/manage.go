@@ -41,6 +41,26 @@ func Members(ctx context.Context, tx pgx.Tx, unitID string) ([]Person, error) {
 	return list, nil
 }
 
+// ByIDs returns the people of ids that are the organisation's, each once,
+// by staff ID, each as Get returns them: a caller that needs a few people
+// reads only those (AC-51), not everyone. An ID that is no one's is left
+// out, and one that is not a UUID returns an error wrapping db.ErrNotFound.
+func ByIDs(ctx context.Context, tx pgx.Tx, ids []string) ([]Person, error) {
+	for _, id := range ids {
+		if err := db.CheckID(id); err != nil {
+			return nil, fmt.Errorf("list people by id: %w", err)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	list, err := listWhere(ctx, tx, "p.id = ANY($1::uuid[])", ids)
+	if err != nil {
+		return nil, fmt.Errorf("list people by id: %w", err)
+	}
+	return list, nil
+}
+
 // listWhere returns the people for whom cond, a fixed SQL condition on p
 // with args as its parameters, holds, by staff ID.
 func listWhere(ctx context.Context, tx pgx.Tx, cond string, args ...any) ([]Person, error) {

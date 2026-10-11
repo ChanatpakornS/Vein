@@ -6,7 +6,6 @@
 package rosterexport
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 
@@ -74,9 +73,15 @@ func Workbook(lang, unitName string, m roster.Month, rows []Row) ([]byte, error)
 	return b, nil
 }
 
-func write(w words, unitName string, m roster.Month, rows []Row) ([]byte, error) {
+func write(w words, unitName string, m roster.Month, rows []Row) (out []byte, err error) {
 	f := excelize.NewFile()
-	defer f.Close()
+	defer func() {
+		// Close releases the file's temporary parts; an error there is
+		// reported, not dropped.
+		if cerr := f.Close(); cerr != nil && err == nil {
+			out, err = nil, fmt.Errorf("close: %w", cerr)
+		}
+	}()
 	if err := f.SetSheetName("Sheet1", w.sheet); err != nil {
 		return nil, err
 	}
@@ -115,8 +120,8 @@ func write(w words, unitName string, m roster.Month, rows []Row) ([]byte, error)
 	if err := f.SetPanes(w.sheet, &excelize.Panes{Freeze: true, YSplit: 2, TopLeftCell: "A3", ActivePane: "bottomLeft"}); err != nil {
 		return nil, err
 	}
-	var b bytes.Buffer
-	if err := f.Write(&b); err != nil {
+	b, err := f.WriteToBuffer()
+	if err != nil {
 		return nil, err
 	}
 	return b.Bytes(), nil
