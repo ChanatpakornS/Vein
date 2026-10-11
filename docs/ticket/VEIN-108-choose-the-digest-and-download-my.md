@@ -38,6 +38,8 @@ The person's side in the browser (D15).
   (AC-49). The trade notices' QA test lists the reminder among the kinds
   that lead to a shift.
 
+- **Carried from the UI thread (PR #7):** 8 phone e2e checks in `src/web/e2e/phone.spec.ts` and `qa.spec.ts` fail on this branch, because their API mocks do not answer the trades calls added in Plan 8 (for example `/open-shifts`, `/my-trades`, `/approvals`). Add the missing mocks first, so all of `pnpm test:e2e` passes (42 checks on the UI thread's branch), then add mocks for this ticket's new calls.
+
 ## Implementation
 
 Pending.
