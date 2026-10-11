@@ -8,6 +8,8 @@ import { ApiError } from '../api/client';
 import { useSignIn } from '../api/queries';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { Field } from '../components/Field';
+import { buttonClass } from '../components/ui/Button';
+import { Card } from '../components/ui/Card';
 import { useFocusOnError } from '../components/useFocusOnError';
 
 // SignInScreen signs a person in with their staff ID and password, then
@@ -29,7 +31,7 @@ export function SignInScreen() {
   useFocusOnError(signIn.error, () => (refused ? staffIdRef.current : alertRef.current));
   return (
     <form
-      className="flex flex-col gap-4"
+      className="mx-auto flex w-full max-w-sm flex-col gap-5 sm:pt-8"
       onSubmit={(e) => {
         e.preventDefault();
         if (sending.current) {
@@ -49,35 +51,40 @@ export function SignInScreen() {
         );
       }}
     >
-      <h1 className="text-xl font-semibold">{t('signIn.title')}</h1>
-      <fieldset
-        disabled={signIn.isPending || signIn.isSuccess}
-        className="flex min-w-0 flex-col gap-4"
+      <h1 className="text-2xl font-semibold">{t('signIn.title')}</h1>
+      <Card>
+        <fieldset
+          disabled={signIn.isPending || signIn.isSuccess}
+          className="flex min-w-0 flex-col gap-4"
+        >
+          <Field
+            ref={staffIdRef}
+            label={t('signIn.staffId')}
+            value={staffId}
+            onChange={setStaffId}
+            autoComplete="username"
+            invalid={refused}
+            errorId={errorId}
+          />
+          <Field
+            label={t('signIn.password')}
+            type="password"
+            value={password}
+            onChange={setPassword}
+            autoComplete="current-password"
+            invalid={refused}
+            errorId={errorId}
+          />
+          <ErrorMessage id={errorId} ref={alertRef} error={signIn.error} />
+          <button type="submit" className={buttonClass('primary', 'w-full')}>
+            {t('signIn.submit')}
+          </button>
+        </fieldset>
+      </Card>
+      <Link
+        href="/first-sign-in"
+        className="inline-flex min-h-11 items-center justify-center text-center font-medium text-primary underline"
       >
-        <Field
-          ref={staffIdRef}
-          label={t('signIn.staffId')}
-          value={staffId}
-          onChange={setStaffId}
-          autoComplete="username"
-          invalid={refused}
-          errorId={errorId}
-        />
-        <Field
-          label={t('signIn.password')}
-          type="password"
-          value={password}
-          onChange={setPassword}
-          autoComplete="current-password"
-          invalid={refused}
-          errorId={errorId}
-        />
-        <ErrorMessage id={errorId} ref={alertRef} error={signIn.error} />
-        <button type="submit" className="rounded bg-slate-800 px-4 py-2 text-white">
-          {t('signIn.submit')}
-        </button>
-      </fieldset>
-      <Link href="/first-sign-in" className="text-center underline">
         {t('signIn.firstTime')}
       </Link>
     </form>

@@ -88,10 +88,12 @@ Use what exists before writing markup. Shared pieces live in
 
 | Need | Use |
 |------|-----|
-| An action | `Button` (`primary`, `secondary`, `ghost`, `danger`) |
+| An action | `Button` (`primary`, `secondary`, `ghost`, `danger`; `size="tight"` beside a title or in a bar of short buttons) |
 | A Link that looks like a button | `<Link className={buttonClass('secondary')}>` |
-| A topic of a screen | `Card`, with `title` (it becomes a `section` its `h2` names) and an optional `action` beside the title |
+| A topic of a screen | `Card`, with `title` (it becomes a `section` its `h2` names) and an optional `action` beside the title; `flush` for a table that draws its own lines to the edges, as the calendar's month |
+| Rows inside a card, edge to edge | `<ul className={cardList}>` as the card's last child |
 | Going to another screen | `MenuLink` (a whole tappable row with a chevron) |
+| Going back up, above a screen's `h1` | `BackLink` |
 | A prompt or a problem in a box | `Notice` (`info`, `success`, `warning`, `danger`) |
 | A shift in a list | `VeinRow` inside a `ul` with `divide-y divide-border` |
 | A shift type | `ShiftBadge` |
@@ -104,8 +106,13 @@ Use what exists before writing markup. Shared pieces live in
 - Navigation is a `Link` (or `MenuLink`), never a `button` or a `div` with
   `onClick`. A link inside a sentence stays an underlined text link.
 - Cards do not nest. Rows inside a card are separated by dividers; to run a
-  list to the card's edge, give the `ul` `-mx-4 -mb-4` and a top border, as
-  `NextWeek` does.
+  list to the card's edge, use `cardList`, as `NextWeek` does.
+- A screen opens with `BackLink` and an `h1` in `text-2xl font-semibold`;
+  a form screen (sign-in) is one centred column, `max-w-sm`, its fields in
+  one `Card` and its submit button `primary` and full width.
+- `className` cannot override what a component already sets (Tailwind
+  orders classes by its own rules, not by the attribute): to change a
+  component's padding or colour, add a prop to it, as `Button`'s `size`.
 - Icons are inline SVG, `aria-hidden`, from one style (1.75 stroke, round
   caps, `currentColor`), as `Chevron`. No emoji as icons. A button with only
   an icon has an `aria-label` from `t()`.

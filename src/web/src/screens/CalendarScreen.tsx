@@ -8,6 +8,9 @@ import { requestable, useOpenShifts } from '../api/trades';
 import { dayLink, useMyShifts, type Vein } from '../api/veins';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { ShiftBadge } from '../components/ShiftBadge';
+import { BackLink } from '../components/ui/BackLink';
+import { buttonClass } from '../components/ui/Button';
+import { Card } from '../components/ui/Card';
 import {
   addMonths,
   dateOf,
@@ -63,10 +66,10 @@ export function CalendarScreen() {
   }
   return (
     <section className="flex flex-col gap-4">
-      <Link href="/" className="self-start underline">
-        {t('calendar.home')}
-      </Link>
-      <h1 className="text-xl font-semibold">{t('calendar.title')}</h1>
+      <div className="flex flex-col">
+        <BackLink href="/">{t('calendar.home')}</BackLink>
+        <h1 className="text-2xl font-semibold">{t('calendar.title')}</h1>
+      </div>
       {month && (
         // On a phone the heading sits on the left and the two buttons stack on
         // the right, so each label stays whole on one line at 320 px, in
@@ -78,20 +81,28 @@ export function CalendarScreen() {
           <button
             type="button"
             disabled={!isMonth(before)}
-            className="col-start-2 row-start-1 rounded border border-slate-400 px-3 py-1 whitespace-nowrap disabled:opacity-50 sm:col-start-1"
+            className={buttonClass(
+              'secondary',
+              'col-start-2 row-start-1 whitespace-nowrap sm:col-start-1',
+              'tight',
+            )}
             onClick={() => {
               setParams({ month: before });
             }}
           >
             {t('calendar.previous')}
           </button>
-          <h2 className="col-start-1 row-span-2 row-start-1 font-semibold sm:col-start-2 sm:row-span-1 sm:text-center">
+          <h2 className="col-start-1 row-span-2 row-start-1 text-lg font-semibold sm:col-start-2 sm:row-span-1 sm:text-center">
             {formatMonth(month, lng)}
           </h2>
           <button
             type="button"
             disabled={!isMonth(after)}
-            className="col-start-2 row-start-2 rounded border border-slate-400 px-3 py-1 whitespace-nowrap disabled:opacity-50 sm:col-start-3 sm:row-start-1"
+            className={buttonClass(
+              'secondary',
+              'col-start-2 row-start-2 whitespace-nowrap sm:col-start-3 sm:row-start-1',
+              'tight',
+            )}
             onClick={() => {
               setParams({ month: after });
             }}
@@ -101,76 +112,87 @@ export function CalendarScreen() {
         </nav>
       )}
       {badZone && (
-        <p role="alert" className="text-red-700">
+        <p role="alert" className="font-medium text-danger">
           {t('roster.badZone', { zone })}
         </p>
       )}
-      {loading && <p>{t('app.loading')}</p>}
+      {loading && <p className="text-muted-foreground">{t('app.loading')}</p>}
       <ErrorMessage error={error} />
       {month && shifts.data && types.data && (
-        <table className="w-full table-fixed border-collapse text-sm">
-          <caption className="sr-only">{formatMonth(month, lng)}</caption>
-          <thead>
-            <tr>
-              {weekdays(lng).map((d) => (
-                <th key={d} scope="col" className="py-1 font-medium">
-                  {d}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {weeks(month).map((week, w) => (
-              <tr key={w}>
-                {week.map((day, i) => {
-                  if (day === 0) {
-                    return <td key={i} />;
-                  }
-                  const date = dateOf(month, day);
-                  const mine = byDate.get(date) ?? [];
-                  const codes = mine
-                    .map((s) => types.data.find((st) => st.id === s.shiftTypeId)?.code ?? '?')
-                    .join(' ');
-                  const count = openOn.get(date) ?? 0;
-                  const label = t(codes ? 'calendar.day' : 'calendar.dayFree', {
-                    date: formatDate(date, lng),
-                    codes,
-                  });
-                  return (
-                    <td key={i} className="h-16 border border-slate-200 p-0 align-top">
-                      <Link
-                        href={dayLink(date)}
-                        aria-label={
-                          count > 0
-                            ? t('calendar.withOpen', {
-                                day: label,
-                                open: t('calendar.open', { count }),
-                              })
-                            : label
-                        }
-                        aria-current={date === today ? 'date' : undefined}
-                        className="flex h-full flex-col gap-1 p-1 aria-[current=date]:bg-slate-100 aria-[current=date]:font-bold aria-[current=date]:ring-2 aria-[current=date]:ring-slate-800 aria-[current=date]:ring-inset"
-                      >
-                        <span aria-hidden="true">{day}</span>
-                        {mine.map((s) => (
-                          <ShiftBadge
-                            key={s.id}
-                            type={types.data.find((st) => st.id === s.shiftTypeId)}
-                          />
-                        ))}
-                        {count > 0 && (
-                          <span aria-hidden="true" className="text-xs text-slate-600">
-                            {t('calendar.openShort', { count })}
-                          </span>
-                        )}
-                      </Link>
-                    </td>
-                  );
-                })}
+        <Card flush>
+          <table className="w-full table-fixed border-collapse text-sm">
+            <caption className="sr-only">{formatMonth(month, lng)}</caption>
+            <thead>
+              <tr>
+                {weekdays(lng).map((d) => (
+                  <th
+                    key={d}
+                    scope="col"
+                    className="bg-muted py-2 font-medium text-muted-foreground"
+                  >
+                    {d}
+                  </th>
+                ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {weeks(month).map((week, w) => (
+                <tr key={w}>
+                  {week.map((day, i) => {
+                    if (day === 0) {
+                      return (
+                        <td key={i} className="border-t border-l border-border first:border-l-0" />
+                      );
+                    }
+                    const date = dateOf(month, day);
+                    const mine = byDate.get(date) ?? [];
+                    const codes = mine
+                      .map((s) => types.data.find((st) => st.id === s.shiftTypeId)?.code ?? '?')
+                      .join(' ');
+                    const count = openOn.get(date) ?? 0;
+                    const label = t(codes ? 'calendar.day' : 'calendar.dayFree', {
+                      date: formatDate(date, lng),
+                      codes,
+                    });
+                    return (
+                      <td
+                        key={i}
+                        className="h-16 border-t border-l border-border p-0 align-top first:border-l-0"
+                      >
+                        <Link
+                          href={dayLink(date)}
+                          aria-label={
+                            count > 0
+                              ? t('calendar.withOpen', {
+                                  day: label,
+                                  open: t('calendar.open', { count }),
+                                })
+                              : label
+                          }
+                          aria-current={date === today ? 'date' : undefined}
+                          className="flex h-full flex-col gap-1 p-1 tabular-nums transition-colors hover:bg-muted aria-[current=date]:bg-accent aria-[current=date]:font-semibold aria-[current=date]:text-accent-foreground aria-[current=date]:ring-2 aria-[current=date]:ring-primary aria-[current=date]:ring-inset"
+                        >
+                          <span aria-hidden="true">{day}</span>
+                          {mine.map((s) => (
+                            <ShiftBadge
+                              key={s.id}
+                              type={types.data.find((st) => st.id === s.shiftTypeId)}
+                            />
+                          ))}
+                          {count > 0 && (
+                            <span aria-hidden="true" className="text-xs font-medium text-primary">
+                              {t('calendar.openShort', { count })}
+                            </span>
+                          )}
+                        </Link>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
       )}
     </section>
   );

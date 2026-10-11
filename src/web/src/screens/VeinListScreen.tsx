@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShiftTypes, useTracks, useUnits, type ShiftType, type Unit } from '../api/admin';
@@ -10,6 +9,8 @@ import { useMyShifts, useUnitShifts, type VeinTab, type Veins } from '../api/vei
 import { ErrorMessage } from '../components/ErrorMessage';
 import { RuleReport } from '../components/RuleReport';
 import { VeinRow } from '../components/VeinRow';
+import { BackLink } from '../components/ui/BackLink';
+import { buttonClass } from '../components/ui/Button';
 import { addDays, formatLongDate, isDate, isTimeZone, todayAt } from '../i18n/format';
 import { useQueryParams } from './useQueryParams';
 
@@ -47,10 +48,10 @@ export function VeinListScreen() {
     !error && !badZone && (org.isPending || shown.isLoading || units.isPending || types.isPending);
   return (
     <section className="flex flex-col gap-4">
-      <Link href="/" className="self-start underline">
-        {t('veins.home')}
-      </Link>
-      <h1 className="text-xl font-semibold">{t('veins.title')}</h1>
+      <div className="flex flex-col">
+        <BackLink href="/">{t('veins.home')}</BackLink>
+        <h1 className="text-2xl font-semibold">{t('veins.title')}</h1>
+      </div>
       {date && (
         // On a phone the heading sits on the left and the two buttons stack on
         // the right, so each label stays whole on one line at 320 px, in
@@ -62,20 +63,28 @@ export function VeinListScreen() {
           <button
             type="button"
             disabled={!isDate(addDays(date, -1))}
-            className="col-start-2 row-start-1 rounded border border-slate-400 px-3 py-1 whitespace-nowrap disabled:opacity-50 sm:col-start-1"
+            className={buttonClass(
+              'secondary',
+              'col-start-2 row-start-1 whitespace-nowrap sm:col-start-1',
+              'tight',
+            )}
             onClick={() => {
               setParams({ date: addDays(date, -1) });
             }}
           >
             {t('veins.previous')}
           </button>
-          <h2 className="col-start-1 row-span-2 row-start-1 font-semibold sm:col-start-2 sm:row-span-1 sm:text-center">
+          <h2 className="col-start-1 row-span-2 row-start-1 text-lg font-semibold sm:col-start-2 sm:row-span-1 sm:text-center">
             {formatLongDate(date, i18n.language)}
           </h2>
           <button
             type="button"
             disabled={!isDate(addDays(date, 1))}
-            className="col-start-2 row-start-2 rounded border border-slate-400 px-3 py-1 whitespace-nowrap disabled:opacity-50 sm:col-start-3 sm:row-start-1"
+            className={buttonClass(
+              'secondary',
+              'col-start-2 row-start-2 whitespace-nowrap sm:col-start-3 sm:row-start-1',
+              'tight',
+            )}
             onClick={() => {
               setParams({ date: addDays(date, 1) });
             }}
@@ -84,7 +93,11 @@ export function VeinListScreen() {
           </button>
         </nav>
       )}
-      <div role="tablist" aria-label={t('veins.tabs')} className="flex gap-2 border-b">
+      <div
+        role="tablist"
+        aria-label={t('veins.tabs')}
+        className="flex gap-2 border-b border-border"
+      >
         {tabs.map((name) => (
           <button
             key={name}
@@ -93,7 +106,7 @@ export function VeinListScreen() {
             id={`${ids.tabs}-${name}`}
             aria-selected={tab === name}
             aria-controls={ids.panel}
-            className="-mb-px border-b-2 border-transparent px-3 py-2 aria-selected:border-slate-800 aria-selected:font-semibold"
+            className="-mb-px min-h-11 border-b-2 border-transparent px-3 py-2 text-muted-foreground aria-selected:border-primary aria-selected:font-semibold aria-selected:text-foreground"
             onClick={() => {
               setParams({ tab: name === 'mine' ? '' : name });
             }}
@@ -105,7 +118,7 @@ export function VeinListScreen() {
       <div role="tabpanel" id={ids.panel} aria-labelledby={`${ids.tabs}-${tab}`}>
         {loading && <p>{t('app.loading')}</p>}
         {badZone && (
-          <p role="alert" className="text-red-700">
+          <p role="alert" className="font-medium text-danger">
             {t('roster.badZone', { zone })}
           </p>
         )}
@@ -147,7 +160,7 @@ function VeinRows({
   const { t } = useTranslation();
   if (!isTimeZone(veins.timeZone)) {
     return (
-      <p role="alert" className="text-red-700">
+      <p role="alert" className="font-medium text-danger">
         {t('roster.badZone', { zone: veins.timeZone })}
       </p>
     );
@@ -191,7 +204,7 @@ function OpenRows({
   const tracks = useTracks();
   if (!isTimeZone(zone)) {
     return (
-      <p role="alert" className="text-red-700">
+      <p role="alert" className="font-medium text-danger">
         {t('roster.badZone', { zone })}
       </p>
     );
@@ -207,9 +220,9 @@ function OpenRows({
     );
   }
   return (
-    <ul className="flex flex-col divide-y">
+    <ul className="flex flex-col divide-y divide-border overflow-hidden rounded-card border border-border bg-surface shadow-card">
       {open.map((o) => (
-        <li key={o.shift.id} className={o.canRequest ? '' : 'text-slate-500'}>
+        <li key={o.shift.id} className={o.canRequest ? '' : 'text-muted-foreground'}>
           <VeinRow
             vein={o.shift}
             zone={zone}
@@ -217,9 +230,11 @@ function OpenRows({
             type={types.find((st) => st.id === o.shift.shiftTypeId)}
           />
           {o.requested ? (
-            <p className="pb-2 text-sm">{t('veins.requested')}</p>
+            <p className="-mt-2 px-4 pb-3 text-sm font-medium text-primary">
+              {t('veins.requested')}
+            </p>
           ) : (
-            <div className="flex flex-col gap-1 pb-2 text-sm">
+            <div className="-mt-2 flex flex-col gap-1 px-4 pb-3 text-sm">
               {o.report.results.length > 0 && (
                 <RuleReport
                   report={o.report}

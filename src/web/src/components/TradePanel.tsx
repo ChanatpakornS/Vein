@@ -19,11 +19,11 @@ import {
 import { formatInstant } from '../i18n/format';
 import { ErrorMessage } from './ErrorMessage';
 import { RuleReport, type Names } from './RuleReport';
+import { buttonClass } from './ui/Button';
 import { useFocusOnError } from './useFocusOnError';
 
-const button =
-  'self-start rounded border border-slate-400 px-4 py-2 disabled:opacity-50 aria-disabled:opacity-50';
-const input = 'rounded border border-slate-400 px-2 py-1';
+const button = buttonClass('secondary', 'self-start');
+const input = 'min-h-11 rounded-control border border-input bg-surface px-3 py-2 text-base';
 
 // maxOnTop and maxReason are the API's limits on a release (AC-26).
 const maxOnTop = 100_000;
@@ -144,20 +144,33 @@ export function TradePanel({
   }
   const tr = trade.data;
   return (
-    <section aria-labelledby={titleId} className="flex flex-col gap-3">
-      <h2 id={titleId} className="font-semibold">
+    <section
+      aria-labelledby={titleId}
+      className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4 shadow-card"
+    >
+      <h2 id={titleId} className="text-lg font-semibold">
         {t('trade.title')}
       </h2>
       <ErrorMessage error={trade.error} />
-      {trade.isPending && trade.fetchStatus !== 'idle' && <p role="status">{t('app.loading')}</p>}
-      <p ref={status} tabIndex={-1} role="status">
+      {trade.isPending && trade.fetchStatus !== 'idle' && (
+        <p role="status" className="text-muted-foreground">
+          {t('app.loading')}
+        </p>
+      )}
+      {/* Empty, it takes no room; it stays in the page so what it says is read. */}
+      <p
+        ref={status}
+        tabIndex={-1}
+        role="status"
+        className="rounded-control bg-success-soft px-4 py-3 text-success empty:sr-only"
+      >
         {done && t(`trade.done.${done}`)}
       </p>
       <ErrorMessage error={error} ref={alert} {...(failed ? {} : { scope: 'trade.noReport' })} />
       {failed && <RuleReport report={failed} names={names} />}
       {tr && (
         <>
-          <p className="text-sm text-slate-600">
+          <p className="text-sm text-muted-foreground">
             {t('trade.cutoff', { at: formatInstant(tr.cutoffAt, zone, i18n.language) })}
           </p>
           {tr.listing ? (
@@ -175,7 +188,7 @@ export function TradePanel({
             <p>{t('trade.notListed')}</p>
           )}
           {mayReassign && new Date(tr.cutoffAt).getTime() <= openedAt && (
-            <Link href={reassignLink(shiftId)} className="self-start underline">
+            <Link href={reassignLink(shiftId)} className={button}>
               {t('trade.reassign')}
             </Link>
           )}
@@ -251,11 +264,11 @@ function ReleaseForm({ trade, busy, actions }: { trade: Trade; busy: boolean; ac
         className={input}
       />
       {missing && (
-        <p id={ids.missing} role="alert" className="text-red-700">
+        <p id={ids.missing} role="alert" className="font-medium text-danger">
           {t('error.reason_required')}
         </p>
       )}
-      <button type="submit" disabled={busy} className={button}>
+      <button type="submit" disabled={busy} className={buttonClass('primary', 'self-start')}>
         {t('trade.release')}
       </button>
     </form>
@@ -293,9 +306,9 @@ function ListingView({
       {holder ? (
         <>
           <h3 className="font-medium">{t('trade.requests')}</h3>
-          <ul className="flex flex-col divide-y">
+          <ul className="flex flex-col divide-y divide-border">
             {trade.requests.map((r) => (
-              <li key={r.id} className="flex flex-col gap-1 py-2">
+              <li key={r.id} className="flex flex-col gap-2 py-3">
                 <span className="font-medium">{r.requester.name}</span>
                 {r.report && <RuleReport report={r.report} names={names} />}
                 {r.state === 'picked' && <span className="text-sm">{t('trade.picked')}</span>}

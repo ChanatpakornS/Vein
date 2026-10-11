@@ -8,6 +8,8 @@ import { api, date, shift } from './fixture';
 // the e2e checks do that.
 const screens: [string, string][] = [
   ['sign-in', '/sign-in'],
+  ['first-sign-in', '/first-sign-in'],
+  ['set-password', '/set-password'],
   ['dashboard', '/'],
   ['calendar', '/calendar?month=2026-11'],
   ['shifts-mine', `/shifts?date=${date}`],

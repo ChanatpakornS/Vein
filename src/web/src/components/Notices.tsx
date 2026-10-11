@@ -48,8 +48,9 @@ export function Notices() {
         unread.length > 0 && (
           <Button
             variant="ghost"
+            size="tight"
             disabled={read.isPending}
-            className="-mx-2 -my-2 px-2"
+            className="-mx-2 -my-2"
             onClick={() => {
               read.mutate(unread);
             }}

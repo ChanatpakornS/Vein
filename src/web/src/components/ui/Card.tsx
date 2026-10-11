@@ -8,20 +8,24 @@ export const cardList = '-mx-4 -mb-4 flex flex-col divide-y divide-border border
 
 // Card groups one topic of a screen on a raised surface. With title it is a
 // <section> its heading names; without, a plain box. Cards never nest: put
-// rows inside one with dividers instead. className is for layout only.
+// rows inside one with dividers instead. flush drops the padding, for a
+// grid or table that draws its own lines to the card's edges, such as the
+// calendar's month. className is for layout only.
 export function Card({
   title,
   action,
+  flush = false,
   children,
   className = '',
 }: {
   title?: ReactNode;
   action?: ReactNode;
+  flush?: boolean;
   children: ReactNode;
   className?: string;
 }) {
   const titleId = useId();
-  const box = `flex flex-col gap-3 rounded-card border border-border bg-surface p-4 shadow-card ${className}`;
+  const box = `flex flex-col gap-3 rounded-card border border-border bg-surface shadow-card ${flush ? 'overflow-hidden' : 'p-4'} ${className}`;
   if (title === undefined) {
     return <div className={box.trim()}>{children}</div>;
   }

@@ -136,8 +136,8 @@ describe('AC-20 and AC-25 Open for me', () => {
     open([releasedByAnn, seniorVacancy]);
     renderAt(<VeinListScreen />, `/shifts?date=${day}&tab=open`);
     const rows = await shiftRows();
-    expect(rows[1]).toHaveClass('text-slate-500');
-    expect(rows[0]).not.toHaveClass('text-slate-500');
+    expect(rows[1]).toHaveClass('text-muted-foreground');
+    expect(rows[0]).not.toHaveClass('text-muted-foreground');
     expect(
       within(rows[1] ?? document.body).getByText('Continuous duty: 20 hours, limit 12 hours'),
     ).toBeInTheDocument();
@@ -147,7 +147,7 @@ describe('AC-20 and AC-25 Open for me', () => {
     open([{ shift: releasedByAnn.shift, report: none, canRequest: false, requested: false }]);
     renderAt(<VeinListScreen />, `/shifts?date=${day}&tab=open`);
     const rows = await shiftRows();
-    expect(rows[0]).toHaveClass('text-slate-500');
+    expect(rows[0]).toHaveClass('text-muted-foreground');
     expect(rows[0]).toHaveTextContent('You cannot request this shift.');
     expect(rows[0]).not.toHaveTextContent('Every check passes');
   });

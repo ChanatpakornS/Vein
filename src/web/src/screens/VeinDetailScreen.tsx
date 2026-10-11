@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -13,6 +12,9 @@ import { ErrorMessage } from '../components/ErrorMessage';
 import { ShiftBadge } from '../components/ShiftBadge';
 import { ShiftTimes } from '../components/ShiftTimes';
 import { TradePanel } from '../components/TradePanel';
+import { BackLink } from '../components/ui/BackLink';
+import { Card } from '../components/ui/Card';
+import { MenuLink } from '../components/ui/MenuLink';
 import { formatDate, formatInstant, isDate, isTimeZone } from '../i18n/format';
 
 // VeinDetailScreen shows one shift, which /shifts/detail?id=… names (AC-21):
@@ -46,54 +48,56 @@ export function VeinDetailScreen() {
   const zone = v?.timeZone ?? '';
   return (
     <section className="flex flex-col gap-4">
-      <Link href="/" className="self-start underline">
-        {t('vein.home')}
-      </Link>
-      <h1 className="text-xl font-semibold">{t('vein.title')}</h1>
+      <div className="flex flex-col">
+        <BackLink href="/">{t('vein.home')}</BackLink>
+        <h1 className="text-2xl font-semibold">{t('vein.title')}</h1>
+      </div>
       {missing ? <p role="alert">{t('vein.notFound')}</p> : <ErrorMessage error={error} />}
-      {loading && <p>{t('app.loading')}</p>}
+      {loading && <p className="text-muted-foreground">{t('app.loading')}</p>}
       {v && !loading && !isTimeZone(zone) && (
-        <p role="alert" className="text-red-700">
+        <p role="alert" className="font-medium text-danger">
           {t('roster.badZone', { zone })}
         </p>
       )}
       {v && !loading && isTimeZone(zone) && (
         <>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
-            <dt className="font-medium">{t('vein.unit')}</dt>
-            <dd>
-              {unitPath(units.data ?? [], v.unitId)
-                .map((u) => u.name)
-                .join(' › ')}
-            </dd>
-            <dt className="font-medium">{t('vein.date')}</dt>
-            <dd>{formatDate(v.date, lng)}</dd>
-            <dt className="font-medium">{t('vein.type')}</dt>
-            <dd>
-              <ShiftBadge type={type} /> {type?.label}
-            </dd>
-            <dt className="font-medium">{t('vein.times')}</dt>
-            <dd>
-              <ShiftTimes shift={v} zone={zone} />
-            </dd>
-            <dt className="font-medium">{t('vein.track')}</dt>
-            <dd>{track?.name}</dd>
-            <dt className="font-medium">{t('vein.minRank')}</dt>
-            <dd>{track?.ranks.find((r) => r.id === v.minRankId)?.name}</dd>
-            <dt className="font-medium">{t('vein.holder')}</dt>
-            <dd>{v.holder?.name ?? t('vein.vacancy')}</dd>
-            <dt className="font-medium">{t('vein.status')}</dt>
-            <dd>
-              {t(`vein.statuses.${v.status}`)}
-              {v.rosterStatus === 'draft' && ` · ${t('vein.draft')}`}
-            </dd>
-            {v.listing?.onTop !== undefined && (
-              <>
-                <dt className="font-medium">{t('vein.onTop')}</dt>
-                <dd>{t('trade.baht', { amount: v.listing.onTop })}</dd>
-              </>
-            )}
-          </dl>
+          <Card>
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 [&_dt]:text-muted-foreground">
+              <dt>{t('vein.unit')}</dt>
+              <dd>
+                {unitPath(units.data ?? [], v.unitId)
+                  .map((u) => u.name)
+                  .join(' › ')}
+              </dd>
+              <dt>{t('vein.date')}</dt>
+              <dd>{formatDate(v.date, lng)}</dd>
+              <dt>{t('vein.type')}</dt>
+              <dd>
+                <ShiftBadge type={type} /> {type?.label}
+              </dd>
+              <dt>{t('vein.times')}</dt>
+              <dd className="tabular-nums">
+                <ShiftTimes shift={v} zone={zone} />
+              </dd>
+              <dt>{t('vein.track')}</dt>
+              <dd>{track?.name}</dd>
+              <dt>{t('vein.minRank')}</dt>
+              <dd>{track?.ranks.find((r) => r.id === v.minRankId)?.name}</dd>
+              <dt>{t('vein.holder')}</dt>
+              <dd>{v.holder?.name ?? t('vein.vacancy')}</dd>
+              <dt>{t('vein.status')}</dt>
+              <dd>
+                {t(`vein.statuses.${v.status}`)}
+                {v.rosterStatus === 'draft' && ` · ${t('vein.draft')}`}
+              </dd>
+              {v.listing?.onTop !== undefined && (
+                <>
+                  <dt>{t('vein.onTop')}</dt>
+                  <dd>{t('trade.baht', { amount: v.listing.onTop })}</dd>
+                </>
+              )}
+            </dl>
+          </Card>
           {v.rosterStatus === 'published' && session.data && (
             <TradePanel
               shiftId={v.id}
@@ -110,33 +114,43 @@ export function VeinDetailScreen() {
               )}
             />
           )}
-          <Link href={dayLink(v.date)} className="self-start underline">
-            {t('vein.day')}
-          </Link>
-          <h2 className="font-semibold">{t('vein.history')}</h2>
-          <ol className="flex flex-col gap-2">
-            {v.history.map((e, i) => (
-              <li key={i}>
-                <span className="block text-sm text-slate-600">
-                  {formatInstant(e.at, zone, lng)}
-                </span>
-                {t(`vein.actions.${actionKey(e)}`, { actor: e.actor || t('vein.someone') })}
-                {e.changes.length > 0 && (
-                  <ul className="ms-4 list-disc text-sm">
-                    {e.changes.map((c) => (
-                      <li key={c.field}>
-                        {t('vein.change', {
-                          field: t(`vein.fields.${c.field}`),
-                          from: valueOf(e, c, 'from', lng, types.data ?? [], tracks.data ?? [], t),
-                          to: valueOf(e, c, 'to', lng, types.data ?? [], tracks.data ?? [], t),
-                        })}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </li>
-            ))}
-          </ol>
+          <MenuLink href={dayLink(v.date)}>{t('vein.day')}</MenuLink>
+          <Card title={t('vein.history')}>
+            <ol className="flex flex-col gap-4 border-l-2 border-border pl-4">
+              {v.history.map((e, i) => (
+                <li
+                  key={i}
+                  className="relative before:absolute before:top-2 before:-left-[1.3125rem] before:size-2 before:rounded-full before:bg-input"
+                >
+                  <span className="block text-sm text-muted-foreground tabular-nums">
+                    {formatInstant(e.at, zone, lng)}
+                  </span>
+                  {t(`vein.actions.${actionKey(e)}`, { actor: e.actor || t('vein.someone') })}
+                  {e.changes.length > 0 && (
+                    <ul className="mt-1 ms-4 list-disc text-sm text-muted-foreground">
+                      {e.changes.map((c) => (
+                        <li key={c.field}>
+                          {t('vein.change', {
+                            field: t(`vein.fields.${c.field}`),
+                            from: valueOf(
+                              e,
+                              c,
+                              'from',
+                              lng,
+                              types.data ?? [],
+                              tracks.data ?? [],
+                              t,
+                            ),
+                            to: valueOf(e, c, 'to', lng, types.data ?? [], tracks.data ?? [], t),
+                          })}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </Card>
         </>
       )}
     </section>

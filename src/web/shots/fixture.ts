@@ -62,7 +62,7 @@ export const api: Api = {
     passwordSet: true,
     lineLinked: false,
     lineAvailable: true,
-    grants: [{ unitId: ward.id, permissions: ['org.manage'] }],
+    grants: [{ unitId: ward.id, permissions: ['org.manage', 'trade.approve'] }],
     units: [ward.id],
   },
   'GET /api/v1/org': {
@@ -131,3 +131,85 @@ export const api: Api = {
 
 const steps = ['tree', 'tracks', 'shift_types', 'people', 'roles', 'rules', 'settings'] as const;
 api['GET /api/v1/setup'] = { steps: steps.map((step, i) => ({ step, done: i < 3 })) };
+
+// The trades: the person's own shift offered with two requests waiting for
+// them to pick one, and a colleague's shift they asked for; an open shift
+// with baht on top; one trade waiting for the person to approve.
+const colleague = { id: '00000000-0000-4000-8000-000000000033', name: 'วิไลวรรณ ศรีสุข' };
+const listing = {
+  id: '00000000-0000-4000-8000-000000000081',
+  shiftId: shift.id,
+  kind: 'release',
+  state: 'open',
+  listedBy: shift.holder.id,
+  onTop: 500,
+  createdAt: '2026-10-28T09:00:00+07:00',
+};
+const later = {
+  ...shift,
+  id: '00000000-0000-4000-8000-000000000065',
+  date: '2026-11-07',
+  startsAt: '2026-11-07T20:00:00+07:00',
+  endsAt: '2026-11-08T08:00:00+07:00',
+  holder: colleague,
+};
+api['GET /api/v1/my-trades'] = {
+  timeZone: 'Asia/Bangkok',
+  listings: [{ listing, shift: { ...shift, listing }, requests: 2 }],
+  requests: [
+    {
+      request: {
+        id: '00000000-0000-4000-8000-000000000091',
+        listingId: '00000000-0000-4000-8000-000000000082',
+        requester: { id: shift.holder.id, name: shift.holder.name },
+        state: 'active',
+        createdAt: '2026-10-29T10:00:00+07:00',
+      },
+      shift: later,
+    },
+  ],
+};
+api['GET /api/v1/open-shifts'] = {
+  timeZone: 'Asia/Bangkok',
+  shifts: [
+    {
+      shift: {
+        ...later,
+        id: '00000000-0000-4000-8000-000000000066',
+        holder: undefined,
+        status: 'vacancy',
+        listing: {
+          id: '00000000-0000-4000-8000-000000000083',
+          kind: 'vacancy',
+          state: 'open',
+          onTop: 800,
+        },
+      },
+      report: { outcome: 'pass', results: [] },
+      canRequest: true,
+      requested: false,
+    },
+  ],
+};
+api['GET /api/v1/approvals'] = {
+  timeZone: 'Asia/Bangkok',
+  approvals: [{ listing, shift: { ...shift, listing }, picked: colleague, requests: 2 }],
+};
+api[`GET /api/v1/shifts/${shift.id}/trade`] = {
+  shiftId: shift.id,
+  cutoffAt: '2026-11-02T20:00:00+07:00',
+  toggles: { reasonRequired: false, onTop: true },
+  canRelease: false,
+  listing,
+  canRequest: false,
+  requests: [
+    {
+      id: '00000000-0000-4000-8000-000000000092',
+      listingId: listing.id,
+      requester: colleague,
+      state: 'active',
+      createdAt: '2026-10-29T08:00:00+07:00',
+      report: { outcome: 'pass', results: [] },
+    },
+  ],
+};
