@@ -38,7 +38,11 @@ func TestAC49TheNotifierGivesAndPushesTheDigest(t *testing.T) {
 		if _, err := trade.Release(ctx, tx, f.ann.ID, shift, trade.Offer{}, now); err != nil {
 			return err
 		}
-		// Listed two minutes ago: a digest leaves out its last minute.
+		// Listed two minutes ago, an hour after Cat opted in, both on the
+		// database's clock: a digest leaves out its last minute.
+		if _, err := tx.Exec(ctx, "UPDATE digest_subscriptions SET opted_in_at = opted_in_at - interval '1 hour'"); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, "UPDATE listings SET created_at = created_at - interval '2 minutes'")
 		return err
 	})

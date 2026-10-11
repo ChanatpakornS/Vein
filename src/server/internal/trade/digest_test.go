@@ -318,6 +318,42 @@ func TestAC49ThePersonChangesTheirDigestTime(t *testing.T) {
 	})
 }
 
+// AC-49: opting in is stamped by the database's clock, which stamps the
+// listings, not the app server's: a listing made after opting in is new
+// to the first digest however far the app server's clock is off.
+func TestAC49OptingInIsStampedByTheDatabaseClock(t *testing.T) {
+	f := newFixture(t)
+	f.in(t, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := rbac.Assign(ctx, tx, f.cat.ID, f.cat.HomeUnitID, rbac.RoleRef{Builtin: rbac.Staff}); err != nil {
+			return err
+		}
+		// The app server's clock runs an hour ahead of the database's.
+		if err := notice.Subscribe(ctx, tx, f.cat.ID, notice.DefaultDigestAt, time.Now().Add(time.Hour)); err != nil {
+			return err
+		}
+		var stamped bool
+		if err := tx.QueryRow(ctx, "SELECT opted_in_at = now() FROM digest_subscriptions WHERE person_id = $1", f.cat.ID).
+			Scan(&stamped); err != nil {
+			return err
+		}
+		if !stamped {
+			t.Error("AC-49: opted_in_at is not the database's now()")
+		}
+		return nil
+	})
+	s := f.shift(t, f.ward, f.ann, f.morning, 10)
+	if _, err := f.release(t, f.ann, s, trade.Offer{}, at(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	f.passes(t, 2*time.Minute)
+	if n := f.digestDue(t, at(1, 18)); n != 1 {
+		t.Errorf("DigestDue = %d, want 1: Cat's", n)
+	}
+	if named, _ := f.digests(t, f.cat); len(named) != 1 || !slices.Equal(named[0], []string{s}) {
+		t.Errorf("Cat's digests = %v, want the 10th", named)
+	}
+}
+
 // AC-49: "new" is newly listed. A listing the person could not request
 // when it was listed, here because its shift was beyond the digest's 42
 // days, is not in a later digest once it becomes requestable: the

@@ -60,12 +60,14 @@ func GetSubscription(ctx context.Context, tx pgx.Tx, personID string) (Subscript
 }
 
 // Subscribe opts person personID in to the daily digest at at, HH:MM
-// local time, at now, or changes the time of their subscription (AC-49).
+// local time, or changes the time of their subscription (AC-49). Opting in
+// is stamped by the database's clock, which stamps the listings the first
+// digest compares it with, never by the app server's: now is not used.
 // Changing the time keeps what the last digest covered, so no listing is
 // listed twice. A malformed time returns ErrInvalidDigestTime, and a
 // person who is not the organisation's an error wrapping db.ErrNotFound.
 // It writes in a savepoint, so a refusal leaves tx usable.
-func Subscribe(ctx context.Context, tx pgx.Tx, personID, at string, now time.Time) error {
+func Subscribe(ctx context.Context, tx pgx.Tx, personID, at string, _ time.Time) error {
 	if err := CheckDigestTime(at); err != nil {
 		return err
 	}
@@ -74,8 +76,8 @@ func Subscribe(ctx context.Context, tx pgx.Tx, personID, at string, now time.Tim
 	}
 	return db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
 		_, err := sp.Exec(ctx, `
-			INSERT INTO digest_subscriptions (person_id, send_at, opted_in_at) VALUES ($1, $2::time, $3)
-			ON CONFLICT (org_id, person_id) DO UPDATE SET send_at = EXCLUDED.send_at`, personID, at, now)
+			INSERT INTO digest_subscriptions (person_id, send_at, opted_in_at) VALUES ($1, $2::time, now())
+			ON CONFLICT (org_id, person_id) DO UPDATE SET send_at = EXCLUDED.send_at`, personID, at)
 		if db.ConstraintViolated(err, "digest_subscriptions_person_fk") {
 			return fmt.Errorf("subscribe to the digest: person: %w", db.ErrNotFound)
 		}
