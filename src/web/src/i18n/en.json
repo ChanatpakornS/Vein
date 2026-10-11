@@ -62,6 +62,23 @@
       "download": "Download my data"
     }
   },
+  "audit": {
+    "home": "Back to home",
+    "title": "Audit log",
+    "notReader": "You may not read the audit log.",
+    "unit": "Unit",
+    "allUnits": "Every unit you may read",
+    "from": "From",
+    "to": "To",
+    "action": "Action (such as listing)",
+    "show": "Show",
+    "none": "No events in this range.",
+    "older": "Older events",
+    "newest": "Newest events",
+    "vein": "Vein",
+    "operator": "Server operator",
+    "events": "Events"
+  },
   "notFound": {
     "title": "Page not found",
     "home": "Back to the home page"

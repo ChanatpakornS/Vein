@@ -58,15 +58,17 @@ const shift = {
 };
 const veins = { timeZone: 'Asia/Bangkok', shifts: [shift] };
 
+const signedIn = {
+  person: me,
+  passwordSet: true,
+  lineLinked: false,
+  lineAvailable: true,
+  grants: [],
+  units: [ward.id],
+};
+
 const api: Api = {
-  'GET /api/v1/session': {
-    person: me,
-    passwordSet: true,
-    lineLinked: false,
-    lineAvailable: true,
-    grants: [],
-    units: [ward.id],
-  },
+  'GET /api/v1/session': signedIn,
   'GET /api/v1/org': {
     name: 'โรงพยาบาลวัฒนาเฉลิมพระเกียรติ',
     slug: 'wattana',
@@ -169,9 +171,10 @@ test.afterEach(({ page }) => {
 
 // The phone's clock reads 3 November 2026 in Bangkok, so the dashboard's
 // next seven days and the calendar's today include the shift.
-async function open(page: Page, path: string) {
+// extra replaces or adds mocked replies for one test.
+async function open(page: Page, path: string, extra: Api = {}) {
   await page.clock.setFixedTime(new Date('2026-11-03T09:00:00+07:00'));
-  await serveExport(page, api);
+  await serveExport(page, { ...api, ...extra });
   await page.goto(path);
 }
 
@@ -263,6 +266,62 @@ test('AC-12 my account fits a 360 px phone in Thai (AC-49, AC-61)', async ({ pag
   await expect(page.getByLabel('รับสรุปประจำวัน')).toBeChecked();
   await expect(page.getByLabel('เวลาส่ง')).toHaveValue('07:30');
   await expect(page.getByRole('button', { name: 'ดาวน์โหลดข้อมูลของฉัน' })).toBeVisible();
+  await settled(page);
+});
+
+// The audit log (AC-50) fits the phone too, with a long Thai actor, unit
+// and target, an override's reason among the changes, and the dashboard
+// leads a reader of the audit log to it.
+const auditor = 'รัชนีพรรณ หัวหน้าหอผู้ป่วยอายุรกรรมหญิงชั้นห้า';
+const audit: Api = {
+  'GET /api/v1/session': {
+    ...signedIn,
+    grants: [{ unitId: ward.id, permissions: ['audit.view'] }],
+  },
+  'GET /api/v1/audit-events': {
+    more: true,
+    events: [
+      {
+        id: '00000000-0000-4000-8000-000000000091',
+        at: '2026-11-02T09:30:00+07:00',
+        actor: { kind: 'person', name: auditor },
+        action: 'listing.approved',
+        target: { type: 'shift', id: shift.id, label: `${ward.name} ${date} ${night.label}` },
+        unitId: ward.id,
+        unitName: ward.name,
+        before: { holder: me.name },
+        after: {
+          holder: 'กาญจนาภรณ์ ศรีสุวรรณวิไลวงศ์',
+          override: 'true',
+          reason: 'ขาดพยาบาลเวรดึกเนื่องจากมีผู้ป่วยวิกฤตเพิ่มขึ้นในหอผู้ป่วยอย่างต่อเนื่อง',
+        },
+      },
+      {
+        id: '00000000-0000-4000-8000-000000000092',
+        at: '2026-11-02T08:00:00+07:00',
+        actor: { kind: 'system', name: 'Vein' },
+        action: 'listing.expired',
+        target: { type: 'shift', id: shift.id, label: `${ward.name} ${date}` },
+        unitId: ward.id,
+        unitName: ward.name,
+        before: {},
+        after: {},
+      },
+    ],
+  },
+};
+
+test('AC-12 the audit log fits a 360 px phone in Thai (AC-50)', async ({ page }) => {
+  await open(page, '/', audit);
+  await page.getByRole('link', { name: 'บันทึกการตรวจสอบ', exact: true }).tap();
+  await expect(page).toHaveURL(/\/audit$/);
+  await expect(page.getByRole('heading', { name: 'บันทึกการตรวจสอบ', level: 1 })).toBeVisible();
+  await expect(page.getByText(auditor, { exact: true })).toBeVisible();
+  await expect(page.getByText(/^2 พ\.ย\. 2569/).first()).toBeVisible();
+  await expect(page.getByText(/ขาดพยาบาลเวรดึก/)).toBeVisible();
+  await expect(page.getByText('Vein', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('หน่วยงาน')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'เหตุการณ์ก่อนหน้า' })).toBeVisible();
   await settled(page);
 });
 
