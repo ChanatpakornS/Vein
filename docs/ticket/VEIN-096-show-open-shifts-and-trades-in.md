@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 15)
 acs: [AC-18, AC-19, AC-20, AC-25]
 deferred: []
 depends_on: [VEIN-095]
-status: todo
+status: dev
 ---
 
 # VEIN-096 — Show open shifts and trades in the listing views
