@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 8)
 acs: [AC-31, AC-56]
 deferred: []
 depends_on: [VEIN-088]
-status: dev
+status: done
 ---
 
 # VEIN-089 — Expire listings at the cutoff
@@ -94,6 +94,63 @@ Listings expire on time without anyone acting (D9).
 - The `StartSweeper` test sweeps every due organisation in the shared test database at its fixed clock. It is safe today because no trade test runs in parallel (`t.Parallel` is not used), but it does reach beyond its own fixture.
 
 
+### Round 2
+
+All three blocking items and all three ride-along items are fixed in one commit. gofmt, vet and the full race suite pass. No QA file had to change, so nothing is held back and there is no `vein089_held.diff`.
+
+**Commits:** `af3eec1` VEIN-089 fix: bound the sweep, keep it to its own scope in tests, survive failures
+
+**Files:**
+- /home/user/Vein/src/server/internal/trade/sweep.go
+- /home/user/Vein/src/server/internal/trade/sweep_test.go
+- /home/user/Vein/src/server/cmd/vein-api/main.go
+- /home/user/Vein/src/server/cmd/vein-api/sweep_test.go (new)
+- /home/user/Vein/src/server/cmd/vein-api/main_test.go (`envOf`)
+- /home/user/Vein/src/server/cmd/vein-api/main_acceptance_test.go (`startMainChild`)
+- /home/user/Vein/src/server/README.md
+
+**Checks:** all run this round, from `src/server`:
+- `gofmt -l .` → exit 0, printed nothing
+- `go vet ./...` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, all 21 packages ok
+- Query for `vein_scratch_%` roles and databases → none left
+- `git status` after the commit → clean; no QA file, testdata file or migration 0020 touched
+
+**Red before green:**
+- `TestAC31AListingThatFailsToExpireLeavesTheRestOfTheBatch` (reviews 2 and 3) hung on the held shift until its 15s context ran out.
+- `TestAC31TheSweeperRecoversAPanicAndSweepsAgain` (review 4) crashed the test binary with `panic: the first sweep fails`.
+- `TestAC31TheSweeperLogsTheCountWithAFailure` (review 4) logged only the error, not `count=1`.
+- `TestAC31ServeSweepsOnceItListensUnlessTheSweeperIsOff/…VEIN_SWEEP_INTERVAL 0…` (review 1): the listing was expired.
+- `TestServeRefusesABadSweepIntervalAtStartup` (review 1): serve tried to connect instead of refusing the bad value.
+- Mutation check: with the savepoint removed, the batch test fails (both listings stay open). I then put the savepoint back.
+
+**Feedback addressed:**
+- **Review 1 (blocking): sweepers reach other tests' organisations.**
+  - `trade.StartSweeper(ctx, pool, interval, clock, due trade.OrgLister, log)`: a nil `due` means `DueOrgs`. The trade sweeper tests pass `f.only`, which returns only the fixture's own organisation.
+  - New `trade.SweepOrgs(ctx, pool, now, orgs)`. `Sweep` keeps its signature, which QA uses, and now calls `SweepOrgs` with `DueOrgs`.
+  - `serve` reads `VEIN_SWEEP_INTERVAL` through `sweepInterval`: unset means 1m, `0` turns the sweep off, a bad or negative value is refused before connecting.
+  - The sweeper starts only after `listen` succeeds, on both the plain path and the TLS path (`serveTLS` takes a `sweep` func).
+  - `envOf` returns `"0"` for `VEIN_SWEEP_INTERVAL` unless the test sets it. `startMainChild` adds `VEIN_SWEEP_INTERVAL=0` before the test's own variables, and `vein064_qa_acceptance_test.go` goes through it.
+  - The variable is in the README settings table.
+  - `TestAC31ServeSweepsOnceItListensUnlessTheSweeperIsOff` runs on its own scratch database with a listing whose cutoff passed in January 2020. With `0` the listing stays open; on a taken address it stays open; with `10ms` it expires. `TestSweepIntervalIsReadFromVEIN_SWEEP_INTERVAL` covers the parsing.
+- **Review 2 (blocking): one failing listing rolls back the batch.** Each listing now expires in its own `db.InSavepoint`. Failures are collected as `listing <id>: …`, and the loop carries on.
+  - `ExpireDue` then returns the count with an error wrapping the new `ErrListingsFailed`.
+  - `SweepOrgs` commits the organisation's transaction in that case and still reports the error.
+  - Any other error still rolls the transaction back.
+- **Review 4 (blocking): a panic kills the server, and the count is lost on error.** `sweepOnce` recovers a panic into the error `sweep panicked: …`. The sweeper logs the count whenever it is above zero, then logs the error.
+- **Review 3 (ride-along): the sweep can stall on a held shift.** `ExpireDue` sets a 2s lock_timeout for its transaction. It uses `set_config('lock_timeout', $1, true)`, which is the same as `SET LOCAL`. A shift held past that fails just that listing, through the savepoint. The doc comment now says the organisation and shifts are waited for up to the timeout, and listings are skipped.
+- **Review 5 (ride-along): `Sweep` keeps going after cancel.** `SweepOrgs` stops at the top of the organisation loop once ctx ends. `ExpireDue` also stops its listing loop.
+- **Review 6 (ride-along): the sweeper test leaks its goroutine.** The sweeper tests register `stop(); wait()` with `t.Cleanup` right after `StartSweeper`.
+
+**Plan deviations:**
+- `ExpireDue` can now return a count together with an `ErrListingsFailed` error, and the caller should commit in that case. `SweepOrgs` is a new exported function.
+- The "cannot listen" serve subtest is a regression guard, not a proven red: before the fix it only failed because the earlier subtest had already expired the listing. Starting the sweeper before a refused listen raced its own cancellation, so a clean red could not be forced.
+
+**Not done:**
+- The review's batching (`LIMIT 100`, a new transaction per batch) is recorded as non-blocking and is not done.
+- `decidable` still expires at the cutoff without writing per-request `request.declined` records. It is recorded as non-blocking and left as it was.
+- When a sweep panics, the count for that sweep is reported as 0, even if some organisations committed expiries before the panic.
+
 ## QA
 
 ### Round 1
@@ -177,3 +234,13 @@ QA verdict: PASS (0719cd7: the 0020 SQL cases wired into the db tests, and 4 swe
 - The sweep handles an organisation's whole due set in one transaction; after a long outage that is one large transaction. Batching is left for later.
 - A decision at the cutoff (`decidable`) still expires through `closeListing` directly, so it writes no per-request `request.declined` rows, unlike the sweep and Reassign.
 
+### Round 2
+
+Verified by the orchestrator at `af3eec1`. All three blocking items and the three ride-along items are fixed, with tests.
+
+- `gofmt -l .` printed nothing, `go vet ./...` exit 0, `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` all 21 packages ok
+- `ac_coverage.py --ticket VEIN-089 --check`: pass 2, fail 0, Check: PASS
+- No `vein_scratch_%` roles or databases left
+- The round touched `cmd/vein-api/main_acceptance_test.go`, an earlier QA file, only in its `startMainChild` helper, to add `VEIN_SWEEP_INTERVAL=0` ahead of each test's own variables. No assertion changed, so the held-change procedure was not needed.
+
+No blocking items remain. Recorded for the story review: when a sweep panics, that sweep's count is reported as 0 even if some organisations committed; batching an organisation's due set is left for later.
