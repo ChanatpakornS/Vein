@@ -88,14 +88,14 @@ describe('AC-20 QA: the day and the tab in the URL', () => {
       'GET /api/v1/my-shifts': veins([annMorning]),
       'GET /api/v1/unit-shifts': veins([annMorning]),
     });
-    renderAt(<VeinListScreen />, `/shifts?date=${day}&tab=open`);
+    renderAt(<VeinListScreen />, `/shifts?date=${day}&tab=offers`);
     expect(await rows()).toEqual(['ช08:00–16:00As rosteredWard 5 · Ann']);
     expect(screen.getByRole('tab', { name: 'Mine' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: 'My unit’s roster' })).toHaveAttribute(
       'aria-selected',
       'false',
     );
-    expect(screen.getAllByRole('tab')).toHaveLength(2); // no Open for me in Stage 1
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
     expect(requests).toEqual([`/api/v1/my-shifts?from=${day}&to=${day}`]);
   });
 
@@ -193,6 +193,7 @@ describe('AC-11 QA: the list in Thai, the default language', () => {
     ).toBeInTheDocument();
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
       'ของฉัน',
+      'เปิดให้ฉัน',
       'ตารางเวรหน่วยของฉัน',
     ]);
     expect(screen.getByRole('button', { name: 'วันก่อน' })).toBeInTheDocument();
