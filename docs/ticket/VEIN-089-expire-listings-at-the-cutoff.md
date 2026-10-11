@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-8-trading.md (Task 8)
 acs: [AC-31, AC-56]
 deferred: []
 depends_on: [VEIN-088]
-status: todo
+status: dev
 ---
 
 # VEIN-089 — Expire listings at the cutoff
