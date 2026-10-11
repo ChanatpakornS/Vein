@@ -129,6 +129,37 @@ describe('AC-33 the approvals queue', () => {
     expect(seen.some((r) => r.path === '/api/v1/units')).toBe(false);
   });
 
+  it('AC-33 waits for the units and shift types before listing the queue', async () => {
+    const slow = later(() => json(units));
+    const seen = as(['trade.approve'], {
+      'GET /api/v1/units': slow.reply,
+      'GET /api/v1/approvals': () =>
+        json({
+          timeZone: 'Asia/Bangkok',
+          approvals: [{ listing: pending, shift: annMorning, picked: cat, requests: 1 }],
+        }),
+    });
+    renderAt(<ApprovalsScreen />, '/approvals');
+    await waitFor(() => {
+      expect(seen.some((r) => r.path === '/api/v1/approvals')).toBe(true);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByText('Loading…')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Cat/ })).not.toBeInTheDocument();
+    slow.release();
+    expect(await screen.findByText(`Ward 5 · ${ann.name} → Cat`)).toBeInTheDocument();
+  });
+
+  it('AC-33 still says nothing waits when the units cannot be read', async () => {
+    as(['trade.approve'], {
+      'GET /api/v1/units': () => apiError(403, 'forbidden'),
+      'GET /api/v1/approvals': () => json({ timeZone: 'Asia/Bangkok', approvals: [] }),
+    });
+    renderAt(<ApprovalsScreen />, '/approvals');
+    expect(await screen.findByText('Nothing is waiting for you.')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('You are not allowed to do this.');
+  });
+
   it('AC-33 waits for the session before saying who approves', async () => {
     const slow = later(() =>
       json(
@@ -410,6 +441,60 @@ describe('AC-36 to AC-39 and AC-55 a decision', () => {
       'This listing does not exist, or it is not yours to decide.',
     );
   });
+
+  it('AC-36 says a missing or malformed listing is not found, without asking for it', async () => {
+    for (const path of ['/approvals/decide', '/approvals/decide?listing=nope']) {
+      const seen = as(['trade.approve'], {});
+      const { unmount } = renderAt(<DecisionScreen />, path);
+      expect(
+        await screen.findByText('This listing does not exist, or it is not yours to decide.'),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Back to approvals' })).toHaveAttribute(
+        'href',
+        '/approvals',
+      );
+      expect(seen.some((r) => r.path.startsWith('/api/v1/listings/'))).toBe(false);
+      unmount();
+    }
+  });
+
+  it('AC-36 shows why the organisation could not be read, rather than a blank page', async () => {
+    as(['trade.approve'], {
+      'GET /api/v1/org': () => apiError(403, 'forbidden'),
+      [`GET ${decisionPath}`]: () => json(decision()),
+    });
+    decide();
+    expect(await screen.findByText('You are not allowed to do this.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+  });
+
+  it('AC-36 says when the organisation’s time zone cannot be read, without failing', async () => {
+    as(['trade.approve'], {
+      'GET /api/v1/org': () =>
+        json({ name: 'Wattana', slug: 'wattana', defaultLanguage: 'en', timeZone: 'Mars/Olympus' }),
+      [`GET ${decisionPath}`]: () => json(decision()),
+    });
+    decide();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The hospital’s time zone, Mars/Olympus, cannot be read',
+    );
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+  });
+
+  it('AC-37 clears the request for a reason as soon as one is typed', async () => {
+    as(['trade.approve', 'rule.override'], {
+      [`GET ${decisionPath}`]: () =>
+        json(decision({ mayOverride: true, requests: withReport(overridable) })),
+    });
+    decide();
+    await userEvent.click(await screen.findByRole('button', { name: 'Approve with override' }));
+    const reason = screen.getByLabelText('Reason (needed to override)');
+    expect(await screen.findByText('Please give a reason.')).toBeInTheDocument();
+    expect(reason).toHaveAttribute('aria-invalid', 'true');
+    await userEvent.type(reason, 'S');
+    expect(screen.queryByText('Please give a reason.')).not.toBeInTheDocument();
+    expect(reason).not.toHaveAttribute('aria-invalid');
+  });
 });
 
 describe('AC-32 posting a vacancy', () => {
@@ -506,6 +591,36 @@ describe('AC-32 posting a vacancy', () => {
       'Choose a unit, a date and a shift type.',
     );
     expect(posts(seen)).toHaveLength(0);
+  });
+
+  it('AC-32 moves to the first missing field and marks each missing one', async () => {
+    offer({});
+    renderAt(<VacancyScreen />, '/vacancies/new');
+    await screen.findByRole('option', { name: /Ward 5/ });
+    const submit = screen.getByRole('button', { name: 'Post the vacancy' });
+    await userEvent.click(submit);
+    const unit = screen.getByLabelText('Unit');
+    await waitFor(() => {
+      expect(unit).toHaveFocus();
+    });
+    for (const label of ['Unit', 'Date', 'Shift type']) {
+      expect(screen.getByLabelText(label)).toHaveAttribute('aria-invalid', 'true');
+      expect(screen.getByLabelText(label)).toHaveAccessibleDescription(
+        'Choose a unit, a date and a shift type.',
+      );
+    }
+    await userEvent.selectOptions(unit, ward.id);
+    await userEvent.click(submit);
+    await waitFor(() => {
+      expect(screen.getByLabelText('Date')).toHaveFocus();
+    });
+    expect(unit).not.toHaveAttribute('aria-invalid');
+    await userEvent.type(screen.getByLabelText('Date'), '2026-11-20');
+    await userEvent.click(submit);
+    await waitFor(() => {
+      expect(screen.getByLabelText('Shift type')).toHaveFocus();
+    });
+    expect(screen.getByLabelText('Minimum rank')).not.toHaveAttribute('aria-invalid');
   });
 
   it('AC-32 shows a refused vacancy in the reader’s words', async () => {
@@ -663,5 +778,21 @@ describe('AC-40 an emergency reassignment', () => {
       await screen.findByText("This shift's cutoff has not been reached: it can still be traded."),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Reassign/ })).not.toBeInTheDocument();
+  });
+
+  it('AC-40 says a missing or malformed shift is not found, and leads back to the shifts', async () => {
+    for (const path of ['/shifts/reassign', '/shifts/reassign?id=nope']) {
+      const seen = as(['shift.reassign'], {});
+      const { unmount } = renderAt(<ReassignScreen />, path);
+      expect(
+        await screen.findByText('This shift does not exist, or it is not yours to see.'),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Back to the shift' })).toHaveAttribute(
+        'href',
+        '/shifts',
+      );
+      expect(seen.some((r) => r.path.startsWith('/api/v1/shifts/'))).toBe(false);
+      unmount();
+    }
   });
 });

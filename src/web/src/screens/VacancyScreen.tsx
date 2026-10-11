@@ -35,6 +35,9 @@ export function VacancyScreen() {
   const [rankId, setRankId] = useState('');
   const [missing, setMissing] = useState(false);
   const ids = { date: useId(), type: useId(), rank: useId(), missing: useId() };
+  const unitField = useRef<HTMLSelectElement>(null);
+  const dateField = useRef<HTMLInputElement>(null);
+  const typeField = useRef<HTMLSelectElement>(null);
   const alert = useRef<HTMLParagraphElement>(null);
   useFocusOnError(post.error, () => alert.current);
   const all = units.data ?? [];
@@ -49,6 +52,15 @@ export function VacancyScreen() {
   const ranks = [...(tracks.data?.find((tr) => tr.id === type?.trackId)?.ranks ?? [])].sort(
     (a, b) => a.level - b.level,
   );
+  // gaps are the fields the missing-fields alert names, each marked
+  // invalid and described by it.
+  const gaps = {
+    unit: missing && unitId === '',
+    date: missing && date === '',
+    type: missing && !type,
+  };
+  const gap = (empty: boolean) =>
+    empty ? { 'aria-invalid': true, 'aria-describedby': ids.missing } : {};
   const error = session.error ?? units.error ?? types.error ?? tracks.error;
   const loading = !error && (session.isPending || units.isPending || types.isPending);
   return (
@@ -70,6 +82,7 @@ export function VacancyScreen() {
             }
             if (unitId === '' || date === '' || !type) {
               setMissing(true);
+              (unitId === '' ? unitField : date === '' ? dateField : typeField).current?.focus();
               return;
             }
             setMissing(false);
@@ -93,13 +106,18 @@ export function VacancyScreen() {
               setRankId('');
             }}
             none={t('vacancy.chooseUnit')}
+            ref={unitField}
+            invalid={gaps.unit}
+            {...(gaps.unit ? { describedBy: ids.missing } : {})}
           />
           <label htmlFor={ids.date} className="font-medium">
             {t('vacancy.date')}
           </label>
           <input
             id={ids.date}
+            ref={dateField}
             type="date"
+            {...gap(gaps.date)}
             value={date}
             onChange={(e) => {
               setDate(e.target.value);
@@ -111,7 +129,9 @@ export function VacancyScreen() {
           </label>
           <select
             id={ids.type}
+            ref={typeField}
             value={type ? typeId : ''}
+            {...gap(gaps.type)}
             onChange={(e) => {
               setTypeId(e.target.value);
               setRankId('');

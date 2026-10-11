@@ -93,7 +93,7 @@ export function ReassignScreen() {
   };
   return (
     <section className="flex flex-col gap-4">
-      <Link href={veinLink(shiftId)} className="self-start underline">
+      <Link href={isID(shiftId) ? veinLink(shiftId) : '/shifts'} className="self-start underline">
         {t('reassign.back')}
       </Link>
       <h1 className="text-xl font-semibold">{t('reassign.title')}</h1>
@@ -192,6 +192,9 @@ export function ReassignScreen() {
             value={reason}
             onChange={(e) => {
               setReason(e.target.value);
+              if (missing === 'reason') {
+                setMissing(null);
+              }
             }}
             className="rounded border border-slate-400 px-2 py-1"
           />

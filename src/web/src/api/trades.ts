@@ -253,6 +253,9 @@ function isReport(x: unknown): x is Report {
   );
 }
 
+// isResult reports whether x reads as one check's result: its rule, side
+// and whether it passed, and its detail, actual, limit and measure, when
+// present, as strings.
 function isResult(x: unknown): boolean {
   return (
     typeof x === 'object' &&
@@ -262,6 +265,16 @@ function isResult(x: unknown): boolean {
     'side' in x &&
     typeof x.side === 'string' &&
     'passed' in x &&
-    typeof x.passed === 'boolean'
+    typeof x.passed === 'boolean' &&
+    optionalString(x, 'detail') &&
+    optionalString(x, 'actual') &&
+    optionalString(x, 'limit') &&
+    optionalString(x, 'measure')
   );
+}
+
+// optionalString reports whether x leaves key out or gives it as a string.
+function optionalString(x: object, key: string): boolean {
+  const value: unknown = Reflect.get(x, key);
+  return value === undefined || typeof value === 'string';
 }

@@ -1,18 +1,26 @@
 'use client';
 
-import { useId } from 'react';
+import { useId, type Ref } from 'react';
 import { withDepth, type Unit } from '../api/admin';
 
 // UnitSelect picks a unit of the tree, each indented by its depth with
 // non-breaking spaces, which an option keeps where it collapses others. With
 // none, it offers an empty choice first, labelled none, whose value is ''.
-export function UnitSelect(props: {
+// When invalid, it says so, described by the element describedBy names.
+// ref is the select, which a form may focus.
+export function UnitSelect({
+  ref,
+  ...props
+}: {
   label: string;
   units: Unit[];
   value: string;
   onChange: (id: string) => void;
   none?: string;
   exclude?: string;
+  invalid?: boolean;
+  describedBy?: string;
+  ref?: Ref<HTMLSelectElement>;
 }) {
   const id = useId();
   return (
@@ -22,7 +30,10 @@ export function UnitSelect(props: {
       </label>
       <select
         id={id}
+        ref={ref}
         value={props.value}
+        aria-invalid={props.invalid || undefined}
+        aria-describedby={props.describedBy}
         className="rounded border border-slate-400 px-3 py-2"
         onChange={(e) => {
           props.onChange(e.target.value);

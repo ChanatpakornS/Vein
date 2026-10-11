@@ -23,7 +23,7 @@ import { RuleReport, type Names } from '../components/RuleReport';
 import { ShiftBadge } from '../components/ShiftBadge';
 import { ShiftTimes } from '../components/ShiftTimes';
 import { useFocusOnError } from '../components/useFocusOnError';
-import { formatDate, formatInstant } from '../i18n/format';
+import { formatDate, formatInstant, isTimeZone } from '../i18n/format';
 
 const button =
   'self-start rounded border border-slate-400 px-4 py-2 disabled:opacity-50 aria-disabled:opacity-50';
@@ -62,7 +62,8 @@ export function DecisionScreen() {
   const units = useUnits();
   const tracks = useTracks();
   const types = useShiftTypes();
-  const zone = useOrg().data?.timeZone ?? '';
+  const org = useOrg();
+  const zone = org.data?.timeZone ?? '';
   const approve = useApprove();
   const reject = useReject();
   const busy = approve.isPending || reject.isPending;
@@ -130,7 +131,7 @@ export function DecisionScreen() {
       ) : (
         // After a decision, the reload may no longer be the approver's to
         // see; the status line says what happened instead.
-        !done && <ErrorMessage error={decision.error ?? units.error ?? types.error} />
+        !done && <ErrorMessage error={decision.error ?? units.error ?? types.error ?? org.error} />
       )}
       {decision.isPending && decision.fetchStatus !== 'idle' && (
         <p role="status">{t('app.loading')}</p>
@@ -140,7 +141,12 @@ export function DecisionScreen() {
       </p>
       <ErrorMessage error={error} ref={alert} {...(failed ? {} : { scope: 'trade.noReport' })} />
       {failed && <RuleReport report={failed} names={names} theirs />}
-      {d && zone && (
+      {d && org.data && !isTimeZone(zone) && (
+        <p role="alert" className="text-red-700">
+          {t('roster.badZone', { zone })}
+        </p>
+      )}
+      {d && isTimeZone(zone) && (
         <>
           <p className="flex flex-wrap items-center gap-2">
             <span className="font-medium">{formatDate(d.shift.date, i18n.language)}</span>
@@ -243,6 +249,7 @@ function RequestDecision({
             value={reason}
             onChange={(e) => {
               setReason(e.target.value);
+              setMissing(false);
             }}
             className="rounded border border-slate-400 px-2 py-1"
           />
