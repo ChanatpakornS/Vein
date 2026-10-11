@@ -16,6 +16,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
+	"github.com/ChanatpakornS/Vein/src/server/internal/rosterexport"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rosterimport"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rules"
 	"github.com/ChanatpakornS/Vein/src/server/internal/shifttype"
@@ -152,6 +153,7 @@ var refusals = []refusal{
 	{trade.ErrOverrideRequired, &apiError{status: http.StatusConflict, code: "override_required"}},
 	{trade.ErrOverrideNotAllowed, &apiError{status: http.StatusForbidden, code: "override_not_allowed"}},
 	{trade.ErrNotPublished, &apiError{status: http.StatusConflict, code: "roster_not_published"}},
+	{rosterexport.ErrNotPublished, &apiError{status: http.StatusConflict, code: "roster_not_published"}},
 	{trade.ErrTypeElsewhere, &apiError{status: http.StatusUnprocessableEntity, code: "shift_type_not_here"}},
 	{trade.ErrNotUrgent, &apiError{status: http.StatusConflict, code: "not_urgent"}},
 	{trade.ErrStarted, &apiError{status: http.StatusConflict, code: "shift_started"}},

@@ -503,6 +503,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/units/{id}/rosters/{month}/export': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A unit's published roster for a month as an .xlsx file (AC-51): a title line, a header, and one line per shift by date and start, with its code, shift, start and end times, the staff ID and name of the person who holds it after every approved trade and reassignment (a vacancy's holder reads Vacancy), the name of the person the roster gave it to, and whether it was traded. ?lang=th or en picks the file's language, the organisation's default language otherwise. Needs roster.manage at the unit (403 forbidden); a unit that is not the organisation's or a month without a roster answers 404 not_found, a Draft 409 roster_not_published, and a month that is not YYYY-MM from 2000 to 2099, 422 month_invalid. */
+    get: operations['exportRoster'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/shifts/{id}': {
     parameters: {
       query?: never;
@@ -2816,6 +2833,36 @@ export interface operations {
       401: components['responses']['Error'];
       403: components['responses']['Error'];
       404: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  exportRoster: {
+    parameters: {
+      query?: {
+        lang?: 'th' | 'en';
+      };
+      header?: never;
+      path: {
+        id: string;
+        month: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The export */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RosterTemplate'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
       422: components['responses']['Error'];
     };
   };

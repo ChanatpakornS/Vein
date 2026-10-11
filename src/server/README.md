@@ -280,6 +280,7 @@ With Docker, `docker compose down -v` resets everything.
 | `internal/staffimport` | Reading an `.xlsx` staff list and matching its tracks, ranks and units |
 | `internal/roster` | Rosters and shifts: months, shift times in the organisation's time zone, the checks a shift passes, and what an import does |
 | `internal/rosterimport` | Reading an `.xlsx` roster and matching its staff IDs and codes; writing the month's template |
+| `internal/rosterexport` | Writing a published month's roster as an `.xlsx` file, each shift with its holder after trades (AC-51) |
 | `internal/notice` | The in-app notices a person gets |
 | `internal/shifttype` | Shift types and which one a roster code means at a unit |
 | `internal/auth` | Password and code hashing, credentials, sessions |
