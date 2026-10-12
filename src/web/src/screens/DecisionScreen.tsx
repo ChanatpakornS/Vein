@@ -26,7 +26,7 @@ import { useFocusOnError } from '../components/useFocusOnError';
 import { formatDate, formatInstant, isTimeZone } from '../i18n/format';
 
 const button =
-  'self-start rounded border border-slate-400 px-4 py-2 disabled:opacity-50 aria-disabled:opacity-50';
+  'self-start rounded border border-input px-4 py-2 disabled:opacity-50 aria-disabled:opacity-50';
 
 // maxReason is the API's limit on a decision's reason.
 const maxReason = 500;
@@ -142,7 +142,7 @@ export function DecisionScreen() {
       <ErrorMessage error={error} ref={alert} {...(failed ? {} : { scope: 'trade.noReport' })} />
       {failed && <RuleReport report={failed} names={names} theirs />}
       {d && org.data && !isTimeZone(zone) && (
-        <p role="alert" className="text-red-700">
+        <p role="alert" className="text-danger">
           {t('roster.badZone', { zone })}
         </p>
       )}
@@ -167,7 +167,7 @@ export function DecisionScreen() {
           {d.listing.reason && (
             <p className="text-sm">{t('trade.because', { reason: d.listing.reason })}</p>
           )}
-          <p className="text-sm text-slate-600">
+          <p className="text-sm text-muted-foreground">
             {t('trade.cutoff', { at: formatInstant(d.cutoffAt, zone, i18n.language) })}
           </p>
           <p>{t(`trade.state.${d.listing.state}`)}</p>
@@ -257,10 +257,10 @@ function RequestDecision({
               setReason(e.target.value);
               setMissing(false);
             }}
-            className="rounded border border-slate-400 px-2 py-1"
+            className="rounded border border-input px-2 py-1"
           />
           {missing && (
-            <p id={ids.missing} role="alert" className="text-red-700">
+            <p id={ids.missing} role="alert" className="text-danger">
               {t('error.reason_required')}
             </p>
           )}

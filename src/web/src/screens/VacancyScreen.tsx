@@ -12,7 +12,7 @@ import { ErrorMessage } from '../components/ErrorMessage';
 import { UnitSelect } from '../components/UnitSelect';
 import { useFocusOnError } from '../components/useFocusOnError';
 
-const field = 'rounded border border-slate-400 px-3 py-2';
+const field = 'rounded border border-input px-3 py-2';
 
 // VacancyScreen posts an unassigned shift (AC-32): a unit where the person
 // may post one, its date, a shift type that applies there, and its minimum
@@ -168,7 +168,7 @@ export function VacancyScreen() {
             ))}
           </select>
           {missing && (
-            <p id={ids.missing} role="alert" className="text-red-700">
+            <p id={ids.missing} role="alert" className="text-danger">
               {t('vacancy.missing')}
             </p>
           )}
@@ -176,7 +176,7 @@ export function VacancyScreen() {
           <button
             type="submit"
             disabled={post.isPending}
-            className="self-start rounded border border-slate-400 px-4 py-2 disabled:opacity-50"
+            className="self-start rounded border border-input px-4 py-2 disabled:opacity-50"
           >
             {t('vacancy.post')}
           </button>

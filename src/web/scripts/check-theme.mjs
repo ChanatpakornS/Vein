@@ -1,14 +1,18 @@
-// Checks the theme in app/globals.css for contrast: every pair of colour
-// roles the components put together, text on its background, a control's
-// border and the focus ring on theirs, against WCAG 2.2 AA (4.5:1 for
-// text, 3:1 for the rest). A role names a palette step, var(--color-…),
-// which this resolves down to a hex colour. Prints each pair and exits 1,
-// naming the pairs that fail, when any does, or when a role cannot be read,
-// so a new CI palette cannot ship unreadable.
-import { readFile } from 'node:fs/promises';
+// Checks the theme in app/theme.css, the hospital's design tokens, two ways.
+// Contrast: every pair of colour roles the components put together, text
+// on its background, a control's border and the focus ring on theirs,
+// against WCAG 2.2 AA (4.5:1 for text, 3:1 for the rest). A role names a
+// palette step, var(--color-…), which this resolves down to a hex colour.
+// Reach: no screen names a colour that is not a role, so a hospital's
+// palette reaches every screen. Prints each pair and exits 1, naming what
+// fails, when a pair is below AA, a role cannot be read or a file names
+// another colour, so a new CI cannot ship unreadable or half applied.
+import { readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const css = await readFile(fileURLToPath(new URL('../app/globals.css', import.meta.url)), 'utf8');
+const root = fileURLToPath(new URL('..', import.meta.url));
+const css = await readFile(join(root, 'app/theme.css'), 'utf8');
 
 const vars = new Map();
 for (const [, name, value] of css.matchAll(/--color-([\w-]+):\s*([^;]+);/g)) {
@@ -52,6 +56,7 @@ const pairs = [
   ['foreground', 'background', text],
   ['foreground', 'surface', text],
   ['foreground', 'muted', text],
+  ['foreground', 'accent', text],
   ['muted-foreground', 'background', text],
   ['muted-foreground', 'surface', text],
   ['muted-foreground', 'muted', text],
@@ -94,4 +99,35 @@ for (const [fg, bg, min] of pairs) {
   if (ok) console.log(line);
   else console.error(line);
 }
+
+// A colour class that is not a role: one of Tailwind's colours, which
+// theme.css turns off, so the class would draw nothing (bg-slate-800,
+// text-white), or a palette step, which a hospital's new palette would
+// leave out of the roles' checks (bg-primary-700).
+const tailwind =
+  'slate|gray|zinc|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|black|white';
+const step = 'primary|secondary|neutral|danger|warning|success';
+const offRole = new RegExp(
+  `(?<![\\w-])(?:bg|text|border(?:-[trblxyse])?|ring(?:-offset)?|outline|divide|fill|stroke|from|via|to|decoration|placeholder|accent|caret|shadow)-(?:(?:${tailwind})(?:-\\d+)?|(?:${step})-\\d+)(?:/\\d+)?(?![\\w-])`,
+  'g',
+);
+
+let reached = true;
+for (const dir of ['app', 'src']) {
+  for (const entry of await readdir(join(root, dir), { recursive: true })) {
+    if (!/\.tsx?$/.test(entry)) continue;
+    const file = join(dir, entry);
+    const lines = (await readFile(join(root, file), 'utf8')).split('\n');
+    lines.forEach((line, i) => {
+      for (const [found] of line.matchAll(offRole)) {
+        console.error(
+          `FAIL ${file}:${String(i + 1)} uses ${found}: use a colour role from app/theme.css`,
+        );
+        reached = false;
+      }
+    });
+  }
+}
+if (reached) console.log('ok   every screen uses the colour roles');
+failed ||= !reached;
 process.exit(failed ? 1 : 0);

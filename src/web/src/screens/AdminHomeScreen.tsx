@@ -30,19 +30,19 @@ export function AdminHomeScreen() {
         {steps.map((s, i) => (
           <li
             key={s.step}
-            className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-300 p-3"
+            className="flex flex-wrap items-center justify-between gap-2 rounded border border-border p-3"
           >
             <Link href={stepPages[s.step]} className="font-medium underline">
               {i + 1}. {t(`admin.steps.${s.step}`)}
             </Link>
             <span className="flex items-center gap-2">
-              <span className={s.done ? 'text-green-800' : 'text-slate-600'}>
+              <span className={s.done ? 'text-success' : 'text-muted-foreground'}>
                 {t(s.done ? 'admin.done' : 'admin.open')}
               </span>
               <button
                 type="button"
                 disabled={mark.isPending}
-                className="rounded border border-slate-400 px-3 py-1"
+                className="rounded border border-input px-3 py-1"
                 onClick={() => {
                   mark.mutate({ step: s.step, done: !s.done });
                 }}

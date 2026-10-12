@@ -1,110 +1,11 @@
 @import 'tailwindcss';
+@import './theme.css';
 
 /*
- * Vein's theme, in two layers. See .claude/skills/frontend-design/SKILL.md.
- *
- * 1. Palette: the hospital's corporate identity (CI) as colour scales, 50
- *    (lightest) to 950 (darkest): primary, secondary and neutral, plus the
- *    status colours. Rebranding is replacing these values, nothing else;
- *    bg-primary-600 and the like exist, but components do not use them.
- * 2. Roles: what each colour is for (background, foreground, primary,
- *    border …), each a step of the palette. Components use only these:
- *    bg-primary, text-muted-foreground, border-border, never bg-slate-800
- *    or bg-primary-700. The names follow shadcn/ui's.
- *
- * `pnpm check:theme` (part of `pnpm build`) checks every text pair the
- * roles make for WCAG AA, so a new CI cannot ship unreadable: 4.5:1 for
- * text, 3:1 for control borders and the focus ring. Saturated colour is
- * for meaning (primary actions, danger, warning, success), kept apart from
- * the shift types' own colours, which carry the roster's meaning.
+ * The base styles. The design tokens, the hospital's colours, corners and
+ * typeface, are in theme.css: change them there, not here. See
+ * .claude/skills/frontend-design/SKILL.md.
  */
-@theme {
-  --font-sans:
-    var(--font-latin), var(--font-thai), 'Noto Sans Thai', 'Leelawadee UI', Tahoma, system-ui,
-    sans-serif;
-
-  /* 1. Palette: the CI. Primary is teal, secondary blue, neutral a cool
-   * grey tinted toward them. */
-  --color-primary-50: #f0fdfa;
-  --color-primary-100: #ccfbf1;
-  --color-primary-200: #99f6e4;
-  --color-primary-300: #5eead4;
-  --color-primary-400: #2dd4bf;
-  --color-primary-500: #14b8a6;
-  --color-primary-600: #0d9488;
-  --color-primary-700: #0f766e;
-  --color-primary-800: #115e59;
-  --color-primary-900: #134e4a;
-  --color-primary-950: #042f2e;
-
-  --color-secondary-50: #eff6ff;
-  --color-secondary-100: #dbeafe;
-  --color-secondary-200: #bfdbfe;
-  --color-secondary-300: #93c5fd;
-  --color-secondary-400: #60a5fa;
-  --color-secondary-500: #3b82f6;
-  --color-secondary-600: #2563eb;
-  --color-secondary-700: #1d4ed8;
-  --color-secondary-800: #1e40af;
-  --color-secondary-900: #1e3a8a;
-  --color-secondary-950: #172554;
-
-  --color-neutral-50: #f5f7f8;
-  --color-neutral-100: #eef2f4;
-  --color-neutral-200: #d5dde3;
-  --color-neutral-300: #b4c0c9;
-  --color-neutral-400: #8a9aa6;
-  --color-neutral-500: #768794;
-  --color-neutral-600: #5d6e7b;
-  --color-neutral-700: #4b5b68;
-  --color-neutral-800: #2f3d48;
-  --color-neutral-900: #14212b;
-  --color-neutral-950: #0b141b;
-
-  --color-white: #ffffff;
-  --color-danger-50: #fdf0ee;
-  --color-danger-700: #b42318;
-  --color-warning-50: #fff6e5;
-  --color-warning-800: #8a4b00;
-  --color-success-50: #ecf7ef;
-  --color-success-800: #1d6b3a;
-
-  /* 2. Roles: what components use. */
-  --color-background: var(--color-neutral-50);
-  --color-surface: var(--color-white);
-  --color-foreground: var(--color-neutral-900);
-  --color-muted: var(--color-neutral-100);
-  --color-muted-foreground: var(--color-neutral-700);
-  --color-border: var(--color-neutral-200);
-  --color-input: var(--color-neutral-500);
-  --color-ring: var(--color-primary-700);
-
-  --color-primary: var(--color-primary-700);
-  --color-primary-hover: var(--color-primary-800);
-  --color-primary-foreground: var(--color-white);
-  --color-accent: var(--color-primary-50);
-  --color-accent-foreground: var(--color-primary-800);
-
-  --color-secondary: var(--color-secondary-700);
-  --color-secondary-hover: var(--color-secondary-800);
-  --color-secondary-foreground: var(--color-white);
-  --color-secondary-soft: var(--color-secondary-50);
-  --color-secondary-soft-foreground: var(--color-secondary-800);
-
-  --color-danger: var(--color-danger-700);
-  --color-danger-foreground: var(--color-white);
-  --color-danger-soft: var(--color-danger-50);
-  --color-warning: var(--color-warning-800);
-  --color-warning-soft: var(--color-warning-50);
-  --color-success: var(--color-success-800);
-  --color-success-soft: var(--color-success-50);
-
-  --radius-control: 0.5rem;
-  --radius-card: 0.75rem;
-
-  --shadow-card: 0 1px 2px rgb(20 33 43 / 0.06), 0 1px 1px rgb(20 33 43 / 0.04);
-}
-
 @layer base {
   html {
     color-scheme: light;

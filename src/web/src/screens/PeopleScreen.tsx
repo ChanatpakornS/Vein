@@ -87,7 +87,7 @@ export function PeopleScreen() {
                       <button
                         type="button"
                         aria-expanded={open === p.id}
-                        className="rounded border border-slate-400 px-3 py-1"
+                        className="rounded border border-input px-3 py-1"
                         onClick={() => {
                           setOpen(open === p.id ? null : p.id);
                         }}
@@ -98,7 +98,7 @@ export function PeopleScreen() {
                         <button
                           type="button"
                           disabled={setActive.isPending}
-                          className="rounded border border-slate-400 px-3 py-1"
+                          className="rounded border border-input px-3 py-1"
                           onClick={() => {
                             setActive.mutate({ id: p.id, active: !p.active });
                           }}
@@ -179,7 +179,7 @@ function ImportForm() {
     t(i18n.exists(`${prefix}.${key}`) ? `${prefix}.${key}` : `${prefix}.other`);
   return (
     <form
-      className="flex flex-col gap-3 rounded border border-slate-300 p-3"
+      className="flex flex-col gap-3 rounded border border-border p-3"
       onSubmit={(e) => {
         e.preventDefault();
         if (file && !tooLarge) {
@@ -188,7 +188,7 @@ function ImportForm() {
       }}
     >
       <h2 className="font-semibold">{t('people.import')}</h2>
-      <p className="text-sm text-slate-600">{t('people.importHint')}</p>
+      <p className="text-sm text-muted-foreground">{t('people.importHint')}</p>
       <label htmlFor={fileId} className="font-medium">
         {t('people.file')}
       </label>
@@ -203,13 +203,13 @@ function ImportForm() {
         }}
       />
       {tooLarge && (
-        <p className="text-red-700">
+        <p className="text-danger">
           {t('people.fileTooLarge', { mb: Math.floor(maxImportFileBytes / 1_000_000) })}
         </p>
       )}
       <ErrorMessage error={error} />
       {shown.length > 0 && (
-        <ul className="list-disc pl-6 text-red-700">
+        <ul className="list-disc pl-6 text-danger">
           {shown.map((p, i) => (
             <li key={`${String(i)}-${String(p.line)}-${p.column}-${p.code}`}>
               {t('people.problem', {
@@ -222,17 +222,17 @@ function ImportForm() {
         </ul>
       )}
       {count > shown.length && shown.length > 0 && (
-        <p className="text-red-700">{t('people.moreProblems', { count: count - shown.length })}</p>
+        <p className="text-danger">{t('people.moreProblems', { count: count - shown.length })}</p>
       )}
       {importPeople.data && (
-        <p role="status" className="text-green-800">
+        <p role="status" className="text-success">
           {t('people.imported', importPeople.data)}
         </p>
       )}
       <button
         type="submit"
         disabled={!file || tooLarge || importPeople.isPending}
-        className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
+        className="self-start rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
       >
         {t('people.importSubmit')}
       </button>
@@ -279,7 +279,7 @@ function PersonPanel(props: { person: PersonDetail; units: Unit[]; onClose: () =
     }
   };
   return (
-    <section className="flex flex-col gap-3 rounded border border-slate-300 p-3">
+    <section className="flex flex-col gap-3 rounded border border-border p-3">
       <h2 ref={heading} tabIndex={-1} className="font-semibold">
         {person.erased ? t('people.erasedName') : person.name}
       </h2>
@@ -292,7 +292,7 @@ function PersonPanel(props: { person: PersonDetail; units: Unit[]; onClose: () =
             <button
               type="button"
               disabled={remove.isPending}
-              className="rounded border border-slate-400 px-3 py-1"
+              className="rounded border border-input px-3 py-1"
               onClick={() => {
                 clearOthers(remove);
                 remove.mutate({ id: person.id, unitId: id });
@@ -314,7 +314,7 @@ function PersonPanel(props: { person: PersonDetail; units: Unit[]; onClose: () =
       <button
         type="button"
         disabled={!unitId || add.isPending}
-        className="self-start rounded border border-slate-400 px-3 py-1"
+        className="self-start rounded border border-input px-3 py-1"
         onClick={() => {
           clearOthers(add);
           add.mutate(
@@ -334,7 +334,7 @@ function PersonPanel(props: { person: PersonDetail; units: Unit[]; onClose: () =
         <button
           type="button"
           disabled={invite.isPending}
-          className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
+          className="self-start rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
           onClick={() => {
             clearOthers(invite);
             invite.mutate(person.id, {
@@ -365,7 +365,7 @@ function PersonPanel(props: { person: PersonDetail; units: Unit[]; onClose: () =
       <PersonData person={person} />
       <button
         type="button"
-        className="self-start rounded border border-slate-400 px-3 py-1"
+        className="self-start rounded border border-input px-3 py-1"
         onClick={props.onClose}
       >
         {t('people.close')}

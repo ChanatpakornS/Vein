@@ -1,6 +1,6 @@
 import { test } from '@playwright/test';
 import { serveExport } from '../e2e/export';
-import { api, date, shift } from './fixture';
+import { api, date, shift, ward } from './fixture';
 
 // Screenshots of each screen at a 360 px phone and a 1280 px desktop, in
 // Thai, against the mocked API, for reviewing a visual change: `pnpm shots`
@@ -16,6 +16,10 @@ const screens: [string, string][] = [
   ['shifts-unit', `/shifts?date=${date}&tab=unit`],
   ['shift-detail', `/shifts/detail?id=${shift.id}`],
   ['admin', '/admin'],
+  ['people', '/admin/people'],
+  ['settings', '/admin/settings'],
+  ['roster', `/roster?unit=${ward.id}&month=2026-11`],
+  ['link-line', '/link-line'],
 ];
 
 for (const [name, path] of screens) {

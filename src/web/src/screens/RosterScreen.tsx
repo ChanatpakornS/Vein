@@ -95,7 +95,7 @@ export function RosterScreen() {
           <button
             type="button"
             disabled={!isMonth(before)}
-            className="rounded border border-slate-400 px-3 py-1 disabled:opacity-50"
+            className="rounded border border-input px-3 py-1 disabled:opacity-50"
             onClick={() => {
               setParams({ month: before });
             }}
@@ -106,7 +106,7 @@ export function RosterScreen() {
           <button
             type="button"
             disabled={!isMonth(after)}
-            className="rounded border border-slate-400 px-3 py-1 disabled:opacity-50"
+            className="rounded border border-input px-3 py-1 disabled:opacity-50"
             onClick={() => {
               setParams({ month: after });
             }}
@@ -116,7 +116,7 @@ export function RosterScreen() {
         </nav>
       )}
       {badZone && (
-        <p role="alert" className="text-red-700">
+        <p role="alert" className="text-danger">
           {t('roster.badZone', { zone })}
         </p>
       )}
@@ -170,7 +170,7 @@ function RosterView({
   const zone = roster.timeZone;
   if (!isTimeZone(zone)) {
     return (
-      <p role="alert" className="text-red-700">
+      <p role="alert" className="text-danger">
         {t('roster.badZone', { zone })}
       </p>
     );
@@ -251,7 +251,7 @@ function RosterView({
             </caption>
             <thead>
               <tr>
-                <th scope="col" className="sticky left-0 bg-white px-2 text-left">
+                <th scope="col" className="sticky left-0 bg-surface px-2 text-left">
                   {t('roster.person')}
                 </th>
                 {days.map((d) => (
@@ -263,8 +263,8 @@ function RosterView({
             </thead>
             <tbody>
               {roster.people.map((p) => (
-                <tr key={p.id} className="border-t border-slate-200">
-                  <th scope="row" className="sticky left-0 bg-white px-2 text-left font-normal">
+                <tr key={p.id} className="border-t border-border">
+                  <th scope="row" className="sticky left-0 bg-surface px-2 text-left font-normal">
                     {p.name}
                   </th>
                   {days.map((d) => {
@@ -284,7 +284,7 @@ function RosterView({
                               codes,
                             })}
                             aria-pressed={picked?.personId === p.id && picked.date === date}
-                            className="min-h-8 w-full rounded aria-pressed:bg-slate-200"
+                            className="min-h-8 w-full rounded aria-pressed:bg-accent"
                             onClick={() => {
                               setPicked({ personId: p.id, date });
                             }}
@@ -340,10 +340,10 @@ function PublishBar({
   const staleError = error instanceof ApiError && error.code === 'roster_stale';
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-sm text-slate-600">{t('roster.publishHint')}</p>
+      <p className="text-sm text-muted-foreground">{t('roster.publishHint')}</p>
       {staleError ? (
         stale && (
-          <p role="alert" className="text-red-700">
+          <p role="alert" className="text-danger">
             {t('roster.publishStale')}
           </p>
         )
@@ -353,7 +353,7 @@ function PublishBar({
       <button
         type="button"
         disabled={pending}
-        className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
+        className="self-start rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
         onClick={onPublish}
       >
         {t('roster.publish')}

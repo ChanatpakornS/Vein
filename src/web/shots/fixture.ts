@@ -2,9 +2,10 @@ import type { Api } from '../e2e/export';
 
 // The mocked API the screenshots are taken against: the phone checks'
 // long Thai names (e2e/phone.spec.ts), with the person allowed to manage the
-// organisation so the dashboard and admin home show everything.
+// organisation, its people and the ward's roster, so the dashboard and the
+// setup screens show everything.
 
-const ward = {
+export const ward = {
   id: '00000000-0000-4000-8000-000000000003',
   parentId: '00000000-0000-4000-8000-000000000002',
   name: 'หอผู้ป่วยอายุรกรรมหญิงชั้นห้าตึกเฉลิมพระเกียรติ',
@@ -62,7 +63,18 @@ export const api: Api = {
     passwordSet: true,
     lineLinked: false,
     lineAvailable: true,
-    grants: [{ unitId: ward.id, permissions: ['org.manage', 'trade.approve'] }],
+    grants: [
+      {
+        unitId: ward.id,
+        permissions: [
+          'org.manage',
+          'trade.approve',
+          'roster.view',
+          'roster.manage',
+          'people.manage',
+        ],
+      },
+    ],
     units: [ward.id],
   },
   'GET /api/v1/org': {
@@ -212,4 +224,56 @@ api[`GET /api/v1/shifts/${shift.id}/trade`] = {
       report: { outcome: 'pass', results: [] },
     },
   ],
+};
+
+// The setup screens: the ward's published November, its people, one of
+// them inactive, and the hospital's settings with LINE not yet connected.
+const leaver = {
+  id: '00000000-0000-4000-8000-000000000031',
+  staffId: 'N0001',
+  name: 'กาญจนาภรณ์ ศรีสุวรรณวิไลวงศ์',
+  trackId: nursing.id,
+  rankId: nursing.ranks[0]?.id ?? '',
+  homeUnitId: ward.id,
+  secondaryUnitIds: [],
+  active: false,
+  erased: false,
+};
+api['GET /api/v1/people'] = [{ ...leaver, ...me, active: true }, leaver];
+api[`GET /api/v1/units/${ward.id}/rosters/2026-11`] = {
+  id: '00000000-0000-4000-8000-000000000050',
+  unitId: ward.id,
+  month: '2026-11',
+  status: 'published',
+  revision: 3,
+  publishedAt: '2026-10-20T10:00:00+07:00',
+  timeZone: 'Asia/Bangkok',
+  canManage: true,
+  people: [
+    {
+      id: me.id,
+      staffId: me.staffId,
+      name: me.name,
+      trackId: nursing.id,
+      rankId: nursing.ranks[0]?.id ?? '',
+      member: true,
+    },
+  ],
+  shifts: [
+    {
+      id: shift.id,
+      date,
+      shiftTypeId: night.id,
+      holderId: me.id,
+      minRankId: shift.minRankId,
+      startsAt: shift.startsAt,
+      endsAt: shift.endsAt,
+      traded: false,
+    },
+  ],
+};
+api['GET /api/v1/settings'] = {
+  tradeCutoffHours: 48,
+  defaultLanguage: 'th',
+  line: { connected: false },
 };

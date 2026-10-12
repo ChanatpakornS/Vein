@@ -82,7 +82,7 @@ export function ShiftEditor({
   return (
     <section
       aria-labelledby={headingId}
-      className="flex flex-col gap-2 rounded border border-slate-300 p-3"
+      className="flex flex-col gap-2 rounded border border-border p-3"
     >
       <h2 id={headingId} ref={heading} tabIndex={-1} className="font-semibold">
         {t('roster.editorTitle', { name: person.name, date: formatDate(date, lng) })}
@@ -159,7 +159,7 @@ export function ShiftEditor({
               <button
                 ref={add}
                 type="button"
-                className="self-start rounded border border-slate-400 px-3 py-1"
+                className="self-start rounded border border-input px-3 py-1"
                 onClick={() => {
                   open('new');
                 }}
@@ -293,7 +293,7 @@ function ShiftForm({
       <select
         id={ids.day}
         value={day}
-        className="rounded border border-slate-400 px-3 py-2"
+        className="rounded border border-input px-3 py-2"
         onChange={(e) => {
           change(setDay)(e.target.value);
         }}
@@ -308,7 +308,7 @@ function ShiftForm({
       <select
         id={ids.holder}
         value={holderId}
-        className="rounded border border-slate-400 px-3 py-2"
+        className="rounded border border-input px-3 py-2"
         onChange={(e) => {
           change(setHolderId)(e.target.value);
         }}
@@ -329,7 +329,7 @@ function ShiftForm({
           <select
             id={ids.type}
             value={chosenType}
-            className="rounded border border-slate-400 px-3 py-2"
+            className="rounded border border-input px-3 py-2"
             onChange={(e) => {
               change(setTypeId)(e.target.value);
             }}
@@ -345,7 +345,7 @@ function ShiftForm({
           <select
             id={ids.rank}
             value={chosenRank}
-            className="rounded border border-slate-400 px-3 py-2"
+            className="rounded border border-input px-3 py-2"
             onChange={(e) => {
               change(setMinRankId)(e.target.value);
             }}
@@ -361,7 +361,7 @@ function ShiftForm({
           <button
             type="submit"
             disabled={working}
-            className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
+            className="self-start rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
           >
             {t('roster.save')}
           </button>

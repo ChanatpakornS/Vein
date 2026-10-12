@@ -9,8 +9,9 @@ export const metadata: Metadata = { title: 'Vein' };
 
 // The app's typeface is IBM Plex Sans Thai, served from the export itself
 // (font-src 'self'). Its Latin and Thai halves are separate files, so a
-// page loads only the half its text uses: globals.css names Latin first,
-// and a Thai letter, which the Latin file lacks, falls through to Thai.
+// page loads only the half its text uses: theme.css names Latin first,
+// and a Thai letter, which the Latin file lacks, falls through to Thai. A
+// hospital that wants another typeface changes these (THEMING.md).
 const latin = localFont({
   src: [
     { path: './fonts/ibm-plex-sans-thai-latin-400.woff2', weight: '400' },

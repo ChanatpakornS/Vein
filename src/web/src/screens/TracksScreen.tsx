@@ -23,7 +23,7 @@ export function TracksScreen() {
       <ErrorMessage error={tracks.error} />
       {tracks.data?.length === 0 && <p>{t('tracks.empty')}</p>}
       {tracks.data?.map((track) => (
-        <section key={track.id} className="rounded border border-slate-300 p-3">
+        <section key={track.id} className="rounded border border-border p-3">
           <h2 className="font-semibold">{track.name}</h2>
           <ol className="list-decimal pl-6">
             {track.ranks.map((r) => (
@@ -33,7 +33,7 @@ export function TracksScreen() {
         </section>
       ))}
       <form
-        className="flex flex-col gap-3 rounded border border-slate-300 p-3"
+        className="flex flex-col gap-3 rounded border border-border p-3"
         onSubmit={(e) => {
           e.preventDefault();
           const list = ranks
@@ -61,7 +61,7 @@ export function TracksScreen() {
           value={ranks}
           rows={5}
           required
-          className="rounded border border-slate-400 px-3 py-2"
+          className="rounded border border-input px-3 py-2"
           onChange={(e) => {
             setRanks(e.target.value);
           }}
@@ -70,7 +70,7 @@ export function TracksScreen() {
         <button
           type="submit"
           disabled={add.isPending}
-          className="self-start rounded bg-slate-800 px-4 py-2 text-white"
+          className="self-start rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover"
         >
           {t('tracks.addSubmit')}
         </button>

@@ -16,7 +16,7 @@ import { useFocusOnError } from '../components/useFocusOnError';
 import { formatDate, isTimeZone } from '../i18n/format';
 
 const button =
-  'self-start rounded border border-slate-400 px-4 py-2 disabled:opacity-50 aria-disabled:opacity-50';
+  'self-start rounded border border-input px-4 py-2 disabled:opacity-50 aria-disabled:opacity-50';
 
 // maxReason is the API's limit on a reassignment's reason.
 const maxReason = 500;
@@ -187,7 +187,7 @@ export function ReassignScreen() {
             ))}
           </fieldset>
           {missing === 'person' && (
-            <p role="alert" className="text-red-700">
+            <p role="alert" className="text-danger">
               {t('reassign.choosePerson')}
             </p>
           )}
@@ -208,10 +208,10 @@ export function ReassignScreen() {
                 setMissing(null);
               }
             }}
-            className="rounded border border-slate-400 px-2 py-1"
+            className="rounded border border-input px-2 py-1"
           />
           {missing === 'reason' && (
-            <p id={ids.missing} role="alert" className="text-red-700">
+            <p id={ids.missing} role="alert" className="text-danger">
               {t('error.reason_required')}
             </p>
           )}

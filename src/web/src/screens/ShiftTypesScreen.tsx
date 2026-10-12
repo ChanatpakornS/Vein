@@ -65,7 +65,7 @@ export function ShiftTypesScreen() {
               <td>
                 <button
                   type="button"
-                  className="rounded border border-slate-400 px-3 py-1"
+                  className="rounded border border-input px-3 py-1"
                   onClick={() => {
                     setEditingId(st.id ?? null);
                   }}
@@ -143,7 +143,7 @@ function ShiftTypeForm(props: {
   };
   return (
     <form
-      className="flex flex-col gap-3 rounded border border-slate-300 p-3"
+      className="flex flex-col gap-3 rounded border border-border p-3"
       onSubmit={(e) => {
         e.preventDefault();
         save.mutate(form, { onSuccess: props.onDone });
@@ -176,7 +176,7 @@ function ShiftTypeForm(props: {
         type="time"
         required
         value={form.start}
-        className="rounded border border-slate-400 px-3 py-2"
+        className="rounded border border-input px-3 py-2"
         onChange={(e) => {
           set({ start: e.target.value });
         }}
@@ -191,7 +191,7 @@ function ShiftTypeForm(props: {
         max={1440}
         required
         value={Number.isNaN(form.lengthMinutes) ? '' : form.lengthMinutes}
-        className="rounded border border-slate-400 px-3 py-2"
+        className="rounded border border-input px-3 py-2"
         onChange={(e) => {
           set({ lengthMinutes: e.target.valueAsNumber });
         }}
@@ -214,7 +214,7 @@ function ShiftTypeForm(props: {
       <select
         id={ids.track}
         value={form.trackId}
-        className="rounded border border-slate-400 px-3 py-2"
+        className="rounded border border-input px-3 py-2"
         onChange={(e) => {
           set({ trackId: e.target.value });
         }}
@@ -243,14 +243,14 @@ function ShiftTypeForm(props: {
         <button
           type="submit"
           disabled={save.isPending}
-          className="rounded bg-slate-800 px-4 py-2 text-white"
+          className="rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover"
         >
           {t('shiftTypes.save')}
         </button>
         {props.type && (
           <button
             type="button"
-            className="rounded border border-slate-400 px-4 py-2"
+            className="rounded border border-input px-4 py-2"
             onClick={props.onDone}
           >
             {t('shiftTypes.cancel')}

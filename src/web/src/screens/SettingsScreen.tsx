@@ -63,7 +63,7 @@ export function SettingsScreen() {
     <AdminPage title={t('settings.title')}>
       {settings.isPending && <p>{t('app.loading')}</p>}
       {forbidden ? <p>{t('settings.forbidden')}</p> : <ErrorMessage error={settings.error} />}
-      <p role="status" className="text-green-800">
+      <p role="status" className="text-success">
         {done}
       </p>
       {settings.data && (
@@ -119,7 +119,7 @@ function GeneralForm(props: {
   };
   return (
     <form
-      className="flex flex-col gap-3 rounded border border-slate-300 p-3"
+      className="flex flex-col gap-3 rounded border border-border p-3"
       onSubmit={(e) => {
         e.preventDefault();
         props.onAct();
@@ -139,7 +139,7 @@ function GeneralForm(props: {
         step={1}
         required
         value={cutoff}
-        className="rounded border border-slate-400 px-3 py-2"
+        className="rounded border border-input px-3 py-2"
         onChange={(e) => {
           setCutoff(e.target.value);
           forget();
@@ -151,7 +151,7 @@ function GeneralForm(props: {
       <select
         id={ids.language}
         value={language}
-        className="rounded border border-slate-400 px-3 py-2"
+        className="rounded border border-input px-3 py-2"
         onChange={(e) => {
           setLanguage(e.target.value === 'en' ? 'en' : 'th');
           forget();
@@ -167,7 +167,7 @@ function GeneralForm(props: {
       <button
         type="submit"
         disabled={props.busy}
-        className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
+        className="self-start rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
       >
         {t('settings.save')}
       </button>
@@ -227,7 +227,7 @@ function LineSection(props: {
       })
     : '';
   return (
-    <section className="flex flex-col gap-3 rounded border border-slate-300 p-3">
+    <section className="flex flex-col gap-3 rounded border border-border p-3">
       <h2 ref={heading} tabIndex={-1} className="font-semibold">
         {t('settings.line')}
       </h2>
@@ -254,7 +254,7 @@ function LineSection(props: {
               ref={disconnectButton}
               type="button"
               disabled={props.busy}
-              className="self-start rounded border border-slate-400 px-4 py-2 disabled:opacity-50"
+              className="self-start rounded border border-input px-4 py-2 disabled:opacity-50"
               onClick={() => {
                 setFocusTo(null);
                 setConfirming(true);
@@ -288,7 +288,7 @@ function LineSection(props: {
         }}
       >
         {line.connected && <h3 className="font-medium">{t('settings.lineChange')}</h3>}
-        <p className="text-sm text-slate-600">{t('settings.lineHint')}</p>
+        <p className="text-sm text-muted-foreground">{t('settings.lineHint')}</p>
         <Field
           label={t('settings.lineChannelId')}
           hint={t('settings.lineChannelIdHint')}
@@ -324,7 +324,7 @@ function LineSection(props: {
         <button
           type="submit"
           disabled={props.busy}
-          className="self-start rounded bg-green-700 px-4 py-2 text-white disabled:opacity-50"
+          className="self-start rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
         >
           {line.connected ? t('settings.lineChangeSubmit') : t('settings.lineConnect')}
         </button>
@@ -346,7 +346,7 @@ function DisconnectConfirm(props: { onAnswer: (yes: boolean) => void }) {
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          className="rounded border border-red-700 px-3 py-1 text-red-700"
+          className="rounded border border-danger px-3 py-1 text-danger"
           onClick={() => {
             props.onAnswer(true);
           }}
@@ -355,7 +355,7 @@ function DisconnectConfirm(props: { onAnswer: (yes: boolean) => void }) {
         </button>
         <button
           type="button"
-          className="rounded border border-slate-400 px-3 py-1"
+          className="rounded border border-input px-3 py-1"
           onClick={() => {
             props.onAnswer(false);
           }}

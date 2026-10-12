@@ -116,12 +116,12 @@ export function RosterImport({
     }
   }
   return (
-    <div className="flex flex-col gap-3 rounded border border-slate-300 p-3">
+    <div className="flex flex-col gap-3 rounded border border-border p-3">
       <h2 className="font-semibold">{t('roster.importTitle')}</h2>
-      <p className="text-sm text-slate-600">{t('roster.importHint')}</p>
+      <p className="text-sm text-muted-foreground">{t('roster.importHint')}</p>
       <ErrorMessage error={template.error} />
       {saveFailed && (
-        <p role="alert" className="text-red-700">
+        <p role="alert" className="text-danger">
           {t('roster.templateNotSaved')}
         </p>
       )}
@@ -173,20 +173,20 @@ export function RosterImport({
           }}
         />
         {tooLarge && (
-          <p id={tooLargeId} role="alert" className="text-red-700">
+          <p id={tooLargeId} role="alert" className="text-danger">
             {t('roster.fileTooLarge', { mb: Math.floor(maxRosterFileBytes / 1_000_000) })}
           </p>
         )}
         <ErrorMessage error={preview.error} scope="roster.errors" />
         {staleError && (
-          <p role="alert" className="text-red-700">
+          <p role="alert" className="text-danger">
             {t('roster.importStale')}
           </p>
         )}
         <button
           type="submit"
           disabled={!file || tooLarge || preview.isPending || apply.isPending}
-          className="self-start rounded border border-slate-400 px-4 py-2 disabled:opacity-50"
+          className="self-start rounded border border-input px-4 py-2 disabled:opacity-50"
         >
           {t('roster.check')}
         </button>
@@ -209,13 +209,13 @@ export function RosterImport({
             title={t('roster.conflictsTitle')}
             count={checked.conflictCount}
             items={checked.conflicts.map(shiftText)}
-            className="text-amber-800"
+            className="text-warning"
           />
           <Listed
             title={t('roster.problemsTitle', { count: checked.problemCount })}
             count={checked.problemCount}
             items={checked.problems.map(problemText)}
-            className="text-red-700"
+            className="text-danger"
           />
           <Listed
             title={t('roster.toAdd')}
@@ -232,7 +232,7 @@ export function RosterImport({
               <button
                 type="button"
                 disabled={!checkedFile || apply.isPending || reloading}
-                className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
+                className="self-start rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
                 onClick={() => {
                   if (!checkedFile) {
                     return;
@@ -265,7 +265,7 @@ export function RosterImport({
         </section>
       )}
       {apply.data && (
-        <p role="status" className="text-green-800">
+        <p role="status" className="text-success">
           {t('roster.imported', {
             added: apply.data.addedCount,
             removed: apply.data.removedCount,

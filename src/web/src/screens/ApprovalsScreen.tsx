@@ -69,7 +69,7 @@ function Queue() {
                     <ShiftBadge type={type} />
                     <ShiftTimes shift={a.shift} zone={zone} />
                   </span>
-                  <span className="text-sm text-slate-600">
+                  <span className="text-sm text-muted-foreground">
                     {a.listing.kind === 'vacancy'
                       ? t('approvals.vacancy', { unit, count: a.requests })
                       : t('approvals.release', {

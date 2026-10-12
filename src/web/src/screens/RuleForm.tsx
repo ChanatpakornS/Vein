@@ -192,7 +192,7 @@ export function RuleForm(props: {
     <form
       aria-labelledby={ids.title}
       noValidate
-      className="flex flex-col gap-3 rounded border border-slate-300 p-3"
+      className="flex flex-col gap-3 rounded border border-border p-3"
       onSubmit={(e) => {
         e.preventDefault();
         setTried(true);
@@ -225,7 +225,7 @@ export function RuleForm(props: {
                 aria-invalid={limitInvalid}
                 aria-describedby={describedBy}
                 value={number(hours)}
-                className="w-24 rounded border border-slate-400 px-3 py-2"
+                className="w-24 rounded border border-input px-3 py-2"
                 onChange={(e) => {
                   setHours(e.target.valueAsNumber);
                 }}
@@ -244,7 +244,7 @@ export function RuleForm(props: {
                 aria-invalid={limitInvalid}
                 aria-describedby={describedBy}
                 value={number(minutes)}
-                className="w-24 rounded border border-slate-400 px-3 py-2"
+                className="w-24 rounded border border-input px-3 py-2"
                 onChange={(e) => {
                   setMinutes(e.target.valueAsNumber);
                 }}
@@ -268,7 +268,7 @@ export function RuleForm(props: {
             aria-invalid={limitInvalid}
             aria-describedby={describedBy}
             value={number(count)}
-            className="w-24 rounded border border-slate-400 px-3 py-2"
+            className="w-24 rounded border border-input px-3 py-2"
             onChange={(e) => {
               setCount(e.target.valueAsNumber);
             }}
@@ -306,7 +306,7 @@ export function RuleForm(props: {
           <select
             id={ids.severity}
             value={severity}
-            className="rounded border border-slate-400 px-3 py-2"
+            className="rounded border border-input px-3 py-2"
             onChange={(e) => {
               const s = severities.find((x) => x === e.target.value);
               if (s) {
@@ -334,7 +334,11 @@ export function RuleForm(props: {
       </label>
       <ErrorMessage error={props.error} />
       <div className="flex flex-wrap gap-2">
-        <button type="submit" disabled={busy} className="rounded bg-slate-800 px-4 py-2 text-white">
+        <button
+          type="submit"
+          disabled={busy}
+          className="rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover"
+        >
           {t('rules.form.save')}
         </button>
         {rule.own && (
@@ -342,7 +346,7 @@ export function RuleForm(props: {
             id={ids.inherit}
             type="button"
             disabled={busy}
-            className="rounded border border-slate-400 px-4 py-2"
+            className="rounded border border-input px-4 py-2"
             onClick={() => {
               if (rule.own?.locked) {
                 setConfirming(true);
@@ -357,7 +361,7 @@ export function RuleForm(props: {
         <button
           type="button"
           disabled={busy}
-          className="rounded border border-slate-400 px-4 py-2"
+          className="rounded border border-input px-4 py-2"
           onClick={props.onCancel}
         >
           {t('rules.form.cancel')}
@@ -385,7 +389,7 @@ function FieldError(props: { id: string; text: string | undefined }) {
     return null;
   }
   return (
-    <p id={props.id} role="alert" className="text-red-700">
+    <p id={props.id} role="alert" className="text-danger">
       {props.text}
     </p>
   );
@@ -406,7 +410,7 @@ function ClearConfirm(props: { busy: boolean; onAnswer: (yes: boolean) => void }
         <button
           type="button"
           disabled={props.busy}
-          className="rounded border border-slate-400 px-3 py-1"
+          className="rounded border border-input px-3 py-1"
           onClick={() => {
             props.onAnswer(true);
           }}
@@ -415,7 +419,7 @@ function ClearConfirm(props: { busy: boolean; onAnswer: (yes: boolean) => void }
         </button>
         <button
           type="button"
-          className="rounded border border-slate-400 px-3 py-1"
+          className="rounded border border-input px-3 py-1"
           onClick={() => {
             props.onAnswer(false);
           }}
@@ -462,7 +466,7 @@ function QuotaLines(props: {
                   aria-invalid={e.codes !== undefined}
                   aria-describedby={e.codes === undefined ? undefined : `${base}-codes-${id}-error`}
                   value={l.codes}
-                  className="w-32 rounded border border-slate-400 px-3 py-2"
+                  className="w-32 rounded border border-input px-3 py-2"
                   onChange={(ev) => {
                     change(l.id, { codes: ev.target.value });
                   }}
@@ -479,7 +483,7 @@ function QuotaLines(props: {
                   aria-invalid={e.max !== undefined}
                   aria-describedby={e.max === undefined ? undefined : `${base}-max-${id}-error`}
                   value={Number.isNaN(l.max) ? '' : l.max}
-                  className="w-24 rounded border border-slate-400 px-3 py-2"
+                  className="w-24 rounded border border-input px-3 py-2"
                   onChange={(ev) => {
                     change(l.id, { max: ev.target.valueAsNumber });
                   }}
@@ -488,7 +492,7 @@ function QuotaLines(props: {
               <button
                 type="button"
                 disabled={props.busy}
-                className="rounded border border-slate-400 px-3 py-2"
+                className="rounded border border-input px-3 py-2"
                 onClick={() => {
                   const next = props.lines[i + 1];
                   props.onChange(props.lines.filter((x) => x.id !== l.id));
@@ -510,7 +514,7 @@ function QuotaLines(props: {
         type="button"
         disabled={props.busy || props.lines.length >= maxQuotaLines}
         aria-describedby={props.errors.noLines === undefined ? undefined : noLinesId}
-        className="self-start rounded border border-slate-400 px-3 py-2"
+        className="self-start rounded border border-input px-3 py-2"
         onClick={() => {
           const id = Math.max(-1, ...props.lines.map((l) => l.id)) + 1;
           props.onChange([...props.lines, { id, codes: '', max: 0 }]);

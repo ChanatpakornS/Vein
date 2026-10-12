@@ -34,7 +34,7 @@ export function UnitSelect({
         value={props.value}
         aria-invalid={props.invalid || undefined}
         aria-describedby={props.describedBy}
-        className="rounded border border-slate-400 px-3 py-2"
+        className="rounded border border-input px-3 py-2"
         onChange={(e) => {
           props.onChange(e.target.value);
         }}

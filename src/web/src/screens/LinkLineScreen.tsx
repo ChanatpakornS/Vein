@@ -39,16 +39,19 @@ export function LinkLineScreen() {
       <h1 className="text-xl font-semibold">{t('linkLine.title')}</h1>
       {isResult(result) &&
         (result === 'linked' ? (
-          <p role="status" className="text-green-800">
+          <p role="status" className="text-success">
             {t('linkLine.result.linked')}
           </p>
         ) : (
-          <p role="alert" className="text-red-700">
+          <p role="alert" className="text-danger">
             {t(`linkLine.result.${result}`)}
           </p>
         ))}
       {result === 'linked' ? (
-        <Link href="/" className="rounded bg-slate-800 px-4 py-2 text-center text-white">
+        <Link
+          href="/"
+          className="rounded bg-primary px-4 py-2 text-center text-primary-foreground hover:bg-primary-hover"
+        >
           {t('linkLine.continue')}
         </Link>
       ) : (
@@ -70,7 +73,7 @@ export function LinkLineScreen() {
           <button
             type="button"
             disabled={!consent || start.isPending || start.isSuccess}
-            className="rounded bg-green-700 px-4 py-2 text-white disabled:opacity-50"
+            className="rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
             onClick={() => {
               if (starting.current) {
                 return;

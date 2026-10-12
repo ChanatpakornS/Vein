@@ -108,7 +108,7 @@ export function RulesScreen() {
           <select
             id={ids.track}
             value={trackId}
-            className="rounded border border-slate-400 px-3 py-2"
+            className="rounded border border-input px-3 py-2"
             onChange={(e) => {
               edit(null);
               setParams({ track: e.target.value });
@@ -144,7 +144,7 @@ export function RulesScreen() {
                 id={ids.defaults}
                 value={rules.data.defaults}
                 disabled={setDefaults.isPending}
-                className="rounded border border-slate-400 px-3 py-2"
+                className="rounded border border-input px-3 py-2"
                 onChange={(e) => {
                   const defaults = profiles.find((p) => p === e.target.value);
                   if (defaults) {
@@ -201,7 +201,7 @@ export function RulesScreen() {
                         <button
                           id={changeId(r.rule)}
                           type="button"
-                          className="rounded border border-slate-400 px-3 py-1"
+                          className="rounded border border-input px-3 py-1"
                           onClick={() => {
                             edit(r.rule);
                           }}

@@ -79,7 +79,7 @@ export function RolesScreen() {
     <AdminPage title={t('roles.title')}>
       {assignments.isPending && <p>{t('app.loading')}</p>}
       <ErrorMessage error={assignments.error ?? roles.error ?? units.error ?? unassign.error} />
-      <p role="status" className="text-green-800">
+      <p role="status" className="text-success">
         {done}
       </p>
       {assignments.data?.length === 0 && <p>{t('roles.empty')}</p>}
@@ -118,7 +118,7 @@ export function RolesScreen() {
                       <button
                         type="button"
                         disabled={unassign.isPending}
-                        className="rounded border border-slate-400 px-3 py-1"
+                        className="rounded border border-input px-3 py-1"
                         onClick={() => {
                           if (a.personId === me) {
                             setConfirming(a.id);
@@ -172,7 +172,7 @@ function SelfConfirm(props: { onAnswer: (yes: boolean) => void }) {
       <div className="flex gap-2">
         <button
           type="button"
-          className="rounded border border-slate-400 px-3 py-1"
+          className="rounded border border-input px-3 py-1"
           onClick={() => {
             props.onAnswer(true);
           }}
@@ -181,7 +181,7 @@ function SelfConfirm(props: { onAnswer: (yes: boolean) => void }) {
         </button>
         <button
           type="button"
-          className="rounded border border-slate-400 px-3 py-1"
+          className="rounded border border-input px-3 py-1"
           onClick={() => {
             props.onAnswer(false);
           }}
@@ -231,7 +231,7 @@ function AssignForm(props: {
   };
   const forbidden = people.error instanceof ApiError && people.error.code === 'forbidden';
   return (
-    <section className="flex flex-col gap-3 rounded border border-slate-300 p-3">
+    <section className="flex flex-col gap-3 rounded border border-border p-3">
       <h2 className="font-semibold">{t('roles.assign')}</h2>
       {people.isPending && <p>{t('app.loading')}</p>}
       {forbidden ? <p>{t('roles.cannotListPeople')}</p> : <ErrorMessage error={people.error} />}
@@ -266,7 +266,7 @@ function AssignForm(props: {
             id={ids.person}
             required
             value={person}
-            className="rounded border border-slate-400 px-3 py-2"
+            className="rounded border border-input px-3 py-2"
             onChange={(e) => {
               choose(setPersonId)(e.target.value);
             }}
@@ -284,7 +284,7 @@ function AssignForm(props: {
           <select
             id={ids.role}
             value={role}
-            className="rounded border border-slate-400 px-3 py-2"
+            className="rounded border border-input px-3 py-2"
             onChange={(e) => {
               choose(setRole)(e.target.value);
             }}
@@ -301,12 +301,12 @@ function AssignForm(props: {
             value={unitId}
             onChange={choose(setUnitId)}
           />
-          <p className="text-sm text-slate-600">{t('roles.subtree')}</p>
+          <p className="text-sm text-muted-foreground">{t('roles.subtree')}</p>
           <ErrorMessage error={assignErrorOf(assign.error)} />
           <button
             type="submit"
             disabled={!person || !role || !unitId || assign.isPending}
-            className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
+            className="self-start rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
           >
             {t('roles.assignSubmit')}
           </button>
@@ -332,7 +332,7 @@ function RoleForm(props: { add: ReturnType<typeof useAddRole>; onAct: () => void
   };
   return (
     <form
-      className="flex flex-col gap-3 rounded border border-slate-300 p-3"
+      className="flex flex-col gap-3 rounded border border-border p-3"
       onSubmit={(e) => {
         e.preventDefault();
         props.onAct();
@@ -378,7 +378,7 @@ function RoleForm(props: { add: ReturnType<typeof useAddRole>; onAct: () => void
       <button
         type="submit"
         disabled={add.isPending}
-        className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
+        className="self-start rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
       >
         {t('roles.customSubmit')}
       </button>
