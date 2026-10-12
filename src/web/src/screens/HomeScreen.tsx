@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useTranslation } from 'react-i18next';
 import { useOrg, useSession, useSignOut } from '../api/queries';
+import { AccountLinks } from '../components/AccountLinks';
 import { ApprovalsLink } from '../components/ApprovalsLink';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { MyTrades } from '../components/MyTrades';
@@ -16,11 +17,12 @@ import { MenuLink } from '../components/ui/MenuLink';
 // hospital, lists their shifts of the next seven days, what needs their
 // action, their trades and the soonest open shifts they can request, leads
 // an approver to the approvals queue with how many wait, leads them to their
-// calendar and roster, shows their notices (AC-14), and leads a person who
-// may manage the organisation to its setup (AC-07). SessionGate
-// lets only a person who has set a password reach it. It shows loading only
-// while the hospital is on its way; if the hospital cannot be loaded, Frame
-// says why.
+// calendar and roster, to their account (AC-49, AC-61) and, for whoever
+// may read it, the audit log (AC-50), shows their notices (AC-14), and
+// leads a person who may manage the organisation to its setup (AC-07).
+// SessionGate lets only a person who has set a password reach it. It shows
+// loading only while the hospital is on its way; if the hospital cannot be
+// loaded, Frame says why.
 export function HomeScreen() {
   const { t } = useTranslation();
   const router = useRouter();
@@ -45,6 +47,7 @@ export function HomeScreen() {
       <nav aria-label={t('home.places')} className="flex flex-col gap-2">
         <ApprovalsLink />
         <MenuLink href="/roster">{t('home.roster')}</MenuLink>
+        <AccountLinks />
         {admin && <MenuLink href="/admin">{t('home.admin')}</MenuLink>}
       </nav>
       {session.data && <Notices />}

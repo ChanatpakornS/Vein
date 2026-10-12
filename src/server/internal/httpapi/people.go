@@ -145,6 +145,8 @@ type personListBody struct {
 	HomeUnitID       string   `json:"homeUnitId"`
 	SecondaryUnitIDs []string `json:"secondaryUnitIds"`
 	Active           bool     `json:"active"`
+	// Erased reports that the person's data was erased (AC-61).
+	Erased bool `json:"erased"`
 }
 
 func personListOf(p people.Person) personListBody {
@@ -153,7 +155,7 @@ func personListOf(p people.Person) personListBody {
 		secondary = []string{}
 	}
 	return personListBody{ID: p.ID, StaffID: p.StaffID, Name: p.Name, TrackID: p.TrackID, RankID: p.RankID,
-		HomeUnitID: p.HomeUnitID, SecondaryUnitIDs: secondary, Active: p.Active}
+		HomeUnitID: p.HomeUnitID, SecondaryUnitIDs: secondary, Active: p.Active, Erased: p.Erased}
 }
 
 // listPeople returns, by staff ID, the people whose home unit the caller
@@ -350,6 +352,22 @@ func (c *call) managedPerson() (people.Person, error) {
 // who holds a permission the caller lacks where they hold it (AC-06).
 func (c *call) checkCoversPerson(personID string) error {
 	held, err := rbac.GrantsOf(c.ctx, c.tx, personID)
+	if err != nil {
+		return err
+	}
+	tree, err := c.loadTree()
+	if err != nil {
+		return err
+	}
+	return c.grants.CheckCovers(tree, held)
+}
+
+// checkCoversAssigned refuses, with rbac.ErrEscalation, acting on a person
+// unless the caller covers every role their assignments give them, whether
+// or not they are active (rbac.AssignedGrantsOf): an inactive person holds
+// no permission, and the one who deactivated them may not be the caller.
+func (c *call) checkCoversAssigned(personID string) error {
+	held, err := rbac.AssignedGrantsOf(c.ctx, c.tx, personID)
 	if err != nil {
 		return err
 	}

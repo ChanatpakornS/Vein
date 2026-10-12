@@ -143,3 +143,46 @@ func TestAC13MembersAreTheUnitsHomeAndSecondaryMembers(t *testing.T) {
 		return nil
 	})
 }
+
+// AC-51: ByIDs returns only the people named, each once, as Get returns
+// them; another organisation's person is not among them, and an ID that is
+// not a UUID is not found.
+func TestAC51ByIDsReadsOnlyThePeopleNamed(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	f, other := newFixture(t, pool), newFixture(t, pool)
+	var ann, ben people.Person
+	testdb.InOrg(t, pool, f.org.ID, func(tx pgx.Tx) error {
+		var err error
+		if ann, err = people.Create(ctx, tx, f.rn("N002", f.ward5A.ID)); err != nil {
+			return err
+		}
+		if ben, err = people.Create(ctx, tx, f.rn("N001", f.ward5B.ID)); err != nil {
+			return err
+		}
+		_, err = people.Create(ctx, tx, f.rn("N003", f.ward5A.ID))
+		return err
+	})
+	var theirs people.Person
+	testdb.InOrg(t, pool, other.org.ID, func(tx pgx.Tx) error {
+		var err error
+		theirs, err = people.Create(ctx, tx, other.rn("N009", other.ward5A.ID))
+		return err
+	})
+	testdb.InOrg(t, pool, f.org.ID, func(tx pgx.Tx) error {
+		got, err := people.ByIDs(ctx, tx, []string{ann.ID, ben.ID, ann.ID, theirs.ID})
+		if err != nil {
+			return err
+		}
+		if len(got) != 2 || got[0].ID != ben.ID || got[1].ID != ann.ID || got[1].HomeUnitID != f.ward5A.ID {
+			t.Errorf("ByIDs = %+v, want Ben then Ann only", got)
+		}
+		if none, err := people.ByIDs(ctx, tx, nil); err != nil || len(none) != 0 {
+			t.Errorf("ByIDs of none = %+v, %v; want none", none, err)
+		}
+		if _, err := people.ByIDs(ctx, tx, []string{ann.ID, "not-a-uuid"}); !errors.Is(err, db.ErrNotFound) {
+			t.Errorf("ByIDs of a malformed ID = %v, want ErrNotFound", err)
+		}
+		return nil
+	})
+}

@@ -176,3 +176,28 @@ export function useRosterTemplate() {
       ),
   });
 }
+
+// useRosterExport fetches unit unitId's published roster for month as an
+// Excel file in language lang (AC-51): each shift with the person who holds
+// it after every approved trade. It names staff, so the screen resets it
+// as soon as the file is saved, and gcTime 0 drops it from the cache at
+// once.
+export function useRosterExport() {
+  return useMutation({
+    gcTime: 0,
+    mutationFn: async ({
+      unitId,
+      month,
+      lang,
+    }: {
+      unitId: string;
+      month: string;
+      lang: 'th' | 'en';
+    }) =>
+      unwrap(
+        await api.GET('/units/{id}/rosters/{month}/export', {
+          params: { path: { id: unitId, month }, query: { lang } },
+        }),
+      ),
+  });
+}

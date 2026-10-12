@@ -19,15 +19,20 @@ import {
 import { ApiError } from '../api/client';
 import { AdminPage } from '../components/AdminPage';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { PersonData } from '../components/PersonData';
 import { UnitSelect } from '../components/UnitSelect';
 import { useFocusOnOpen } from '../components/useFocusOnOpen';
 
 // PeopleScreen imports a staff list, where each row creates or updates one
 // person with exactly one home unit, and manages the people: other units, a
 // sign-in invite (a one-time code, shown once) and switching them off and
-// on (AC-05). The API lists only the people the caller manages.
+// on (AC-05), and their data under PDPA: a download, and an erasure once
+// they are inactive (AC-61). An erased person is named as erased and is
+// never switched back on. The API lists only the people the caller
+// manages.
 export function PeopleScreen() {
   const { t } = useTranslation();
+  const nameOf = (p: PersonDetail) => (p.erased ? t('people.erasedName') : p.name);
   const people = usePeople();
   const tracks = useTracks();
   const units = useUnits();
@@ -53,7 +58,7 @@ export function PeopleScreen() {
       <ErrorMessage error={people.error ?? tracks.error ?? units.error ?? setActive.error} />
       {people.data?.length === 0 && <p>{t('people.empty')}</p>}
       {people.data && people.data.length > 0 && (
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className="w-full text-left">
             <thead>
               <tr>
@@ -71,10 +76,12 @@ export function PeopleScreen() {
               {people.data.map((p) => (
                 <tr key={p.id}>
                   <td>{p.staffId}</td>
-                  <td>{p.name}</td>
+                  <td>{nameOf(p)}</td>
                   <td>{rankName.get(p.rankId)}</td>
                   <td>{unitName.get(p.homeUnitId)}</td>
-                  <td>{t(p.active ? 'people.active' : 'people.inactive')}</td>
+                  <td>
+                    {t(p.erased ? 'people.erased' : p.active ? 'people.active' : 'people.inactive')}
+                  </td>
                   <td>
                     <div className="flex flex-wrap gap-2">
                       <button
@@ -85,18 +92,22 @@ export function PeopleScreen() {
                           setOpen(open === p.id ? null : p.id);
                         }}
                       >
-                        {t('people.manage', { name: p.name })}
+                        {t('people.manage', { name: nameOf(p) })}
                       </button>
-                      <button
-                        type="button"
-                        disabled={setActive.isPending}
-                        className="rounded border border-slate-400 px-3 py-1"
-                        onClick={() => {
-                          setActive.mutate({ id: p.id, active: !p.active });
-                        }}
-                      >
-                        {t(p.active ? 'people.deactivate' : 'people.reactivate', { name: p.name })}
-                      </button>
+                      {!p.erased && (
+                        <button
+                          type="button"
+                          disabled={setActive.isPending}
+                          className="rounded border border-slate-400 px-3 py-1"
+                          onClick={() => {
+                            setActive.mutate({ id: p.id, active: !p.active });
+                          }}
+                        >
+                          {t(p.active ? 'people.deactivate' : 'people.reactivate', {
+                            name: p.name,
+                          })}
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -270,7 +281,7 @@ function PersonPanel(props: { person: PersonDetail; units: Unit[]; onClose: () =
   return (
     <section className="flex flex-col gap-3 rounded border border-slate-300 p-3">
       <h2 ref={heading} tabIndex={-1} className="font-semibold">
-        {person.name}
+        {person.erased ? t('people.erasedName') : person.name}
       </h2>
       <h3 className="font-medium">{t('people.secondary')}</h3>
       {person.secondaryUnitIds.length === 0 && <p>{t('people.noSecondary')}</p>}
@@ -339,7 +350,7 @@ function PersonPanel(props: { person: PersonDetail; units: Unit[]; onClose: () =
           {t('people.invite')}
         </button>
       ) : (
-        <p>{t('people.inviteInactive', { name: person.name })}</p>
+        !person.erased && <p>{t('people.inviteInactive', { name: person.name })}</p>
       )}
       {person.active && invite.data && (
         <p role="status">
@@ -351,6 +362,7 @@ function PersonPanel(props: { person: PersonDetail; units: Unit[]; onClose: () =
               })}
         </p>
       )}
+      <PersonData person={person} />
       <button
         type="button"
         className="self-start rounded border border-slate-400 px-3 py-1"

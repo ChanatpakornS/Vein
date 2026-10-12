@@ -9,6 +9,7 @@ import { ApiError } from '../api/client';
 import { useOrg, useSession } from '../api/queries';
 import { rosterKeys, rosterUnits, usePublish, useRoster, type Roster } from '../api/roster';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { RosterExport } from '../components/RosterExport';
 import { NextDay } from '../components/NextDay';
 import { UnitSelect } from '../components/UnitSelect';
 import {
@@ -38,7 +39,8 @@ import { useRosterParams } from './useRosterParams';
 // session have loaded. The grid scrolls sideways within its own region, so
 // the page itself fits a phone (AC-12). A Roster Manager picks a person's
 // day on the grid to add, change or remove their shifts, imports the month
-// from Excel, and publishes a Draft.
+// from Excel, publishes a Draft, and exports a published month to Excel
+// (AC-51).
 export function RosterScreen() {
   const { t, i18n } = useTranslation();
   const org = useOrg();
@@ -212,6 +214,9 @@ function RosterView({
             );
           }}
         />
+      )}
+      {roster.canManage && roster.status === 'published' && (
+        <RosterExport unitId={roster.unitId} month={roster.month} />
       )}
       {roster.canManage && <RosterImport roster={roster} types={types} reloading={reloading} />}
       {mine.length > 0 && (

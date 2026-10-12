@@ -26,6 +26,7 @@ const somchai: PersonDetail = {
   homeUnitId: ward.id,
   secondaryUnitIds: [],
   active: true,
+  erased: false,
 };
 const malee: PersonDetail = { ...somchai, id: uuid(31), staffId: 'N002', name: 'Malee' };
 const admin: PersonDetail = { ...somchai, id: uuid(32), staffId: 'A0001', name: 'Admin' };

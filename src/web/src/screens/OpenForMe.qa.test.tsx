@@ -446,6 +446,7 @@ describe('Trade notices QA: each kind has its words and leads to its shift', () 
     'trade.cancelled',
     'trade.expired',
     'trade.fyi',
+    'trade.reminder',
     'shift.reassigned',
     'shift.flagged',
   ];
@@ -456,7 +457,10 @@ describe('Trade notices QA: each kind has its words and leads to its shift', () 
     read: false,
     shiftId: id(1),
   }));
-  const english = Object.values(en.notices.kinds).flatMap((group) => Object.values(group));
+  // A digest names no one shift: NoticeDelivery.test.tsx has its words.
+  const english = [en.notices.kinds.trade, en.notices.kinds.shift].flatMap((group) =>
+    Object.values(group),
+  );
 
   it.each<['en' | 'th', string, string]>([
     ['en', 'Open the shift', 'A notice Vein cannot show yet.'],

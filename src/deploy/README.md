@@ -854,6 +854,273 @@ The earlier tickets left these to go-live. Each is settled here:
     roster and publishes it (Plans 3 and 4). Record the date: the pilot is
     live from then.
 
+### Stage 2: LINE notifications and PDPA
+
+**(human)** every step, after step 10, once the pilot ward has used Vein
+in the app for a week. No agent runs any of them: each touches the pilot
+hospital's LINE Official Account, a secret, the server's settings or a
+person's data. Record each step in a new file
+`docs/raw/<YYYY-MM-DD>-pilot-stage-2.md`, with no token, password or LINE
+user ID in it. Two steps wait on a decision that is not Vein's to make,
+open questions 2 and 5 of
+`docs/raw/2026-10-11-plan-9-open-questions-defaults.md`: the hospital, or
+the product owner with it, makes each at that step and records it at the
+top of the Stage 2 record. The defaults there are recommendations, not
+answers.
+
+1. **The hospital's Messaging API channel (human, the hospital).** The
+   hospital creates, or chooses, its LINE Official Account and a Messaging
+   API channel in the LINE Developers console, under its own business
+   account and under the same LINE provider as the LINE Login channel
+   staff link with, since LINE gives one person a different user ID under
+   each provider. **Decision (open question 2, LINE plan and cost):** which LINE
+   plan the account is on, with its monthly message quota and price, and
+   who holds and pays for it, is the hospital's decision, with the product
+   owner; this runbook does not make it. Vein pushes about one message per
+   notice and one digest a day per person who opts in, and each counts
+   against the account's quota. Until the decision is recorded,
+   `VEIN_LINE_PUSH` stays off (step 3 waits). Record the plan chosen and
+   who holds the account (Credentials, above), not its login.
+2. **Connect it (human, the Org Admin).** In Vein's Settings, Connect
+   LINE, the Org Admin enters the channel's LINE Login channel ID and
+   secret and the Messaging API channel access token (AC-08). Vein never
+   shows the secret or the token again, and the audit log records only
+   the channel ID. Connecting a different Login channel than the one in
+   use clears the staff's LINE links; they link again from the app. The
+   one in use is the organisation's connected channel, or, while none is
+   connected, the server's own (`VEIN_LINE_CHANNEL_ID` in `vein.env`, go
+   live's step 7): connecting that same channel keeps the links. To undo
+   this step, the Org Admin uses Disconnect LINE in Settings and confirms
+   with Yes, disconnect LINE. That clears every staff member's LINE link,
+   unless the channel disconnected is the server's own, and from then on
+   every notice of the organisation stays in the app, counted `noChannel`.
+3. **One test push (human, the operator and the Org Admin).** Only once
+   step 1's decision is recorded and step 2 is done. Pushing is
+   server-wide: once `VEIN_LINE_PUSH=on`, every notice of every
+   organisation that has connected LINE, to a person who has linked it,
+   and that is less than a day old, goes to LINE, including those made
+   while pushing was off. So the test is isolated first, and the test
+   notice goes to the tester alone.
+
+   - **The tester.** One person of the pilot organisation, normally the
+     Org Admin, links their own LINE from the app's notices, with Link
+     LINE, until the app says LINE is linked, and adds the Official
+     Account as a friend in LINE.
+   - **Check that only the tester is linked (human, read-only).** The
+     Org Admin confirms that no one else in the organisation has linked
+     LINE yet, and that no one is told to before step 4. The operator
+     then counts the links of each organisation, in a Session Manager
+     shell on the server, with a query that reads only, as the owner,
+     through the live database's line of `owner.pgpass`:
+
+     ```sh
+     cd /
+     sudo -u vein-owner env PGPASSFILE=/etc/vein/owner.pgpass PGOPTIONS='-c default_transaction_read_only=on' \
+       psql 'postgres://vein_owner@<DatabaseHost>:5432/vein?sslmode=verify-full&sslrootcert=/etc/vein/database-ca.pem' -X <<'SQL'
+     SELECT o.slug,
+            EXISTS (SELECT 1 FROM line_channels c WHERE c.org_id = o.id) AS line_connected,
+            (SELECT count(*) FROM line_links k WHERE k.org_id = o.id) AS links
+     FROM orgs o ORDER BY o.slug;
+     SQL
+     ```
+
+     It prints each organisation's slug, whether it has connected LINE
+     and how many people have linked it; no name, user ID or token. Go on
+     only if every organisation with `line_connected` `t` has `links` 0,
+     except the pilot organisation, whose `links` is 1, the tester's.
+     Otherwise stop: do not turn pushing on, record what the check
+     showed, and start this step again only once it holds. An
+     organisation that has not connected LINE pushes nothing, whatever
+     its links.
+   - **A test unit for the tester alone.** A roster's notice goes to
+     every active member of its unit, so the test uses a unit whose only
+     member is the tester. The Org Admin, in the app: in Unit tree, Add a
+     unit named `Stage 2 LINE test`, Under the organisation's top unit,
+     not a trading boundary; in People, Units and invite for the tester,
+     Add a unit, choose `Stage 2 LINE test` and Add unit; then in Roster,
+     choose that unit and this month, and Add a shift for the tester (Day:
+     one on which they hold no other shift; Person: the tester) and Save.
+     If the app says no shift type of the tester's track applies at this
+     unit, Add a shift type under Shift types for that track with Unit
+     `Stage 2 LINE test`, so it applies there alone. Do not publish yet.
+   - **Turn pushing on (human, the operator).** Straight after the check,
+     on the server:
+
+     ```sh
+     sudoedit /etc/vein/vein.env   # uncomment VEIN_LINE_PUSH=on
+     sudo systemctl restart vein-api
+     sleep 10
+     systemctl is-active vein-api
+     journalctl -u vein-api --since -2min | grep 'vein-api: exiting'
+     ```
+
+     `systemctl is-active` must print `active`, and the `grep` nothing.
+     Otherwise vein-api refused a setting at start, exits, and systemd
+     restarts it every 2 seconds, so the pilot is down until it is fixed;
+     the `vein-api: exiting` line names the setting. `VEIN_LINE_PUSH`
+     takes exactly `on` or `off` (unset is off); any other value stops
+     vein-api. `VEIN_NOTIFY_INTERVAL` (default 30s) takes a duration with
+     its unit, such as `30s` or `1m`, or `0`, which turns the notifier
+     off, so that nothing is pushed even with `VEIN_LINE_PUSH=on`; a bare
+     number other than `0`, or a negative one, stops vein-api. Fix the
+     line, or comment it out again, then restart and check again.
+   - **The test notice.** The Org Admin, in Roster, opens the
+     `Stage 2 LINE test` roster and uses Publish. The app must say
+     "Published: 1 member was notified." The message arrives in the
+     tester's LINE within a minute, with a link to the organisation's
+     address, `https://<slug>.<base domain>`, which Vein builds from
+     `VEIN_BASE_DOMAIN`; there is no separate setting for it. The tester
+     may also get their own notices of the last day, which were waiting.
+     The server reaches `api.line.me` over HTTPS as it already does for
+     LINE Login; no stack change is needed.
+   - **Its outcome (human, read-only).** The journal's `notify: round`
+     lines (`journalctl -u vein-api --since -5min | grep 'notify: round'`)
+     show the notifier at work, but not the test notice's outcome. A line
+     is written only for a round that did something, and it adds up every
+     organisation's notices: `reminded`, `digests`, `sent`, `unlinked`
+     (the person has not linked LINE; the notice stays in the app),
+     `noChannel` (the organisation has not connected LINE), `failed` and
+     `retrying`. A `notify: round` line with `err` is a failure to read
+     in the journal. Notices more than a day old are never sent: in the
+     first round after pushing comes on, each of those waiting in an
+     organisation that has connected LINE counts as `failed`, whoever it
+     is for, so that round's `failed` does not show that the test
+     failed. Notices made before migration 0021 are never sent at all.
+     Read the test notice's own state with the same read-only command as
+     the check, with this query in place of the first:
+
+     ```sql
+     SELECT n.created_at, n.push_state, n.push_tries, n.pushed_at
+     FROM notifications n
+     JOIN rosters r ON r.org_id = n.org_id AND r.id = n.roster_id
+     JOIN units u ON u.org_id = r.org_id AND u.id = r.unit_id
+     JOIN orgs o ON o.id = n.org_id
+     WHERE o.slug = '<slug>' AND u.name = 'Stage 2 LINE test'
+     ORDER BY n.created_at;
+     ```
+
+     - `sent`: LINE took the message. If it did not arrive, check that
+       the tester added the Official Account as a friend and has not
+       blocked it.
+     - `pending` with `push_tries` 0, or `sending`: it waits for, or is
+       in, a round; read it again in a minute.
+     - `pending` with `push_tries` 1 or more (the round's `retrying`):
+       LINE was busy or over a rate limit (408, 429 or 5xx), or the
+       server could not reach it. Vein tries again by itself after 1, 5
+       and 15 minutes and then an hour, and fails it after its fifth try,
+       or once it is a day old. Nothing to fix in Vein; check the
+       server's outbound HTTPS and LINE's status.
+     - `failed`: final; Vein never sends it again, even after a fix. With
+       `push_tries` under 5, LINE refused it: any 4xx answer except 408,
+       409 and 429, or a redirect, such as a token LINE does not accept, or a user ID
+       from another LINE provider, when the Messaging API channel is not
+       under the same provider as the Login channel the tester linked
+       through (step 1). Vein does not log LINE's answer, so check both:
+       the token, with Change the channel or its secret and token in
+       Settings (the same Login channel ID keeps the links), and the
+       provider. With `push_tries` 5, every try failed as for `pending`.
+     - `unlinked`: the tester had not linked LINE in this organisation;
+       `no_channel`: step 2 is not done.
+
+     After a fix, make a new test notice: Vein does not resend a failed
+     one. In Roster, choose `Stage 2 LINE test` and next month, Add a
+     shift for the tester, and Publish, then read its state again. To
+     stop pushing meanwhile, comment `VEIN_LINE_PUSH=on` out again,
+     restart, and check `systemctl is-active` as above; the notices stay
+     in the app.
+   - **Clean up (human, the Org Admin).** In Roster, on each
+     `Stage 2 LINE test` roster, open the test shift and Remove it (the
+     button Remove and its code); then in
+     People, Units and invite for the tester, Remove `Stage 2 LINE test`.
+     Vein cannot delete a unit, so the unit stays, with no member.
+
+   Record that the message arrived, the check's counts and the
+   cleanup, not the message's content.
+4. **Tell the ward (human, the Org Admin).** Staff link LINE from the
+   app's notices, with Link LINE (AC-09), add the hospital's Official
+   Account as a friend in LINE, since LINE delivers a push only to a
+   friend who has not blocked the account, and may turn on Send me the
+   daily digest under My account (AC-49). Someone who does not link LINE
+   keeps every notice in the app (AC-10).
+5. **PDPA requests (human, the hospital).** **Decision (open question 5,
+   who takes requests):** the hospital names who receives a person's
+   request about their data; this runbook does not name them. Record the
+   role named, not the person's contact details. A person downloads their
+   own data under My account, Download my data.
+   - **Export for a request made another way.** Someone who holds
+     `people.manage` at the person's home unit, and covers every role the
+     person is assigned, opens People, Units and invite for the person,
+     and under Personal data uses Download this person’s data, then hands
+     the file over. Vein records that export in the audit log
+     (`person.data_exported`).
+   - **Erase.** They first Switch off the person in People (the button
+     Switch off and their name), then, under Personal data, tick "I
+     understand erasing cannot be undone. The audit log keeps their
+     name." and Erase their data (AC-61). A refusal, "You are not allowed
+     to do this." (403), means the caller does not hold `people.manage`
+     at the person's home unit, or does not cover every role the person
+     is assigned; ask an Org Admin.
+   - **What Erase does.** Vein deletes their password and one-time codes,
+     sessions, LINE link, digest subscription, role assignments and
+     notices; clears the reasons on the listings they made; replaces
+     each reason they wrote deciding a trade, approving or rejecting it,
+     with "(erased)"; and anonymises their name, to "(erased)", and their
+     staff ID, to `erased-` and their Vein ID. A reason a trade request
+     was closed with, such as why it was declined, stays on that request
+     as written: Erase does not change it. Vein records `person.erased`,
+     and the audit log keeps the names it holds. An erased person cannot
+     be reactivated, and an erasure cannot be undone.
+   - **The anonymiser.** Vein also erases by itself the staff
+     deactivated a year ago or more: when vein-api starts and then every
+     `VEIN_ANONYMISE_INTERVAL` (default 1h; `0` turns it off). It takes a
+     duration of at least `1s` with its unit; any other value stops
+     vein-api. Its erasures cannot be undone either. To pause it, set
+     `VEIN_ANONYMISE_INTERVAL=0` in `vein.env`, restart vein-api and
+     check `systemctl is-active` as in step 3.
+
+   Record each request, its date and what was done, without the person's
+   data. For each erasure done in the app, record the staff ID People
+   shows once it is done, `erased-` and 32 letters and digits: it names
+   no one, and step 6 needs every such erasure to repeat it after a
+   restore.
+6. **Backups after an erasure (human).** **Decision (open question 5 here
+   and in Plan 6, backups):** how long backups may keep an erased person's
+   data is the hospital's and the product owner's decision, through Backup
+   retention (Before go live); this runbook does not set it. Until a
+   shorter retention is decided, an erased person's data stays in the
+   dumps and RDS snapshots taken before the erasure until they age out
+   under the retention in force. Restoring one of those into the live
+   database brings the data back, with their LINE link and notices, so
+   restore this way (the monthly drill's `vein_restore`, which no vein-api
+   serves, needs none of it):
+
+   - Before the restore, stop vein-api (`sudo systemctl stop vein-api`)
+     and comment `VEIN_LINE_PUSH=on` out in `/etc/vein/vein.env`.
+   - Restore as When it goes wrong says, and start vein-api; check
+     `systemctl is-active` as in step 3. Pushing stays off.
+   - The anonymiser runs when vein-api starts, unless
+     `VEIN_ANONYMISE_INTERVAL` is `0`, and erases again the staff
+     deactivated a year ago or more, so it repeats its own erasures;
+     `journalctl -u vein-api --since -10min | grep 'pdpa: anonymis'`
+     shows a count if it erased anyone and any failure. It does not
+     repeat erasures done in the app: the step 5 record must list every
+     one of them.
+   - For each erasure the record lists since the backup's time, find the
+     person with the read-only command of step 3 and this query, its
+     32 letters and digits in place of `<id>`, and do not record what it
+     prints:
+
+     ```sql
+     SELECT staff_id, active, erased_at IS NOT NULL AS erased
+     FROM persons WHERE replace(id::text, '-', '') = '<id>';
+     ```
+
+     Then, in People, find them by that staff ID, Switch them off if
+     they are active, and Erase their data again, as in step 5.
+   - Only once every one is erased again, uncomment `VEIN_LINE_PUSH=on`,
+     restart vein-api and check `systemctl is-active` as in step 3.
+     Record the restore, the backup's time and each erasure repeated.
+
 ### Every month
 
 **(human)** In the first week after each month ends, Bangkok time:
@@ -932,8 +1199,9 @@ month's availability file.
 - **The server's host fails or hangs:** the stack's alarms move it to new
   hardware with the same address and disk, or reboot it. If it does not
   come back, rebuild it from the same `ServerImageId` and redo step 4.
-- **The database is lost or damaged:** restore RDS to a point in time into
-  a new instance. Without network arguments RDS would put it in the
+- **The database is lost or damaged:** once Stage 2 has begun, follow its
+  step 6 around any restore into the live database. Restore RDS to a point
+  in time into a new instance. Without network arguments RDS would put it in the
   default VPC, where it can be public, so give it the stack's database
   subnet group and security group, keep it private and protect it from
   deletion. On the operator's own machine, look the two up, then restore:

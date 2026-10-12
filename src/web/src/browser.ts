@@ -16,7 +16,20 @@ export const browser = {
   // is dropped revokeAfterMs later, whether the click worked or threw, so
   // no copy of the file is kept.
   save(name: string, base64: string, type: string): void {
-    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    browser.saveBytes(
+      name,
+      Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)),
+      type,
+    );
+  },
+  // saveText offers text, in UTF-8, for download as name, of media type
+  // type, as save does.
+  saveText(name: string, text: string, type: string): void {
+    browser.saveBytes(name, new TextEncoder().encode(text), type);
+  },
+  // saveBytes offers bytes for download as name, of media type type, as
+  // save does.
+  saveBytes(name: string, bytes: Uint8Array<ArrayBuffer>, type: string): void {
     const url = URL.createObjectURL(new Blob([bytes], { type }));
     try {
       const a = document.createElement('a');

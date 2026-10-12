@@ -223,8 +223,8 @@ type child struct {
 
 // startMainChild starts the test binary as a child that runs main with args,
 // with this process's environment less every VEIN_ variable, plus
-// VEIN_SWEEP_INTERVAL=0, VEIN_NOTIFY_INTERVAL=0 and vars. The child is killed when the test ends, if
-// it still runs.
+// VEIN_SWEEP_INTERVAL=0, VEIN_NOTIFY_INTERVAL=0, VEIN_ANONYMISE_INTERVAL=0
+// and vars. The child is killed when the test ends, if it still runs.
 func startMainChild(t *testing.T, args []string, vars map[string]string) *child {
 	t.Helper()
 	exe, err := os.Executable()
@@ -237,9 +237,9 @@ func startMainChild(t *testing.T, args []string, vars map[string]string) *child 
 			env = append(env, kv)
 		}
 	}
-	// As envOf does, the child does not sweep or notify the shared
-	// database unless vars turns either on.
-	env = append(env, "VEIN_SWEEP_INTERVAL=0", "VEIN_NOTIFY_INTERVAL=0")
+	// As envOf does, the child does not sweep, notify or anonymise in the
+	// shared database unless vars turns one on.
+	env = append(env, "VEIN_SWEEP_INTERVAL=0", "VEIN_NOTIFY_INTERVAL=0", "VEIN_ANONYMISE_INTERVAL=0")
 	for k, v := range vars {
 		env = append(env, k+"="+v)
 	}

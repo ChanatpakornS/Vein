@@ -41,7 +41,106 @@
     "approvalsUnknown": "The number of trades waiting could not be loaded.",
     "approvals_one": "Approvals (1 waiting)",
     "approvals_other": "Approvals ({{count}} waiting)",
-    "places": "Menu"
+    "places": "Menu",
+    "account": "My account",
+    "audit": "Audit log"
+  },
+  "account": {
+    "home": "Back to home",
+    "title": "My account",
+    "digest": {
+      "title": "Daily digest",
+      "why": "Get one message a day, in LINE and in the app, listing new open shifts you can request.",
+      "optIn": "Send me the daily digest",
+      "time": "Send it at",
+      "save": "Save",
+      "on": "You will get the digest every day at {{time}}.",
+      "off": "You will not get the daily digest."
+    },
+    "data": {
+      "title": "My data",
+      "why": "Download everything Vein holds about you as a JSON file. To have your data erased, ask your hospital’s administrator.",
+      "download": "Download my data"
+    }
+  },
+  "audit": {
+    "home": "Back to home",
+    "title": "Audit log",
+    "notReader": "You may not read the audit log.",
+    "unit": "Unit",
+    "allUnits": "Every unit you may read",
+    "from": "From",
+    "to": "To",
+    "action": "Action (such as listing)",
+    "show": "Show",
+    "none": "No events in this range.",
+    "older": "Older events",
+    "newest": "Newest events",
+    "vein": "Vein",
+    "operator": "Server operator",
+    "events": "Events",
+    "actionExample": "listing",
+    "backwards": "The From day must be on or before the To day.",
+    "rawTimes": "The hospital’s time zone could not be read, so times are shown as the server sent them.",
+    "found": "Events found",
+    "field": {
+      "active": "active",
+      "added": "added",
+      "boundary": "boundary",
+      "cancelled": "requests cancelled",
+      "code": "code",
+      "codeExpiresAt": "code expires at",
+      "colour": "colour",
+      "consentedAt": "consented at",
+      "credentialsChanged": "credentials changed",
+      "date": "date",
+      "defaultLanguage": "default language",
+      "defaults": "defaults",
+      "flagged": "shifts flagged",
+      "holder": "holder",
+      "holderId": "holder",
+      "homeUnitId": "home unit",
+      "id": "ID",
+      "label": "label",
+      "lengthMinutes": "length in minutes",
+      "limit": "limit",
+      "linksCleared": "LINE links cleared",
+      "listingId": "listing",
+      "locked": "locked",
+      "loginChannelId": "LINE Login channel",
+      "minRankId": "lowest rank",
+      "name": "name",
+      "notified": "people told",
+      "on": "on",
+      "onTop": "on top",
+      "override": "override",
+      "parentId": "parent unit",
+      "permissions": "permissions",
+      "personId": "person",
+      "quotas": "quotas",
+      "rankId": "rank",
+      "ranks": "ranks",
+      "reason": "reason",
+      "requestId": "request",
+      "requesterId": "requester",
+      "role": "role",
+      "rule": "rule",
+      "severity": "severity",
+      "shiftTypeId": "shift type",
+      "slug": "slug",
+      "staffId": "staff ID",
+      "start": "start",
+      "state": "state",
+      "status": "status",
+      "step": "step",
+      "takerId": "taker",
+      "trackId": "track",
+      "tradeCutoffHours": "trade cutoff in hours",
+      "typeId": "shift type",
+      "unit": "unit",
+      "unitId": "unit",
+      "withdrawn": "listings withdrawn"
+    }
   },
   "notFound": {
     "title": "Page not found",
@@ -142,7 +241,17 @@
     "inviteInactive": "Switch {{name}} on to give them a one-time code.",
     "code": "One-time code: {{code}}, valid until {{until}}. It is shown only now.",
     "close": "Close",
-    "codeNoExpiry": "One-time code: {{code}}. It is shown only now."
+    "codeNoExpiry": "One-time code: {{code}}. It is shown only now.",
+    "erased": "Erased",
+    "erasedName": "(erased)",
+    "data": {
+      "title": "Personal data",
+      "download": "Download this person’s data",
+      "deactivateFirst": "A person’s data can be erased once they are deactivated.",
+      "sure": "I understand erasing cannot be undone. The audit log keeps their name.",
+      "erase": "Erase their data",
+      "erased": "This person’s data was erased."
+    }
   },
   "roles": {
     "title": "Roles",
@@ -288,7 +397,9 @@
     "override_not_allowed": "Overriding a rule needs the Rule Override permission.",
     "roster_not_published": "The unit's roster for that month is not published yet.",
     "not_urgent": "This shift's cutoff has not been reached: it can still be traded.",
-    "shift_started": "This shift has already started."
+    "shift_started": "This shift has already started.",
+    "person_active": "Only an inactive person’s data can be erased. Deactivate them first.",
+    "person_erased": "This person’s data was erased, so they cannot be reactivated."
   },
   "admin": {
     "title": "Set up your hospital",
@@ -558,7 +669,9 @@
     "errors": {
       "import_empty": "The roster file has no row of people below its first row.",
       "import_too_large": "A roster file has at most {{max}} rows of people."
-    }
+    },
+    "export": "Download the roster as Excel",
+    "exportNotSaved": "The roster file could not be saved. Please try again."
   },
   "notices": {
     "heading": "Notices",
@@ -585,13 +698,19 @@
         "declined": "Your request was declined.",
         "cancelled": "A listing was cancelled.",
         "expired": "A listing expired at its cutoff.",
-        "fyi": "A trade involving your unit’s staff was decided."
+        "fyi": "A trade involving your unit’s staff was decided.",
+        "reminder": "A trade waiting for you reaches its cutoff in 12 hours."
       },
       "shift": {
         "reassigned": "A shift was reassigned.",
         "flagged": "A shift needs a new holder: its holder is inactive."
+      },
+      "digest": {
+        "daily_one": "1 new open shift you can request.",
+        "daily_other": "{{count}} new open shifts you can request."
       }
-    }
+    },
+    "openOpen": "See open shifts"
   },
   "vein": {
     "home": "Back to home",

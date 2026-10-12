@@ -182,8 +182,59 @@ export interface paths {
       cookie?: never;
     };
     get?: never;
-    /** Deactivate or reactivate a person (AC-05); needs people.manage at their home unit and every permission of each of their roles at its unit (AC-06), for a reactivation those of the roles they get back. Setting the state they already have changes nothing. Deactivating ends their sessions; the last Org Admin cannot be deactivated (409 last_org_admin). */
+    /** Deactivate or reactivate a person (AC-05); needs people.manage at their home unit and every permission of each of their roles at its unit (AC-06), for a reactivation those of the roles they get back. Setting the state they already have changes nothing. Deactivating ends their sessions; the last Org Admin cannot be deactivated (409 last_org_admin), and a person whose data was erased is not reactivated (409 person_erased). */
     put: operations['setPersonActive'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/people/{id}/data': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Everything Vein holds about a person (AC-61), to hand them when they ask: their row, units, roles, LINE link, digest, shifts, listings, requests, the trade decisions they took, gave or took a shift in, notices, and the audit events they made or that are about them; never a password's hash, a code or a session. A deactivated person cannot sign in to getMyData, so until they are erased this is the only way they get their data. Needs people.manage at their home unit, and cover of every role they are assigned, active or not (AC-06) (403 forbidden); a person who is not the organisation's answers 404 not_found. Records person.data_exported. */
+    get: operations['getPersonData'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/people/{id}/erase': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Erase a person's data (AC-61): delete their password and codes, sessions, LINE link, digest, roles and notices, clear the reasons they wrote on their listings, replace those they wrote deciding a trade with (erased), and anonymise their name and staff ID, so rosters and trades keep their shape; the audit log keeps the names it holds, and records person.erased. Needs people.manage at their home unit, and cover of every role they are assigned, though they are inactive (AC-06) (403 forbidden). An active person answers 409 person_active: deactivate them first. Erasing a person erased before answers 200 with the person, changes nothing and records no event. */
+    post: operations['erasePerson'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/my-data': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Everything Vein holds about the signed-in person (AC-61), as getPersonData answers it, for them to download. A deactivated person cannot sign in: they get their data through someone who manages people (getPersonData) until they are erased. */
+    get: operations['getMyData'];
+    put?: never;
     post?: never;
     delete?: never;
     options?: never;
@@ -495,6 +546,23 @@ export interface paths {
     };
     /** The template of a unit's roster for a month (AC-13), an .xlsx file: a Roster sheet with the header the import reads and a row for each active member of the unit, by staff ID written as text, filled in with the codes of the roster's shifts under the person the roster gave each to, a traded one included (AC-16), and a Codes sheet of the codes that apply at the unit with their times. Importing it unchanged changes nothing, but removes the untraded shifts of anyone who is no longer an active member, who is no row of it. Needs roster.manage at the unit (403 forbidden); a unit that is not the organisation's answers 404 not_found, and a month that is not YYYY-MM from 2000 to 2099, 422 month_invalid. The file name drops characters a file name cannot hold. */
     get: operations['rosterTemplate'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/units/{id}/rosters/{month}/export': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A unit's published roster for a month as an .xlsx file (AC-51): a title line, a header, and one line per shift by date and start, with its code, shift, start and end times, the staff ID and name of the person who holds it after every approved trade and reassignment (a vacancy's holder reads Vacancy), the name of the person the roster gave it to, and whether it was traded. ?lang=th or en picks the file's language, the organisation's default language otherwise. Needs roster.manage at the unit (403 forbidden); a unit that is not the organisation's or a month without a roster answers 404 not_found, a Draft 409 roster_not_published, and a month that is not YYYY-MM from 2000 to 2099, 422 month_invalid. */
+    get: operations['exportRoster'];
     put?: never;
     post?: never;
     delete?: never;
@@ -1138,6 +1206,106 @@ export interface components {
       homeUnitId: string;
       secondaryUnitIds: string[];
       active: boolean;
+      /** @description The person's data was erased (AC-61): the name and staff ID are anonymous, and the person stays inactive. */
+      erased: boolean;
+    };
+    /** @description Everything Vein holds about a person (AC-61). Times are UTC. */
+    PersonalData: {
+      /** Format: date-time */
+      exportedAt: string;
+      person: {
+        /** Format: uuid */
+        id: string;
+        staffId: string;
+        name: string;
+        track: string;
+        rank: string;
+        active: boolean;
+        /** Format: date-time */
+        createdAt: string;
+        /** Format: date-time */
+        deactivatedAt?: string;
+        /** Format: date-time */
+        erasedAt?: string;
+        hasPassword: boolean;
+      };
+      units: {
+        name: string;
+        home: boolean;
+      }[];
+      roles: {
+        role: string;
+        unit: string;
+        /** Format: date-time */
+        assignedAt: string;
+      }[];
+      line?: {
+        userId: string;
+        /** Format: date-time */
+        consentedAt: string;
+        /** Format: date-time */
+        linkedAt: string;
+      };
+      digest?: {
+        sendAt: string;
+        /** Format: date-time */
+        optedInAt: string;
+      };
+      shifts: {
+        /** Format: date */
+        date: string;
+        unit: string;
+        code: string;
+        /** Format: date-time */
+        startsAt: string;
+        /** Format: date-time */
+        endsAt: string;
+        holds: boolean;
+        rostered: boolean;
+      }[];
+      listings: components['schemas']['PersonalTrade'][];
+      requests: components['schemas']['PersonalTrade'][];
+      /** @description The trade decisions the person took as an approver (asDecider), or gave (asHolder) or took (asTaker) a shift in. reason is the decider's. */
+      decisions: {
+        /** Format: date */
+        date: string;
+        unit: string;
+        outcome: string;
+        asDecider: boolean;
+        asHolder: boolean;
+        asTaker: boolean;
+        reason?: string;
+        override: boolean;
+        /** Format: date-time */
+        decidedAt: string;
+      }[];
+      notices: {
+        kind: string;
+        /** Format: date-time */
+        createdAt: string;
+        /** Format: date-time */
+        readAt?: string;
+        pushState: string;
+      }[];
+      /** @description The audit events the person made (made is true) and those about them, whose target is the person, such as a role given them, their deactivation or their erasure. Who made an event about them is not said. */
+      actions: {
+        /** Format: date-time */
+        at: string;
+        action: string;
+        target: string;
+        made: boolean;
+      }[];
+    };
+    PersonalTrade: {
+      /** Format: date */
+      date: string;
+      unit: string;
+      kind?: string;
+      state: string;
+      reason?: string;
+      onTop?: number;
+      /** Format: date-time */
+      createdAt: string;
     };
     NewMembership: {
       /** Format: uuid */
@@ -2143,6 +2311,78 @@ export interface operations {
       413: components['responses']['Error'];
     };
   };
+  getPersonData: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The person's data */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PersonalData'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+    };
+  };
+  erasePerson: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The person, erased */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PersonDetail'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+    };
+  };
+  getMyData: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Your data */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PersonalData'];
+        };
+      };
+      401: components['responses']['Error'];
+    };
+  };
   importPeople: {
     parameters: {
       query?: never;
@@ -2816,6 +3056,36 @@ export interface operations {
       401: components['responses']['Error'];
       403: components['responses']['Error'];
       404: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  exportRoster: {
+    parameters: {
+      query?: {
+        lang?: 'th' | 'en';
+      };
+      header?: never;
+      path: {
+        id: string;
+        month: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The export */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RosterTemplate'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
       422: components['responses']['Error'];
     };
   };

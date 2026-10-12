@@ -41,26 +41,47 @@ func Members(ctx context.Context, tx pgx.Tx, unitID string) ([]Person, error) {
 	return list, nil
 }
 
+// ByIDs returns the people of ids that are the organisation's, each once,
+// by staff ID, each as Get returns them: a caller that needs a few people
+// reads only those (AC-51), not everyone. An ID that is no one's is left
+// out, and one that is not a UUID returns an error wrapping db.ErrNotFound.
+func ByIDs(ctx context.Context, tx pgx.Tx, ids []string) ([]Person, error) {
+	for _, id := range ids {
+		if err := db.CheckID(id); err != nil {
+			return nil, fmt.Errorf("list people by id: %w", err)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	list, err := listWhere(ctx, tx, "p.id = ANY($1::uuid[])", ids)
+	if err != nil {
+		return nil, fmt.Errorf("list people by id: %w", err)
+	}
+	return list, nil
+}
+
 // listWhere returns the people for whom cond, a fixed SQL condition on p
 // with args as its parameters, holds, by staff ID.
 func listWhere(ctx context.Context, tx pgx.Tx, cond string, args ...any) ([]Person, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT p.id::text, p.staff_id, p.name, p.track_id::text, p.rank_id::text, r.level, p.active,
-		       coalesce(h.unit_id::text, ''),
+		       p.erased_at IS NOT NULL, coalesce(h.unit_id::text, ''),
 		       coalesce(array_agg(s.unit_id::text ORDER BY s.unit_id) FILTER (WHERE s.unit_id IS NOT NULL), '{}')
 		FROM persons p
 		JOIN ranks r ON r.org_id = p.org_id AND r.track_id = p.track_id AND r.id = p.rank_id
 		LEFT JOIN memberships h ON h.org_id = p.org_id AND h.person_id = p.id AND h.is_home
 		LEFT JOIN memberships s ON s.org_id = p.org_id AND s.person_id = p.id AND NOT s.is_home
 		WHERE `+cond+`
-		GROUP BY p.id, p.staff_id, p.name, p.track_id, p.rank_id, r.level, p.active, h.unit_id
+		GROUP BY p.id, p.staff_id, p.name, p.track_id, p.rank_id, r.level, p.active, p.erased_at, h.unit_id
 		ORDER BY p.staff_id, p.id`, args...)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Person, error) {
 		var p Person
-		err := row.Scan(&p.ID, &p.StaffID, &p.Name, &p.TrackID, &p.RankID, &p.RankLevel, &p.Active, &p.HomeUnitID, &p.SecondaryUnitIDs)
+		err := row.Scan(&p.ID, &p.StaffID, &p.Name, &p.TrackID, &p.RankID, &p.RankLevel, &p.Active, &p.Erased, &p.HomeUnitID,
+			&p.SecondaryUnitIDs)
 		if len(p.SecondaryUnitIDs) == 0 {
 			p.SecondaryUnitIDs = nil
 		}
@@ -108,7 +129,10 @@ func RemoveSecondary(ctx context.Context, tx pgx.Tx, personID, unitID string) er
 // checking first that the organisation keeps an Org Admin
 // (rbac.CheckNotLastOrgAdmin), are the caller's. A person who is not the
 // organisation's, or an ID that is not a UUID, returns an error wrapping
-// db.ErrNotFound.
+// db.ErrNotFound, and activating a person whose data was erased,
+// ErrErased. The database records when the person was deactivated
+// (persons.deactivated_at, migration 0022), which the anonymiser counts a
+// year from (AC-61).
 //
 // The person's row stays locked until tx ends, so the state it reports is
 // the one it changed. Its read locks the row FOR NO KEY UPDATE, which lets
@@ -122,8 +146,9 @@ func SetActive(ctx context.Context, tx pgx.Tx, id string, active bool) (bool, er
 	if err := db.CheckID(id); err != nil {
 		return false, fmt.Errorf("set active: %w", err)
 	}
-	var was bool
-	err := tx.QueryRow(ctx, "SELECT active FROM persons WHERE id = $1::uuid FOR NO KEY UPDATE", id).Scan(&was)
+	var was, erased bool
+	err := tx.QueryRow(ctx, "SELECT active, erased_at IS NOT NULL FROM persons WHERE id = $1::uuid FOR NO KEY UPDATE", id).
+		Scan(&was, &erased)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, fmt.Errorf("set active: person %q: %w", id, db.ErrNotFound)
 	}
@@ -132,6 +157,9 @@ func SetActive(ctx context.Context, tx pgx.Tx, id string, active bool) (bool, er
 	}
 	if was == active {
 		return false, nil
+	}
+	if active && erased {
+		return false, fmt.Errorf("set active: %w", ErrErased)
 	}
 	if _, err := tx.Exec(ctx, "UPDATE persons SET active = $2 WHERE id = $1::uuid", id, active); err != nil {
 		return false, fmt.Errorf("set active: %w", err)
