@@ -375,9 +375,9 @@ VEIN-069 stays pending until the user approves the CI dependencies. It carries n
 
 ## Decision (human gate)
 
-- **Decision:** Accepted / Rejected
-- **By:** name
-- **Date:** YYYY-MM-DD
-- **Notes:** ...conditions, or the follow-up tickets created from a rejection
+- **Decision:** Accepted
+- **By:** csap (user_01WdkjTZmKTUfhRwibGMpvTL), replying "Approve" to the recommendation in the project thread
+- **Date:** 2026-10-12
+- **Notes:** Accepted with the follow-ups above. The deviations the recommendation asked about stand as built, recorded for a later story: an emergency reassignment never overrides an overlap and passes a Warn without an override (AC-40); an Open-for-me viewer sees an empty history (AC-21); a listing's reason in the audit log and a decline reason on a trade request survive erasure (AC-61). VEIN-069 (CI) stays pending on the user's approval of its GitHub Actions and PostgreSQL's apt repository. The Stage 2 decisions (Plan 9 Q2, Q5) and Plan 6's go-live questions remain the hospital's.
 
 Recommendation: Accept with follow-ups
