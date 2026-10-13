@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-10-vein-m1-plan-6-pilot-hosting.md (Task 6)
 acs: []
 deferred: []
 depends_on: [VEIN-068]
-status: qa
+status: done
 ---
 
 # VEIN-069 — Run every check on every push
@@ -78,10 +78,50 @@ I added the CI workflow and committed it. Every check it calls passes when run b
 None of this touched an account, a secret or a deploy, and nothing was pushed.
 
 
+### Round 2
+
+Done by the orchestrator, from the round 1 feedback and the first CI runs on GitHub (commits fda540c, 877ac3f, 9f4186a).
+
+- **notify (a production bug CI found):** the push worker's claim ran `LIMIT 100 … FOR UPDATE SKIP LOCKED` as an `IN` subquery. Under a nested-loop plan it re-ran per updated row, so one round claimed 101 rows. The claim is now a `MATERIALIZED` CTE, run once. Regression test `TestAC47AClaimTakesOneBatchUnderAnyPlan` forces that plan.
+- **ci.yml:** corepack before the Go tests; the install.sh tests run in their own step as root, which fails on a skip or on no test run, and their output becomes JSON for the coverage step; build errors are printed; `test-results` is uploaded even on failure; the coverage step reads each ticket's front matter and fails when no ticket is done; `v*` tags also release; runs on `main` are never cancelled.
+- **Node 22.22.0, not `'22'`:** the runner's newest Node 22 formats the Thai short weekday in full ("อาทิตย์ 1 พ.ย. 2569"), failing eight vitest cases. 22.22.0 (ICU 77.1, CLDR 47.0) is the release the tests were written on.
+- **README:** a CI section; the go-live runbook takes the release from CI's `vein-release` artifact and checks it with `sha256sum -c`; the text no longer says CI runs cfn-lint or shellcheck. `deploy_test.go` follows the text.
+
+**Not taken (recorded):** pinning pnpm's hash, the postgres image digest and an actionlint run.
+
 ## QA
 
-Pending.
+### Round 1
+
+**Verdict:** FAIL.
+
+- Added `src/server/cmd/vein-api/vein069_qa_acceptance_test.go` (5000f18). It pins the workflow: only the four approved actions at their SHAs, no secrets, `persist-credentials: false`, every check of the delivery workflow present, the three results files, and the release only on `main` or a `v*` tag.
+- **Blocking:** the runner is not root, so the install.sh tests skip in the Go suite's JSON, and the AC coverage check counts AC-60 as skipped. Fixed in round 2 (877ac3f).
+
 
 ## Feedback
 
-None yet.
+### Round 1
+
+**Blocking:**
+1. The concurrency group cancelled older runs on `main`, where each passing run is a release.
+2. The install.sh tests skip as non-root; CI must run them as root.
+3. The jq printer dropped build errors, and `test-results` was not uploaded on failure.
+4. The coverage step had no guard for "no done ticket" and matched `status: done` outside the front matter.
+5. CI on GitHub: `pnpm: not found` in the Go tests (corepack ran too late), and `Sent:101` in the push worker's claim, a real bug.
+6. CI on GitHub: eight vitest cases failed on the runner's Thai weekday format.
+
+**Non-blocking:**
+7. `v*` tags did not build a release, while the runbook releases from a tag. Taken: tags now release.
+8. The README's go-live text still said CI was not built. Taken.
+9. Supply-chain pins (pnpm hash, postgres image digest). Not taken.
+10. The 30- and 20-minute timeouts were unmeasured. The first runs took about 15 minutes.
+
+### Round 2 verification
+
+- CI run [38415888434](https://github.com/ChanatpakornS/Vein/actions/runs/38415888434) on 9f4186a: `check` passed in 17 minutes; `release` skipped, as it should off `main`.
+- The install.sh tests ran as root and passed; none skipped.
+- AC coverage on the runner: `Summary: pass 62 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0`, `Check: PASS`.
+- `go test -count=1 ./cmd/vein-api` passed locally with QA's workflow test.
+
+**Verdict:** no blocking items left. Done in round 2.
