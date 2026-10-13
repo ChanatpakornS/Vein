@@ -1,4 +1,5 @@
 import type { Api } from '../e2e/export';
+import { defaultRules } from '../src/test/rules';
 
 // The mocked API the screenshots are taken against: the phone checks'
 // long Thai names (e2e/phone.spec.ts), with the person allowed to manage the
@@ -72,6 +73,8 @@ export const api: Api = {
           'roster.view',
           'roster.manage',
           'people.manage',
+          'roles.manage',
+          'audit.view',
         ],
       },
     ],
@@ -276,4 +279,97 @@ api['GET /api/v1/settings'] = {
   tradeCutoffHours: 48,
   defaultLanguage: 'th',
   line: { connected: false },
+};
+
+// The rest of the setup and the approver's and auditor's screens: the
+// built-in roles with the person a Roster Manager of the ward, the
+// Nursing rules there, a release waiting for a decision whose request
+// needs an override, the person's digest and two audit events.
+api['GET /api/v1/roles'] = [
+  { role: { builtin: 'staff' }, permissions: ['roster.view', 'trade.participate'] },
+  { role: { builtin: 'approver' }, permissions: ['trade.approve'] },
+  { role: { builtin: 'rule_override' }, permissions: ['rule.override'] },
+  {
+    role: { builtin: 'roster_manager' },
+    permissions: [
+      'roster.manage',
+      'vacancy.post',
+      'shift.reassign',
+      'people.manage',
+      'roles.manage',
+    ],
+  },
+];
+api['GET /api/v1/role-assignments'] = [
+  {
+    id: '00000000-0000-4000-8000-0000000000a1',
+    personId: me.id,
+    unitId: ward.id,
+    role: { builtin: 'roster_manager' },
+    staffId: me.staffId,
+    personName: me.name,
+  },
+];
+api['GET /api/v1/rules'] = defaultRules(ward.id);
+api[`GET /api/v1/listings/${listing.id}/decision`] = {
+  listing,
+  shift: { ...shift, listing },
+  cutoffAt: '2026-11-02T20:00:00+07:00',
+  mayOverride: true,
+  requests: [
+    {
+      id: '00000000-0000-4000-8000-000000000092',
+      listingId: listing.id,
+      requester: colleague,
+      state: 'active',
+      createdAt: '2026-10-29T08:00:00+07:00',
+      report: {
+        outcome: 'override',
+        results: [
+          {
+            rule: 'rest',
+            side: 'taker',
+            severity: 'override',
+            passed: false,
+            measure: 'minutes',
+            limit: '660',
+            actual: '480',
+          },
+        ],
+      },
+    },
+  ],
+};
+export const decide = `/approvals/decide?listing=${listing.id}`;
+api['GET /api/v1/digest'] = { subscribed: true, sendAt: '07:30' };
+api['GET /api/v1/audit-events'] = {
+  more: true,
+  events: [
+    {
+      id: '00000000-0000-4000-8000-000000000091',
+      at: '2026-11-02T09:30:00+07:00',
+      actor: { kind: 'person', name: 'รัชนีพรรณ หัวหน้าหอผู้ป่วยอายุรกรรมหญิงชั้นห้า' },
+      action: 'listing.approved',
+      target: { type: 'shift', id: shift.id, label: `${ward.name} ${date} ${night.label}` },
+      unitId: ward.id,
+      unitName: ward.name,
+      before: { holder: me.name },
+      after: {
+        holder: leaver.name,
+        override: 'true',
+        reason: 'ขาดพยาบาลเวรดึกเนื่องจากมีผู้ป่วยวิกฤตเพิ่มขึ้นในหอผู้ป่วยอย่างต่อเนื่อง',
+      },
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000092',
+      at: '2026-11-02T08:00:00+07:00',
+      actor: { kind: 'system', name: 'Vein' },
+      action: 'listing.expired',
+      target: { type: 'shift', id: shift.id, label: `${ward.name} ${date}` },
+      unitId: ward.id,
+      unitName: ward.name,
+      before: {},
+      after: {},
+    },
+  ],
 };

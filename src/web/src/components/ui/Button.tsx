@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from 'react';
+import type { ButtonHTMLAttributes, Ref } from 'react';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger';
 
@@ -35,7 +35,7 @@ export function buttonClass(
 }
 
 // Button is a <button> in one of the theme's variants. It submits a form
-// only when given type="submit".
+// only when given type="submit"; ref reaches the <button>, for focus.
 export function Button({
   variant = 'primary',
   size = 'normal',
@@ -46,6 +46,7 @@ export function Button({
   variant?: ButtonVariant;
   size?: ButtonSize;
   type?: 'button' | 'submit';
+  ref?: Ref<HTMLButtonElement>;
 }) {
   return <button type={type} className={buttonClass(variant, className, size)} {...props} />;
 }

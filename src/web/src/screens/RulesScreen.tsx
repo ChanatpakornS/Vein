@@ -17,11 +17,21 @@ import {
 } from '../api/rules';
 import { AdminPage } from '../components/AdminPage';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { Button } from '../components/ui/Button';
+import { Card } from '../components/ui/Card';
+import { controlClass, labelClass } from '../components/ui/controls';
+import { MenuLink } from '../components/ui/MenuLink';
+import { Notice } from '../components/ui/Notice';
+import { tableClass, TableCard, tdClass, thClass } from '../components/ui/TableCard';
 import { UnitSelect } from '../components/UnitSelect';
 import { hoursOf, RuleForm } from './RuleForm';
 import { useQueryParams } from './useQueryParams';
 
 const profiles: RuleProfile[] = ['nursing', 'medicine'];
+
+// rowHeadClass is a rule's name, the heading of its row: a cell's look,
+// in the weight of a label.
+const rowHeadClass = `${tdClass} text-left font-medium`;
 
 // RulesScreen is the rules step of the setup checklist (AC-07): a track's
 // rules at a unit (AC-43, AC-44), each with its value, what breaking it
@@ -89,37 +99,41 @@ export function RulesScreen() {
   return (
     <AdminPage title={t('rules.title')}>
       <p>{t('rules.intro')}</p>
-      {(tracks.isPending || units.isPending || rules.isLoading) && <p>{t('app.loading')}</p>}
+      {(tracks.isPending || units.isPending || rules.isLoading) && (
+        <p className="text-muted-foreground">{t('app.loading')}</p>
+      )}
       <ErrorMessage error={tracks.error ?? units.error ?? rules.error} />
       {!noSettings && <ErrorMessage error={settings.error} />}
       {tracks.data?.length === 0 && (
-        <p>
+        <Notice>
           {t('rules.noTracks')}{' '}
-          <Link href="/admin/tracks" className="underline">
+          <Link href="/admin/tracks" className="font-medium text-primary underline">
             {t('rules.addTrackFirst')}
           </Link>
-        </p>
+        </Notice>
       )}
       {tracks.data && tracks.data.length > 0 && units.data && (
-        <div className="flex flex-col gap-3">
-          <label htmlFor={ids.track} className="font-medium">
-            {t('rules.track')}
-          </label>
-          <select
-            id={ids.track}
-            value={trackId}
-            className="rounded border border-input px-3 py-2"
-            onChange={(e) => {
-              edit(null);
-              setParams({ track: e.target.value });
-            }}
-          >
-            {tracks.data.map((tr) => (
-              <option key={tr.id} value={tr.id}>
-                {tr.name}
-              </option>
-            ))}
-          </select>
+        <Card>
+          <div className="flex flex-col gap-1">
+            <label htmlFor={ids.track} className={labelClass}>
+              {t('rules.track')}
+            </label>
+            <select
+              id={ids.track}
+              value={trackId}
+              className={controlClass}
+              onChange={(e) => {
+                edit(null);
+                setParams({ track: e.target.value });
+              }}
+            >
+              {tracks.data.map((tr) => (
+                <option key={tr.id} value={tr.id}>
+                  {tr.name}
+                </option>
+              ))}
+            </select>
+          </div>
           <UnitSelect
             label={t('rules.unit')}
             units={units.data}
@@ -129,47 +143,59 @@ export function RulesScreen() {
               setParams({ unit });
             }}
           />
-        </div>
+        </Card>
       )}
       {rules.data && (
         <>
           {/* The defaults belong to the whole track, and the server lets
               them change only at the root. */}
           {unitId === rootId && (
-            <>
-              <label htmlFor={ids.defaults} className="font-medium">
-                {t('rules.defaults')}
-              </label>
-              <select
-                id={ids.defaults}
-                value={rules.data.defaults}
-                disabled={setDefaults.isPending}
-                className="rounded border border-input px-3 py-2"
-                onChange={(e) => {
-                  const defaults = profiles.find((p) => p === e.target.value);
-                  if (defaults) {
-                    setDefaults.mutate({ trackId, defaults });
-                  }
-                }}
-              >
-                {profiles.map((p) => (
-                  <option key={p} value={p}>
-                    {t(`rules.profiles.${p}`)}
-                  </option>
-                ))}
-              </select>
+            <Card>
+              <div className="flex flex-col gap-1">
+                <label htmlFor={ids.defaults} className={labelClass}>
+                  {t('rules.defaults')}
+                </label>
+                <select
+                  id={ids.defaults}
+                  value={rules.data.defaults}
+                  disabled={setDefaults.isPending}
+                  className={controlClass}
+                  onChange={(e) => {
+                    const defaults = profiles.find((p) => p === e.target.value);
+                    if (defaults) {
+                      setDefaults.mutate({ trackId, defaults });
+                    }
+                  }}
+                >
+                  {profiles.map((p) => (
+                    <option key={p} value={p}>
+                      {t(`rules.profiles.${p}`)}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <ErrorMessage error={setDefaults.error} />
-            </>
+            </Card>
           )}
-          <div className="overflow-x-auto">
-            <table className="w-full text-left">
+          <TableCard label={t('rules.title')}>
+            {/* relative keeps the screen-reader-only words inside the
+                scrolling region, so they never widen the page. */}
+            <table className={`relative ${tableClass}`}>
               <thead>
                 <tr>
-                  <th scope="col">{t('rules.rule')}</th>
-                  <th scope="col">{t('rules.value.title')}</th>
-                  <th scope="col">{t('rules.severity')}</th>
-                  <th scope="col">{t('rules.source.title')}</th>
-                  <th scope="col">
+                  <th scope="col" className={thClass}>
+                    {t('rules.rule')}
+                  </th>
+                  <th scope="col" className={thClass}>
+                    {t('rules.value.title')}
+                  </th>
+                  <th scope="col" className={thClass}>
+                    {t('rules.severity')}
+                  </th>
+                  <th scope="col" className={thClass}>
+                    {t('rules.source.title')}
+                  </th>
+                  <th scope="col" className={thClass}>
                     <span className="sr-only">{t('rules.actions')}</span>
                   </th>
                 </tr>
@@ -177,45 +203,47 @@ export function RulesScreen() {
               <tbody>
                 {always.map((r) => (
                   <tr key={r.name}>
-                    <th scope="row" className="font-normal">
+                    <th scope="row" className={rowHeadClass}>
                       {t(`rules.name.${r.name}`)}
                     </th>
-                    <td>{r.value}</td>
-                    <td>{t('rules.severities.block')}</td>
-                    <td>
+                    <td className={tdClass}>{r.value}</td>
+                    <td className={tdClass}>{t('rules.severities.block')}</td>
+                    <td className={tdClass}>
                       {r.name === 'cutoff' ? t('rules.source.settings') : t('rules.source.always')}
                     </td>
-                    <td />
+                    <td className={tdClass} />
                   </tr>
                 ))}
                 {rules.data.rules.map((r) => (
                   <tr key={r.rule}>
-                    <th scope="row" className="font-normal">
+                    <th scope="row" className={rowHeadClass}>
                       {t(`rules.name.${r.rule}`)}
                     </th>
-                    <td>{valueOf(t, r)}</td>
-                    <td>{t(`rules.severities.${r.severity ?? 'toggle'}`)}</td>
-                    <td>{sourceOf(t, r, unitId, rules.data.defaults, unitName)}</td>
-                    <td>
+                    <td className={tdClass}>{valueOf(t, r)}</td>
+                    <td className={tdClass}>{t(`rules.severities.${r.severity ?? 'toggle'}`)}</td>
+                    <td className={tdClass}>
+                      {sourceOf(t, r, unitId, rules.data.defaults, unitName)}
+                    </td>
+                    <td className={tdClass}>
                       {!lockedAbove(r, unitId) && (
-                        <button
+                        <Button
                           id={changeId(r.rule)}
-                          type="button"
-                          className="rounded border border-input px-3 py-1"
+                          variant="outline"
+                          size="tight"
                           onClick={() => {
                             edit(r.rule);
                           }}
                         >
                           {t('rules.change')}{' '}
                           <span className="sr-only">{t(`rules.name.${r.rule}`)}</span>
-                        </button>
+                        </Button>
                       )}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableCard>
           {edited && formOpen ? (
             <RuleForm
               key={`${trackId} ${unitId} ${edited.rule}`}
@@ -253,9 +281,7 @@ export function RulesScreen() {
           )}
         </>
       )}
-      <Link href="/admin/settings" className="self-start underline">
-        {t('rules.cutoffLink')}
-      </Link>
+      <MenuLink href="/admin/settings">{t('rules.cutoffLink')}</MenuLink>
     </AdminPage>
   );
 }

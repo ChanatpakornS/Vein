@@ -13,6 +13,10 @@ import { ApiError } from '../api/client';
 import { AdminPage } from '../components/AdminPage';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { Field } from '../components/Field';
+import { Button, buttonClass } from '../components/ui/Button';
+import { cardClass, cardTitleClass } from '../components/ui/Card';
+import { controlClass, labelClass } from '../components/ui/controls';
+import { Notice } from '../components/ui/Notice';
 import { useFocusOnOpen } from '../components/useFocusOnOpen';
 import { languages, type Language } from '../i18n';
 
@@ -61,9 +65,17 @@ export function SettingsScreen() {
   }
   return (
     <AdminPage title={t('settings.title')}>
-      {settings.isPending && <p>{t('app.loading')}</p>}
-      {forbidden ? <p>{t('settings.forbidden')}</p> : <ErrorMessage error={settings.error} />}
-      <p role="status" className="text-success">
+      {settings.isPending && <p className="text-muted-foreground">{t('app.loading')}</p>}
+      {forbidden ? (
+        <Notice>{t('settings.forbidden')}</Notice>
+      ) : (
+        <ErrorMessage error={settings.error} />
+      )}
+      {/* Empty, it takes no room; it stays in the page so what it says is read. */}
+      <p
+        role="status"
+        className="rounded-control bg-success-soft px-4 py-3 text-success empty:sr-only"
+      >
         {done}
       </p>
       {settings.data && (
@@ -119,58 +131,58 @@ function GeneralForm(props: {
   };
   return (
     <form
-      className="flex flex-col gap-3 rounded border border-border p-3"
+      className={cardClass}
       onSubmit={(e) => {
         e.preventDefault();
         props.onAct();
         save.mutate({ tradeCutoffHours: Number(cutoff), defaultLanguage: language });
       }}
     >
-      <label htmlFor={ids.cutoff} className="font-medium">
-        {t('settings.cutoff')}
-      </label>
-      <input
-        id={ids.cutoff}
-        ref={first}
-        type="number"
-        inputMode="numeric"
-        min={1}
-        max={720}
-        step={1}
-        required
-        value={cutoff}
-        className="rounded border border-input px-3 py-2"
-        onChange={(e) => {
-          setCutoff(e.target.value);
-          forget();
-        }}
-      />
-      <label htmlFor={ids.language} className="font-medium">
-        {t('settings.language')}
-      </label>
-      <select
-        id={ids.language}
-        value={language}
-        className="rounded border border-input px-3 py-2"
-        onChange={(e) => {
-          setLanguage(e.target.value === 'en' ? 'en' : 'th');
-          forget();
-        }}
-      >
-        {languages.map((lng) => (
-          <option key={lng} value={lng}>
-            {t(`language.${lng}`)}
-          </option>
-        ))}
-      </select>
+      <div className="flex flex-col gap-1">
+        <label htmlFor={ids.cutoff} className={labelClass}>
+          {t('settings.cutoff')}
+        </label>
+        <input
+          id={ids.cutoff}
+          ref={first}
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={720}
+          step={1}
+          required
+          value={cutoff}
+          className={`${controlClass} w-32 tabular-nums`}
+          onChange={(e) => {
+            setCutoff(e.target.value);
+            forget();
+          }}
+        />
+      </div>
+      <div className="flex flex-col gap-1">
+        <label htmlFor={ids.language} className={labelClass}>
+          {t('settings.language')}
+        </label>
+        <select
+          id={ids.language}
+          value={language}
+          className={controlClass}
+          onChange={(e) => {
+            setLanguage(e.target.value === 'en' ? 'en' : 'th');
+            forget();
+          }}
+        >
+          {languages.map((lng) => (
+            <option key={lng} value={lng}>
+              {t(`language.${lng}`)}
+            </option>
+          ))}
+        </select>
+      </div>
       <ErrorMessage error={save.error} />
-      <button
-        type="submit"
-        disabled={props.busy}
-        className="self-start rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
-      >
+      <Button type="submit" disabled={props.busy} className="self-start">
         {t('settings.save')}
-      </button>
+      </Button>
     </form>
   );
 }
@@ -227,8 +239,8 @@ function LineSection(props: {
       })
     : '';
   return (
-    <section className="flex flex-col gap-3 rounded border border-border p-3">
-      <h2 ref={heading} tabIndex={-1} className="font-semibold">
+    <section className={cardClass}>
+      <h2 ref={heading} tabIndex={-1} className={cardTitleClass}>
         {t('settings.line')}
       </h2>
       {line.connected && (
@@ -254,7 +266,7 @@ function LineSection(props: {
               ref={disconnectButton}
               type="button"
               disabled={props.busy}
-              className="self-start rounded border border-input px-4 py-2 disabled:opacity-50"
+              className={buttonClass('outline', 'self-start')}
               onClick={() => {
                 setFocusTo(null);
                 setConfirming(true);
@@ -267,7 +279,7 @@ function LineSection(props: {
         </>
       )}
       <form
-        className="flex flex-col gap-3"
+        className={`flex flex-col gap-3 ${line.connected ? 'border-t border-border pt-4' : ''}`.trim()}
         onSubmit={(e) => {
           e.preventDefault();
           props.onAct(connect);
@@ -287,7 +299,7 @@ function LineSection(props: {
           );
         }}
       >
-        {line.connected && <h3 className="font-medium">{t('settings.lineChange')}</h3>}
+        {line.connected && <h3 className="font-semibold">{t('settings.lineChange')}</h3>}
         <p className="text-sm text-muted-foreground">{t('settings.lineHint')}</p>
         <Field
           label={t('settings.lineChannelId')}
@@ -317,17 +329,13 @@ function LineSection(props: {
           }}
           autoComplete="new-password"
         />
-        <p className="text-sm">
+        <Notice tone={keepsLinks ? 'info' : 'warning'}>
           {keepsLinks ? t('settings.lineLinksKept') : t('settings.lineLinksCleared')}
-        </p>
+        </Notice>
         <ErrorMessage error={connect.error} />
-        <button
-          type="submit"
-          disabled={props.busy}
-          className="self-start rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
-        >
+        <Button type="submit" disabled={props.busy} className="self-start">
           {line.connected ? t('settings.lineChangeSubmit') : t('settings.lineConnect')}
-        </button>
+        </Button>
       </form>
     </section>
   );
@@ -344,24 +352,22 @@ function DisconnectConfirm(props: { onAnswer: (yes: boolean) => void }) {
         {t('settings.lineDisconnectConfirm')}
       </p>
       <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          className="rounded border border-danger px-3 py-1 text-danger"
+        <Button
+          variant="danger"
           onClick={() => {
             props.onAnswer(true);
           }}
         >
           {t('settings.lineDisconnectYes')}
-        </button>
-        <button
-          type="button"
-          className="rounded border border-input px-3 py-1"
+        </Button>
+        <Button
+          variant="outline"
           onClick={() => {
             props.onAnswer(false);
           }}
         >
           {t('settings.lineDisconnectNo')}
-        </button>
+        </Button>
       </div>
     </div>
   );

@@ -9,12 +9,13 @@ export const tdClass = 'border-t border-border px-4 py-3 align-top';
 
 // TableCard holds a wide table in a card, the one place on a phone that
 // scrolls sideways: the table keeps a readable width (min-w-xl) and the
-// region scrolls, keyboard included, while the page does not. label names
+// region scrolls, keyboard included, while the page does not. It is
+// relative, so screen-reader-only text inside stays inside it. label names
 // the region, as the table's caption or heading would.
 export function TableCard({ label, children }: { label: string; children: ReactNode }) {
   return (
     <Card flush>
-      <div role="region" aria-label={label} tabIndex={0} className="overflow-x-auto">
+      <div role="region" aria-label={label} tabIndex={0} className="relative overflow-x-auto">
         {children}
       </div>
     </Card>

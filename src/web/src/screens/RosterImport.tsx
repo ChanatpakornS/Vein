@@ -17,6 +17,10 @@ import {
 } from '../api/roster';
 import { browser } from '../browser';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { Button } from '../components/ui/Button';
+import { Card } from '../components/ui/Card';
+import { labelClass } from '../components/ui/controls';
+import { Notice } from '../components/ui/Notice';
 import { formatDate } from '../i18n/format';
 
 const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -116,26 +120,25 @@ export function RosterImport({
     }
   }
   return (
-    <div className="flex flex-col gap-3 rounded border border-border p-3">
-      <h2 className="font-semibold">{t('roster.importTitle')}</h2>
+    <Card title={t('roster.importTitle')}>
       <p className="text-sm text-muted-foreground">{t('roster.importHint')}</p>
       <ErrorMessage error={template.error} />
       {saveFailed && (
-        <p role="alert" className="text-danger">
+        <p role="alert" className="font-medium text-danger">
           {t('roster.templateNotSaved')}
         </p>
       )}
-      <button
-        type="button"
+      <Button
+        variant="outline"
         disabled={template.isPending}
-        className="self-start underline disabled:opacity-50"
+        className="self-start"
         onClick={() => {
           setSaveFailed(false);
           void downloadTemplate();
         }}
       >
         {t('roster.template')}
-      </button>
+      </Button>
       <form
         className="flex flex-col gap-3"
         onSubmit={(e) => {
@@ -156,44 +159,52 @@ export function RosterImport({
           }
         }}
       >
-        <label htmlFor={fileId} className="font-medium">
-          {t('roster.file')}
-        </label>
-        <input
-          id={fileId}
-          type="file"
-          accept={`.xlsx,${xlsxType}`}
-          aria-invalid={tooLarge || undefined}
-          aria-describedby={tooLarge ? tooLargeId : undefined}
-          onChange={(e) => {
-            setFile(e.target.files?.[0] ?? null);
-            // The last check or import was about the last file.
-            preview.reset();
-            apply.reset();
-          }}
-        />
-        {tooLarge && (
-          <p id={tooLargeId} role="alert" className="text-danger">
-            {t('roster.fileTooLarge', { mb: Math.floor(maxRosterFileBytes / 1_000_000) })}
-          </p>
-        )}
+        <div className="flex flex-col gap-1">
+          <label htmlFor={fileId} className={labelClass}>
+            {t('roster.file')}
+          </label>
+          {/* The file picker keeps its native look; its button reads as an outline one. */}
+          <input
+            id={fileId}
+            type="file"
+            accept={`.xlsx,${xlsxType}`}
+            aria-invalid={tooLarge || undefined}
+            aria-describedby={tooLarge ? tooLargeId : undefined}
+            className="min-w-0 text-base file:me-3 file:min-h-11 file:cursor-pointer file:rounded-control file:border file:border-input file:bg-surface file:px-4 file:font-medium file:text-foreground file:transition-colors hover:file:bg-muted"
+            onChange={(e) => {
+              setFile(e.target.files?.[0] ?? null);
+              // The last check or import was about the last file.
+              preview.reset();
+              apply.reset();
+            }}
+          />
+          {tooLarge && (
+            <p id={tooLargeId} role="alert" className="font-medium text-danger">
+              {t('roster.fileTooLarge', { mb: Math.floor(maxRosterFileBytes / 1_000_000) })}
+            </p>
+          )}
+        </div>
         <ErrorMessage error={preview.error} scope="roster.errors" />
         {staleError && (
-          <p role="alert" className="text-danger">
+          <p role="alert" className="font-medium text-danger">
             {t('roster.importStale')}
           </p>
         )}
-        <button
+        <Button
           type="submit"
+          variant="outline"
           disabled={!file || tooLarge || preview.isPending || apply.isPending}
-          className="self-start rounded border border-input px-4 py-2 disabled:opacity-50"
+          className="self-start"
         >
           {t('roster.check')}
-        </button>
+        </Button>
       </form>
       {checked && (
-        <section aria-label={t('roster.preview')} className="flex flex-col gap-2">
-          <p aria-live="polite">
+        <section
+          aria-label={t('roster.preview')}
+          className="flex flex-col gap-3 border-t border-border pt-4"
+        >
+          <p aria-live="polite" className="font-medium">
             {t('roster.previewCounts', {
               added: checked.addedCount,
               removed: checked.removedCount,
@@ -229,10 +240,9 @@ export function RosterImport({
           ) : (
             <>
               {!staleError && <ErrorMessage error={apply.error} scope="roster.errors" />}
-              <button
-                type="button"
+              <Button
                 disabled={!checkedFile || apply.isPending || reloading}
-                className="self-start rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
+                className="self-start"
                 onClick={() => {
                   if (!checkedFile) {
                     return;
@@ -259,21 +269,21 @@ export function RosterImport({
                 }}
               >
                 {t('roster.apply')}
-              </button>
+              </Button>
             </>
           )}
         </section>
       )}
       {apply.data && (
-        <p role="status" className="text-success">
+        <Notice tone="success" role="status">
           {t('roster.imported', {
             added: apply.data.addedCount,
             removed: apply.data.removedCount,
             kept: apply.data.kept,
           })}
-        </p>
+        </Notice>
       )}
-    </div>
+    </Card>
   );
 }
 
@@ -295,9 +305,9 @@ function Listed({
     return null;
   }
   return (
-    <>
-      <h3 className="font-medium">{title}</h3>
-      <ul className={`list-disc pl-6 ${className}`}>
+    <div className="flex flex-col gap-1">
+      <h3 className="font-semibold">{title}</h3>
+      <ul className={`list-disc ps-6 ${className}`}>
         {items.map((text, i) => (
           <li key={`${String(i)}-${text}`}>{text}</li>
         ))}
@@ -305,6 +315,6 @@ function Listed({
       {count > items.length && (
         <p className={className}>{t('roster.more', { count: count - items.length })}</p>
       )}
-    </>
+    </div>
   );
 }

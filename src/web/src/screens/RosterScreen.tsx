@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -12,6 +11,11 @@ import { ErrorMessage } from '../components/ErrorMessage';
 import { RosterExport } from '../components/RosterExport';
 import { NextDay } from '../components/NextDay';
 import { UnitSelect } from '../components/UnitSelect';
+import { Button } from '../components/ui/Button';
+import { Card, cardList } from '../components/ui/Card';
+import { Notice } from '../components/ui/Notice';
+import { Screen } from '../components/ui/Screen';
+import { TableCard } from '../components/ui/TableCard';
 import {
   addMonths,
   dateAt,
@@ -75,11 +79,7 @@ export function RosterScreen() {
   const before = month ? addMonths(month, -1) : '';
   const after = month ? addMonths(month, 1) : '';
   return (
-    <section className="flex min-w-0 flex-col gap-4">
-      <Link href="/" className="self-start underline">
-        {t('roster.home')}
-      </Link>
-      <h1 className="text-xl font-semibold">{t('roster.title')}</h1>
+    <Screen back={{ href: '/', label: t('roster.home') }} title={t('roster.title')}>
       {visible.length > 1 && (
         <UnitSelect
           label={t('roster.unit')}
@@ -91,37 +91,47 @@ export function RosterScreen() {
         />
       )}
       {month && (
-        <nav aria-label={t('roster.months')} className="flex items-center justify-between gap-2">
-          <button
-            type="button"
+        // On a phone the month's name sits on the left and the two buttons
+        // stack on the right, so each label stays whole on one line at
+        // 320 px; from sm up they share one row, as the calendar's do (AC-12).
+        <nav
+          aria-label={t('roster.months')}
+          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 sm:grid-cols-[auto_minmax(0,1fr)_auto]"
+        >
+          <Button
+            variant="outline"
+            size="tight"
             disabled={!isMonth(before)}
-            className="rounded border border-input px-3 py-1 disabled:opacity-50"
+            className="col-start-2 row-start-1 whitespace-nowrap sm:col-start-1"
             onClick={() => {
               setParams({ month: before });
             }}
           >
             {t('roster.previous')}
-          </button>
-          <h2 className="text-center font-semibold">{formatMonth(month, i18n.language)}</h2>
-          <button
-            type="button"
+          </Button>
+          <h2 className="col-start-1 row-span-2 row-start-1 text-lg font-semibold sm:col-start-2 sm:row-span-1 sm:text-center">
+            {formatMonth(month, i18n.language)}
+          </h2>
+          <Button
+            variant="outline"
+            size="tight"
             disabled={!isMonth(after)}
-            className="rounded border border-input px-3 py-1 disabled:opacity-50"
+            className="col-start-2 row-start-2 whitespace-nowrap sm:col-start-3 sm:row-start-1"
             onClick={() => {
               setParams({ month: after });
             }}
           >
             {t('roster.next')}
-          </button>
+          </Button>
         </nav>
       )}
       {badZone && (
-        <p role="alert" className="text-danger">
+        <p role="alert" className="font-medium text-danger">
           {t('roster.badZone', { zone })}
         </p>
       )}
-      {noUnit && <p>{t('roster.noUnit')}</p>}
-      {loading && <p>{t('app.loading')}</p>}
+      {noUnit && <p className="text-muted-foreground">{t('roster.noUnit')}</p>}
+      {loading && <p className="text-muted-foreground">{t('app.loading')}</p>}
       <ErrorMessage error={error} />
       {roster.data && session.data && types.data && unit && (
         <RosterView
@@ -134,7 +144,7 @@ export function RosterScreen() {
           reloading={roster.isFetching}
         />
       )}
-    </section>
+    </Screen>
   );
 }
 
@@ -170,7 +180,7 @@ function RosterView({
   const zone = roster.timeZone;
   if (!isTimeZone(zone)) {
     return (
-      <p role="alert" className="text-danger">
+      <p role="alert" className="font-medium text-danger">
         {t('roster.badZone', { zone })}
       </p>
     );
@@ -181,50 +191,54 @@ function RosterView({
   const pickedPerson = roster.people.find((p) => p.id === picked?.personId);
   return (
     <>
-      <p>
-        {roster.status === 'published' && roster.publishedAt
-          ? t('roster.published', { at: formatInstant(roster.publishedAt, zone, lng) })
-          : roster.status === 'draft'
-            ? t('roster.draft')
-            : t(roster.canManage ? 'roster.noneManage' : 'roster.none')}
-      </p>
-      {roster.status === 'published' && publish.data && (
-        <p role="status">{t('roster.notified', { count: publish.data.notified })}</p>
-      )}
-      {roster.canManage && roster.status === 'draft' && roster.id && (
-        <PublishBar
-          error={publish.error}
-          stale={staleAt === roster.revision}
-          pending={publish.isPending || reloading}
-          onPublish={() => {
-            setStaleAt(null);
-            publish.mutate(
-              { id: roster.id ?? '', revision: roster.revision },
-              {
-                onError: (err) => {
-                  if (err instanceof ApiError && err.code === 'roster_stale') {
-                    // The roster is reloaded by now.
-                    const now = client.getQueryData<Roster>(
-                      rosterKeys.roster(roster.unitId, roster.month),
-                    );
-                    setStaleAt(now?.revision ?? null);
-                  }
+      {/* The month's status, with what its Roster Manager can do about it. */}
+      <Card>
+        <p>
+          {roster.status === 'published' && roster.publishedAt
+            ? t('roster.published', { at: formatInstant(roster.publishedAt, zone, lng) })
+            : roster.status === 'draft'
+              ? t('roster.draft')
+              : t(roster.canManage ? 'roster.noneManage' : 'roster.none')}
+        </p>
+        {roster.status === 'published' && publish.data && (
+          <Notice tone="success" role="status">
+            {t('roster.notified', { count: publish.data.notified })}
+          </Notice>
+        )}
+        {roster.canManage && roster.status === 'draft' && roster.id && (
+          <PublishBar
+            error={publish.error}
+            stale={staleAt === roster.revision}
+            pending={publish.isPending || reloading}
+            onPublish={() => {
+              setStaleAt(null);
+              publish.mutate(
+                { id: roster.id ?? '', revision: roster.revision },
+                {
+                  onError: (err) => {
+                    if (err instanceof ApiError && err.code === 'roster_stale') {
+                      // The roster is reloaded by now.
+                      const now = client.getQueryData<Roster>(
+                        rosterKeys.roster(roster.unitId, roster.month),
+                      );
+                      setStaleAt(now?.revision ?? null);
+                    }
+                  },
                 },
-              },
-            );
-          }}
-        />
-      )}
-      {roster.canManage && roster.status === 'published' && (
-        <RosterExport unitId={roster.unitId} month={roster.month} />
-      )}
+              );
+            }}
+          />
+        )}
+        {roster.canManage && roster.status === 'published' && (
+          <RosterExport unitId={roster.unitId} month={roster.month} />
+        )}
+      </Card>
       {roster.canManage && <RosterImport roster={roster} types={types} reloading={reloading} />}
       {mine.length > 0 && (
-        <div className="flex flex-col gap-1">
-          <h2 className="font-semibold">{t('roster.mine')}</h2>
-          <ul className="flex flex-col gap-1">
+        <Card title={t('roster.mine')}>
+          <ul className={cardList}>
             {mine.map((s) => (
-              <li key={s.id}>
+              <li key={s.id} className="px-4 py-3 tabular-nums">
                 {t('roster.myShift', {
                   date: formatDate(s.date, lng),
                   code: typeOf.get(s.shiftTypeId)?.code ?? '?',
@@ -236,26 +250,30 @@ function RosterView({
               </li>
             ))}
           </ul>
-        </div>
+        </Card>
       )}
       {roster.people.length > 0 && (
-        <div
-          role="region"
-          aria-label={t('roster.grid')}
-          tabIndex={0}
-          className="max-w-full overflow-x-auto"
-        >
-          <table className="border-collapse text-sm">
+        // The month is the one place that scrolls sideways, the names
+        // staying in view; a name longer than its column wraps (AC-12).
+        <TableCard label={t('roster.grid')}>
+          <table className="min-w-full border-separate border-spacing-0 text-sm">
             <caption className="sr-only">
               {t('roster.caption', { unit: unitName, month: formatMonth(roster.month, lng) })}
             </caption>
             <thead>
               <tr>
-                <th scope="col" className="sticky left-0 bg-surface px-2 text-left">
+                <th
+                  scope="col"
+                  className="sticky left-0 z-10 min-w-28 border-r border-border bg-muted px-3 py-2 text-left font-medium text-muted-foreground sm:min-w-40"
+                >
                   {t('roster.person')}
                 </th>
                 {days.map((d) => (
-                  <th key={d} scope="col" className="min-w-8 px-1">
+                  <th
+                    key={d}
+                    scope="col"
+                    className="min-w-8 border-l border-border bg-muted px-1 py-2 text-center font-medium text-muted-foreground tabular-nums nth-2:border-l-0"
+                  >
                     {d}
                   </th>
                 ))}
@@ -263,8 +281,11 @@ function RosterView({
             </thead>
             <tbody>
               {roster.people.map((p) => (
-                <tr key={p.id} className="border-t border-border">
-                  <th scope="row" className="sticky left-0 bg-surface px-2 text-left font-normal">
+                <tr key={p.id}>
+                  <th
+                    scope="row"
+                    className="sticky left-0 z-10 border-t border-r border-border bg-surface px-3 py-2 text-left font-medium"
+                  >
                     {p.name}
                   </th>
                   {days.map((d) => {
@@ -274,7 +295,10 @@ function RosterView({
                       .map((s) => typeOf.get(s.shiftTypeId)?.code ?? '?')
                       .join(' ');
                     return (
-                      <td key={d} className="px-1 text-center">
+                      <td
+                        key={d}
+                        className={`h-11 border-t border-l border-border text-center nth-2:border-l-0 ${roster.canManage ? 'p-0' : 'px-1'}`}
+                      >
                         {roster.canManage ? (
                           <button
                             type="button"
@@ -284,7 +308,7 @@ function RosterView({
                               codes,
                             })}
                             aria-pressed={picked?.personId === p.id && picked.date === date}
-                            className="min-h-8 w-full rounded aria-pressed:bg-accent"
+                            className="flex min-h-11 w-full min-w-8 items-center justify-center px-1 transition-colors hover:bg-muted aria-pressed:bg-accent aria-pressed:font-semibold aria-pressed:text-accent-foreground aria-pressed:ring-2 aria-pressed:ring-primary aria-pressed:ring-inset"
                             onClick={() => {
                               setPicked({ personId: p.id, date });
                             }}
@@ -301,7 +325,7 @@ function RosterView({
               ))}
             </tbody>
           </table>
-        </div>
+        </TableCard>
       )}
       {roster.canManage && picked && pickedPerson && (
         <ShiftEditor
@@ -339,25 +363,20 @@ function PublishBar({
   const { t } = useTranslation();
   const staleError = error instanceof ApiError && error.code === 'roster_stale';
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3">
       <p className="text-sm text-muted-foreground">{t('roster.publishHint')}</p>
       {staleError ? (
         stale && (
-          <p role="alert" className="text-danger">
+          <p role="alert" className="font-medium text-danger">
             {t('roster.publishStale')}
           </p>
         )
       ) : (
         <ErrorMessage error={error} />
       )}
-      <button
-        type="button"
-        disabled={pending}
-        className="self-start rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
-        onClick={onPublish}
-      >
+      <Button disabled={pending} className="self-start" onClick={onPublish}>
         {t('roster.publish')}
-      </button>
+      </Button>
     </div>
   );
 }

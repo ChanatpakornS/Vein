@@ -8,7 +8,13 @@ import type { Track, Unit } from '../api/admin';
 import { AdminPage } from '../components/AdminPage';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { Field } from '../components/Field';
+import { ShiftBadge } from '../components/ShiftBadge';
 import { UnitSelect } from '../components/UnitSelect';
+import { Button } from '../components/ui/Button';
+import { cardClass, cardTitleClass } from '../components/ui/Card';
+import { controlClass, labelClass } from '../components/ui/controls';
+import { Notice } from '../components/ui/Notice';
+import { TableCard, tableClass, tdClass, thClass } from '../components/ui/TableCard';
 import { useFocusOnOpen } from '../components/useFocusOnOpen';
 
 // ShiftTypesScreen lists the shift types and defines or changes one: its
@@ -31,59 +37,70 @@ export function ShiftTypesScreen() {
   const unitName = new Map(units.data?.map((u) => [u.id, u.name]));
   return (
     <AdminPage title={t('shiftTypes.title')}>
-      {types.isPending && <p>{t('app.loading')}</p>}
+      {types.isPending && <p className="text-muted-foreground">{t('app.loading')}</p>}
       <ErrorMessage error={types.error ?? tracks.error ?? units.error} />
-      <table className="w-full text-left">
-        <thead>
-          <tr>
-            <th>{t('shiftTypes.code')}</th>
-            <th>{t('shiftTypes.label')}</th>
-            <th>{t('shiftTypes.hours')}</th>
-            <th>{t('shiftTypes.track')}</th>
-            <th>{t('shiftTypes.unit')}</th>
-            <th>
-              <span className="sr-only">{t('shiftTypes.actions')}</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {types.data?.map((st) => (
-            <tr key={st.id}>
-              <td>
-                <svg width="12" height="12" aria-hidden="true" className="mr-1 inline">
-                  <rect width="12" height="12" fill={st.colour} />
-                </svg>
-                {st.code}
-              </td>
-              <td>{st.label}</td>
-              <td>
-                {st.start}–{endOf(st)}
-                {crossesMidnight(st) && ` ${t('shiftTypes.nextDay')}`}
-              </td>
-              <td>{trackName.get(st.trackId)}</td>
-              <td>{st.unitId ? unitName.get(st.unitId) : t('shiftTypes.everywhere')}</td>
-              <td>
-                <button
-                  type="button"
-                  className="rounded border border-input px-3 py-1"
-                  onClick={() => {
-                    setEditingId(st.id ?? null);
-                  }}
-                >
-                  {t('shiftTypes.edit', { code: st.code })}
-                </button>
-              </td>
+      <TableCard label={t('shiftTypes.title')}>
+        <table className={tableClass}>
+          <thead>
+            <tr>
+              <th scope="col" className={thClass}>
+                {t('shiftTypes.code')}
+              </th>
+              <th scope="col" className={thClass}>
+                {t('shiftTypes.label')}
+              </th>
+              <th scope="col" className={thClass}>
+                {t('shiftTypes.hours')}
+              </th>
+              <th scope="col" className={thClass}>
+                {t('shiftTypes.track')}
+              </th>
+              <th scope="col" className={thClass}>
+                {t('shiftTypes.unit')}
+              </th>
+              <th scope="col" className={thClass}>
+                <span className="sr-only">{t('shiftTypes.actions')}</span>
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {types.data?.map((st) => (
+              <tr key={st.id}>
+                <td className={tdClass}>
+                  <ShiftBadge type={st} />
+                </td>
+                <td className={tdClass}>{st.label}</td>
+                <td className={`${tdClass} tabular-nums`}>
+                  {st.start}–{endOf(st)}
+                  {crossesMidnight(st) && ` ${t('shiftTypes.nextDay')}`}
+                </td>
+                <td className={tdClass}>{trackName.get(st.trackId)}</td>
+                <td className={tdClass}>
+                  {st.unitId ? unitName.get(st.unitId) : t('shiftTypes.everywhere')}
+                </td>
+                <td className={tdClass}>
+                  <Button
+                    variant="outline"
+                    size="tight"
+                    onClick={() => {
+                      setEditingId(st.id ?? null);
+                    }}
+                  >
+                    {t('shiftTypes.edit', { code: st.code })}
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableCard>
       {tracks.data?.length === 0 && (
-        <p>
+        <Notice>
           {t('shiftTypes.noTracks')}{' '}
-          <Link href="/admin/tracks" className="underline">
+          <Link href="/admin/tracks" className="font-medium text-primary underline">
             {t('shiftTypes.addTrackFirst')}
           </Link>
-        </p>
+        </Notice>
       )}
       {tracks.data && tracks.data.length > 0 && units.data && (
         <ShiftTypeForm
@@ -143,13 +160,13 @@ function ShiftTypeForm(props: {
   };
   return (
     <form
-      className="flex flex-col gap-3 rounded border border-border p-3"
+      className={cardClass}
       onSubmit={(e) => {
         e.preventDefault();
         save.mutate(form, { onSuccess: props.onDone });
       }}
     >
-      <h2 ref={heading} tabIndex={-1} className="font-semibold">
+      <h2 ref={heading} tabIndex={-1} className={cardTitleClass}>
         {props.type ? t('shiftTypes.editTitle', { code: props.type.code }) : t('shiftTypes.add')}
       </h2>
       <Field
@@ -168,63 +185,71 @@ function ShiftTypeForm(props: {
         }}
         autoComplete="off"
       />
-      <label htmlFor={ids.start} className="font-medium">
-        {t('shiftTypes.start')}
-      </label>
-      <input
-        id={ids.start}
-        type="time"
-        required
-        value={form.start}
-        className="rounded border border-input px-3 py-2"
-        onChange={(e) => {
-          set({ start: e.target.value });
-        }}
-      />
-      <label htmlFor={ids.length} className="font-medium">
-        {t('shiftTypes.length')}
-      </label>
-      <input
-        id={ids.length}
-        type="number"
-        min={1}
-        max={1440}
-        required
-        value={Number.isNaN(form.lengthMinutes) ? '' : form.lengthMinutes}
-        className="rounded border border-input px-3 py-2"
-        onChange={(e) => {
-          set({ lengthMinutes: e.target.valueAsNumber });
-        }}
-      />
-      <label htmlFor={ids.colour} className="font-medium">
-        {t('shiftTypes.colour')}
-      </label>
-      <input
-        id={ids.colour}
-        type="color"
-        value={form.colour}
-        className="h-10 w-16"
-        onChange={(e) => {
-          set({ colour: e.target.value });
-        }}
-      />
-      <label htmlFor={ids.track} className="font-medium">
-        {t('shiftTypes.track')}
-      </label>
-      <select
-        id={ids.track}
-        value={form.trackId}
-        className="rounded border border-input px-3 py-2"
-        onChange={(e) => {
-          set({ trackId: e.target.value });
-        }}
-      >
-        {props.tracks.map((tr) => (
-          <option key={tr.id} value={tr.id}>
-            {tr.name}
-          </option>
-        ))}
-      </select>
+      <div className="flex flex-col gap-1">
+        <label htmlFor={ids.start} className={labelClass}>
+          {t('shiftTypes.start')}
+        </label>
+        <input
+          id={ids.start}
+          type="time"
+          required
+          value={form.start}
+          className={`${controlClass} w-40 tabular-nums`}
+          onChange={(e) => {
+            set({ start: e.target.value });
+          }}
+        />
+      </div>
+      <div className="flex flex-col gap-1">
+        <label htmlFor={ids.length} className={labelClass}>
+          {t('shiftTypes.length')}
+        </label>
+        <input
+          id={ids.length}
+          type="number"
+          min={1}
+          max={1440}
+          required
+          value={Number.isNaN(form.lengthMinutes) ? '' : form.lengthMinutes}
+          className={`${controlClass} w-32 tabular-nums`}
+          onChange={(e) => {
+            set({ lengthMinutes: e.target.valueAsNumber });
+          }}
+        />
+      </div>
+      <div className="flex flex-col gap-1">
+        <label htmlFor={ids.colour} className={labelClass}>
+          {t('shiftTypes.colour')}
+        </label>
+        <input
+          id={ids.colour}
+          type="color"
+          value={form.colour}
+          className="min-h-11 w-16 rounded-control border border-input bg-surface p-1"
+          onChange={(e) => {
+            set({ colour: e.target.value });
+          }}
+        />
+      </div>
+      <div className="flex flex-col gap-1">
+        <label htmlFor={ids.track} className={labelClass}>
+          {t('shiftTypes.track')}
+        </label>
+        <select
+          id={ids.track}
+          value={form.trackId}
+          className={controlClass}
+          onChange={(e) => {
+            set({ trackId: e.target.value });
+          }}
+        >
+          {props.tracks.map((tr) => (
+            <option key={tr.id} value={tr.id}>
+              {tr.name}
+            </option>
+          ))}
+        </select>
+      </div>
       <UnitSelect
         label={t('shiftTypes.unit')}
         units={props.units}
@@ -239,22 +264,14 @@ function ShiftTypeForm(props: {
         }}
       />
       <ErrorMessage error={save.error} />
-      <div className="flex gap-2">
-        <button
-          type="submit"
-          disabled={save.isPending}
-          className="rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover"
-        >
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={save.isPending}>
           {t('shiftTypes.save')}
-        </button>
+        </Button>
         {props.type && (
-          <button
-            type="button"
-            className="rounded border border-input px-4 py-2"
-            onClick={props.onDone}
-          >
+          <Button variant="outline" onClick={props.onDone}>
             {t('shiftTypes.cancel')}
-          </button>
+          </Button>
         )}
       </div>
     </form>

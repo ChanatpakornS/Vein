@@ -14,6 +14,16 @@ export type Names = {
   trackId: string;
 };
 
+// tones tint an outcome by what it means: green passes, amber passes with a
+// warning or needs an override, red is refused. Its words and symbol say
+// the same, so colour is never the only signal.
+const tones: Record<Report['outcome'], string> = {
+  pass: 'bg-success-soft text-success',
+  warn: 'bg-warning-soft text-warning',
+  override: 'bg-warning-soft text-warning',
+  block: 'bg-danger-soft text-danger',
+};
+
 // RuleReport shows a check's outcome, its symbol and words (AC-29: pass,
 // warnings, needs an override; AC-41: blocked), and, expandable, every
 // failing check with its limit and actual value (AC-25, AC-42). A blocked
@@ -33,11 +43,17 @@ export function RuleReport({
   const failing = report.results.filter((r) => !r.passed);
   return (
     <div className="flex flex-col gap-1">
-      <p>{t(`trade.outcome.${report.outcome}`)}</p>
+      <p
+        className={`self-start rounded-control px-2 py-0.5 text-sm font-medium ${tones[report.outcome]}`}
+      >
+        {t(`trade.outcome.${report.outcome}`)}
+      </p>
       {failing.length > 0 && (
         <details open={report.outcome === 'block' || report.outcome === 'override'}>
-          <summary className="cursor-pointer text-sm">{t('trade.detail')}</summary>
-          <ul className="ms-4 list-disc text-sm">
+          <summary className="inline-flex min-h-11 cursor-pointer items-center gap-1 text-sm font-medium text-primary">
+            {t('trade.detail')}
+          </summary>
+          <ul className="ms-5 flex list-disc flex-col gap-1 text-sm">
             {failing.map((r, i) => (
               <li key={i}>{failureText(t, r, names, theirs)}</li>
             ))}

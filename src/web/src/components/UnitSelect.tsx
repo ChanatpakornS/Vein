@@ -2,6 +2,7 @@
 
 import { useId, type Ref } from 'react';
 import { withDepth, type Unit } from '../api/admin';
+import { controlClass, labelClass } from './ui/controls';
 
 // UnitSelect picks a unit of the tree, each indented by its depth with
 // non-breaking spaces, which an option keeps where it collapses others. With
@@ -25,7 +26,7 @@ export function UnitSelect({
   const id = useId();
   return (
     <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="font-medium">
+      <label htmlFor={id} className={labelClass}>
         {props.label}
       </label>
       <select
@@ -34,7 +35,7 @@ export function UnitSelect({
         value={props.value}
         aria-invalid={props.invalid || undefined}
         aria-describedby={props.describedBy}
-        className="rounded border border-input px-3 py-2"
+        className={controlClass}
         onChange={(e) => {
           props.onChange(e.target.value);
         }}

@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -12,11 +11,13 @@ import { ErrorMessage } from '../components/ErrorMessage';
 import { RuleReport, type Names } from '../components/RuleReport';
 import { ShiftBadge } from '../components/ShiftBadge';
 import { ShiftTimes } from '../components/ShiftTimes';
+import { Button } from '../components/ui/Button';
+import { Card, cardClass, cardTitleClass } from '../components/ui/Card';
+import { checkClass, controlClass, labelClass } from '../components/ui/controls';
+import { Notice } from '../components/ui/Notice';
+import { Screen } from '../components/ui/Screen';
 import { useFocusOnError } from '../components/useFocusOnError';
 import { formatDate, isTimeZone } from '../i18n/format';
-
-const button =
-  'self-start rounded border border-input px-4 py-2 disabled:opacity-50 aria-disabled:opacity-50';
 
 // maxReason is the API's limit on a reassignment's reason.
 const maxReason = 500;
@@ -98,36 +99,47 @@ export function ReassignScreen() {
     trackId: v?.trackId ?? '',
   };
   return (
-    <section className="flex flex-col gap-4">
-      <Link href={isID(shiftId) ? veinLink(shiftId) : '/shifts'} className="self-start underline">
-        {t('reassign.back')}
-      </Link>
-      <h1 className="text-xl font-semibold">{t('reassign.title')}</h1>
+    <Screen
+      back={{ href: isID(shiftId) ? veinLink(shiftId) : '/shifts', label: t('reassign.back') }}
+      title={t('reassign.title')}
+    >
       {missingShift ? (
         <p role="alert">{t('vein.notFound')}</p>
       ) : (
         !done && <ErrorMessage error={candidates.error ?? vein.error} />
       )}
       {candidates.isPending && candidates.fetchStatus !== 'idle' && (
-        <p role="status">{t('app.loading')}</p>
-      )}
-      {v && isTimeZone(zone) && (
-        <p className="flex flex-wrap items-center gap-2">
-          <span className="font-medium">{formatDate(v.date, i18n.language)}</span>
-          <ShiftBadge type={types.data?.find((st) => st.id === v.shiftTypeId)} />
-          <ShiftTimes shift={v} zone={zone} />
-          <span>
-            {v.holder ? t('reassign.holder', { name: v.holder.name }) : t('vein.vacancy')}
-          </span>
+        <p role="status" className="text-muted-foreground">
+          {t('app.loading')}
         </p>
       )}
-      <p ref={status} tabIndex={-1} role="status">
+      {v && isTimeZone(zone) && (
+        <Card>
+          <p className="flex flex-col gap-1">
+            <span className="font-medium">{formatDate(v.date, i18n.language)}</span>
+            <span className="flex flex-wrap items-center gap-2 tabular-nums">
+              <ShiftBadge type={types.data?.find((st) => st.id === v.shiftTypeId)} />
+              <ShiftTimes shift={v} zone={zone} />
+            </span>
+            <span>
+              {v.holder ? t('reassign.holder', { name: v.holder.name }) : t('vein.vacancy')}
+            </span>
+          </p>
+        </Card>
+      )}
+      {/* Empty, it takes no room; it stays in the page so what it says is read. */}
+      <p
+        ref={status}
+        tabIndex={-1}
+        role="status"
+        className="rounded-control bg-success-soft px-4 py-3 text-success empty:sr-only"
+      >
         {done && t('reassign.done', { name: done })}
       </p>
       {c && !done && (
         <form
           noValidate
-          className="flex flex-col gap-3"
+          className={cardClass}
           onSubmit={(e) => {
             e.preventDefault();
             if (reassign.isPending || greyed) {
@@ -156,66 +168,79 @@ export function ReassignScreen() {
             );
           }}
         >
-          <fieldset className="flex flex-col divide-y">
-            <legend className="font-medium">{t('reassign.choose')}</legend>
-            {c.candidates.length === 0 && <p>{t('reassign.none')}</p>}
-            {c.candidates.map((x) => (
-              <div key={x.person.id} className="flex gap-2 py-2">
-                <input
-                  id={`${ids.person}-${x.person.id}`}
-                  aria-describedby={`${ids.report}-${x.person.id}`}
-                  type="radio"
-                  name="person"
-                  value={x.person.id}
-                  checked={personId === x.person.id}
-                  onChange={() => {
-                    setPersonId(x.person.id);
-                    if (missing === 'person') {
-                      setMissing(null);
-                    }
-                  }}
-                />
-                <div className="flex flex-col gap-1">
-                  <label htmlFor={`${ids.person}-${x.person.id}`} className="font-medium">
-                    {x.person.name}
-                  </label>
-                  <div id={`${ids.report}-${x.person.id}`}>
-                    <RuleReport report={x.report} names={names} theirs />
+          {/* A legend sits outside its fieldset's flex box, so the rows pad
+              themselves away from it rather than take a gap. */}
+          <fieldset className="flex flex-col">
+            <legend className={cardTitleClass}>{t('reassign.choose')}</legend>
+            {c.candidates.length === 0 && (
+              <p className="py-2 text-muted-foreground">{t('reassign.none')}</p>
+            )}
+            {c.candidates.length > 0 && (
+              <div className="flex flex-col divide-y divide-border">
+                {c.candidates.map((x) => (
+                  <div key={x.person.id} className="flex flex-col gap-1 py-2">
+                    <label
+                      htmlFor={`${ids.person}-${x.person.id}`}
+                      className="flex min-h-11 items-center gap-3 font-medium"
+                    >
+                      <input
+                        id={`${ids.person}-${x.person.id}`}
+                        aria-describedby={`${ids.report}-${x.person.id}`}
+                        type="radio"
+                        name="person"
+                        value={x.person.id}
+                        checked={personId === x.person.id}
+                        className={checkClass}
+                        onChange={() => {
+                          setPersonId(x.person.id);
+                          if (missing === 'person') {
+                            setMissing(null);
+                          }
+                        }}
+                      />
+                      <span className="min-w-0">{x.person.name}</span>
+                    </label>
+                    {/* ps-8 lines the checks up with the name, past the radio. */}
+                    <div id={`${ids.report}-${x.person.id}`} className="ps-8">
+                      <RuleReport report={x.report} names={names} theirs />
+                    </div>
                   </div>
-                </div>
+                ))}
               </div>
-            ))}
+            )}
           </fieldset>
           {missing === 'person' && (
-            <p role="alert" className="text-danger">
+            <p role="alert" className="font-medium text-danger">
               {t('reassign.choosePerson')}
             </p>
           )}
-          <label htmlFor={ids.reason} className="font-medium">
-            {t('reassign.reason')}
-          </label>
-          <textarea
-            id={ids.reason}
-            ref={reasonField}
-            required
-            maxLength={maxReason}
-            aria-invalid={missing === 'reason' || undefined}
-            aria-describedby={missing === 'reason' ? ids.missing : undefined}
-            value={reason}
-            onChange={(e) => {
-              setReason(e.target.value);
-              if (missing === 'reason') {
-                setMissing(null);
-              }
-            }}
-            className="rounded border border-input px-2 py-1"
-          />
-          {missing === 'reason' && (
-            <p id={ids.missing} role="alert" className="text-danger">
-              {t('error.reason_required')}
-            </p>
-          )}
-          {needsOverride && !greyed && <p>{t('reassign.override')}</p>}
+          <div className="flex flex-col gap-1">
+            <label htmlFor={ids.reason} className={labelClass}>
+              {t('reassign.reason')}
+            </label>
+            <textarea
+              id={ids.reason}
+              ref={reasonField}
+              required
+              maxLength={maxReason}
+              aria-invalid={missing === 'reason' || undefined}
+              aria-describedby={missing === 'reason' ? ids.missing : undefined}
+              value={reason}
+              onChange={(e) => {
+                setReason(e.target.value);
+                if (missing === 'reason') {
+                  setMissing(null);
+                }
+              }}
+              className={controlClass}
+            />
+            {missing === 'reason' && (
+              <p id={ids.missing} role="alert" className="font-medium text-danger">
+                {t('error.reason_required')}
+              </p>
+            )}
+          </div>
+          {needsOverride && !greyed && <Notice tone="warning">{t('reassign.override')}</Notice>}
           {hint && (
             <p id={ids.hint} className="text-sm">
               {hint}
@@ -227,17 +252,17 @@ export function ReassignScreen() {
             {...(failed ? {} : { scope: 'trade.noReport' })}
           />
           {failed && <RuleReport report={failed} names={names} theirs />}
-          <button
+          <Button
             type="submit"
             disabled={reassign.isPending && !greyed}
             aria-disabled={greyed || undefined}
             aria-describedby={hint ? ids.hint : undefined}
-            className={button}
+            className="self-start"
           >
             {needsOverride ? t('reassign.submitOverride') : t('reassign.submit')}
-          </button>
+          </Button>
         </form>
       )}
-    </section>
+    </Screen>
   );
 }

@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -22,11 +21,13 @@ import { ErrorMessage } from '../components/ErrorMessage';
 import { RuleReport, type Names } from '../components/RuleReport';
 import { ShiftBadge } from '../components/ShiftBadge';
 import { ShiftTimes } from '../components/ShiftTimes';
+import { Button } from '../components/ui/Button';
+import { Card, cardClass, cardTitleClass } from '../components/ui/Card';
+import { controlClass, labelClass } from '../components/ui/controls';
+import { MenuLink } from '../components/ui/MenuLink';
+import { Screen } from '../components/ui/Screen';
 import { useFocusOnError } from '../components/useFocusOnError';
 import { formatDate, formatInstant, isTimeZone } from '../i18n/format';
-
-const button =
-  'self-start rounded border border-input px-4 py-2 disabled:opacity-50 aria-disabled:opacity-50';
 
 // maxReason is the API's limit on a decision's reason.
 const maxReason = 500;
@@ -121,11 +122,7 @@ export function DecisionScreen() {
     trackId: d?.shift.trackId ?? '',
   };
   return (
-    <section className="flex flex-col gap-4">
-      <Link href="/approvals" className="self-start underline">
-        {t('decision.back')}
-      </Link>
-      <h1 className="text-xl font-semibold">{t('decision.title')}</h1>
+    <Screen back={{ href: '/approvals', label: t('decision.back') }} title={t('decision.title')}>
       {missing ? (
         <p role="alert">{t('decision.notFound')}</p>
       ) : (
@@ -134,63 +131,79 @@ export function DecisionScreen() {
         !done && <ErrorMessage error={decision.error ?? units.error ?? types.error ?? org.error} />
       )}
       {decision.isPending && decision.fetchStatus !== 'idle' && (
-        <p role="status">{t('app.loading')}</p>
+        <p role="status" className="text-muted-foreground">
+          {t('app.loading')}
+        </p>
       )}
-      <p ref={status} tabIndex={-1} role="status">
+      {/* Empty, it takes no room; it stays in the page so what it says is read. */}
+      <p
+        ref={status}
+        tabIndex={-1}
+        role="status"
+        className="rounded-control bg-success-soft px-4 py-3 text-success empty:sr-only"
+      >
         {done && t(`decision.${done.kind}`, { name: done.name })}
       </p>
       <ErrorMessage error={error} ref={alert} {...(failed ? {} : { scope: 'trade.noReport' })} />
       {failed && <RuleReport report={failed} names={names} theirs />}
       {d && org.data && !isTimeZone(zone) && (
-        <p role="alert" className="text-danger">
+        <p role="alert" className="font-medium text-danger">
           {t('roster.badZone', { zone })}
         </p>
       )}
       {d && isTimeZone(zone) && (
         <>
-          <p className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">{formatDate(d.shift.date, i18n.language)}</span>
-            <ShiftBadge type={type} />
-            <ShiftTimes shift={d.shift} zone={zone} />
-            <span>
-              {unitPath(units.data ?? [], d.shift.unitId)
-                .map((u) => u.name)
-                .join(' › ')}
-            </span>
-          </p>
-          <p>
-            {d.listing.kind === 'vacancy'
-              ? t('decision.vacancy')
-              : t('decision.release', { holder: d.shift.holder?.name ?? '' })}
-          </p>
-          {d.listing.onTop !== undefined && <p>{t('trade.offer', { amount: d.listing.onTop })}</p>}
-          {d.listing.reason && (
-            <p className="text-sm">{t('trade.because', { reason: d.listing.reason })}</p>
+          <Card>
+            <p className="flex flex-col gap-1">
+              <span className="font-medium">{formatDate(d.shift.date, i18n.language)}</span>
+              <span className="flex flex-wrap items-center gap-2 tabular-nums">
+                <ShiftBadge type={type} />
+                <ShiftTimes shift={d.shift} zone={zone} />
+              </span>
+              <span className="text-sm text-muted-foreground">
+                {unitPath(units.data ?? [], d.shift.unitId)
+                  .map((u) => u.name)
+                  .join(' › ')}
+              </span>
+            </p>
+            <p>
+              {d.listing.kind === 'vacancy'
+                ? t('decision.vacancy')
+                : t('decision.release', { holder: d.shift.holder?.name ?? '' })}
+            </p>
+            {d.listing.onTop !== undefined && (
+              <p>{t('trade.offer', { amount: d.listing.onTop })}</p>
+            )}
+            {d.listing.reason && (
+              <p className="text-sm">{t('trade.because', { reason: d.listing.reason })}</p>
+            )}
+            <p className="text-sm text-muted-foreground">
+              {t('trade.cutoff', { at: formatInstant(d.cutoffAt, zone, i18n.language) })}
+            </p>
+            <p className="font-medium">{t(`trade.state.${d.listing.state}`)}</p>
+          </Card>
+          {decidable(d) && d.requests.length === 0 && (
+            <p className="text-muted-foreground">{t('decision.none')}</p>
           )}
-          <p className="text-sm text-muted-foreground">
-            {t('trade.cutoff', { at: formatInstant(d.cutoffAt, zone, i18n.language) })}
-          </p>
-          <p>{t(`trade.state.${d.listing.state}`)}</p>
-          {decidable(d) && d.requests.length === 0 && <p>{t('decision.none')}</p>}
-          <ul className="flex flex-col divide-y">
-            {d.requests.map((r) => (
-              <li key={r.id} className="py-2">
-                <RequestDecision
-                  decision={d}
-                  request={r}
-                  names={names}
-                  busy={busy}
-                  actions={actions}
-                />
-              </li>
-            ))}
-          </ul>
-          <Link href={veinLink(d.shift.id)} className="self-start underline">
-            {t('decision.shift')}
-          </Link>
+          {d.requests.length > 0 && (
+            <ul className="flex flex-col gap-5">
+              {d.requests.map((r) => (
+                <li key={r.id} className={cardClass}>
+                  <RequestDecision
+                    decision={d}
+                    request={r}
+                    names={names}
+                    busy={busy}
+                    actions={actions}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+          <MenuLink href={veinLink(d.shift.id)}>{t('decision.shift')}</MenuLink>
         </>
       )}
-    </section>
+    </Screen>
   );
 }
 
@@ -201,7 +214,7 @@ function decidable(d: Decision): boolean {
 }
 
 // RequestDecision is one request with its results and what the approver
-// may do with it. A reason an override needs, left empty or only spaces,
+// may do with it, the content of the request's card. A reason an override needs, left empty or only spaces,
 // is asked for without asking the API; an override the approver may not
 // make is greyed, with a hint that says why. Among a vacancy's requests,
 // each button names its requester.
@@ -232,63 +245,61 @@ function RequestDecision({
   const optional = given === '' ? {} : { reason: given };
   const cannotOverride = outcome === 'override' && !d.mayOverride;
   return (
-    <div className="flex flex-col gap-2">
-      <h2 className="font-medium">{name}</h2>
+    <>
+      <h2 className={cardTitleClass}>{name}</h2>
       {request.report && <RuleReport report={request.report} names={names} theirs />}
       {decidable(d) && (
         <>
-          <label htmlFor={ids.reason}>
-            {outcome === 'override'
-              ? vacancy
-                ? t('decision.overrideReasonName', { name })
-                : t('decision.overrideReason')
-              : vacancy
-                ? t('decision.reasonName', { name })
-                : t('decision.reason')}
-          </label>
-          <textarea
-            id={ids.reason}
-            ref={reasonField}
-            maxLength={maxReason}
-            aria-invalid={missing || undefined}
-            aria-describedby={missing ? ids.missing : undefined}
-            value={reason}
-            onChange={(e) => {
-              setReason(e.target.value);
-              setMissing(false);
-            }}
-            className="rounded border border-input px-2 py-1"
-          />
-          {missing && (
-            <p id={ids.missing} role="alert" className="text-danger">
-              {t('error.reason_required')}
-            </p>
-          )}
+          <div className="flex flex-col gap-1">
+            <label htmlFor={ids.reason} className={labelClass}>
+              {outcome === 'override'
+                ? vacancy
+                  ? t('decision.overrideReasonName', { name })
+                  : t('decision.overrideReason')
+                : vacancy
+                  ? t('decision.reasonName', { name })
+                  : t('decision.reason')}
+            </label>
+            <textarea
+              id={ids.reason}
+              ref={reasonField}
+              maxLength={maxReason}
+              aria-invalid={missing || undefined}
+              aria-describedby={missing ? ids.missing : undefined}
+              value={reason}
+              onChange={(e) => {
+                setReason(e.target.value);
+                setMissing(false);
+              }}
+              className={controlClass}
+            />
+            {missing && (
+              <p id={ids.missing} role="alert" className="font-medium text-danger">
+                {t('error.reason_required')}
+              </p>
+            )}
+          </div>
           {cannotOverride && (
             <p id={ids.hint} className="text-sm">
               {t('decision.noOverride')}
             </p>
           )}
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-3">
             {(outcome === 'pass' || outcome === 'warn') && (
-              <button
-                type="button"
+              <Button
                 disabled={busy}
-                className={button}
                 onClick={() => {
                   actions.approve({ listingId, requestId, ...optional }, name);
                 }}
               >
                 {vacancy ? t('decision.approveName', { name }) : t('decision.approve')}
-              </button>
+              </Button>
             )}
             {outcome === 'override' && (
-              <button
-                type="button"
+              <Button
                 disabled={busy && !cannotOverride}
                 aria-disabled={cannotOverride || undefined}
                 aria-describedby={cannotOverride ? ids.hint : undefined}
-                className={button}
                 onClick={() => {
                   if (cannotOverride) {
                     return;
@@ -305,24 +316,23 @@ function RequestDecision({
                 {vacancy
                   ? t('decision.approveOverrideName', { name })
                   : t('decision.approveOverride')}
-              </button>
+              </Button>
             )}
             {!vacancy && (
-              <button
-                type="button"
+              <Button
+                variant="outline"
                 disabled={busy}
-                className={button}
                 onClick={() => {
                   setMissing(false);
                   actions.reject({ listingId, requestId, ...optional }, name);
                 }}
               >
                 {t('decision.reject')}
-              </button>
+              </Button>
             )}
           </div>
         </>
       )}
-    </div>
+    </>
   );
 }

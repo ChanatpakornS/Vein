@@ -11,6 +11,10 @@ import {
   type Shift,
 } from '../api/roster';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { Button, buttonClass } from '../components/ui/Button';
+import { cardClass, cardTitleClass } from '../components/ui/Card';
+import { controlClass, labelClass } from '../components/ui/controls';
+import { Notice } from '../components/ui/Notice';
 import { useFocusOnOpen } from '../components/useFocusOnOpen';
 import { dateAt, dateOf, daysIn, formatDate, formatTime } from '../i18n/format';
 
@@ -80,27 +84,27 @@ export function ShiftEditor({
   const own = typesHere.filter((st) => st.trackId === person.trackId);
   const zone = roster.timeZone;
   return (
-    <section
-      aria-labelledby={headingId}
-      className="flex flex-col gap-2 rounded border border-border p-3"
-    >
-      <h2 id={headingId} ref={heading} tabIndex={-1} className="font-semibold">
+    <section aria-labelledby={headingId} className={cardClass}>
+      <h2 id={headingId} ref={heading} tabIndex={-1} className={cardTitleClass}>
         {t('roster.editorTitle', { name: person.name, date: formatDate(date, lng) })}
       </h2>
       <ErrorMessage error={tracks.error} />
-      {tracks.isPending && <p>{t('app.loading')}</p>}
+      {tracks.isPending && <p className="text-muted-foreground">{t('app.loading')}</p>}
       {tracks.data && (
         <>
           {held.length === 0 ? (
-            <p>{t('roster.noShifts')}</p>
+            <p className="text-muted-foreground">{t('roster.noShifts')}</p>
           ) : (
-            <ul className="flex flex-col gap-1">
+            <ul className="flex flex-col divide-y divide-border">
               {held.map((s) => {
                 const code = typeOf.get(s.shiftTypeId)?.code ?? '?';
                 const end = formatTime(s.endsAt, zone, lng);
                 return (
-                  <li key={s.id} className="flex flex-wrap items-center gap-2">
-                    <span>
+                  <li
+                    key={s.id}
+                    className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3 first:pt-0 last:pb-0"
+                  >
+                    <span className="min-w-0 grow tabular-nums">
                       {t('roster.heldShift', {
                         code,
                         label: typeOf.get(s.shiftTypeId)?.label ?? '',
@@ -111,19 +115,19 @@ export function ShiftEditor({
                       })}
                       {s.traded && ` ${t('roster.traded')}`}
                     </span>
-                    <button
-                      type="button"
-                      className="underline disabled:opacity-50"
+                    <Button
+                      variant="outline"
+                      size="tight"
                       disabled={working}
                       onClick={() => {
                         open(s.id);
                       }}
                     >
                       {t('roster.change', { code })}
-                    </button>
-                    <button
-                      type="button"
-                      className="underline disabled:opacity-50"
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="tight"
                       disabled={working}
                       onClick={() => {
                         if (busy.current) {
@@ -143,7 +147,7 @@ export function ShiftEditor({
                       }}
                     >
                       {t('roster.remove', { code })}
-                    </button>
+                    </Button>
                   </li>
                 );
               })}
@@ -156,10 +160,11 @@ export function ShiftEditor({
             ) : own.length === 0 ? (
               <p>{t('roster.noTypes')}</p>
             ) : (
+              // A plain button, as Button takes no ref: focus comes back to it.
               <button
                 ref={add}
                 type="button"
-                className="self-start rounded border border-input px-3 py-1"
+                className={buttonClass('outline', 'self-start', 'tight')}
                 onClick={() => {
                   open('new');
                 }}
@@ -195,9 +200,9 @@ export function ShiftEditor({
           )}
         </>
       )}
-      <button type="button" className="self-start underline" onClick={onClose}>
+      <Button variant="ghost" className="self-start" onClick={onClose}>
         {t('roster.close')}
-      </button>
+      </Button>
     </section>
   );
 }
@@ -270,7 +275,7 @@ function ShiftForm({
   };
   return (
     <form
-      className="flex flex-col gap-2"
+      className="flex flex-col gap-3 border-t border-border pt-4"
       onSubmit={(e) => {
         e.preventDefault();
         onSave({
@@ -286,90 +291,106 @@ function ShiftForm({
         });
       }}
     >
-      <h3 ref={title} tabIndex={-1} className="font-medium">
+      <h3 ref={title} tabIndex={-1} className="font-semibold">
         {t(shift ? 'roster.changeTitle' : 'roster.addTitle')}
       </h3>
-      <label htmlFor={ids.day}>{t('roster.day')}</label>
-      <select
-        id={ids.day}
-        value={day}
-        className="rounded border border-input px-3 py-2"
-        onChange={(e) => {
-          change(setDay)(e.target.value);
-        }}
-      >
-        {days.map((d) => (
-          <option key={d} value={d}>
-            {formatDate(d, lng)}
-          </option>
-        ))}
-      </select>
-      <label htmlFor={ids.holder}>{t('roster.holder')}</label>
-      <select
-        id={ids.holder}
-        value={holderId}
-        className="rounded border border-input px-3 py-2"
-        onChange={(e) => {
-          change(setHolderId)(e.target.value);
-        }}
-      >
-        {people.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-          </option>
-        ))}
-      </select>
+      <div className="flex flex-col gap-1">
+        <label htmlFor={ids.day} className={labelClass}>
+          {t('roster.day')}
+        </label>
+        <select
+          id={ids.day}
+          value={day}
+          className={controlClass}
+          onChange={(e) => {
+            change(setDay)(e.target.value);
+          }}
+        >
+          {days.map((d) => (
+            <option key={d} value={d}>
+              {formatDate(d, lng)}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="flex flex-col gap-1">
+        <label htmlFor={ids.holder} className={labelClass}>
+          {t('roster.holder')}
+        </label>
+        <select
+          id={ids.holder}
+          value={holderId}
+          className={controlClass}
+          onChange={(e) => {
+            change(setHolderId)(e.target.value);
+          }}
+        >
+          {people.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </div>
       {!holder.member ? (
         <p>{t('roster.notMember', { name: holder.name })}</p>
       ) : own.length === 0 ? (
         <p>{t('roster.noTypes')}</p>
       ) : (
         <>
-          <label htmlFor={ids.type}>{t('roster.type')}</label>
-          <select
-            id={ids.type}
-            value={chosenType}
-            className="rounded border border-input px-3 py-2"
-            onChange={(e) => {
-              change(setTypeId)(e.target.value);
-            }}
-          >
-            {own.map((st) => (
-              <option key={st.id} value={st.id}>
-                {`${st.code} ${st.label}`}
-              </option>
-            ))}
-          </select>
-          {lost && <p>{t('roster.rankLost', { rank: lost })}</p>}
-          <label htmlFor={ids.rank}>{t('roster.minRank')}</label>
-          <select
-            id={ids.rank}
-            value={chosenRank}
-            className="rounded border border-input px-3 py-2"
-            onChange={(e) => {
-              change(setMinRankId)(e.target.value);
-            }}
-          >
-            <option value="">{t('roster.holderRank', { rank: holderRank })}</option>
-            {ranks.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name}
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-col gap-1">
+            <label htmlFor={ids.type} className={labelClass}>
+              {t('roster.type')}
+            </label>
+            <select
+              id={ids.type}
+              value={chosenType}
+              className={controlClass}
+              onChange={(e) => {
+                change(setTypeId)(e.target.value);
+              }}
+            >
+              {own.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {`${st.code} ${st.label}`}
+                </option>
+              ))}
+            </select>
+          </div>
+          {lost && <Notice tone="warning">{t('roster.rankLost', { rank: lost })}</Notice>}
+          <div className="flex flex-col gap-1">
+            <label htmlFor={ids.rank} className={labelClass}>
+              {t('roster.minRank')}
+            </label>
+            <select
+              id={ids.rank}
+              value={chosenRank}
+              className={controlClass}
+              onChange={(e) => {
+                change(setMinRankId)(e.target.value);
+              }}
+            >
+              <option value="">{t('roster.holderRank', { rank: holderRank })}</option>
+              {ranks.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          </div>
           <ErrorMessage error={save.error} />
-          <button
-            type="submit"
-            disabled={working}
-            className="self-start rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
-          >
-            {t('roster.save')}
-          </button>
         </>
       )}
-      <button type="button" className="self-start underline" onClick={onDone}>
-        {t('roster.cancel')}
-      </button>
+      <div className="flex flex-wrap gap-2">
+        {holder.member && own.length > 0 && (
+          <Button type="submit" disabled={working}>
+            {t('roster.save')}
+          </Button>
+        )}
+        <Button variant="ghost" onClick={onDone}>
+          {t('roster.cancel')}
+        </Button>
+      </div>
     </form>
   );
 }

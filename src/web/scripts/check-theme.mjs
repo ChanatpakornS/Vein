@@ -4,7 +4,7 @@
 // against WCAG 2.2 AA (4.5:1 for text, 3:1 for the rest). A role names a
 // palette step, var(--color-…), which this resolves down to a hex colour.
 // Reach: no screen names a colour that is not a role, so a hospital's
-// palette reaches every screen. Prints each pair and exits 1, naming what
+// palette reaches every screen, and none names a colour the theme lacks. Prints each pair and exits 1, naming what
 // fails, when a pair is below AA, a role cannot be read or a file names
 // another colour, so a new CI cannot ship unreadable or half applied.
 import { readFile, readdir } from 'node:fs/promises';
@@ -112,6 +112,25 @@ const offRole = new RegExp(
   'g',
 );
 
+// A colour class naming a colour the theme does not have, such as
+// shadcn/ui's bg-destructive, draws nothing too. The words each prefix
+// takes that are not colours (text-sm, border-solid, ring-inset …) pass.
+const roles = new Set([...vars].filter(([, value]) => value.startsWith('var(')).map(([n]) => n));
+const named =
+  /(?<![\w-])(bg|text|border(?:-[trblxyse])?|ring|outline|divide|fill|stroke)-([a-z][\w-]*?)(?:\/\d+)?(?![\w-])/g;
+const notColour = {
+  bg: /^(?:none|fixed|local|scroll|auto|cover|contain|center|top|bottom|left|right|repeat|no-repeat|clip|origin|linear|radial|conic|blend|size|position)\b/,
+  text: /^(?:left|center|right|justify|start|end|wrap|nowrap|balance|pretty|ellipsis|clip|shadow|base|xs|sm|lg|xl)\b/,
+  border:
+    /^(?:[trblxyse](?:-\d+)?$|solid|dashed|dotted|double|hidden|none|collapse|separate|spacing)\b/,
+  ring: /^(?:inset|offset)\b/,
+  outline: /^(?:none|hidden|solid|dashed|dotted|double|offset)\b/,
+  divide: /^(?:x|y|solid|dashed|dotted|double|none)\b/,
+  fill: /^none$/,
+  stroke: /^none$/,
+};
+const anywhere = /^(?:transparent|current|inherit)$/;
+
 let reached = true;
 for (const dir of ['app', 'src']) {
   for (const entry of await readdir(join(root, dir), { recursive: true })) {
@@ -119,10 +138,18 @@ for (const dir of ['app', 'src']) {
     const file = join(dir, entry);
     const lines = (await readFile(join(root, file), 'utf8')).split('\n');
     lines.forEach((line, i) => {
-      for (const [found] of line.matchAll(offRole)) {
-        console.error(
-          `FAIL ${file}:${String(i + 1)} uses ${found}: use a colour role from app/theme.css`,
-        );
+      const at = `${file}:${String(i + 1)}`;
+      const found = new Set();
+      for (const [cls] of line.matchAll(offRole)) {
+        found.add(cls);
+        console.error(`FAIL ${at} uses ${cls}: use a colour role from app/theme.css`);
+        reached = false;
+      }
+      for (const [cls, prefix = '', value = ''] of line.matchAll(named)) {
+        const kind = /** @type {keyof typeof notColour} */ (prefix.replace(/-.$/, ''));
+        if (found.has(cls) || roles.has(value) || anywhere.test(value)) continue;
+        if (notColour[kind].test(value)) continue;
+        console.error(`FAIL ${at} uses ${cls}: app/theme.css has no colour named ${value}`);
         reached = false;
       }
     });
