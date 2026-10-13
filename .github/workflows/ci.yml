@@ -33,8 +33,10 @@ jobs:
           cache-dependency-path: src/server/go.sum
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          # package.json: engines.node >=22.13.0.
-          node-version: '22'
+          # package.json: engines.node >=22.13.0. An exact release, not the
+          # runner's newest 22: the Thai dates the web tests expect come from
+          # Node's ICU data, which changes between releases.
+          node-version: '22.22.0'
           package-manager-cache: false
       - name: pnpm through corepack
         # Before the Go tests: the release archive's tests run
@@ -160,7 +162,7 @@ jobs:
           cache-dependency-path: src/server/go.sum
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version: '22.22.0'
           package-manager-cache: false
       - name: Build the release
         run: |
