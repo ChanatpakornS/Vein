@@ -70,7 +70,9 @@ jobs:
         run: |
           mkdir -p ../../test-results
           status=0
-          go test -race -count=1 -json ./... > ../../test-results/go.json || status=$?
+          # install.sh's tests need root: the next step runs them, so they
+          # are left out here rather than recorded as skipped.
+          go test -race -count=1 -json ./... -skip '^TestAC60InstallSh' > ../../test-results/go.json || status=$?
           # Print the output of every failed test and package, as go test
           # would, and every build error, which has no package.
           jq -js '[.[] | select(.Action == "fail") | [.Package, .Test]] as $failed
@@ -79,9 +81,10 @@ jobs:
             | .Output' ../../test-results/go.json
           exit "$status"
       - name: Go tests of install.sh, as root
-        # install.sh's tests skip unless root, so the step above skips
-        # them; here they run, and a skip fails the step. Root gets a build
-        # cache of its own, so the runner's stays the runner's.
+        # install.sh's tests skip unless root, so the step above leaves
+        # them out; here they run, and a skip fails the step. Root gets a
+        # build cache of its own, so the runner's stays the runner's. The
+        # verbose output becomes JSON for the AC coverage step.
         working-directory: src/server
         run: |
           out=../../test-results/install-sh.txt
@@ -91,6 +94,7 @@ jobs:
           if [ "$status" -ne 0 ]; then exit "$status"; fi
           if grep -q -- '--- SKIP' "$out"; then echo "::error::an install.sh test skipped"; exit 1; fi
           if ! grep -q '^--- PASS: TestAC60InstallSh' "$out"; then echo "::error::no install.sh test ran"; exit 1; fi
+          go tool test2json -p github.com/ChanatpakornS/Vein/src/server/cmd/vein-api < "$out" > ../../test-results/install-sh.json
 
       - name: Web dependencies
         working-directory: src/web
@@ -125,6 +129,7 @@ jobs:
           for id in $finished; do set -- "$@" --ticket "$id"; done
           python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md \
             --results "$PWD/test-results/go.json" \
+            --results "$PWD/test-results/install-sh.json" \
             --results "$PWD/src/web/test-results/vitest.json" \
             --results "$PWD/src/web/test-results/playwright.json" \
             --check "$@"

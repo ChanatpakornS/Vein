@@ -311,8 +311,8 @@ stub `aws` on `PATH`; no test reaches AWS.
 
 **Checks to run by hand.** `cfn-lint`, `shellcheck` and the AWS CLI are
 not installed where these files were written, so nothing has linted the
-template against AWS's own schema yet. Until CI does (VEIN-069), run them
-on a machine that has them; each must exit 0:
+template against AWS's own schema yet. CI (VEIN-069) does not run them
+either, so run them on a machine that has them; each must exit 0:
 
 ```sh
 cfn-lint --regions ap-southeast-7 -- src/deploy/aws/pilot.json
@@ -486,8 +486,8 @@ These are parameters, not yet the user's decisions:
 operator's machine with the repository and the AWS CLI v2, not on the
 server, so the release does not carry them (Release).
 
-**Checks to run by hand.** As for the Bangkok stack, until CI does
-(VEIN-069), run these on a machine that has the tools; each must exit 0:
+**Checks to run by hand.** As for the Bangkok stack, CI (VEIN-069) does
+not run these, so run them on a machine that has the tools; each must exit 0:
 
 ```sh
 cfn-lint --regions us-east-1 -- src/deploy/aws/monitor.json
