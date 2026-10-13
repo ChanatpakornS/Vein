@@ -26,6 +26,7 @@ Target environment: Linux, macOS, or WSL.
 | `docs/ticket/` | One file per ticket, `VEIN-001` onward |
 | `docs/index.md` | The documentation protocol itself |
 | `src/` | Project source code; `src/deploy/README.md` says how it is checked, built and run |
+| `.github/workflows/` | CI: every check, on every push (`ci.yml`) |
 
 ## Capabilities layer
 

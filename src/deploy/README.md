@@ -128,11 +128,53 @@ version, into `dist/vein-<version>-linux-<arch>.tar.gz`, with its SHA-256
 beside it. The archive holds `bin/vein-api`, `web/` (the export), `deploy/`
 (these scripts, the units and the templates, and of `aws/` the Bangkok
 stack's three files, not the monitor's) and `VERSION`.
+CI builds both architectures for every commit on `main` that passes, as
+the artifact `vein-release`, kept 90 days (CI, below).
 It writes the checksum with `sha256sum`, or `shasum -a 256` where that is
 missing, as on stock macOS; both write the line `sha256sum -c` reads. The
 files in the archive are readable by all and the programs executable,
 whatever the checkout's modes or the umask, and a failed build leaves
 nothing in `dist/`.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every push to any branch, in one job,
+`check`, on `ubuntu-24.04`, the checks a contributor runs by hand:
+
+1. PostgreSQL 17 from `src/server/compose.yaml` (`docker compose up -d --wait`),
+   on port 55432 with the roles and `vein_test` database that
+   `internal/testdb` expects, and PostgreSQL 17's client programs from the
+   PostgreSQL project's apt repository, for the tests of the scripts here;
+2. `gofmt -l`, `go vet ./...` and `go test -race -count=1 ./...`, with
+   `VEIN_PG_BIN=/usr/lib/postgresql/17/bin` and
+   `VEIN_TEST_REQUIRE_PG_TOOLS=1`, so a test that needs `psql` or `pg_dump`
+   fails rather than skips, written as `go test -json` to
+   `test-results/go.json`, with the output of every failed test printed;
+3. `pnpm install --frozen-lockfile`, then `format:check`, `lint`,
+   `typecheck`, `check:api`, `test:json` and `build`;
+4. Playwright on the build (`pnpm test:e2e`), with Chromium installed by
+   `playwright install --with-deps`;
+5. `.claude/scripts/ac_coverage.py --check` over every ticket whose status
+   is `done`: an AC of a done ticket without a passing test, unless the
+   ticket defers it, fails the run.
+
+Go comes from the `toolchain` line of `src/server/go.mod`, and Node is 22,
+as the `engines` of `src/web/package.json` asks; pnpm is its
+`packageManager`'s, through corepack. A newer push to the same branch
+cancels the run before it.
+
+A second job, `release`, builds the release (Release) for both
+architectures for every commit on `main` that passes `check`.
+
+The error-text guard (`TestEveryErrorCodeHasATextInBothLanguages`) stays a
+Go test that reads `src/web/src/i18n`; CI checks out the whole repository,
+so it runs there too (Plan 6, D2).
+
+The workflow reads the repository only (`permissions: contents: read`,
+`persist-credentials: false`) and holds no secret. Each action is pinned
+to a full commit SHA, with its version in a comment. To update one, look
+the new tag's commit up (`git ls-remote --tags
+https://github.com/actions/checkout`) and change both.
 
 ## Install
 

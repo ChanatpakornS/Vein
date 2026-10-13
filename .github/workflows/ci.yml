@@ -1,0 +1,135 @@
+# Every push runs every check the delivery workflow runs by hand: the Go
+# suite with -race on PostgreSQL 17, the web checks, the build, Playwright on
+# the build, and the AC coverage of every done ticket. On main, a second job
+# builds the release. See src/deploy/README.md, CI.
+name: ci
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: src/server/go.mod
+          cache-dependency-path: src/server/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # package.json: engines.node >=22.13.0.
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Start PostgreSQL 17
+        # compose.yaml's server on 127.0.0.1:55432 with the roles and the
+        # vein_test database of dev/initdb, which internal/testdb expects.
+        working-directory: src/server
+        run: docker compose up -d --wait
+      - name: PostgreSQL 17 client programs
+        # psql, pg_dump and pg_restore for the deployment scripts' tests,
+        # from the PostgreSQL project's apt repository: Ubuntu's own are 16,
+        # and pg_dump refuses a newer server.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-17
+
+      - name: Go formatting and vet
+        working-directory: src/server
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "gofmt needed:"; echo "$unformatted"; exit 1; fi
+          go vet ./...
+      - name: Go tests
+        working-directory: src/server
+        env:
+          VEIN_PG_BIN: /usr/lib/postgresql/17/bin
+          VEIN_TEST_REQUIRE_PG_TOOLS: '1'
+        run: |
+          mkdir -p ../../test-results
+          status=0
+          go test -race -count=1 -json ./... > ../../test-results/go.json || status=$?
+          # Print the output of every failed test and package, as go test would.
+          jq -js '[.[] | select(.Action == "fail") | [.Package, .Test]] as $failed
+            | .[] | select(.Action == "output") | select([.Package, .Test] as $k | $failed | index([$k]))
+            | .Output' ../../test-results/go.json
+          exit "$status"
+
+      - name: Web dependencies
+        working-directory: src/web
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Web checks
+        working-directory: src/web
+        run: |
+          pnpm format:check
+          pnpm lint
+          pnpm typecheck
+          pnpm check:api
+          pnpm test:json
+          pnpm build
+      - name: Playwright on the build
+        working-directory: src/web
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          pnpm test:e2e
+
+      - name: AC coverage of the done tickets
+        if: ${{ !cancelled() }}
+        run: |
+          # Only the done tickets: the story's later plans have no tests yet.
+          mapfile -t finished < <(grep -l '^status: done' docs/ticket/VEIN-*.md | sed -E 's|.*/(VEIN-[0-9]+)-.*|\1|')
+          set --
+          for id in "${finished[@]}"; do set -- "$@" --ticket "$id"; done
+          python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md \
+            --results "$PWD/test-results/go.json" \
+            --results "$PWD/src/web/test-results/vitest.json" \
+            --results "$PWD/src/web/test-results/playwright.json" \
+            --check "$@"
+
+  release:
+    # A release of every commit on main that passed, for the person who
+    # deploys to download (src/deploy/README.md, Release).
+    needs: check
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # git describe needs the tags
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: src/server/go.mod
+          cache-dependency-path: src/server/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Build the release
+        run: |
+          corepack enable
+          src/deploy/build-release.sh arm64
+          src/deploy/build-release.sh amd64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vein-release
+          path: dist/vein-*.tar.gz*
+          if-no-files-found: error
+          retention-days: 90
