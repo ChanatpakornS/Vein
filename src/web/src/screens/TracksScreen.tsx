@@ -6,6 +6,9 @@ import { useAddTrack, useTracks } from '../api/admin';
 import { AdminPage } from '../components/AdminPage';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { Field } from '../components/Field';
+import { Button } from '../components/ui/Button';
+import { Card, cardClass, cardTitleClass } from '../components/ui/Card';
+import { controlClass, labelClass } from '../components/ui/controls';
 
 // TracksScreen lists the tracks, each with its ranks from the lowest to the
 // highest, and defines a track with ordered ranks, one per line (AC-03).
@@ -19,21 +22,20 @@ export function TracksScreen() {
   const ranksId = useId();
   return (
     <AdminPage title={t('tracks.title')}>
-      {tracks.isPending && <p>{t('app.loading')}</p>}
+      {tracks.isPending && <p className="text-muted-foreground">{t('app.loading')}</p>}
       <ErrorMessage error={tracks.error} />
-      {tracks.data?.length === 0 && <p>{t('tracks.empty')}</p>}
+      {tracks.data?.length === 0 && <p className="text-muted-foreground">{t('tracks.empty')}</p>}
       {tracks.data?.map((track) => (
-        <section key={track.id} className="rounded border border-slate-300 p-3">
-          <h2 className="font-semibold">{track.name}</h2>
-          <ol className="list-decimal pl-6">
+        <Card key={track.id} title={track.name}>
+          <ol className="list-decimal pl-6 marker:text-muted-foreground">
             {track.ranks.map((r) => (
               <li key={r.id}>{r.name}</li>
             ))}
           </ol>
-        </section>
+        </Card>
       ))}
       <form
-        className="flex flex-col gap-3 rounded border border-slate-300 p-3"
+        className={cardClass}
         onSubmit={(e) => {
           e.preventDefault();
           const list = ranks
@@ -51,29 +53,27 @@ export function TracksScreen() {
           );
         }}
       >
-        <h2 className="font-semibold">{t('tracks.add')}</h2>
+        <h2 className={cardTitleClass}>{t('tracks.add')}</h2>
         <Field label={t('tracks.name')} value={name} onChange={setName} autoComplete="off" />
-        <label htmlFor={ranksId} className="font-medium">
-          {t('tracks.ranks')}
-        </label>
-        <textarea
-          id={ranksId}
-          value={ranks}
-          rows={5}
-          required
-          className="rounded border border-slate-400 px-3 py-2"
-          onChange={(e) => {
-            setRanks(e.target.value);
-          }}
-        />
+        <div className="flex flex-col gap-1">
+          <label htmlFor={ranksId} className={labelClass}>
+            {t('tracks.ranks')}
+          </label>
+          <textarea
+            id={ranksId}
+            value={ranks}
+            rows={5}
+            required
+            className={controlClass}
+            onChange={(e) => {
+              setRanks(e.target.value);
+            }}
+          />
+        </div>
         <ErrorMessage error={add.error} />
-        <button
-          type="submit"
-          disabled={add.isPending}
-          className="self-start rounded bg-slate-800 px-4 py-2 text-white"
-        >
+        <Button type="submit" disabled={add.isPending} className="self-start">
           {t('tracks.addSubmit')}
-        </button>
+        </Button>
       </form>
     </AdminPage>
   );

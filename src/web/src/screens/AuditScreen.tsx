@@ -1,7 +1,6 @@
 'use client';
 
 import type { TFunction } from 'i18next';
-import Link from 'next/link';
 import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useUnits } from '../api/admin';
@@ -10,6 +9,11 @@ import { useOrg, useSession } from '../api/queries';
 import { holds } from '../api/trades';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { UnitSelect } from '../components/UnitSelect';
+import { Button } from '../components/ui/Button';
+import { Card, cardClass } from '../components/ui/Card';
+import { controlClass, labelClass } from '../components/ui/controls';
+import { Notice } from '../components/ui/Notice';
+import { Screen } from '../components/ui/Screen';
 import { formatInstant, isDate, isTimeZone } from '../i18n/format';
 import { useQueryParams } from './useQueryParams';
 
@@ -19,28 +23,25 @@ import { useQueryParams } from './useQueryParams';
 // audit.view, and the units below. The person narrows it to a unit, a
 // range of days (the last 7 by default, at most 42) and an action or its
 // family, such as listing; the choice lives in the URL. It reads the query
-// string, so its page wraps it in <Suspense>. Its colours are role classes
-// only (primary, input, background, border, muted-foreground), never
-// palette steps, so the hospital's colours set them in one place; it can
-// take the shared Button and Card once those land.
+// string, so its page wraps it in <Suspense>. The events are a list, not a
+// table, so a long Thai name or reason wraps on a phone rather than pushing
+// the page sideways.
 export function AuditScreen() {
   const { t } = useTranslation();
   const session = useSession();
   const reader = holds(session.data, 'audit.view');
   return (
-    <section className="flex flex-col gap-4">
-      <Link href="/" className="self-start underline">
-        {t('audit.home')}
-      </Link>
-      <h1 className="text-xl font-semibold">{t('audit.title')}</h1>
+    <Screen back={{ href: '/', label: t('audit.home') }} title={t('audit.title')}>
       <ErrorMessage error={session.error} />
-      {session.isPending && <p role="status">{t('app.loading')}</p>}
-      {session.data && (reader ? <Log /> : <p>{t('audit.notReader')}</p>)}
-    </section>
+      {session.isPending && (
+        <p role="status" className="text-muted-foreground">
+          {t('app.loading')}
+        </p>
+      )}
+      {session.data && (reader ? <Log /> : <Notice>{t('audit.notReader')}</Notice>)}
+    </Screen>
   );
 }
-
-const fieldClass = 'self-start rounded border border-input bg-background px-2 py-1';
 
 // Filter is what the reader narrows the log to: a unit, a range of days
 // and an action, each '' when left out.
@@ -90,7 +91,7 @@ function Log() {
   return (
     <>
       <form
-        className="flex flex-col gap-2"
+        className={cardClass}
         onSubmit={(e) => {
           e.preventDefault();
           const next = {
@@ -107,58 +108,70 @@ function Log() {
           setParams({ ...next, before: '' });
         }}
       >
-        {units.data && (
-          <UnitSelect
-            label={t('audit.unit')}
-            none={t('audit.allUnits')}
-            units={units.data}
-            value={draft.unit}
-            onChange={(unit) => {
-              setDraft({ ...draft, unit });
-            }}
-          />
-        )}
-        <label htmlFor={ids.from}>{t('audit.from')}</label>
-        <input
-          id={ids.from}
-          type="date"
-          value={draft.from}
-          className={fieldClass}
-          onChange={(e) => {
-            setDraft({ ...draft, from: e.target.value });
-          }}
-        />
-        <label htmlFor={ids.to}>{t('audit.to')}</label>
-        <input
-          id={ids.to}
-          type="date"
-          value={draft.to}
-          className={fieldClass}
-          onChange={(e) => {
-            setDraft({ ...draft, to: e.target.value });
-          }}
-        />
-        <label htmlFor={ids.action}>{t('audit.action')}</label>
-        <input
-          id={ids.action}
-          value={draft.action}
-          placeholder={t('audit.actionExample')}
-          className={fieldClass}
-          onChange={(e) => {
-            setDraft({ ...draft, action: e.target.value });
-          }}
-        />
+        {/* One column on a phone, two side by side on a wider screen. */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {units.data && (
+            <UnitSelect
+              label={t('audit.unit')}
+              none={t('audit.allUnits')}
+              units={units.data}
+              value={draft.unit}
+              onChange={(unit) => {
+                setDraft({ ...draft, unit });
+              }}
+            />
+          )}
+          <div className="flex min-w-0 flex-col gap-1">
+            <label htmlFor={ids.from} className={labelClass}>
+              {t('audit.from')}
+            </label>
+            <input
+              id={ids.from}
+              type="date"
+              value={draft.from}
+              className={controlClass}
+              onChange={(e) => {
+                setDraft({ ...draft, from: e.target.value });
+              }}
+            />
+          </div>
+          <div className="flex min-w-0 flex-col gap-1">
+            <label htmlFor={ids.to} className={labelClass}>
+              {t('audit.to')}
+            </label>
+            <input
+              id={ids.to}
+              type="date"
+              value={draft.to}
+              className={controlClass}
+              onChange={(e) => {
+                setDraft({ ...draft, to: e.target.value });
+              }}
+            />
+          </div>
+          <div className="flex min-w-0 flex-col gap-1">
+            <label htmlFor={ids.action} className={labelClass}>
+              {t('audit.action')}
+            </label>
+            <input
+              id={ids.action}
+              value={draft.action}
+              placeholder={t('audit.actionExample')}
+              className={controlClass}
+              onChange={(e) => {
+                setDraft({ ...draft, action: e.target.value });
+              }}
+            />
+          </div>
+        </div>
         {(refused || inverted) && (
-          <p role="alert" className="text-destructive">
+          <Notice tone="danger" role="alert">
             {t('audit.backwards')}
-          </p>
+          </Notice>
         )}
-        <button
-          type="submit"
-          className="self-start rounded border border-primary bg-primary px-4 py-2 font-semibold text-primary-foreground"
-        >
+        <Button type="submit" className="self-start">
           {t('audit.show')}
-        </button>
+        </Button>
       </form>
       <ErrorMessage error={units.error} />
       <ErrorMessage error={events.error} />
@@ -171,45 +184,54 @@ function Log() {
         ref={results}
         tabIndex={-1}
         aria-label={t('audit.found')}
-        className="flex flex-col gap-4"
+        className="flex flex-col gap-3"
       >
-        {(events.isLoading || events.isPlaceholderData) && <p role="status">{t('app.loading')}</p>}
+        {(events.isLoading || events.isPlaceholderData) && (
+          <p role="status" className="text-muted-foreground">
+            {t('app.loading')}
+          </p>
+        )}
         {events.data && !events.isPlaceholderData && list.length === 0 && (
-          <p role="status">{t('audit.none')}</p>
+          <p role="status" className="text-muted-foreground">
+            {t('audit.none')}
+          </p>
         )}
         {list.length > 0 && (
-          <ol aria-label={t('audit.events')} className="flex flex-col divide-y divide-border">
-            {list.map((e) => (
-              <li key={e.id} className="flex min-w-0 flex-col gap-1 py-2">
-                <span className="text-sm text-muted-foreground">
-                  {isTimeZone(zone) ? formatInstant(e.at, zone, i18n.language) : e.at}
-                  {e.unitName ? ` · ${e.unitName}` : ''}
-                </span>
-                <span className="break-words">
-                  <span className="font-medium">{actorName(e, t)}</span>{' '}
-                  <code className="text-sm break-all">{e.action}</code> {e.target.label}
-                </span>
-                <Changes event={e} />
-              </li>
-            ))}
-          </ol>
+          <Card flush>
+            <ol aria-label={t('audit.events')} className="flex flex-col divide-y divide-border">
+              {list.map((e) => (
+                <li key={e.id} className="flex min-w-0 flex-col gap-1 px-4 py-3">
+                  <span className="text-sm text-muted-foreground tabular-nums">
+                    {isTimeZone(zone) ? formatInstant(e.at, zone, i18n.language) : e.at}
+                    {e.unitName ? ` · ${e.unitName}` : ''}
+                  </span>
+                  <span className="break-words">
+                    <span className="font-medium">{actorName(e, t)}</span>{' '}
+                    <code className="text-sm break-all">{e.action}</code> {e.target.label}
+                  </span>
+                  <Changes event={e} />
+                </li>
+              ))}
+            </ol>
+          </Card>
         )}
-        <div className="flex flex-wrap gap-4">
+        {/* The paging bar takes no room when it has no button. */}
+        <div className="flex flex-wrap gap-3 empty:hidden">
           {params.before && (
-            <button
-              type="button"
-              className="underline"
+            <Button
+              variant="outline"
+              size="tight"
               onClick={() => {
                 page('');
               }}
             >
               {t('audit.newest')}
-            </button>
+            </Button>
           )}
           {events.data?.more && list.length > 0 && (
-            <button
-              type="button"
-              className="underline"
+            <Button
+              variant="outline"
+              size="tight"
               onClick={() => {
                 const last = list[list.length - 1];
                 if (last) {
@@ -218,7 +240,7 @@ function Log() {
               }}
             >
               {t('audit.older')}
-            </button>
+            </Button>
           )}
         </div>
       </section>

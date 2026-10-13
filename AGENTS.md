@@ -45,12 +45,16 @@ Before editing a file, load the standards for its type and follow them:
 | `*.sql` | `.claude/skills/sql-standards/SKILL.md` |
 | `*.ts` | `.claude/skills/typescript-standards/SKILL.md` |
 | `*.tsx` | `.claude/skills/typescript-standards/SKILL.md` |
+| `*.css` | `.claude/skills/frontend-design/SKILL.md` |
 
 Rules:
 
 - Load a skill file the first time a task touches a matching file, and keep it
   in mind for every later edit to that file type in the same task.
 - A task spanning several file types loads every matching skill.
+- A task that builds a screen or changes how one looks also loads
+  `.claude/skills/frontend-design/SKILL.md`, though its files are `.tsx`:
+  the hook injects only the first matching row.
 - No matching row means no standards file exists yet. Proceed on general best
   practice and say in your reply that a skill file is missing.
 - Add a file type by writing `.claude/skills/<name>-standards/SKILL.md` and

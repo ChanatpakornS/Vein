@@ -8,6 +8,10 @@ import { decisionLink, holds, useApprovals } from '../api/trades';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { ShiftBadge } from '../components/ShiftBadge';
 import { ShiftTimes } from '../components/ShiftTimes';
+import { buttonClass } from '../components/ui/Button';
+import { Card } from '../components/ui/Card';
+import { Chevron } from '../components/ui/MenuLink';
+import { Screen } from '../components/ui/Screen';
 import { formatDate } from '../i18n/format';
 
 // ApprovalsScreen is the approver's queue (AC-18, AC-33): each pending
@@ -21,24 +25,30 @@ export function ApprovalsScreen() {
   const session = useSession();
   const approver = holds(session.data, 'trade.approve');
   return (
-    <section className="flex flex-col gap-4">
-      <Link href="/" className="self-start underline">
-        {t('approvals.home')}
-      </Link>
-      <h1 className="text-xl font-semibold">{t('approvals.title')}</h1>
+    <Screen back={{ href: '/', label: t('approvals.home') }} title={t('approvals.title')}>
       <ErrorMessage error={session.error} />
-      {session.isPending && <p role="status">{t('app.loading')}</p>}
-      {session.data && (approver ? <Queue /> : <p>{t('approvals.notApprover')}</p>)}
+      {session.isPending && (
+        <p role="status" className="text-muted-foreground">
+          {t('app.loading')}
+        </p>
+      )}
+      {session.data &&
+        (approver ? (
+          <Queue />
+        ) : (
+          <p className="text-muted-foreground">{t('approvals.notApprover')}</p>
+        ))}
       {holds(session.data, 'vacancy.post') && (
-        <Link href="/vacancies/new" className="self-start underline">
+        <Link href="/vacancies/new" className={buttonClass('outline', 'self-start')}>
           {t('approvals.postVacancy')}
         </Link>
       )}
-    </section>
+    </Screen>
   );
 }
 
-// Queue is the approver's queue, which only an approver asks for.
+// Queue is the approver's queue, which only an approver asks for: one card
+// of rows, each a whole tappable link to its decision.
 function Queue() {
   const { t, i18n } = useTranslation();
   const queue = useApprovals();
@@ -49,40 +59,53 @@ function Queue() {
   // The rows wait for the units and shift types that name them; an empty
   // queue needs neither.
   const named = units.data && types.data ? { units: units.data, types: types.data } : null;
-  const rows = queue.data?.approvals.length ?? 0;
-  const loading = queue.isPending || (!error && !named && rows > 0);
+  const approvals = queue.data?.approvals ?? [];
+  const loading = queue.isPending || (!error && !named && approvals.length > 0);
   return (
     <>
       <ErrorMessage error={error} />
-      {loading && <p role="status">{t('app.loading')}</p>}
-      {queue.data?.approvals.length === 0 && <p>{t('approvals.none')}</p>}
-      <ul className="flex flex-col divide-y">
-        {named &&
-          queue.data?.approvals.map((a) => {
-            const type = named.types.find((st) => st.id === a.shift.shiftTypeId);
-            const unit = named.units.find((u) => u.id === a.shift.unitId)?.name ?? '';
-            return (
-              <li key={a.listing.id}>
-                <Link href={decisionLink(a.listing.id)} className="flex flex-col gap-1 py-2">
-                  <span className="font-medium">{formatDate(a.shift.date, i18n.language)}</span>
-                  <span className="flex flex-wrap items-center gap-2">
-                    <ShiftBadge type={type} />
-                    <ShiftTimes shift={a.shift} zone={zone} />
-                  </span>
-                  <span className="text-sm text-slate-600">
-                    {a.listing.kind === 'vacancy'
-                      ? t('approvals.vacancy', { unit, count: a.requests })
-                      : t('approvals.release', {
-                          unit,
-                          holder: a.shift.holder?.name ?? '',
-                          taker: a.picked?.name ?? '',
-                        })}
-                  </span>
-                </Link>
-              </li>
-            );
-          })}
-      </ul>
+      {loading && (
+        <p role="status" className="text-muted-foreground">
+          {t('app.loading')}
+        </p>
+      )}
+      {queue.data?.approvals.length === 0 && (
+        <p className="text-muted-foreground">{t('approvals.none')}</p>
+      )}
+      {named && approvals.length > 0 && (
+        <Card flush>
+          <ul className="flex flex-col divide-y divide-border">
+            {approvals.map((a) => {
+              const type = named.types.find((st) => st.id === a.shift.shiftTypeId);
+              const unit = named.units.find((u) => u.id === a.shift.unitId)?.name ?? '';
+              return (
+                <li key={a.listing.id}>
+                  <Link
+                    href={decisionLink(a.listing.id)}
+                    className="relative flex flex-col gap-1 py-3 pr-11 pl-4 transition-colors hover:bg-muted"
+                  >
+                    <span className="font-medium">{formatDate(a.shift.date, i18n.language)}</span>
+                    <span className="flex flex-wrap items-center gap-2 tabular-nums">
+                      <ShiftBadge type={type} />
+                      <ShiftTimes shift={a.shift} zone={zone} />
+                    </span>
+                    <span className="text-sm text-muted-foreground">
+                      {a.listing.kind === 'vacancy'
+                        ? t('approvals.vacancy', { unit, count: a.requests })
+                        : t('approvals.release', {
+                            unit,
+                            holder: a.shift.holder?.name ?? '',
+                            taker: a.picked?.name ?? '',
+                          })}
+                    </span>
+                    <Chevron className="absolute top-1/2 right-4 -translate-y-1/2" />
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      )}
     </>
   );
 }

@@ -7,6 +7,8 @@ import { dataFileName, fetchPersonData } from '../api/account';
 import { useErasePerson, type PersonDetail } from '../api/admin';
 import { browser } from '../browser';
 import { ErrorMessage } from './ErrorMessage';
+import { Button } from './ui/Button';
+import { checkClass } from './ui/controls';
 
 // PersonData answers a person's request about their data (AC-61): it
 // downloads everything Vein holds about them as a JSON file, to hand them,
@@ -14,8 +16,8 @@ import { ErrorMessage } from './ErrorMessage';
 // erasing cannot be undone. The confirmation holds for one try only, and
 // is forgotten whenever the person is switched on or off. An erased person
 // is said to be so, and focus moves there after erasing. It shows the error
-// of its latest action only. Its buttons use role classes, so they can take
-// the shared Button once that lands.
+// of its latest action only. It is a group inside the person's panel, set
+// off from what is above it by a line.
 export function PersonData({ person }: { person: PersonDetail }) {
   const { t } = useTranslation();
   const erase = useErasePerson();
@@ -38,15 +40,18 @@ export function PersonData({ person }: { person: PersonDetail }) {
   const ids = { title: useId(), sure: useId() };
   const error = latest === 'download' ? download.error : latest === 'erase' ? erase.error : null;
   return (
-    <section aria-labelledby={ids.title} className="flex flex-col gap-2">
+    <section
+      aria-labelledby={ids.title}
+      className="flex flex-col gap-3 border-t border-border pt-3"
+    >
       <h3 id={ids.title} className="font-medium">
         {t('people.data.title')}
       </h3>
       <ErrorMessage error={error} />
-      <button
-        type="button"
+      <Button
+        variant="outline"
         disabled={download.isPending}
-        className="self-start rounded border border-input bg-background px-3 py-1 disabled:opacity-50"
+        className="self-start"
         onClick={() => {
           if (busy.current.download) {
             return;
@@ -61,7 +66,7 @@ export function PersonData({ person }: { person: PersonDetail }) {
         }}
       >
         {t('people.data.download')}
-      </button>
+      </Button>
       {person.erased ? (
         <p
           ref={(el) => {
@@ -79,11 +84,11 @@ export function PersonData({ person }: { person: PersonDetail }) {
         <p className="text-muted-foreground">{t('people.data.deactivateFirst')}</p>
       ) : (
         <>
-          <div className="flex items-start gap-2">
+          <div className="flex min-h-11 items-center gap-3">
             <input
               id={ids.sure}
               type="checkbox"
-              className="mt-1"
+              className={checkClass}
               checked={sure}
               onChange={(e) => {
                 setSure(e.target.checked);
@@ -91,10 +96,10 @@ export function PersonData({ person }: { person: PersonDetail }) {
             />
             <label htmlFor={ids.sure}>{t('people.data.sure')}</label>
           </div>
-          <button
-            type="button"
+          <Button
+            variant="danger"
             disabled={!sure || erase.isPending}
-            className="self-start rounded border border-destructive px-3 py-1 font-semibold text-destructive disabled:opacity-50"
+            className="self-start"
             onClick={() => {
               if (busy.current.erase) {
                 return;
@@ -114,7 +119,7 @@ export function PersonData({ person }: { person: PersonDetail }) {
             }}
           >
             {t('people.data.erase')}
-          </button>
+          </Button>
         </>
       )}
     </section>

@@ -7,6 +7,11 @@ import { useTranslation } from 'react-i18next';
 import { useSession, useStartLineLink } from '../api/queries';
 import { browser } from '../browser';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { Button, buttonClass } from '../components/ui/Button';
+import { Card } from '../components/ui/Card';
+import { checkClass } from '../components/ui/controls';
+import { Notice } from '../components/ui/Notice';
+import { Screen } from '../components/ui/Screen';
 
 // The results the LINE callback sends the person back with
 // (/link-line?result=…, internal/httpapi/line.go).
@@ -35,64 +40,70 @@ export function LinkLineScreen() {
   const result: string | null =
     asked === 'linked' && session.data?.lineLinked === false ? 'failed' : asked;
   return (
-    <section className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold">{t('linkLine.title')}</h1>
+    <Screen title={t('linkLine.title')}>
       {isResult(result) &&
         (result === 'linked' ? (
-          <p role="status" className="text-green-800">
+          <Notice tone="success" role="status">
             {t('linkLine.result.linked')}
-          </p>
+          </Notice>
         ) : (
-          <p role="alert" className="text-red-700">
+          <Notice tone="danger" role="alert">
             {t(`linkLine.result.${result}`)}
-          </p>
+          </Notice>
         ))}
       {result === 'linked' ? (
-        <Link href="/" className="rounded bg-slate-800 px-4 py-2 text-center text-white">
+        <Link href="/" className={buttonClass('primary')}>
           {t('linkLine.continue')}
         </Link>
       ) : (
         <>
-          <p>{t('linkLine.why')}</p>
-          <div className="flex items-start gap-2">
-            <input
-              id={consentId}
-              type="checkbox"
-              checked={consent}
-              className="mt-1"
-              onChange={(e) => {
-                setConsent(e.target.checked);
+          <Card>
+            <p>{t('linkLine.why')}</p>
+            {/* The label is the row's tap target, at least 44 px tall. */}
+            <div className="flex items-start gap-3">
+              <input
+                id={consentId}
+                type="checkbox"
+                checked={consent}
+                className={`${checkClass} mt-3`}
+                onChange={(e) => {
+                  setConsent(e.target.checked);
+                }}
+              />
+              <label htmlFor={consentId} className="min-h-11 min-w-0 flex-1 py-2">
+                {t('linkLine.consent')}
+              </label>
+            </div>
+            <ErrorMessage error={start.error} />
+            <Button
+              disabled={!consent || start.isPending || start.isSuccess}
+              className="w-full"
+              onClick={() => {
+                if (starting.current) {
+                  return;
+                }
+                starting.current = true;
+                start.mutate(undefined, {
+                  onSuccess: ({ authorizeUrl }) => {
+                    browser.assign(authorizeUrl);
+                  },
+                  onError: () => {
+                    starting.current = false;
+                  },
+                });
               }}
-            />
-            <label htmlFor={consentId}>{t('linkLine.consent')}</label>
-          </div>
-          <ErrorMessage error={start.error} />
-          <button
-            type="button"
-            disabled={!consent || start.isPending || start.isSuccess}
-            className="rounded bg-green-700 px-4 py-2 text-white disabled:opacity-50"
-            onClick={() => {
-              if (starting.current) {
-                return;
-              }
-              starting.current = true;
-              start.mutate(undefined, {
-                onSuccess: ({ authorizeUrl }) => {
-                  browser.assign(authorizeUrl);
-                },
-                onError: () => {
-                  starting.current = false;
-                },
-              });
-            }}
+            >
+              {t('linkLine.submit')}
+            </Button>
+          </Card>
+          <Link
+            href="/"
+            className="inline-flex min-h-11 items-center justify-center text-center font-medium text-primary underline"
           >
-            {t('linkLine.submit')}
-          </button>
-          <Link href="/" className="text-center underline">
             {t('linkLine.skip')}
           </Link>
         </>
       )}
-    </section>
+    </Screen>
   );
 }

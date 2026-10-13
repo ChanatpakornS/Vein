@@ -27,32 +27,40 @@ export function Frame({ children }: { children: ReactNode }) {
       applyDefaultLanguage(defaultLanguage);
     }
   }, [defaultLanguage]);
+  const width = `mx-auto w-full px-4 ${wide ? 'max-w-5xl' : 'max-w-xl'}`;
   return (
-    <div className={`mx-auto flex min-h-screen flex-col px-4 ${wide ? 'max-w-5xl' : 'max-w-md'}`}>
-      <header className="flex items-center justify-between gap-2 py-3">
-        <span className="truncate font-semibold">{org.data?.name ?? 'Vein'}</span>
-        <nav aria-label={t('language.label')} className="flex gap-2 text-sm">
-          {languages.map((lng) => (
-            <button
-              key={lng}
-              type="button"
-              aria-pressed={i18n.language === lng}
-              className="rounded px-2 py-1 aria-pressed:bg-slate-200"
-              onClick={() => {
-                setLanguage(lng);
-              }}
-            >
-              {t(`language.${lng}`)}
-            </button>
-          ))}
-        </nav>
+    <div className="flex min-h-dvh flex-col">
+      <header className="border-b border-border bg-surface">
+        <div className={`${width} flex items-center justify-between gap-3 py-2`}>
+          <span className="min-w-0 truncate font-semibold">{org.data?.name ?? 'Vein'}</span>
+          <nav
+            aria-label={t('language.label')}
+            className="flex shrink-0 rounded-control border border-border bg-muted p-0.5 text-sm"
+          >
+            {languages.map((lng) => (
+              <button
+                key={lng}
+                type="button"
+                aria-pressed={i18n.language === lng}
+                className="min-h-10 rounded-[calc(var(--radius-control)-2px)] px-3 text-muted-foreground aria-pressed:bg-surface aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-card"
+                onClick={() => {
+                  setLanguage(lng);
+                }}
+              >
+                {t(`language.${lng}`)}
+              </button>
+            ))}
+          </nav>
+        </div>
       </header>
-      {notice && (
-        <p role="alert" className="mb-4 rounded bg-amber-100 p-3">
-          {t(notice)}
-        </p>
-      )}
-      {!notFound && <main className="flex-1">{children}</main>}
+      <div className={`${width} flex flex-1 flex-col gap-4 pt-5 pb-10`}>
+        {notice && (
+          <p role="alert" className="rounded-control bg-warning-soft px-4 py-3 text-warning">
+            {t(notice)}
+          </p>
+        )}
+        {!notFound && <main className="flex-1">{children}</main>}
+      </div>
     </div>
   );
 }

@@ -20,7 +20,12 @@ import { ApiError } from '../api/client';
 import { AdminPage } from '../components/AdminPage';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { PersonData } from '../components/PersonData';
+import { Button } from '../components/ui/Button';
+import { cardClass, cardTitleClass } from '../components/ui/Card';
+import { Notice } from '../components/ui/Notice';
+import { tableClass, TableCard, tdClass, thClass } from '../components/ui/TableCard';
 import { UnitSelect } from '../components/UnitSelect';
+import { labelClass } from '../components/ui/controls';
 import { useFocusOnOpen } from '../components/useFocusOnOpen';
 
 // PeopleScreen imports a staff list, where each row creates or updates one
@@ -46,28 +51,30 @@ export function PeopleScreen() {
   return (
     <AdminPage title={t('people.title')}>
       {tracks.data?.length === 0 && (
-        <p>
+        <Notice>
           {t('people.noTracks')}{' '}
-          <Link href="/admin/tracks" className="underline">
+          <Link href="/admin/tracks" className="font-medium text-primary underline">
             {t('people.addTrackFirst')}
           </Link>
-        </p>
+        </Notice>
       )}
       {tracks.data && tracks.data.length > 0 && <ImportForm />}
-      {people.isPending && <p>{t('app.loading')}</p>}
+      {people.isPending && <p className="text-muted-foreground">{t('app.loading')}</p>}
       <ErrorMessage error={people.error ?? tracks.error ?? units.error ?? setActive.error} />
-      {people.data?.length === 0 && <p>{t('people.empty')}</p>}
+      {people.data?.length === 0 && <p className="text-muted-foreground">{t('people.empty')}</p>}
       {people.data && people.data.length > 0 && (
-        <div className="relative overflow-x-auto">
-          <table className="w-full text-left">
+        <TableCard label={t('people.title')}>
+          {/* relative keeps the screen-reader-only header inside the
+              scrolling region, so it never widens the page. */}
+          <table className={`relative ${tableClass}`}>
             <thead>
               <tr>
-                <th>{t('people.staffId')}</th>
-                <th>{t('people.name')}</th>
-                <th>{t('people.rank')}</th>
-                <th>{t('people.home')}</th>
-                <th>{t('people.status')}</th>
-                <th>
+                <th className={thClass}>{t('people.staffId')}</th>
+                <th className={thClass}>{t('people.name')}</th>
+                <th className={thClass}>{t('people.rank')}</th>
+                <th className={thClass}>{t('people.home')}</th>
+                <th className={thClass}>{t('people.status')}</th>
+                <th className={thClass}>
                   <span className="sr-only">{t('people.actions')}</span>
                 </th>
               </tr>
@@ -75,38 +82,42 @@ export function PeopleScreen() {
             <tbody>
               {people.data.map((p) => (
                 <tr key={p.id}>
-                  <td>{p.staffId}</td>
-                  <td>{nameOf(p)}</td>
-                  <td>{rankName.get(p.rankId)}</td>
-                  <td>{unitName.get(p.homeUnitId)}</td>
-                  <td>
+                  <td className={`${tdClass} tabular-nums`}>{p.staffId}</td>
+                  <td className={tdClass}>{nameOf(p)}</td>
+                  <td className={tdClass}>{rankName.get(p.rankId)}</td>
+                  <td className={tdClass}>{unitName.get(p.homeUnitId)}</td>
+                  <td className={tdClass}>
                     {t(p.erased ? 'people.erased' : p.active ? 'people.active' : 'people.inactive')}
                   </td>
-                  <td>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
+                  <td className={tdClass}>
+                    {/* Each button shows its action and names its person to a
+                        screen reader, which reads the buttons out of their row. */}
+                    <div className="flex flex-wrap gap-2 whitespace-nowrap">
+                      <Button
+                        variant="outline"
+                        size="tight"
+                        aria-label={t('people.manage', { name: nameOf(p) })}
                         aria-expanded={open === p.id}
-                        className="rounded border border-slate-400 px-3 py-1"
                         onClick={() => {
                           setOpen(open === p.id ? null : p.id);
                         }}
                       >
-                        {t('people.manage', { name: nameOf(p) })}
-                      </button>
+                        {t('people.manageShort')}
+                      </Button>
                       {!p.erased && (
-                        <button
-                          type="button"
+                        <Button
+                          variant="outline"
+                          size="tight"
+                          aria-label={t(p.active ? 'people.deactivate' : 'people.reactivate', {
+                            name: p.name,
+                          })}
                           disabled={setActive.isPending}
-                          className="rounded border border-slate-400 px-3 py-1"
                           onClick={() => {
                             setActive.mutate({ id: p.id, active: !p.active });
                           }}
                         >
-                          {t(p.active ? 'people.deactivate' : 'people.reactivate', {
-                            name: p.name,
-                          })}
-                        </button>
+                          {t(p.active ? 'people.deactivateShort' : 'people.reactivateShort')}
+                        </Button>
                       )}
                     </div>
                   </td>
@@ -114,7 +125,7 @@ export function PeopleScreen() {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableCard>
       )}
       {opened && (
         <PersonPanel
@@ -179,7 +190,7 @@ function ImportForm() {
     t(i18n.exists(`${prefix}.${key}`) ? `${prefix}.${key}` : `${prefix}.other`);
   return (
     <form
-      className="flex flex-col gap-3 rounded border border-slate-300 p-3"
+      className={cardClass}
       onSubmit={(e) => {
         e.preventDefault();
         if (file && !tooLarge) {
@@ -187,29 +198,32 @@ function ImportForm() {
         }
       }}
     >
-      <h2 className="font-semibold">{t('people.import')}</h2>
-      <p className="text-sm text-slate-600">{t('people.importHint')}</p>
-      <label htmlFor={fileId} className="font-medium">
-        {t('people.file')}
-      </label>
-      <input
-        id={fileId}
-        type="file"
-        accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        onChange={(e) => {
-          setFile(e.target.files?.[0] ?? null);
-          // The last result or problems were about the last file.
-          importPeople.reset();
-        }}
-      />
+      <h2 className={cardTitleClass}>{t('people.import')}</h2>
+      <p className="text-sm text-muted-foreground">{t('people.importHint')}</p>
+      <div className="flex flex-col gap-1">
+        <label htmlFor={fileId} className={labelClass}>
+          {t('people.file')}
+        </label>
+        <input
+          id={fileId}
+          type="file"
+          accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          className="max-w-full"
+          onChange={(e) => {
+            setFile(e.target.files?.[0] ?? null);
+            // The last result or problems were about the last file.
+            importPeople.reset();
+          }}
+        />
+      </div>
       {tooLarge && (
-        <p className="text-red-700">
+        <p className="font-medium text-danger">
           {t('people.fileTooLarge', { mb: Math.floor(maxImportFileBytes / 1_000_000) })}
         </p>
       )}
       <ErrorMessage error={error} />
       {shown.length > 0 && (
-        <ul className="list-disc pl-6 text-red-700">
+        <ul className="list-disc pl-6 text-danger">
           {shown.map((p, i) => (
             <li key={`${String(i)}-${String(p.line)}-${p.column}-${p.code}`}>
               {t('people.problem', {
@@ -222,20 +236,20 @@ function ImportForm() {
         </ul>
       )}
       {count > shown.length && shown.length > 0 && (
-        <p className="text-red-700">{t('people.moreProblems', { count: count - shown.length })}</p>
+        <p className="text-danger">{t('people.moreProblems', { count: count - shown.length })}</p>
       )}
       {importPeople.data && (
-        <p role="status" className="text-green-800">
+        <Notice tone="success" role="status">
           {t('people.imported', importPeople.data)}
-        </p>
+        </Notice>
       )}
-      <button
+      <Button
         type="submit"
         disabled={!file || tooLarge || importPeople.isPending}
-        className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
+        className="self-start"
       >
         {t('people.importSubmit')}
-      </button>
+      </Button>
     </form>
   );
 }
@@ -279,27 +293,29 @@ function PersonPanel(props: { person: PersonDetail; units: Unit[]; onClose: () =
     }
   };
   return (
-    <section className="flex flex-col gap-3 rounded border border-slate-300 p-3">
-      <h2 ref={heading} tabIndex={-1} className="font-semibold">
+    <section className={cardClass}>
+      <h2 ref={heading} tabIndex={-1} className={cardTitleClass}>
         {person.erased ? t('people.erasedName') : person.name}
       </h2>
       <h3 className="font-medium">{t('people.secondary')}</h3>
-      {person.secondaryUnitIds.length === 0 && <p>{t('people.noSecondary')}</p>}
-      <ul className="flex flex-col gap-1">
+      {person.secondaryUnitIds.length === 0 && (
+        <p className="text-muted-foreground">{t('people.noSecondary')}</p>
+      )}
+      <ul className="flex flex-col divide-y divide-border">
         {person.secondaryUnitIds.map((id) => (
-          <li key={id} className="flex items-center justify-between gap-2">
-            {unitName.get(id)}
-            <button
-              type="button"
+          <li key={id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
+            <span className="min-w-0">{unitName.get(id)}</span>
+            <Button
+              variant="outline"
+              size="tight"
               disabled={remove.isPending}
-              className="rounded border border-slate-400 px-3 py-1"
               onClick={() => {
                 clearOthers(remove);
                 remove.mutate({ id: person.id, unitId: id });
               }}
             >
               {t('people.removeUnit', { unit: unitName.get(id) })}
-            </button>
+            </Button>
           </li>
         ))}
       </ul>
@@ -311,10 +327,10 @@ function PersonPanel(props: { person: PersonDetail; units: Unit[]; onClose: () =
         exclude={person.homeUnitId}
         onChange={setUnitId}
       />
-      <button
-        type="button"
+      <Button
+        variant="outline"
         disabled={!unitId || add.isPending}
-        className="self-start rounded border border-slate-400 px-3 py-1"
+        className="self-start"
         onClick={() => {
           clearOthers(add);
           add.mutate(
@@ -328,48 +344,51 @@ function PersonPanel(props: { person: PersonDetail; units: Unit[]; onClose: () =
         }}
       >
         {t('people.addUnitSubmit')}
-      </button>
+      </Button>
       <ErrorMessage error={add.error ?? remove.error ?? invite.error} />
-      {person.active ? (
-        <button
-          type="button"
-          disabled={invite.isPending}
-          className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
-          onClick={() => {
-            clearOthers(invite);
-            invite.mutate(person.id, {
-              onSuccess: (given) => {
-                // A code that has expired already is never shown.
-                if (Date.parse(given.expiresAt) <= Date.now()) {
-                  forgetCode();
-                }
-              },
-            });
-          }}
-        >
-          {t('people.invite')}
-        </button>
-      ) : (
-        !person.erased && <p>{t('people.inviteInactive', { name: person.name })}</p>
-      )}
-      {person.active && invite.data && (
-        <p role="status">
-          {Number.isNaN(expiresAt)
-            ? t('people.codeNoExpiry', { code: invite.data.code })
-            : t('people.code', {
-                code: invite.data.code,
-                until: new Date(expiresAt).toLocaleString(i18n.language),
-              })}
-        </p>
-      )}
+      {/* Empty when the person is erased, it takes no room and draws no line. */}
+      <div className="flex flex-col gap-3 border-t border-border pt-3 empty:hidden">
+        {person.active ? (
+          <Button
+            variant="secondary"
+            disabled={invite.isPending}
+            className="self-start"
+            onClick={() => {
+              clearOthers(invite);
+              invite.mutate(person.id, {
+                onSuccess: (given) => {
+                  // A code that has expired already is never shown.
+                  if (Date.parse(given.expiresAt) <= Date.now()) {
+                    forgetCode();
+                  }
+                },
+              });
+            }}
+          >
+            {t('people.invite')}
+          </Button>
+        ) : (
+          !person.erased && (
+            <p className="text-muted-foreground">
+              {t('people.inviteInactive', { name: person.name })}
+            </p>
+          )
+        )}
+        {person.active && invite.data && (
+          <Notice tone="success" role="status">
+            {Number.isNaN(expiresAt)
+              ? t('people.codeNoExpiry', { code: invite.data.code })
+              : t('people.code', {
+                  code: invite.data.code,
+                  until: new Date(expiresAt).toLocaleString(i18n.language),
+                })}
+          </Notice>
+        )}
+      </div>
       <PersonData person={person} />
-      <button
-        type="button"
-        className="self-start rounded border border-slate-400 px-3 py-1"
-        onClick={props.onClose}
-      >
+      <Button variant="outline" className="self-start" onClick={props.onClose}>
         {t('people.close')}
-      </button>
+      </Button>
     </section>
   );
 }

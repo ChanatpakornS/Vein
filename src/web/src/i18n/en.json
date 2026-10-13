@@ -41,6 +41,7 @@
     "approvalsUnknown": "The number of trades waiting could not be loaded.",
     "approvals_one": "Approvals (1 waiting)",
     "approvals_other": "Approvals ({{count}} waiting)",
+    "places": "Menu",
     "account": "My account",
     "audit": "Audit log"
   },
@@ -230,6 +231,9 @@
     "manage": "Units and invite for {{name}}",
     "deactivate": "Switch off {{name}}",
     "reactivate": "Switch on {{name}}",
+    "manageShort": "Units and invite",
+    "deactivateShort": "Switch off",
+    "reactivateShort": "Switch on",
     "secondary": "Other units",
     "noSecondary": "No other units.",
     "removeUnit": "Remove {{unit}}",
@@ -401,6 +405,7 @@
     "person_erased": "This person’s data was erased, so they cannot be reactivated."
   },
   "admin": {
+    "home": "Back to home",
     "title": "Set up your hospital",
     "back": "Back to the setup checklist",
     "progress": "{{done}} of {{total}} steps done",

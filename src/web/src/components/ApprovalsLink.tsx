@@ -1,10 +1,10 @@
 'use client';
 
-import Link from 'next/link';
 import { useTranslation } from 'react-i18next';
 import { approvalsPath } from '../api/notices';
 import { useSession } from '../api/queries';
 import { holds, useApprovals } from '../api/trades';
+import { MenuLink } from './ui/MenuLink';
 
 // ApprovalsLink leads an approver to their approvals queue, with how many
 // wait once the queue is in (AC-18, AC-33), or a note beside it that the
@@ -20,17 +20,17 @@ export function ApprovalsLink() {
     return null;
   }
   return (
-    <p className="flex flex-col items-start gap-1">
-      <Link href={approvalsPath} className="underline">
+    <div className="flex flex-col gap-1">
+      <MenuLink href={approvalsPath}>
         {approvals.data
           ? t('home.approvals', { count: approvals.data.approvals.length })
           : t('home.approvalsHeading')}
-      </Link>
+      </MenuLink>
       {approvals.isError && (
-        <span role="alert" className="text-sm text-red-700">
+        <span role="alert" className="px-1 text-sm font-medium text-danger">
           {t('home.approvalsUnknown')}
         </span>
       )}
-    </p>
+    </div>
   );
 }

@@ -7,6 +7,8 @@ import { ApiError } from '../api/client';
 import { useSession, useSetPassword } from '../api/queries';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { Field } from '../components/Field';
+import { buttonClass } from '../components/ui/Button';
+import { Card } from '../components/ui/Card';
 import { useFocusOnError } from '../components/useFocusOnError';
 
 // MIN_PASSWORD_LENGTH is the server's rule (auth.MinPasswordLength), shown as
@@ -62,7 +64,7 @@ export function SetPasswordScreen() {
   const needsCurrent = sentWithCurrent ?? session.data.passwordSet;
   return (
     <form
-      className="flex flex-col gap-4"
+      className="mx-auto flex w-full max-w-sm flex-col gap-5 sm:pt-8"
       onSubmit={(e) => {
         e.preventDefault();
         if (sending.current) {
@@ -87,54 +89,56 @@ export function SetPasswordScreen() {
         });
       }}
     >
-      <h1 className="text-xl font-semibold">{t('setPassword.title')}</h1>
-      <fieldset
-        disabled={setPassword.isPending || setPassword.isSuccess}
-        className="flex min-w-0 flex-col gap-4"
-      >
-        {needsCurrent && (
+      <h1 className="text-2xl font-semibold">{t('setPassword.title')}</h1>
+      <Card>
+        <fieldset
+          disabled={setPassword.isPending || setPassword.isSuccess}
+          className="flex min-w-0 flex-col gap-4"
+        >
+          {needsCurrent && (
+            <Field
+              ref={currentRef}
+              label={t('setPassword.current')}
+              type="password"
+              value={current}
+              onChange={setCurrent}
+              autoComplete="current-password"
+              invalid={wrongCurrent}
+              errorId={errorId}
+            />
+          )}
           <Field
-            ref={currentRef}
-            label={t('setPassword.current')}
+            ref={newRef}
+            label={t('setPassword.new')}
             type="password"
-            value={current}
-            onChange={setCurrent}
-            autoComplete="current-password"
-            invalid={wrongCurrent}
+            value={password}
+            onChange={setNew}
+            autoComplete="new-password"
+            hint={t('setPassword.hint', { min: MIN_PASSWORD_LENGTH })}
+            invalid={badNew}
             errorId={errorId}
           />
-        )}
-        <Field
-          ref={newRef}
-          label={t('setPassword.new')}
-          type="password"
-          value={password}
-          onChange={setNew}
-          autoComplete="new-password"
-          hint={t('setPassword.hint', { min: MIN_PASSWORD_LENGTH })}
-          invalid={badNew}
-          errorId={errorId}
-        />
-        <Field
-          ref={confirmRef}
-          label={t('setPassword.confirm')}
-          type="password"
-          value={confirm}
-          onChange={setConfirm}
-          autoComplete="new-password"
-          invalid={mismatch}
-          errorId={mismatchId}
-        />
-        {mismatch && (
-          <p id={mismatchId} role="alert" className="text-red-700">
-            {t('setPassword.mismatch')}
-          </p>
-        )}
-        <ErrorMessage id={errorId} ref={alertRef} error={setPassword.error} />
-        <button type="submit" className="rounded bg-slate-800 px-4 py-2 text-white">
-          {t('setPassword.submit')}
-        </button>
-      </fieldset>
+          <Field
+            ref={confirmRef}
+            label={t('setPassword.confirm')}
+            type="password"
+            value={confirm}
+            onChange={setConfirm}
+            autoComplete="new-password"
+            invalid={mismatch}
+            errorId={mismatchId}
+          />
+          {mismatch && (
+            <p id={mismatchId} role="alert" className="font-medium text-danger">
+              {t('setPassword.mismatch')}
+            </p>
+          )}
+          <ErrorMessage id={errorId} ref={alertRef} error={setPassword.error} />
+          <button type="submit" className={buttonClass('primary', 'w-full')}>
+            {t('setPassword.submit')}
+          </button>
+        </fieldset>
+      </Card>
     </form>
   );
 }

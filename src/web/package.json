@@ -9,7 +9,8 @@
   },
   "scripts": {
     "dev": "next dev --port 3000",
-    "build": "next build && node scripts/check-export.mjs",
+    "build": "node scripts/check-theme.mjs && next build && node scripts/check-export.mjs",
+    "check:theme": "node scripts/check-theme.mjs",
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",
@@ -17,6 +18,7 @@
     "test": "vitest run",
     "test:json": "vitest run --reporter=default --reporter=json --outputFile.json=test-results/vitest.json",
     "test:e2e": "playwright test",
+    "shots": "playwright test -c playwright.shots.config.ts",
     "gen:api": "node scripts/api-types.mjs",
     "check:api": "node scripts/api-types.mjs --check"
   },

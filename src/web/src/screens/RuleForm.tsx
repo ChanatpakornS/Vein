@@ -5,6 +5,9 @@ import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Rule, RuleChange, RuleSeverity } from '../api/rules';
 import { ErrorMessage } from '../components/ErrorMessage';
+import { Button } from '../components/ui/Button';
+import { cardClass, cardTitleClass } from '../components/ui/Card';
+import { checkClass, controlClass, labelClass } from '../components/ui/controls';
 import { useFocusOnOpen } from '../components/useFocusOnOpen';
 
 const severities: RuleSeverity[] = ['block', 'override', 'warn', 'off'];
@@ -192,7 +195,7 @@ export function RuleForm(props: {
     <form
       aria-labelledby={ids.title}
       noValidate
-      className="flex flex-col gap-3 rounded border border-slate-300 p-3"
+      className={cardClass}
       onSubmit={(e) => {
         e.preventDefault();
         setTried(true);
@@ -205,15 +208,15 @@ export function RuleForm(props: {
         props.onSave(body());
       }}
     >
-      <h2 id={ids.title} ref={heading} tabIndex={-1} className="font-semibold">
+      <h2 id={ids.title} ref={heading} tabIndex={-1} className={cardTitleClass}>
         {t('rules.form.title', { rule: name })}
       </h2>
       {inHours && (
         <fieldset className="flex flex-col gap-2">
           <legend className="font-medium">{t('rules.form.limit')}</legend>
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-3">
             <div className="flex flex-col gap-1">
-              <label htmlFor={ids.hours} className="font-medium">
+              <label htmlFor={ids.hours} className={labelClass}>
                 {t('rules.form.hours')}
               </label>
               <input
@@ -225,14 +228,14 @@ export function RuleForm(props: {
                 aria-invalid={limitInvalid}
                 aria-describedby={describedBy}
                 value={number(hours)}
-                className="w-24 rounded border border-slate-400 px-3 py-2"
+                className={`${controlClass} w-24`}
                 onChange={(e) => {
                   setHours(e.target.valueAsNumber);
                 }}
               />
             </div>
             <div className="flex flex-col gap-1">
-              <label htmlFor={ids.minutes} className="font-medium">
+              <label htmlFor={ids.minutes} className={labelClass}>
                 {t('rules.form.minutes')}
               </label>
               <input
@@ -244,7 +247,7 @@ export function RuleForm(props: {
                 aria-invalid={limitInvalid}
                 aria-describedby={describedBy}
                 value={number(minutes)}
-                className="w-24 rounded border border-slate-400 px-3 py-2"
+                className={`${controlClass} w-24`}
                 onChange={(e) => {
                   setMinutes(e.target.valueAsNumber);
                 }}
@@ -256,7 +259,7 @@ export function RuleForm(props: {
       )}
       {inCount && (
         <div className="flex flex-col gap-1">
-          <label htmlFor={ids.count} className="font-medium">
+          <label htmlFor={ids.count} className={labelClass}>
             {t(rule.rule === 'days' ? 'rules.form.days' : 'rules.form.trades')}
           </label>
           <input
@@ -268,7 +271,7 @@ export function RuleForm(props: {
             aria-invalid={limitInvalid}
             aria-describedby={describedBy}
             value={number(count)}
-            className="w-24 rounded border border-slate-400 px-3 py-2"
+            className={`${controlClass} w-24`}
             onChange={(e) => {
               setCount(e.target.valueAsNumber);
             }}
@@ -288,9 +291,10 @@ export function RuleForm(props: {
         />
       )}
       {toggle ? (
-        <label className="flex items-center gap-2">
+        <label className="flex min-h-11 items-center gap-3">
           <input
             type="checkbox"
+            className={checkClass}
             checked={on}
             onChange={(e) => {
               setOn(e.target.checked);
@@ -300,13 +304,13 @@ export function RuleForm(props: {
         </label>
       ) : (
         <div className="flex flex-col gap-1">
-          <label htmlFor={ids.severity} className="font-medium">
+          <label htmlFor={ids.severity} className={labelClass}>
             {t('rules.severity')}
           </label>
           <select
             id={ids.severity}
             value={severity}
-            className="rounded border border-slate-400 px-3 py-2"
+            className={controlClass}
             onChange={(e) => {
               const s = severities.find((x) => x === e.target.value);
               if (s) {
@@ -322,9 +326,10 @@ export function RuleForm(props: {
           </select>
         </div>
       )}
-      <label className="flex items-center gap-2">
+      <label className="flex min-h-11 items-center gap-3">
         <input
           type="checkbox"
+          className={checkClass}
           checked={locked}
           onChange={(e) => {
             setLocked(e.target.checked);
@@ -334,15 +339,14 @@ export function RuleForm(props: {
       </label>
       <ErrorMessage error={props.error} />
       <div className="flex flex-wrap gap-2">
-        <button type="submit" disabled={busy} className="rounded bg-slate-800 px-4 py-2 text-white">
+        <Button type="submit" disabled={busy}>
           {t('rules.form.save')}
-        </button>
+        </Button>
         {rule.own && (
-          <button
+          <Button
             id={ids.inherit}
-            type="button"
+            variant="outline"
             disabled={busy}
-            className="rounded border border-slate-400 px-4 py-2"
             onClick={() => {
               if (rule.own?.locked) {
                 setConfirming(true);
@@ -352,16 +356,11 @@ export function RuleForm(props: {
             }}
           >
             {t('rules.form.inherit')}
-          </button>
+          </Button>
         )}
-        <button
-          type="button"
-          disabled={busy}
-          className="rounded border border-slate-400 px-4 py-2"
-          onClick={props.onCancel}
-        >
+        <Button variant="ghost" disabled={busy} onClick={props.onCancel}>
           {t('rules.form.cancel')}
-        </button>
+        </Button>
       </div>
       {confirming && (
         <ClearConfirm
@@ -385,7 +384,7 @@ function FieldError(props: { id: string; text: string | undefined }) {
     return null;
   }
   return (
-    <p id={props.id} role="alert" className="text-red-700">
+    <p id={props.id} role="alert" className="font-medium text-danger">
       {props.text}
     </p>
   );
@@ -398,30 +397,28 @@ function ClearConfirm(props: { busy: boolean; onAnswer: (yes: boolean) => void }
   const { t } = useTranslation();
   const question = useFocusOnOpen<HTMLParagraphElement>();
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3 border-t border-border pt-3">
       <p ref={question} tabIndex={-1}>
         {t('rules.form.clearLocked')}
       </p>
       <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
+        <Button
+          variant="danger"
           disabled={props.busy}
-          className="rounded border border-slate-400 px-3 py-1"
           onClick={() => {
             props.onAnswer(true);
           }}
         >
           {t('rules.form.clearYes')}
-        </button>
-        <button
-          type="button"
-          className="rounded border border-slate-400 px-3 py-1"
+        </Button>
+        <Button
+          variant="outline"
           onClick={() => {
             props.onAnswer(false);
           }}
         >
           {t('rules.form.clearNo')}
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -455,21 +452,25 @@ function QuotaLines(props: {
           <div key={l.id} className="flex flex-col gap-1">
             <div className="flex flex-wrap items-end gap-2">
               <div className="flex flex-col gap-1">
-                <label htmlFor={`${base}-codes-${id}`}>{t('rules.form.codes', { n })}</label>
+                <label htmlFor={`${base}-codes-${id}`} className={labelClass}>
+                  {t('rules.form.codes', { n })}
+                </label>
                 <input
                   id={`${base}-codes-${id}`}
                   required
                   aria-invalid={e.codes !== undefined}
                   aria-describedby={e.codes === undefined ? undefined : `${base}-codes-${id}-error`}
                   value={l.codes}
-                  className="w-32 rounded border border-slate-400 px-3 py-2"
+                  className={`${controlClass} w-32`}
                   onChange={(ev) => {
                     change(l.id, { codes: ev.target.value });
                   }}
                 />
               </div>
               <div className="flex flex-col gap-1">
-                <label htmlFor={`${base}-max-${id}`}>{t('rules.form.max', { n })}</label>
+                <label htmlFor={`${base}-max-${id}`} className={labelClass}>
+                  {t('rules.form.max', { n })}
+                </label>
                 <input
                   id={`${base}-max-${id}`}
                   type="number"
@@ -479,16 +480,15 @@ function QuotaLines(props: {
                   aria-invalid={e.max !== undefined}
                   aria-describedby={e.max === undefined ? undefined : `${base}-max-${id}-error`}
                   value={Number.isNaN(l.max) ? '' : l.max}
-                  className="w-24 rounded border border-slate-400 px-3 py-2"
+                  className={`${controlClass} w-24`}
                   onChange={(ev) => {
                     change(l.id, { max: ev.target.valueAsNumber });
                   }}
                 />
               </div>
-              <button
-                type="button"
+              <Button
+                variant="outline"
                 disabled={props.busy}
-                className="rounded border border-slate-400 px-3 py-2"
                 onClick={() => {
                   const next = props.lines[i + 1];
                   props.onChange(props.lines.filter((x) => x.id !== l.id));
@@ -498,26 +498,26 @@ function QuotaLines(props: {
                 }}
               >
                 {t('rules.form.removeLine', { n })}
-              </button>
+              </Button>
             </div>
             <FieldError id={`${base}-codes-${id}-error`} text={e.codes} />
             <FieldError id={`${base}-max-${id}-error`} text={e.max} />
           </div>
         );
       })}
-      <button
+      <Button
         id={addId}
-        type="button"
+        variant="outline"
         disabled={props.busy || props.lines.length >= maxQuotaLines}
         aria-describedby={props.errors.noLines === undefined ? undefined : noLinesId}
-        className="self-start rounded border border-slate-400 px-3 py-2"
+        className="self-start"
         onClick={() => {
           const id = Math.max(-1, ...props.lines.map((l) => l.id)) + 1;
           props.onChange([...props.lines, { id, codes: '', max: 0 }]);
         }}
       >
         {t('rules.form.addLine')}
-      </button>
+      </Button>
       <FieldError id={noLinesId} text={props.errors.noLines} />
     </fieldset>
   );

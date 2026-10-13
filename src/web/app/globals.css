@@ -1,1 +1,43 @@
 @import 'tailwindcss';
+@import './theme.css';
+
+/*
+ * The base styles. The design tokens, the hospital's colours, corners and
+ * typeface, are in theme.css: change them there, not here. See
+ * .claude/skills/frontend-design/SKILL.md.
+ */
+@layer base {
+  html {
+    color-scheme: light;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  /* Thai stacks marks above and below a letter; 1.65 keeps them clear of
+   * the next line. Never letter-space Thai. */
+  body {
+    @apply bg-background font-sans text-base/[1.65] text-foreground antialiased;
+    touch-action: manipulation;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+
+  a {
+    @apply underline-offset-4;
+  }
+
+  ::selection {
+    @apply bg-accent text-accent-foreground;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

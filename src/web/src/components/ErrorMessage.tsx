@@ -38,7 +38,7 @@ export function ErrorMessage({
     }
   }
   return (
-    <p id={id} ref={ref} tabIndex={-1} role="alert" className="text-red-700">
+    <p id={id} ref={ref} tabIndex={-1} role="alert" className="font-medium text-danger">
       {text}
     </p>
   );

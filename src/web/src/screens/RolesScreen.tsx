@@ -25,6 +25,11 @@ import { AdminPage } from '../components/AdminPage';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { Field } from '../components/Field';
 import { UnitSelect } from '../components/UnitSelect';
+import { Button } from '../components/ui/Button';
+import { cardClass, cardTitleClass } from '../components/ui/Card';
+import { checkClass, controlClass, labelClass } from '../components/ui/controls';
+import { Notice } from '../components/ui/Notice';
+import { TableCard, tableClass, tdClass, thClass } from '../components/ui/TableCard';
 import { useFocusOnOpen } from '../components/useFocusOnOpen';
 
 // An Action is a change the screen makes, as far as showing only the latest
@@ -77,21 +82,33 @@ export function RolesScreen() {
   }
   return (
     <AdminPage title={t('roles.title')}>
-      {assignments.isPending && <p>{t('app.loading')}</p>}
+      {assignments.isPending && <p className="text-muted-foreground">{t('app.loading')}</p>}
       <ErrorMessage error={assignments.error ?? roles.error ?? units.error ?? unassign.error} />
-      <p role="status" className="text-green-800">
+      {/* Empty, it takes no room; it stays in the page so what it says is read. */}
+      <p
+        role="status"
+        className="rounded-control bg-success-soft px-4 py-3 text-success empty:sr-only"
+      >
         {done}
       </p>
-      {assignments.data?.length === 0 && <p>{t('roles.empty')}</p>}
+      {assignments.data?.length === 0 && (
+        <p className="text-muted-foreground">{t('roles.empty')}</p>
+      )}
       {assignments.data && assignments.data.length > 0 && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left">
+        <TableCard label={t('roles.title')}>
+          <table className={tableClass}>
             <thead>
               <tr>
-                <th>{t('roles.person')}</th>
-                <th>{t('roles.role')}</th>
-                <th>{t('roles.unit')}</th>
-                <th>
+                <th scope="col" className={thClass}>
+                  {t('roles.person')}
+                </th>
+                <th scope="col" className={thClass}>
+                  {t('roles.role')}
+                </th>
+                <th scope="col" className={thClass}>
+                  {t('roles.unit')}
+                </th>
+                <th scope="col" className={thClass}>
                   <span className="sr-only">{t('roles.actions')}</span>
                 </th>
               </tr>
@@ -99,12 +116,12 @@ export function RolesScreen() {
             <tbody>
               {assignments.data.map((a) => (
                 <tr key={a.id}>
-                  <td>
+                  <td className={tdClass}>
                     {a.staffId} {a.personName}
                   </td>
-                  <td>{roleName(a.role)}</td>
-                  <td>{unitName.get(a.unitId)}</td>
-                  <td>
+                  <td className={tdClass}>{roleName(a.role)}</td>
+                  <td className={tdClass}>{unitName.get(a.unitId)}</td>
+                  <td className={tdClass}>
                     {confirming === a.id ? (
                       <SelfConfirm
                         onAnswer={(yes) => {
@@ -115,10 +132,10 @@ export function RolesScreen() {
                         }}
                       />
                     ) : (
-                      <button
-                        type="button"
+                      <Button
+                        variant="outline"
+                        size="tight"
                         disabled={unassign.isPending}
-                        className="rounded border border-slate-400 px-3 py-1"
                         onClick={() => {
                           if (a.personId === me) {
                             setConfirming(a.id);
@@ -128,14 +145,14 @@ export function RolesScreen() {
                         }}
                       >
                         {t('roles.remove', { role: roleName(a.role), name: a.personName })}
-                      </button>
+                      </Button>
                     )}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
+        </TableCard>
       )}
       {roles.data && units.data && (
         <AssignForm
@@ -169,25 +186,25 @@ function SelfConfirm(props: { onAnswer: (yes: boolean) => void }) {
       <p ref={question} tabIndex={-1}>
         {t('roles.confirmSelf')}
       </p>
-      <div className="flex gap-2">
-        <button
-          type="button"
-          className="rounded border border-slate-400 px-3 py-1"
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="danger"
+          size="tight"
           onClick={() => {
             props.onAnswer(true);
           }}
         >
           {t('roles.yes')}
-        </button>
-        <button
-          type="button"
-          className="rounded border border-slate-400 px-3 py-1"
+        </Button>
+        <Button
+          variant="outline"
+          size="tight"
           onClick={() => {
             props.onAnswer(false);
           }}
         >
           {t('roles.no')}
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -231,17 +248,21 @@ function AssignForm(props: {
   };
   const forbidden = people.error instanceof ApiError && people.error.code === 'forbidden';
   return (
-    <section className="flex flex-col gap-3 rounded border border-slate-300 p-3">
-      <h2 className="font-semibold">{t('roles.assign')}</h2>
-      {people.isPending && <p>{t('app.loading')}</p>}
-      {forbidden ? <p>{t('roles.cannotListPeople')}</p> : <ErrorMessage error={people.error} />}
+    <section className={cardClass}>
+      <h2 className={cardTitleClass}>{t('roles.assign')}</h2>
+      {people.isPending && <p className="text-muted-foreground">{t('app.loading')}</p>}
+      {forbidden ? (
+        <Notice>{t('roles.cannotListPeople')}</Notice>
+      ) : (
+        <ErrorMessage error={people.error} />
+      )}
       {active?.length === 0 && (
-        <p>
+        <Notice>
           {t('roles.noPeople')}{' '}
-          <Link href="/admin/people" className="underline">
+          <Link href="/admin/people" className="font-medium text-primary underline">
             {t('roles.importFirst')}
           </Link>
-        </p>
+        </Notice>
       )}
       {active && active.length > 0 && (
         <form
@@ -259,57 +280,61 @@ function AssignForm(props: {
             );
           }}
         >
-          <label htmlFor={ids.person} className="font-medium">
-            {t('roles.person')}
-          </label>
-          <select
-            id={ids.person}
-            required
-            value={person}
-            className="rounded border border-slate-400 px-3 py-2"
-            onChange={(e) => {
-              choose(setPersonId)(e.target.value);
-            }}
-          >
-            <option value="">{t('roles.pickPerson')}</option>
-            {active.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.staffId} {p.name}
-              </option>
-            ))}
-          </select>
-          <label htmlFor={ids.role} className="font-medium">
-            {t('roles.role')}
-          </label>
-          <select
-            id={ids.role}
-            value={role}
-            className="rounded border border-slate-400 px-3 py-2"
-            onChange={(e) => {
-              choose(setRole)(e.target.value);
-            }}
-          >
-            {props.roles.map((r) => (
-              <option key={roleKey(r.role)} value={roleKey(r.role)}>
-                {props.roleName(r.role)}
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-col gap-1">
+            <label htmlFor={ids.person} className={labelClass}>
+              {t('roles.person')}
+            </label>
+            <select
+              id={ids.person}
+              required
+              value={person}
+              className={controlClass}
+              onChange={(e) => {
+                choose(setPersonId)(e.target.value);
+              }}
+            >
+              <option value="">{t('roles.pickPerson')}</option>
+              {active.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.staffId} {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor={ids.role} className={labelClass}>
+              {t('roles.role')}
+            </label>
+            <select
+              id={ids.role}
+              value={role}
+              className={controlClass}
+              onChange={(e) => {
+                choose(setRole)(e.target.value);
+              }}
+            >
+              {props.roles.map((r) => (
+                <option key={roleKey(r.role)} value={roleKey(r.role)}>
+                  {props.roleName(r.role)}
+                </option>
+              ))}
+            </select>
+          </div>
           <UnitSelect
             label={t('roles.unit')}
             units={props.units}
             value={unitId}
             onChange={choose(setUnitId)}
           />
-          <p className="text-sm text-slate-600">{t('roles.subtree')}</p>
+          <p className="text-sm text-muted-foreground">{t('roles.subtree')}</p>
           <ErrorMessage error={assignErrorOf(assign.error)} />
-          <button
+          <Button
             type="submit"
             disabled={!person || !role || !unitId || assign.isPending}
-            className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
+            className="self-start"
           >
             {t('roles.assignSubmit')}
-          </button>
+          </Button>
         </form>
       )}
     </section>
@@ -332,7 +357,7 @@ function RoleForm(props: { add: ReturnType<typeof useAddRole>; onAct: () => void
   };
   return (
     <form
-      className="flex flex-col gap-3 rounded border border-slate-300 p-3"
+      className={cardClass}
       onSubmit={(e) => {
         e.preventDefault();
         props.onAct();
@@ -347,7 +372,7 @@ function RoleForm(props: { add: ReturnType<typeof useAddRole>; onAct: () => void
         );
       }}
     >
-      <h2 className="font-semibold">{t('roles.custom')}</h2>
+      <h2 className={cardTitleClass}>{t('roles.custom')}</h2>
       <Field
         label={t('roles.name')}
         value={name}
@@ -358,30 +383,29 @@ function RoleForm(props: { add: ReturnType<typeof useAddRole>; onAct: () => void
         autoComplete="off"
       />
       <fieldset className="flex flex-col gap-1">
-        <legend className="font-medium">{t('roles.permissions')}</legend>
-        {permissions.map((p) => (
-          <label key={p} className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={chosen.includes(p)}
-              onChange={(e) => {
-                const on = e.target.checked;
-                setChosen((c) => (on ? [...c, p] : c.filter((x) => x !== p)));
-                forget();
-              }}
-            />
-            {t(`roles.permission.${p}`)}
-          </label>
-        ))}
+        <legend className={labelClass}>{t('roles.permissions')}</legend>
+        <div className="grid gap-x-4 sm:grid-cols-2">
+          {permissions.map((p) => (
+            <label key={p} className="flex min-h-11 items-center gap-3">
+              <input
+                type="checkbox"
+                checked={chosen.includes(p)}
+                className={checkClass}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  setChosen((c) => (on ? [...c, p] : c.filter((x) => x !== p)));
+                  forget();
+                }}
+              />
+              {t(`roles.permission.${p}`)}
+            </label>
+          ))}
+        </div>
       </fieldset>
       <ErrorMessage error={add.error} />
-      <button
-        type="submit"
-        disabled={add.isPending}
-        className="self-start rounded bg-slate-800 px-4 py-2 text-white disabled:opacity-50"
-      >
+      <Button type="submit" disabled={add.isPending} className="self-start">
         {t('roles.customSubmit')}
-      </button>
+      </Button>
     </form>
   );
 }

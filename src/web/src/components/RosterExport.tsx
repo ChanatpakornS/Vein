@@ -5,14 +5,15 @@ import { useTranslation } from 'react-i18next';
 import { useRosterExport } from '../api/roster';
 import { browser } from '../browser';
 import { ErrorMessage } from './ErrorMessage';
+import { Button } from './ui/Button';
 
 const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 // RosterExport downloads a published month of a unit as an Excel file, in
 // the reader's language (AC-51): each shift with the person who holds it
 // after every approved trade, and the person the roster gave it to. It
-// names staff, so no copy is kept once it is saved, or not. Its button
-// uses role classes, so it can take the shared Button once that lands.
+// names staff, so no copy is kept once it is saved, or not. It sits in the
+// roster's status card, so it draws no card of its own.
 export function RosterExport({ unitId, month }: { unitId: string; month: string }) {
   const { t, i18n } = useTranslation();
   const download = useRosterExport();
@@ -35,17 +36,17 @@ export function RosterExport({ unitId, month }: { unitId: string; month: string 
     }
   }
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-3">
       <ErrorMessage error={download.error} />
       {saveFailed && (
-        <p role="alert" className="text-destructive">
+        <p role="alert" className="font-medium text-danger">
           {t('roster.exportNotSaved')}
         </p>
       )}
-      <button
-        type="button"
+      <Button
+        variant="outline"
         disabled={download.isPending}
-        className="self-start rounded border border-input bg-background px-3 py-1 disabled:opacity-50"
+        className="self-start"
         onClick={() => {
           if (busy.current) {
             return;
@@ -58,7 +59,7 @@ export function RosterExport({ unitId, month }: { unitId: string; month: string 
         }}
       >
         {t('roster.export')}
-      </button>
+      </Button>
     </div>
   );
 }

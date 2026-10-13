@@ -1,12 +1,12 @@
 'use client';
 
-import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShiftTypes, useUnits, type ShiftType, type Unit } from '../api/admin';
 import { useMyTrades, type MyTrades as Trades } from '../api/trades';
 import type { Vein } from '../api/veins';
 import { isTimeZone } from '../i18n/format';
 import { ErrorMessage } from './ErrorMessage';
+import { Card, cardList } from './ui/Card';
 import { VeinRow } from './VeinRow';
 
 type Named = { units: Unit[]; types: ShiftType[]; zone: string };
@@ -19,7 +19,6 @@ type Named = { units: Unit[]; types: ShiftType[]; zone: string };
 // loaded or their time zone cannot be read, and so when it has nothing.
 export function MyTrades() {
   const { t } = useTranslation();
-  const ids = { action: useId(), mine: useId() };
   const trades = useMyTrades();
   const units = useUnits();
   const types = useShiftTypes();
@@ -38,45 +37,49 @@ export function MyTrades() {
   const state = (
     <>
       {badZone && (
-        <p role="alert" className="text-red-700">
+        <p role="alert" className="font-medium text-danger">
           {t('roster.badZone', { zone: data.timeZone })}
         </p>
       )}
-      {loading && <p role="status">{t('app.loading')}</p>}
+      {loading && (
+        <p role="status" className="text-muted-foreground">
+          {t('app.loading')}
+        </p>
+      )}
       <ErrorMessage error={error} />
     </>
   );
   return (
     <>
-      <section aria-labelledby={ids.action} className="flex flex-col gap-2">
-        <h2 id={ids.action} className="font-semibold">
-          {t('home.action')}
-        </h2>
+      <Card title={t('home.action')}>
         {state}
-        {named && action.length === 0 && <p>{t('home.actionNone')}</p>}
+        {named && action.length === 0 && (
+          <p className="text-muted-foreground">{t('home.actionNone')}</p>
+        )}
         {named && action.length > 0 && (
-          <ul className="flex flex-col divide-y">
+          <ul className={cardList}>
             {action.map((l) => (
               <li key={l.listing.id}>
                 <Row vein={l.shift} named={named} />
-                <p className="pb-2 text-sm">{t('home.pick', { count: l.requests })}</p>
+                <p className={`${note} font-medium text-primary`}>
+                  {t('home.pick', { count: l.requests })}
+                </p>
               </li>
             ))}
           </ul>
         )}
-      </section>
-      <section aria-labelledby={ids.mine} className="flex flex-col gap-2">
-        <h2 id={ids.mine} className="font-semibold">
-          {t('home.trades')}
-        </h2>
+      </Card>
+      <Card title={t('home.trades')}>
         {state}
-        {named && waiting.length + requests.length === 0 && <p>{t('home.tradesNone')}</p>}
+        {named && waiting.length + requests.length === 0 && (
+          <p className="text-muted-foreground">{t('home.tradesNone')}</p>
+        )}
         {named && waiting.length + requests.length > 0 && (
-          <ul className="flex flex-col divide-y">
+          <ul className={cardList}>
             {waiting.map((l) => (
               <li key={l.listing.id}>
                 <Row vein={l.shift} named={named} />
-                <p className="pb-2 text-sm">
+                <p className={note}>
                   {l.listing.state === 'pending'
                     ? t('home.listing.pending')
                     : t('home.listing.open')}
@@ -86,7 +89,7 @@ export function MyTrades() {
             {requests.map((r) => (
               <li key={r.request.id}>
                 <Row vein={r.shift} named={named} />
-                <p className="pb-2 text-sm">
+                <p className={note}>
                   {r.request.state === 'picked'
                     ? t('home.request.picked')
                     : t('home.request.active')}
@@ -95,10 +98,13 @@ export function MyTrades() {
             ))}
           </ul>
         )}
-      </section>
+      </Card>
     </>
   );
 }
+
+// note is where a trade stands, under its shift's row.
+const note = '-mt-2 px-4 pb-3 text-sm';
 
 // needsPick reports whether a listing waits on its holder: it is open and
 // has requests to pick from.

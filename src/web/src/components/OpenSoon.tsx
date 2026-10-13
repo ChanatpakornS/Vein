@@ -1,7 +1,6 @@
 'use client';
 
 import Link from 'next/link';
-import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShiftTypes, useUnits } from '../api/admin';
 import { useOrg } from '../api/queries';
@@ -9,6 +8,7 @@ import { requestable, useOpenShifts } from '../api/trades';
 import { dayLink } from '../api/veins';
 import { addDays, isTimeZone, todayAt } from '../i18n/format';
 import { ErrorMessage } from './ErrorMessage';
+import { Card, cardList } from './ui/Card';
 import { VeinRow } from './VeinRow';
 
 // soonest is how many open shifts the dashboard shows (AC-18).
@@ -22,7 +22,6 @@ const soonest = 5;
 // when a time zone cannot be read.
 export function OpenSoon() {
   const { t } = useTranslation();
-  const titleId = useId();
   const org = useOrg();
   const zone = org.data?.timeZone ?? '';
   const today = todayAt(new Date(), zone);
@@ -40,20 +39,30 @@ export function OpenSoon() {
   const loading = !error && !badZone && !ready;
   const list = requestable(open.data?.shifts).slice(0, soonest);
   return (
-    <section aria-labelledby={titleId} className="flex flex-col gap-2">
-      <h2 id={titleId} className="font-semibold">
-        {t('home.open')}
-      </h2>
+    <Card
+      title={t('home.open')}
+      action={
+        today && (
+          <Link href={dayLink(today, 'open')} className="font-medium text-primary underline">
+            {t('home.openAll')}
+          </Link>
+        )
+      }
+    >
       {badZone && (
-        <p role="alert" className="text-red-700">
+        <p role="alert" className="font-medium text-danger">
           {t('roster.badZone', { zone: shownZone })}
         </p>
       )}
-      {loading && <p role="status">{t('app.loading')}</p>}
+      {loading && (
+        <p role="status" className="text-muted-foreground">
+          {t('app.loading')}
+        </p>
+      )}
       <ErrorMessage error={error} />
-      {ready && list.length === 0 && <p>{t('home.openNone')}</p>}
+      {ready && list.length === 0 && <p className="text-muted-foreground">{t('home.openNone')}</p>}
       {ready && list.length > 0 && (
-        <ul className="flex flex-col divide-y">
+        <ul className={cardList}>
           {list.map((o) => (
             <li key={o.shift.id}>
               <VeinRow
@@ -67,11 +76,6 @@ export function OpenSoon() {
           ))}
         </ul>
       )}
-      {today && (
-        <Link href={dayLink(today, 'open')} className="self-start underline">
-          {t('home.openAll')}
-        </Link>
-      )}
-    </section>
+    </Card>
   );
 }

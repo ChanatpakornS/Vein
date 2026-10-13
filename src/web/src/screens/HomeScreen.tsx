@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslation } from 'react-i18next';
 import { useOrg, useSession, useSignOut } from '../api/queries';
@@ -11,6 +10,8 @@ import { MyTrades } from '../components/MyTrades';
 import { NextWeek } from '../components/NextWeek';
 import { Notices } from '../components/Notices';
 import { OpenSoon } from '../components/OpenSoon';
+import { Button } from '../components/ui/Button';
+import { MenuLink } from '../components/ui/MenuLink';
 
 // HomeScreen is the person's dashboard (AC-18): it welcomes them to their
 // hospital, lists their shifts of the next seven days, what needs their
@@ -28,32 +29,33 @@ export function HomeScreen() {
   const org = useOrg();
   const session = useSession();
   const signOut = useSignOut();
+  const admin = session.data?.grants.some((g) => g.permissions.includes('org.manage'));
   return (
-    <section className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold">
-        {t('home.hello', { name: session.data?.person.name ?? '' })}
-      </h1>
-      {org.isPending && <p>{t('app.loading')}</p>}
-      {org.data && <p>{t('home.welcome', { org: org.data.name })}</p>}
+    <div className="flex flex-col gap-5">
+      <header className="flex flex-col gap-1">
+        <h1 className="text-2xl font-semibold">
+          {t('home.hello', { name: session.data?.person.name ?? '' })}
+        </h1>
+        {org.isPending && <p className="text-muted-foreground">{t('app.loading')}</p>}
+        {org.data && (
+          <p className="text-muted-foreground">{t('home.welcome', { org: org.data.name })}</p>
+        )}
+      </header>
       {session.data && <NextWeek />}
       {session.data && <MyTrades />}
       {session.data && <OpenSoon />}
-      <ApprovalsLink />
-      <Link href="/roster" className="self-start underline">
-        {t('home.roster')}
-      </Link>
-      <AccountLinks />
+      <nav aria-label={t('home.places')} className="flex flex-col gap-2">
+        <ApprovalsLink />
+        <MenuLink href="/roster">{t('home.roster')}</MenuLink>
+        <AccountLinks />
+        {admin && <MenuLink href="/admin">{t('home.admin')}</MenuLink>}
+      </nav>
       {session.data && <Notices />}
-      {session.data?.grants.some((g) => g.permissions.includes('org.manage')) && (
-        <Link href="/admin" className="self-start underline">
-          {t('home.admin')}
-        </Link>
-      )}
       <ErrorMessage error={signOut.error} />
-      <button
-        type="button"
+      <Button
+        variant="outline"
         disabled={signOut.isPending}
-        className="self-start rounded border border-slate-400 px-4 py-2"
+        className="self-start"
         onClick={() => {
           signOut.mutate(undefined, {
             onSuccess: () => {
@@ -63,7 +65,7 @@ export function HomeScreen() {
         }}
       >
         {t('home.signOut')}
-      </button>
-    </section>
+      </Button>
+    </div>
   );
 }

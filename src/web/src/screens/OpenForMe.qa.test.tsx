@@ -209,7 +209,7 @@ describe('AC-25 QA: an open shift the person cannot request', () => {
     renderAt(<VeinListScreen />, `/shifts?date=${day}&tab=open`);
     const [row] = await shiftRows();
     const r = within(row ?? document.body);
-    expect(row).toHaveClass('text-slate-500');
+    expect(row).toHaveClass('text-muted-foreground');
     expect(r.getByText('⛔ A rule does not allow it')).toBeInTheDocument();
     expect(
       r.getByText("Eligibility: your rank is below the shift's minimum — PN, limit RN"),
@@ -244,10 +244,10 @@ describe('AC-25 QA: an open shift the person cannot request', () => {
     renderAt(<VeinListScreen />, `/shifts?date=${day}&tab=open`);
     const rows = await shiftRows();
     expect(rows).toHaveLength(2);
-    expect(rows[0]).not.toHaveClass('text-slate-500');
+    expect(rows[0]).not.toHaveClass('text-muted-foreground');
     expect(rows[0]).toHaveTextContent('⚠️ Passes, with warnings');
     expect(rows[0]).toHaveTextContent('Hours in 7 days: 50 hours, limit 48 hours');
-    expect(rows[1]).toHaveClass('text-slate-500');
+    expect(rows[1]).toHaveClass('text-muted-foreground');
   });
 
   it('AC-25/a shift the person has requested is greyed and says so', async () => {
@@ -255,7 +255,7 @@ describe('AC-25 QA: an open shift the person cannot request', () => {
     renderAt(<VeinListScreen />, `/shifts?date=${day}&tab=open`);
     const [row] = await shiftRows();
     expect(row).toHaveTextContent('You have requested this shift.');
-    expect(row).toHaveClass('text-slate-500');
+    expect(row).toHaveClass('text-muted-foreground');
   });
 });
 
