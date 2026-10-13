@@ -115,19 +115,23 @@ Use what exists before writing markup. Shared pieces live in
 `src/components/ui`; `className` on them is for layout (`self-start`,
 `w-full`), never for restyling.
 
-| Need                                 | Use                                                                                                                                                                                        |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| An action                            | `Button` (`primary`, `secondary`, `outline`, `ghost`, `danger`; `size="tight"` beside a title or in a bar of short buttons)                                                                |
-| A Link that looks like a button      | `<Link className={buttonClass('outline')}>`                                                                                                                                                |
-| A topic of a screen                  | `Card`, with `title` (it becomes a `section` its `h2` names) and an optional `action` beside the title; `flush` for a table that draws its own lines to the edges, as the calendar's month |
-| Rows inside a card, edge to edge     | `<ul className={cardList}>` as the card's last child                                                                                                                                       |
-| Going to another screen              | `MenuLink` (a whole tappable row with a chevron)                                                                                                                                           |
-| Going back up, above a screen's `h1` | `BackLink`                                                                                                                                                                                 |
-| A prompt or a problem in a box       | `Notice` (`info`, `success`, `warning`, `danger`)                                                                                                                                          |
-| A shift in a list                    | `VeinRow` inside a `ul` with `divide-y divide-border`                                                                                                                                      |
-| A shift type                         | `ShiftBadge`                                                                                                                                                                               |
-| A text field                         | `Field`                                                                                                                                                                                    |
-| An API refusal                       | `ErrorMessage`                                                                                                                                                                             |
+| Need                                                              | Use                                                                                                                                                                                        |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| An action                                                         | `Button` (`primary`, `secondary`, `outline`, `ghost`, `danger`; `size="tight"` beside a title or in a bar of short buttons)                                                                |
+| A Link that looks like a button                                   | `<Link className={buttonClass('outline')}>`                                                                                                                                                |
+| A screen's frame                                                  | `Screen`, with `title` (its `h1`) and an optional `back` (a `BackLink`); a setup screen uses `AdminPage`, which is `Screen` leading back to the checklist                                  |
+| A topic of a screen                                               | `Card`, with `title` (it becomes a `section` its `h2` names) and an optional `action` beside the title; `flush` for a table that draws its own lines to the edges, as the calendar's month |
+| A card that must stay a `<form>` (or another element)             | `className={cardClass}` on it, its heading `cardTitleClass`, as `TracksScreen`'s form                                                                                                      |
+| A wide table                                                      | `TableCard` (a card whose table scrolls sideways on a phone while the page does not), with `tableClass`, `thClass` and `tdClass`                                                           |
+| A control `Field` does not cover (select, number, date, textarea) | `controlClass` on it and `labelClass` on its label, both in a `flex flex-col gap-1`; `checkClass` on a checkbox or radio                                                                   |
+| Rows inside a card, edge to edge                                  | `<ul className={cardList}>` as the card's last child                                                                                                                                       |
+| Going to another screen                                           | `MenuLink` (a whole tappable row with a chevron)                                                                                                                                           |
+| Going back up, above a screen's `h1`                              | `BackLink`                                                                                                                                                                                 |
+| A prompt or a problem in a box                                    | `Notice` (`info`, `success`, `warning`, `danger`; `role="status"` or `"alert"` for one that arrives after an action)                                                                       |
+| A shift in a list                                                 | `VeinRow` inside a `ul` with `divide-y divide-border`                                                                                                                                      |
+| A shift type                                                      | `ShiftBadge`                                                                                                                                                                               |
+| A text field                                                      | `Field`                                                                                                                                                                                    |
+| An API refusal                                                    | `ErrorMessage`                                                                                                                                                                             |
 
 - One `primary` button per screen, for its main action. Most others are
   `outline` or `ghost`; `secondary` (filled in the CI's second colour) is
@@ -137,7 +141,7 @@ Use what exists before writing markup. Shared pieces live in
   `onClick`. A link inside a sentence stays an underlined text link.
 - Cards do not nest. Rows inside a card are separated by dividers; to run a
   list to the card's edge, use `cardList`, as `NextWeek` does.
-- A screen opens with `BackLink` and an `h1` in `text-2xl font-semibold`;
+- A screen opens with `Screen`: a `BackLink` and an `h1` in `text-2xl font-semibold`;
   a form screen (sign-in) is one centred column, `max-w-sm`, its fields in
   one `Card` and its submit button `primary` and full width.
 - `className` cannot override what a component already sets (Tailwind

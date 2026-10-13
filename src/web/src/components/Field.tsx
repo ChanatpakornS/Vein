@@ -1,6 +1,7 @@
 'use client';
 
 import { useId, type Ref } from 'react';
+import { controlClass, labelClass } from './ui/controls';
 
 // Field is a labelled text input. An invalid field says so with
 // aria-invalid and names the message that says why, errorId, in its
@@ -26,7 +27,7 @@ export function Field({
     .join(' ');
   return (
     <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="font-medium">
+      <label htmlFor={id} className={labelClass}>
         {props.label}
       </label>
       <input
@@ -38,7 +39,7 @@ export function Field({
         aria-invalid={props.invalid ? true : undefined}
         aria-describedby={describedBy || undefined}
         required
-        className="min-h-11 rounded-control border border-input bg-surface px-3 py-2 text-base aria-invalid:border-2 aria-invalid:border-danger"
+        className={controlClass}
         onChange={(e) => {
           props.onChange(e.target.value);
         }}

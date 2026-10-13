@@ -1,6 +1,14 @@
 import { useId } from 'react';
 import type { ReactNode } from 'react';
 
+// cardClass is a card's look, for an element that must stay itself, such
+// as a <form> whose heading tests and screen readers find inside it; give
+// its heading cardTitleClass. Card is the same box with its heading built
+// in.
+export const cardClass =
+  'flex flex-col gap-3 rounded-card border border-border bg-surface p-4 shadow-card';
+export const cardTitleClass = 'text-lg font-semibold';
+
 // cardList is a list that runs to a card's edges, under its title: rows
 // separated by dividers, each row padding itself (px-4), as VeinRow does.
 // It is the card's last child.
@@ -25,14 +33,16 @@ export function Card({
   className?: string;
 }) {
   const titleId = useId();
-  const box = `flex flex-col gap-3 rounded-card border border-border bg-surface shadow-card ${flush ? 'overflow-hidden' : 'p-4'} ${className}`;
+  const box = flush
+    ? `flex flex-col overflow-hidden rounded-card border border-border bg-surface shadow-card ${className}`
+    : `${cardClass} ${className}`;
   if (title === undefined) {
     return <div className={box.trim()}>{children}</div>;
   }
   return (
     <section aria-labelledby={titleId} className={box.trim()}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h2 id={titleId} className="text-lg font-semibold">
+        <h2 id={titleId} className={cardTitleClass}>
           {title}
         </h2>
         {action}

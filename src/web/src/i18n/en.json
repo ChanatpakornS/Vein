@@ -402,6 +402,7 @@
     "person_erased": "This person’s data was erased, so they cannot be reactivated."
   },
   "admin": {
+    "home": "Back to home",
     "title": "Set up your hospital",
     "back": "Back to the setup checklist",
     "progress": "{{done}} of {{total}} steps done",
