@@ -1,19 +1,30 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ApiError } from '../api/client';
 import { useSession, useSetPassword } from '../api/queries';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { Field } from '../components/Field';
+import { useFocusOnError } from '../components/useFocusOnError';
 
 // MIN_PASSWORD_LENGTH is the server's rule (auth.MinPasswordLength), shown as
 // a hint; the server is the one that enforces it.
 const MIN_PASSWORD_LENGTH = 8;
 
+// The refusals about the new password itself.
+const passwordRules = [
+  'password_too_short',
+  'password_too_long',
+  'password_invalid',
+  'password_is_staff_id',
+];
+
 // SetPasswordScreen sets the person's password: right after a first
 // sign-in, with no current password, or later, with it. Then a person
-// without LINE linked is asked to link it (AC-09).
+// without LINE linked is asked to link it (AC-09). Once saved, the form
+// stays as it was, and disabled, until the next screen opens.
 export function SetPasswordScreen() {
   const { t } = useTranslation();
   const router = useRouter();
@@ -23,6 +34,22 @@ export function SetPasswordScreen() {
   const [password, setNew] = useState('');
   const [confirm, setConfirm] = useState('');
   const [mismatch, setMismatch] = useState(false);
+  // sentWithCurrent is whether the last submit asked for the current
+  // password, so the field does not appear once saving sets a password.
+  const [sentWithCurrent, setSentWithCurrent] = useState<boolean | null>(null);
+  const sending = useRef(false);
+  const currentRef = useRef<HTMLInputElement>(null);
+  const newRef = useRef<HTMLInputElement>(null);
+  const confirmRef = useRef<HTMLInputElement>(null);
+  const alertRef = useRef<HTMLParagraphElement>(null);
+  const errorId = useId();
+  const mismatchId = useId();
+  const code = setPassword.error instanceof ApiError ? setPassword.error.code : '';
+  const wrongCurrent = code === 'wrong_password';
+  const badNew = passwordRules.includes(code);
+  useFocusOnError(setPassword.error, () =>
+    wrongCurrent ? currentRef.current : badNew ? newRef.current : alertRef.current,
+  );
   const signedOut = session.data === null;
   useEffect(() => {
     if (signedOut) {
@@ -30,64 +57,84 @@ export function SetPasswordScreen() {
     }
   }, [router, signedOut]);
   if (!session.data) {
-    return <p>{t('app.loading')}</p>;
+    return session.isError ? <ErrorMessage error={session.error} /> : <p>{t('app.loading')}</p>;
   }
-  const needsCurrent = session.data.passwordSet;
+  const needsCurrent = sentWithCurrent ?? session.data.passwordSet;
   return (
     <form
       className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault();
+        if (sending.current) {
+          return;
+        }
+        setPassword.reset();
         if (password !== confirm) {
           setMismatch(true);
+          confirmRef.current?.focus();
           return;
         }
         setMismatch(false);
+        setSentWithCurrent(needsCurrent);
+        sending.current = true;
         setPassword.mutate(needsCurrent ? { currentPassword: current, password } : { password }, {
           onSuccess: (s) => {
             router.replace(s.lineLinked ? '/' : '/link-line');
+          },
+          onError: () => {
+            sending.current = false;
           },
         });
       }}
     >
       <h1 className="text-xl font-semibold">{t('setPassword.title')}</h1>
-      {needsCurrent && (
-        <Field
-          label={t('setPassword.current')}
-          type="password"
-          value={current}
-          onChange={setCurrent}
-          autoComplete="current-password"
-        />
-      )}
-      <Field
-        label={t('setPassword.new')}
-        type="password"
-        value={password}
-        onChange={setNew}
-        autoComplete="new-password"
-        hint={t('setPassword.hint', { min: MIN_PASSWORD_LENGTH })}
-      />
-      <Field
-        label={t('setPassword.confirm')}
-        type="password"
-        value={confirm}
-        onChange={setConfirm}
-        autoComplete="new-password"
-      />
-      {mismatch && (
-        <p role="alert" className="text-red-700">
-          {t('setPassword.mismatch')}
-        </p>
-      )}
-      <ErrorMessage error={setPassword.error} />
-      <button
-        type="submit"
-        disabled={setPassword.isPending}
-        className="rounded bg-slate-800 px-4 py-2 text-white"
+      <fieldset
+        disabled={setPassword.isPending || setPassword.isSuccess}
+        className="flex min-w-0 flex-col gap-4"
       >
-        {t('setPassword.submit')}
-      </button>
+        {needsCurrent && (
+          <Field
+            ref={currentRef}
+            label={t('setPassword.current')}
+            type="password"
+            value={current}
+            onChange={setCurrent}
+            autoComplete="current-password"
+            invalid={wrongCurrent}
+            errorId={errorId}
+          />
+        )}
+        <Field
+          ref={newRef}
+          label={t('setPassword.new')}
+          type="password"
+          value={password}
+          onChange={setNew}
+          autoComplete="new-password"
+          hint={t('setPassword.hint', { min: MIN_PASSWORD_LENGTH })}
+          invalid={badNew}
+          errorId={errorId}
+        />
+        <Field
+          ref={confirmRef}
+          label={t('setPassword.confirm')}
+          type="password"
+          value={confirm}
+          onChange={setConfirm}
+          autoComplete="new-password"
+          invalid={mismatch}
+          errorId={mismatchId}
+        />
+        {mismatch && (
+          <p id={mismatchId} role="alert" className="text-red-700">
+            {t('setPassword.mismatch')}
+          </p>
+        )}
+        <ErrorMessage id={errorId} ref={alertRef} error={setPassword.error} />
+        <button type="submit" className="rounded bg-slate-800 px-4 py-2 text-white">
+          {t('setPassword.submit')}
+        </button>
+      </fieldset>
     </form>
   );
 }

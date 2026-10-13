@@ -1,13 +1,13 @@
 # Architecture
 
-Vein is one Go binary and one React app in one repository, on one
-PostgreSQL database whose row-level security keeps each organisation's data
-apart.
+Vein is one Go binary and one Next.js app, exported as static files, in one
+repository, on one PostgreSQL database whose row-level security keeps each
+organisation's data apart.
 
 **Shape (A0).** A modular monolith: `src/server` (packages by domain: `org`,
 `track`, `people`, `auth`, `audit`, `rbac`, `line`, `httpapi`) and `src/web`
-(the SPA). One binary, `vein-api`, serves the API and the SPA on the same
-origin, with the API under `/api/v1`. A package writes only its own tables.
+(the app, a Next.js static export). One binary, `vein-api`, serves the API
+and the app's files on the same origin, with the API under `/api/v1`. A package writes only its own tables.
 Distributed services are out of scope: the single-transaction guarantees
 need one process and one database.
 
@@ -28,8 +28,31 @@ in the same transaction as the change. Events copy names and hold IDs and
 display names only, so PDPA deletion anonymises the person and leaves the
 log intact.
 
-**API (A6).** `openapi.json` is the contract; the SPA's types are generated
-from it; errors are stable codes the SPA translates. Unmapped errors are
+**Web app (Next.js static export).** `src/web` is React and TypeScript on
+Next.js (App Router) with `output: 'export'`: `pnpm build` writes plain
+files to `src/web/out`, and `vein-api` serves them from `VEIN_WEB_DIR`, so
+no Node process runs in production. The export has one HTML file per
+route; a path is served as its page (`<path>.html` or
+`<path>/index.html`), else as the file it names, else as `404.html` with
+status 404. The pages carry Next's inline bootstrap scripts and a static
+export has no server to give them a nonce, so `vein-api` hashes each page's
+inline scripts when it loads the build and sends that page a
+Content-Security-Policy allowing exactly those hashes; inline styles are
+refused at build time. In development, `next dev` runs behind `vein-api`
+through `VEIN_WEB_DEV_URL`, a proxy on this machine that keeps the host, so
+the organisation's subdomain and the session cookie work as in production.
+Every page is a Client Component that gets its data from the API through
+TanStack Query and the openapi-fetch client generated from `openapi.json`.
+The session gate is the `(member)` route group's layout, which sends anyone
+not signed in to sign in, and anyone still without a password to set one;
+the API, not the gate, enforces access. Routes have no dynamic segments, which a static
+export cannot serve for IDs unknown at build time: a detail screen takes
+its ID in the query string. This is the product owner's decision of
+2026-10-08, which replaced Vite and React Router; A0, A1, A2, A5 and A6
+are unchanged.
+
+**API (A6).** `openapi.json` is the contract; the app's types are generated
+from it; errors are stable codes the app translates. Unmapped errors are
 logged, never shown.
 
 **Status.** A0–A6 were open after the delivery workflow session; the Plan 2
@@ -40,3 +63,4 @@ overridden by the product owner.
 
 - [2026-10-03-delivery-workflow-session.md](../raw/2026-10-03-delivery-workflow-session.md)
 - [2026-10-04-plan-2-architecture-decisions.md](../raw/2026-10-04-plan-2-architecture-decisions.md)
+- [2026-10-08-frontend-nextjs-decision.md](../raw/2026-10-08-frontend-nextjs-decision.md)

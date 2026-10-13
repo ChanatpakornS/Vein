@@ -35,6 +35,10 @@ const maxBodyBytes = 64 << 10
 // Deps.BodyTimeout is zero.
 const defaultBodyTimeout = 10 * time.Second
 
+// maxPrepares is how many request bodies may be prepared, such as an
+// uploaded workbook read, at once; a request waits for a turn.
+const maxPrepares = 4
+
 // sessionCookie is the name of the cookie that holds the session token.
 const sessionCookie = "vein_session"
 
@@ -55,9 +59,13 @@ type Deps struct {
 	// BodyTimeout bounds reading a request body, which happens before the
 	// request takes a database connection; zero means defaultBodyTimeout.
 	BodyTimeout time.Duration
-	// LINE is LINE Login, for linking accounts; nil answers linking with 503
-	// line_unavailable.
+	// LINE is LINE Login for linking accounts at an organisation that has
+	// not connected its own channel (AC-08); nil answers linking there with
+	// 503 line_unavailable.
 	LINE line.Provider
+	// NewLINE returns LINE Login for an organisation's own channel; nil
+	// means a line.LoginClient.
+	NewLINE func(channelID, channelSecret string) line.Provider
 	// Web answers every path the API and /healthz do not take: the app,
 	// from NewWebApp or, in development, NewWebDevProxy. nil serves no app.
 	Web http.Handler
@@ -75,9 +83,19 @@ func NewServer(d Deps) http.Handler {
 type server struct {
 	Deps
 	routes []route
+	mux    *http.ServeMux
+	// prepareSlots holds a token for each body being prepared, so at most
+	// maxPrepares are prepared at once.
+	prepareSlots chan struct{}
+	// channelOf reads the organisation's own LINE channel: line.GetChannel,
+	// which a test may replace to make the read fail.
+	channelOf func(ctx context.Context, tx pgx.Tx) (line.Channel, error)
 }
 
-func newServer(d Deps, table []route) http.Handler {
+// ServeHTTP answers r with the route its method and path match.
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
+
+func newServer(d Deps, table []route) *server {
 	if d.Pool == nil || d.BaseDomain == "" {
 		panic("httpapi.NewServer: Pool and BaseDomain are required")
 	}
@@ -87,9 +105,13 @@ func newServer(d Deps, table []route) http.Handler {
 	if d.BodyTimeout == 0 {
 		d.BodyTimeout = defaultBodyTimeout
 	}
+	if d.NewLINE == nil {
+		d.NewLINE = func(id, secret string) line.Provider { return &line.LoginClient{ChannelID: id, ChannelSecret: secret} }
+	}
 	d.BaseDomain = strings.ToLower(d.BaseDomain)
-	s := &server{Deps: d, routes: table}
 	mux := http.NewServeMux()
+	s := &server{Deps: d, routes: table, mux: mux, prepareSlots: make(chan struct{}, maxPrepares),
+		channelOf: line.GetChannel}
 	mux.HandleFunc("GET /healthz", healthz(d.Pool))
 	for i := range table {
 		rt := &table[i]
@@ -107,7 +129,7 @@ func newServer(d Deps, table []route) http.Handler {
 		// HEAD itself.
 		mux.Handle("/", d.Web)
 	}
-	return mux
+	return s
 }
 
 // access says who may call a route.
@@ -136,8 +158,11 @@ type route struct {
 	// body returns a pointer to a new value of the route's request body, a
 	// JSON object, for a route that reads one; serve decodes it into
 	// call.body before the transaction begins.
-	body   func() any
-	handle func(c *call) (status int, body any, err error)
+	body func() any
+	// maxBody is the largest body the route reads, in bytes; zero means
+	// maxBodyBytes.
+	maxBody int64
+	handle  func(c *call) (status int, body any, err error)
 	// failTo, for a route a browser navigates to, is the app page a caller
 	// the route's access refuses is sent to, with 303, instead of a JSON
 	// error.
@@ -194,9 +219,28 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
 		// Read the whole body before taking a database connection, so a
 		// client that sends it slowly holds none.
 		c.body = rt.body()
-		if err := s.decode(w, r, c.body); err != nil {
+		p, prepares := c.body.(preparer)
+		if prepares && rt.access != public {
+			// Preparing costs CPU and memory, so a caller with no session
+			// at all is refused first, as run would refuse them.
+			if _, err := r.Cookie(sessionCookie); err != nil {
+				writeError(w, errNoSession)
+				return
+			}
+		}
+		limit := rt.maxBody
+		if limit == 0 {
+			limit = maxBodyBytes
+		}
+		if err := s.decode(w, r, c.body, limit); err != nil {
 			s.fail(ctx, w, r, rt, err)
 			return
+		}
+		if prepares {
+			if err := s.prepare(ctx, p); err != nil {
+				s.fail(ctx, w, r, rt, err)
+				return
+			}
 		}
 	}
 	c.now = s.Now()
@@ -279,6 +323,23 @@ func (c *call) run() (int, any, error) {
 		if c.grants, err = rbac.GrantsOf(c.ctx, c.tx, c.principal.PersonID); err != nil {
 			return 0, nil, err
 		}
+		if len(c.grants) == 0 {
+			// A deactivation that committed after the session was looked
+			// up leaves the person no grants and ends their session. Look
+			// again, so they answer as signed out, not as forbidden: each
+			// statement sees every commit the one before it saw.
+			if ck, err := c.r.Cookie(sessionCookie); err == nil {
+				_, err := auth.Lookup(c.ctx, c.tx, ck.Value, c.now)
+				if errors.Is(err, auth.ErrNoSession) {
+					c.clearSession()
+					c.keepOnError = true
+					return 0, nil, errNoSession
+				}
+				if err != nil {
+					return 0, nil, err
+				}
+			}
+		}
 	}
 	status, body, err := c.route.handle(c)
 	if err == nil && c.route.access == permitted && !c.authorized {
@@ -341,18 +402,37 @@ func (c *call) authorizeAnywhere() error {
 	return nil
 }
 
+// preparer is a request body with work to do once it is decoded, before the
+// transaction begins, such as reading an uploaded file, so that the work
+// holds no database connection. The handler reports any failure of it, once
+// it has checked the caller's access.
+type preparer interface{ prepare() }
+
+// prepare runs p.prepare once one of the maxPrepares slots is free. A
+// request whose ctx ends while it waits returns an error wrapping ctx's.
+func (s *server) prepare(ctx context.Context, p preparer) error {
+	select {
+	case s.prepareSlots <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("wait to prepare the request body: %w", ctx.Err())
+	}
+	defer func() { <-s.prepareSlots }()
+	p.prepare()
+	return nil
+}
+
 // decode reads r's body, a JSON object, into v, within BodyTimeout. A body
-// over maxBodyBytes returns errPayloadTooLarge; one that is not a single JSON
+// over limit bytes returns errPayloadTooLarge; one that is not a single JSON
 // object, with no unknown field, errBadRequest. A failure to read it, such
 // as the deadline passing, is returned as it is.
-func (s *server) decode(w http.ResponseWriter, r *http.Request, v any) error {
+func (s *server) decode(w http.ResponseWriter, r *http.Request, v any, limit int64) error {
 	// A ResponseWriter that is not a connection's, as in tests, has no read
 	// deadline to set; any other failure is the server's.
 	err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.BodyTimeout))
 	if err != nil && !errors.Is(err, http.ErrNotSupported) {
 		return fmt.Errorf("set the body's read deadline: %w", err)
 	}
-	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		return errPayloadTooLarge

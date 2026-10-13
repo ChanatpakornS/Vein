@@ -269,7 +269,7 @@ func TestAC06AlwaysAnActiveOrgAdminAtTheRoot(t *testing.T) {
 		secondPID, firstPID := testdb.BackendPID(t, second), testdb.BackendPID(t, first)
 		done := make(chan error, 1)
 		go func() { _, err := rbac.Unassign(ctx, second, ann.ID); done <- err }()
-		testdb.WaitUntilBlockedBy(t, pool, secondPID, firstPID, done)
+		testdb.WaitUntilWaitingOn(t, pool, secondPID, firstPID, done)
 		if err := first.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -295,7 +295,7 @@ func TestAC06AlwaysAnActiveOrgAdminAtTheRoot(t *testing.T) {
 		secondPID, firstPID := testdb.BackendPID(t, second), testdb.BackendPID(t, first)
 		done := make(chan error, 1)
 		go func() { _, err := rbac.Unassign(ctx, second, bee.ID); done <- err }()
-		testdb.WaitUntilBlockedBy(t, pool, secondPID, firstPID, done)
+		testdb.WaitUntilWaitingOn(t, pool, secondPID, firstPID, done)
 		if err := first.Rollback(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -386,7 +386,7 @@ func TestAC06AlwaysAnActiveOrgAdminAtTheRoot(t *testing.T) {
 		secondPID, firstPID := testdb.BackendPID(t, second), testdb.BackendPID(t, first)
 		done := make(chan error, 1)
 		go func() { _, err := rbac.Unassign(ctx, second, bee.ID); done <- err }()
-		testdb.WaitUntilBlockedBy(t, pool, secondPID, firstPID, done)
+		testdb.WaitUntilWaitingOn(t, pool, secondPID, firstPID, done)
 		if err := first.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}

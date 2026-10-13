@@ -138,6 +138,17 @@ func Unlink(ctx context.Context, tx pgx.Tx, personID string) (bool, error) {
 	return tag.RowsAffected() > 0, nil
 }
 
+// ClearLinks removes every LINE link of the organisation tx is scoped to,
+// as when it changes its login channel, whose provider the links' user IDs
+// belong to, and returns how many it removed.
+func ClearLinks(ctx context.Context, tx pgx.Tx) (int64, error) {
+	tag, err := tx.Exec(ctx, "DELETE FROM line_links")
+	if err != nil {
+		return 0, fmt.Errorf("clear LINE links: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // Linked reports whether person personID has LINE linked, in the
 // organisation tx is scoped to.
 func Linked(ctx context.Context, tx pgx.Tx, personID string) (bool, error) {

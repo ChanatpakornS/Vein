@@ -219,15 +219,7 @@ func invitePerson(c *call) (int, any, error) {
 	if err := c.authorize(p.HomeUnitID); err != nil {
 		return 0, nil, err
 	}
-	held, err := rbac.GrantsOf(c.ctx, c.tx, p.ID)
-	if err != nil {
-		return 0, nil, err
-	}
-	tree, err := c.loadTree()
-	if err != nil {
-		return 0, nil, err
-	}
-	if err := c.grants.CheckCovers(tree, held); err != nil {
+	if err := c.checkCoversPerson(p.ID); err != nil {
 		return 0, nil, err
 	}
 	code, expires, err := auth.Invite(c.ctx, c.tx, c.srv.Hasher, p.ID, c.now)
@@ -254,6 +246,43 @@ func (c *call) root() (string, error) {
 // request's transaction.
 func (c *call) record(ev audit.Event) error {
 	return audit.Record(c.ctx, c.tx, audit.Person(c.principal.PersonID), ev)
+}
+
+// listedAssignmentBody is an assignment with its person's staff ID and
+// name.
+type listedAssignmentBody struct {
+	assignmentBody
+	StaffID    string `json:"staffId"`
+	PersonName string `json:"personName"`
+}
+
+// listAssignments returns the assignments at the units the caller holds
+// roles.manage at (AC-06), by unit, then staff ID.
+func listAssignments(c *call) (int, any, error) {
+	if err := c.authorizeAnywhere(); err != nil {
+		return 0, nil, err
+	}
+	// The rows first, so every unit they name is in the tree read after
+	// them, whatever is created in between.
+	all, err := rbac.ListAssignments(c.ctx, c.tx)
+	if err != nil {
+		return 0, nil, err
+	}
+	tree, err := c.loadTree()
+	if err != nil {
+		return 0, nil, err
+	}
+	out := []listedAssignmentBody{}
+	for _, a := range all {
+		ok, err := c.grants.Allows(tree, rbac.ManageRoles, a.UnitID)
+		if err != nil {
+			return 0, nil, err
+		}
+		if ok {
+			out = append(out, listedAssignmentBody{assignmentBody: assignmentOf(a.Assignment), StaffID: a.StaffID, PersonName: a.PersonName})
+		}
+	}
+	return http.StatusOK, out, nil
 }
 
 // recordAssignment records a change to assignment a, labelled with its

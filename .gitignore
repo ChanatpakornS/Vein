@@ -1,1 +1,4 @@
 __pycache__/
+/dist/
+# A filled-in copy of a template holds real settings.
+/src/deploy/*.env

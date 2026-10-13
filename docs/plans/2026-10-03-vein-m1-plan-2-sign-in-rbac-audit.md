@@ -15089,6 +15089,13 @@ System design ran this check on 2026-10-08 against the real tickets
 VEIN-013 to VEIN-027 and the cold run's results; it printed exactly that
 (3711 tests read: the Go tests and the 23 Vitest tests).
 
+Delivered (VEIN-027, 2026-10-08): the counts above predate the feedback
+rounds of VEIN-022 to VEIN-026. The cold run passed 3803 Go tests and
+subtests and 77 Vitest tests, and this check read 3880 tests and printed
+AC-06 partial, AC-09 pass, AC-50 partial, AC-58 pass and `Check: PASS`.
+VEIN-024 also removed the known limit of a transaction held while LINE
+answers: the callback calls LINE after its claim commits (`call.after`).
+
 - [ ] **Step 5: Commit**
 
 ```bash
@@ -15132,7 +15139,5 @@ Plan 5).
 - **Known limits, accepted for now:**
   - sign-in is limited per person (ten failures lock it for 15 minutes),
     not per address;
-  - the LINE callback holds the request's database transaction while LINE
-    answers, at most the 15-second request deadline;
   - expired sessions and link requests are ignored, not deleted, until
     the jobs table can clear them.

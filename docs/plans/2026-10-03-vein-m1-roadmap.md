@@ -3,7 +3,8 @@
 ## Overview
 
 This roadmap turns the M1 story spec into working software. Vein is a Go
-JSON API and a React single-page app on PostgreSQL, with tenant isolation
+JSON API and a React app on Next.js, exported as static files that the Go
+server serves on the API's origin, on PostgreSQL, with tenant isolation
 enforced by the database itself. Delivery runs as nine sequential plans,
 each ending in tested, working software: five reach the Stage 1 pilot, one
 prepares hosting, and three deliver Stage 2 trading. Only Plan 1 is written
@@ -90,14 +91,14 @@ it builds on real code instead of guesses.
 | # | Plan | Covers | Ends with | Status |
 |---|---|---|---|---|
 | 1 | Foundation | AC-01–03 (data), AC-05 (people data), AC-22–24, AC-58 (database) | `go test ./...` passes: unit tree, eligibility, tenant isolation, AC-24 on PostgreSQL | [Done](2026-10-03-vein-m1-plan-1-foundation.md) (VEIN-001–VEIN-012) |
-| 2 | Sign-in, RBAC, audit writer | AC-06, AC-09, AC-58 (server permissions), AC-50 (write side) | An invited person signs in to the React app; every endpoint checks roles | [Written](2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md) (VEIN-013–VEIN-027) |
-| 3 | Admin setup | AC-01–08 | An Org Admin completes the setup checklist in the browser, including people import | Not written |
-| 4 | Roster | AC-13–17, AC-57 | A Roster Manager imports, edits and publishes a month; members get an in-app notice | Not written |
-| 5 | Listing views and LINE link | AC-10–12, AC-18–21 (Stage 1 parts) | Staff browse dashboard → calendar → list → detail in Thai with พ.ศ. dates, with LINE linked | Not written |
-| 6 | Pilot hosting | AC-60, AC-62 | Stage 1 runs for a pilot ward, with CI, backups, monitoring and Thai-region hosting | Not written |
-| 7 | Rule engine | AC-41–46 | Rule settings with inheritance, locks and the stricter-value rule; every M1 rule tested at its limits | Not written |
-| 8 | Trading | AC-25–40, AC-52–56, AC-59, Stage 2 parts of AC-18–20 | Release → request → pick → approve works end to end, plus vacancies, override, expiry and emergency reassignment | Not written |
-| 9 | Notifications, audit, export, PDPA | AC-47–51, AC-61 | LINE and in-app notifications, the daily digest, audit viewer, Excel export, and PDPA export and deletion; Stage 2 pilot | Not written |
+| 2 | Sign-in, RBAC, audit writer | AC-06, AC-09, AC-58 (server permissions), AC-50 (write side) | An invited person signs in to the web app; every endpoint checks roles | [Done](2026-10-03-vein-m1-plan-2-sign-in-rbac-audit.md) (VEIN-013–VEIN-027) |
+| 3 | Admin setup | AC-01–08 | An Org Admin completes the setup checklist in the browser, including people import | [Done](2026-10-08-vein-m1-plan-3-admin-setup.md) (VEIN-028–VEIN-041) |
+| 4 | Roster | AC-13–17, AC-57 | A Roster Manager imports, edits and publishes a month; members get an in-app notice | [Done](2026-10-09-vein-m1-plan-4-roster.md) (VEIN-042–VEIN-052) |
+| 5 | Listing views and LINE link | AC-10–12, AC-18–21 (Stage 1 parts) | Staff browse dashboard → calendar → list → detail in Thai with พ.ศ. dates, with LINE linked | [Done](2026-10-09-vein-m1-plan-5-listing-line.md) (VEIN-053–VEIN-063) |
+| 6 | Pilot hosting | AC-60, AC-62 | Stage 1 runs for a pilot ward, with CI, backups, monitoring and Thai-region hosting | [In progress](2026-10-10-vein-m1-plan-6-pilot-hosting.md) (VEIN-064–VEIN-072; all done but VEIN-069, which waits on the user's CI approval) |
+| 7 | Rule engine | AC-41–46 | Rule settings with inheritance, locks and the stricter-value rule; every M1 rule tested at its limits | [Done](2026-10-10-vein-m1-plan-7-rule-engine.md) (VEIN-073–VEIN-081) |
+| 8 | Trading | AC-25–40, AC-52–56, AC-59, Stage 2 parts of AC-18–20 | Release → request → pick → approve works end to end, plus vacancies, override, expiry and emergency reassignment | [Done](2026-10-10-vein-m1-plan-8-trading.md) (VEIN-082–VEIN-097) |
+| 9 | Notifications, audit, export, PDPA | AC-47–51, AC-61 | LINE and in-app notifications, the daily digest, audit viewer, Excel export, and PDPA export and deletion; Stage 2 pilot | [Done](2026-10-11-vein-m1-plan-9-notifications-audit-export-pdpa.md) (VEIN-098–VEIN-112) |
 
 **Rules for every plan:**
 - Deliver it through the delivery workflow (`AGENTS.md`, `implement` skill):

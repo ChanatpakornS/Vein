@@ -1,0 +1,213 @@
+---
+id: VEIN-104
+title: Read the audit log in scope
+story: docs/stories/2026-10-03-vein-m1-design.md
+plan: docs/plans/2026-10-11-vein-m1-plan-9-notifications-audit-export-pdpa.md (Task 6)
+acs: [AC-50]
+deferred: []
+depends_on: [VEIN-103]
+status: done
+---
+
+# VEIN-104 — Read the audit log in scope
+
+## Goal
+
+The audit viewer's API (D9). The log itself has recorded every trade event, override with its reason, roster change and configuration change since Plans 2 to 8; this task lets its readers read it.
+
+## Acceptance criteria in scope
+
+| AC | What this ticket must prove | Deferred to |
+|---|---|---|
+| AC-50 | Task 6 of plan 9 | AC-50 in the browser → Task 11 |
+
+## Design notes
+
+- Needs a user answer: No (defaults in docs/raw/2026-10-11-plan-9-open-questions-defaults.md; the M1 design gate is waived).
+- Size M. The full steps and verified code are in the plan, Task 6.
+
+- **`audit.List`** reads the events of the units it is given, newest
+  first, the organisation-wide ones only when asked, in a time range, of
+  one action or the family it begins (`listing` matches
+  `listing.approved`), a page before an event's ID.
+- **`GET /api/v1/audit-events`** (`permitted`, `audit.view`): an Org Admin
+  reads every event; an approver, those of the units where they hold
+  `audit.view` and the units below, and the organisation-wide events only
+  if they hold it at the root. `?unit=` narrows to a subtree it is held
+  at (else 403); `?from=` and `?to=` default to the last 7 days, at most
+  42 (422 `range_invalid`); 50 a page, `more` says if older ones follow.
+
+## Implementation
+
+### Round 1
+
+**Commits:** `ccafc77` VEIN-104 feat: read the audit log in scope
+
+**Files:**
+- New: /home/user/Vein/src/server/internal/audit/list.go, /home/user/Vein/src/server/internal/audit/list_test.go, /home/user/Vein/src/server/internal/httpapi/audit.go, /home/user/Vein/src/server/internal/httpapi/audit_test.go
+- Changed: /home/user/Vein/src/server/internal/httpapi/routes.go, /home/user/Vein/src/server/internal/httpapi/errors.go, /home/user/Vein/src/server/internal/httpapi/openapi.json, /home/user/Vein/src/server/internal/httpapi/vein023_acceptance_test.go, /home/user/Vein/src/server/README.md, /home/user/Vein/src/web/src/api/schema.ts (generated)
+
+**Checks** (all run this round):
+- Test-first: before the code existed, `go test -count=1 ./internal/audit ./internal/httpapi` → build failed with `undefined: audit.Entry/Query/List` and `undefined: auditEventsBody`. That is the failure the plan expected.
+- src/server `gofmt -l .` → exit 0, printed nothing
+- src/server `go vet ./...` → exit 0
+- src/server `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, every package ok
+- `pnpm gen:api` → exit 0, regenerated schema.ts
+- src/web `pnpm format:check` → exit 0
+- src/web `pnpm lint` → exit 0
+- src/web `pnpm typecheck` → exit 0
+- src/web `pnpm check:api` → exit 0
+- src/web `pnpm test:json` → exit 0, 55 files and 826 tests passed
+- src/web `pnpm build` → exit 0
+
+**AC tests:**
+- `TestAC50ListReadsTheEventsInScope` in the audit package. It has AC-50 subtests and one AC-58 subtest showing another organisation's events are never read.
+- `TestAC50TheAuditViewerShowsTheEventsInScope` in httpapi.
+- The AC-58 403 sweep in vein023_acceptance_test.go now covers `GET /audit-events`.
+
+**Plan deviations:** The code is the plan's, except for where three edits land in the shared files:
+- **routes.go:** the plan put the new route between `GET /api/v1/digest` and `PUT /api/v1/digest`. I put it after `PUT /api/v1/digest` so the two digest routes stay together. That line now uses `setDigestBody` (VEIN-103), not the plan's `digestBody`.
+- **openapi.json:** the `/audit-events` path goes before `/line/link`, and the `AuditEvents` and `AuditEvent` schemas go before `Digest`. VEIN-103's `SetDigest` schema is left as it was.
+- **errors.go:** `audit.ErrInvalidQuery` maps to 400 `bad_request`, placed just before VEIN-103's `digest_time_invalid` entry.
+
+`AboutSQL` in read.go (VEIN-098) is untouched, and `List` doesn't conflict with it.
+
+**Not done:** None. No QA files were touched and no change was held back. The uncommitted change to docs/ticket/VEIN-104-read-the-audit-log-in-scope.md was already there before I started, and I left it alone.
+
+
+### Round 2
+
+I fixed all four blocking items and the four ride-along items in one commit. Every check passes, all 16 QA acceptance subtests pass unchanged, and nothing was held back.
+
+**Commits:** `1763303` VEIN-104 fix: literal action prefix, scoped page cursor, one validation layer, range defaults (it has both trailers)
+
+**Files:**
+- /home/user/Vein/src/server/internal/audit/list.go
+- /home/user/Vein/src/server/internal/audit/list_test.go
+- /home/user/Vein/src/server/internal/httpapi/audit.go
+- /home/user/Vein/src/server/internal/httpapi/audit_test.go
+- /home/user/Vein/src/server/internal/httpapi/openapi.json (only the endpoint summary text changed)
+- /home/user/Vein/src/web/src/api/schema.ts (regenerated by `pnpm gen:api`)
+
+**Checks** (all run this round):
+- Test-first: the new tests failed before the fix for the expected reasons:
+  - `list_ng` returned `listing.*` events.
+  - Out-of-scope cursors returned the ward's events.
+  - `List` with `Before:"nope"` or a unit `"nope"` returned nil instead of `ErrInvalidQuery`.
+  - `?to=` alone answered 422 `date_invalid`.
+- src/server `gofmt -l .` → exit 0, printed nothing
+- src/server `go vet ./...` → exit 0
+- src/server `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 ./...` → exit 0, every package ok (QA's `TestAC50AuditViewerQAAcceptance` included)
+- `pnpm gen:api` → exit 0
+- src/web `pnpm format:check` → exit 0
+- src/web `pnpm lint` → exit 0
+- src/web `pnpm typecheck` → exit 0
+- src/web `pnpm check:api` → exit 0
+- src/web `pnpm test:json` → exit 0, 55 files and 826 tests passed
+- src/web `pnpm build` → exit 0
+
+**Feedback addressed:**
+1. **Action filter treated `_` as a wildcard.** The filter is now `e.action = $5 OR starts_with(e.action, $5 || '.')`, so `_` is matched literally. Test: `AC-50/an action family is a literal prefix, _ no wildcard`, where `list_ng` must read nothing.
+2. **Page cursor not limited to the reader's scope.** The cursor lookup now uses the same scope test as the main query: `b.scope_unit_id = ANY($3) OR ($4 AND b.scope_unit_id IS NULL)`.
+   - I chose the empty-page option. A cursor the caller cannot read gives 200 with no events and `more:false`, the same for another organisation's event, an out-of-scope event and an unknown ID. This keeps QA's "a page cursor from another organisation reads nothing".
+   - Tests in the audit package: a unit cursor and an organisation-wide cursor outside scope both read nothing, and an organisation-wide cursor read with `Unscoped` pages on.
+   - Test in httpapi: `AC-50/a page cursor outside the reader's scope reads nothing`, where an approver using an organisation-wide event's ID gets nothing and the Org Admin pages on with the same ID.
+3. **Validation done twice, and the layers disagreed.** `List` now returns `ErrInvalidQuery` for a malformed `Before` or any malformed unit ID, instead of nil or silently dropping the unit. I removed the handler's own check (and its now-unused `db` import), so errors.go maps the error to 400 `bad_request`. Two cases were added to the malformed-query test, and the existing "malformed page cursor is 400" HTTP test still passes.
+4. **Retired units.** `LoadTree` reads every row of `units`, and units have no archived state. A unit with events cannot be deleted, because `audit_events_scope_unit_fk` references it. A move keeps the unit in the tree. So every event's unit is in the tree and the Org Admin reads every event; I added no root-only path. Two tests pin this:
+   - `AC-50/a unit's events stay readable after it moves`: Ward 9 is moved from under Surgery to the root, and the Org Admin still reads its event with `unitName` "Ward 9".
+   - `AC-50/a unit that has events cannot be deleted, so the tree holds every event's unit`: the DELETE fails on `audit_events_scope_unit_fk`, and the transaction is rolled back.
+
+**Ride along:**
+- **Review 4, range defaults.** `?to=` defaults to today in the organisation's time zone, and `?from=` to six days before `?to=`, each on its own. A malformed `?to=` leaves `?from=` empty, and `CheckRange` refuses it. Tests:
+  - `?to=` alone reads the 7 days ending then.
+  - `?from=` alone reads up to today.
+  - `?from=` alone after today is 422 `range_invalid`.
+- **Review 5, EXPLAIN (ANALYZE).** I ran it in a rolled-back transaction on vein_test, as `vein_app` with RLS active. The table held 290,453 events: 60,000 for a test organisation over 120 days (41 units, 1 in 10 organisation-wide) plus about 230,000 from other organisations.
+  - Org Admin, 7 days, first page: Index Scan Backward on `audit_events_time`, then an Incremental Sort presorted on `occurred_at`. It stops after 52 rows; 109 buffers, 0.15 ms.
+  - Org Admin, 42 days, `action=listing`: the same plan; 0.17 ms.
+  - Approver of one ward, 42 days: Bitmap Index Scan on `audit_events_scope_unit`, then a top-N heapsort over the 525 rows in range; 3.0 ms.
+  - Approver, next page: the cursor lookup uses `audit_events_pkey` with the scope filter, then the backward time-index scan with Incremental Sort; 2.2 ms.
+
+  The range is never sorted in full, so I added no index or migration (and so no migration pin). The script and output are in the scratchpad as explain.sql and explain.out.
+- **Review 6, permission checks.** Subtree membership is found in one pass over `tree.Units()`, which lists parents before children. Units outside the `?unit=` subtree are skipped before `Allows` is called. The root's result is taken from the same loop instead of a second `Allows` call: `unscoped` is true only when the root is in the subtree and allowed.
+- **Review 8, unit ID case.** `?unit=` is lower-cased once into `unit`, with a comment, and that value goes to `authorize` and to every comparison. Test: `AC-50/?unit= reads the same in upper case`, for the root (organisation-wide events kept) and for a ward (left out).
+
+All new tests are in `TestAC50ListReadsTheEventsInScope` (audit) and the new `TestAC50TheAuditViewerEdges` (httpapi).
+
+**Held change:** None. No QA subtest conflicted, and I did not touch audit_qa_acceptance_test.go.
+
+**Plan deviations:** None beyond round 1's. The endpoint summary in openapi.json now describes the separate range defaults and the empty page for a cursor the caller cannot read.
+
+**Not done:** None. The ticket file already had an uncommitted change before I started; I left it alone and it is still uncommitted. Nothing was pushed.
+
+## QA
+
+### Round 1
+
+**Verdict:** PASS
+
+**Commands:**
+- src/server `gofmt -l .` → exit 0 (printed nothing)
+- src/server `go vet ./...` → exit 0
+- src/server `VEIN_TEST_REQUIRE_PG_TOOLS=1 go test -race -count=1 -cover ./...` → exit 0 (every package ok)
+- src/web `pnpm format:check` → exit 0
+- src/web `pnpm lint` → exit 0
+- src/web `pnpm typecheck` → exit 0
+- src/web `pnpm check:api` → exit 0
+- src/web `pnpm test:json` → exit 0 (826 tests: 826 passed, 0 failed, 0 skipped, 0 todo)
+- src/web `pnpm build` → exit 0
+- `VEIN_TEST_REQUIRE_PG_TOOLS=1 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md --src src --run --results src/web/test-results/vitest.json --ticket VEIN-104 --check --list-tests` → exit 0
+- Leftover check: query against `vein_test` as `vein` for `pg_roles` / `pg_database` named `vein_scratch_%` → exit 0, no rows (no leftovers). The postgres superuser socket wants a password, so I ran the check through the test admin URL from testdb.go instead.
+
+**Tests added:** `TestAC50AuditViewerQAAcceptance`, 16 subtests, in `/home/user/Vein/src/server/internal/httpapi/audit_qa_acceptance_test.go`, commit `a3d4369`. The test writes events directly to `audit_events` with chosen `occurred_at` values, so the range edges are exact. The fixture clock is fixed at 2026-10-04 09:00 UTC and the org is in Asia/Bangkok.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-50 | `TestAC50AuditViewerQAAcceptance/AC-50/an Org Admin reads the last 7 days by default, newest first, org-wide events included`: default window is 09-28 00:00 to 10-04 inclusive, and 09-27 23:59:59 is left out | pass |
+| AC-50 | `.../AC-50/an approver of a ward reads only the ward's events, never org-wide ones` | pass |
+| AC-50 | `.../AC-50/an approver of a parent unit reads the units below, not the root's` | pass |
+| AC-50 | `.../AC-50/?unit= below the root leaves out org-wide events`, `.../?unit= the root keeps org-wide events` | pass |
+| AC-50 | `.../AC-50/an approver asking for the root is 403` | pass |
+| AC-50 | `.../AC-50/a one-day range covers the whole day, both ends inclusive` | pass |
+| AC-50 | `.../AC-50/exactly 42 days is accepted`, `.../43 days is 422 range_invalid`, `.../a range that ends before it starts is 422 range_invalid` | pass |
+| AC-50 | `.../AC-50/an action matches itself or its whole family, not a partial word` (`q` does not match `qa.*`), `.../a malformed action is 400` | pass |
+| AC-50 | `.../AC-50/50 a page, and more says whether older ones follow`: 51 events give 50 + more=true, then 1 + more=false; exactly 50 left gives more=false | pass |
+| AC-58 | `.../AC-58/another organisation's events are never read`, `.../another organisation's unit is not found` (404 not_found), `.../a page cursor from another organisation reads nothing` | pass |
+| AC-50 | Developer's tests: `TestAC50ListReadsTheEventsInScope/*` (audit), `TestAC50TheAuditViewerShowsTheEventsInScope/*` (httpapi), the AC-58 403 sweep in vein023_acceptance_test.go; earlier tickets' append-only and record tests | pass |
+
+**Regressions:** None
+**Coverage check:** `Check: PASS` (AC-50: 120 tests pass; summary: pass 1, partial 0, fail 0, skipped 0, missing 0)
+**Line coverage:** audit 83.3%, httpapi 86.9%, cmd/vein-api 98.1%, auth 84.3%, db 90.5%, eligibility 96.1%, line 85.5%, names 100%, notice 54.8%, notify 90.1%, org 94.0%, people 91.3%, rbac 74.8%, roster 83.5%, rosterimport 90.1%, rules 92.6%, sheet 80.6%, shifttype 86.4%, staffimport 100%, testdb 74.9%, track 95.2%, trade 80.5%, line/linetest 0.0% (no tests)
+
+Note: `docs/ticket/VEIN-104-read-the-audit-log-in-scope.md` already had an uncommitted change before I started. I did not touch it, and it is still uncommitted. Nothing was pushed.
+
+
+## Feedback
+
+### Round 1
+
+QA verdict: PASS (a3d4369 adds 16 acceptance subtests). The code review found 8 items: 4 block this ticket and 4 ride along.
+
+**Blocking**
+1. Review 1: the action-family filter treats `_` as a LIKE wildcard, so `?action=a_b` also matches `a.b.c`. Use a literal prefix test, `starts_with`, and test it.
+2. Review 2: the `before` cursor lookup is not limited to the reader's scope, so a reader can learn the time and order of an event outside their scope. Apply the same scope predicate to the cursor lookup. A cursor that is not found in scope must not reveal anything: either refuse it the same way for every case, or give an empty page.
+3. Review 3: validation of `before` is done twice and the two layers disagree. `List` returns `nil, nil` for a bad ID, and it silently drops invalid unit IDs. Return `ErrInvalidQuery` from `List`, and drop the handler's copy.
+4. Review 7: check whether `LoadTree` includes archived or moved units. If it does not, an Org Admin never sees the events of a retired unit, against AC-50's "every event". Make a root holder read by organisation without the unit filter, and test it with a retired unit. If the tree does include them, say so and add a test that pins it.
+
+**Ride along**
+- Review 4: default a missing `from` or `to` on its own: `to` defaults to today, and `from` to six days before `to`.
+- Review 5: run EXPLAIN (ANALYZE) on the list query at a realistic volume (tens of thousands of events), and report the plan. Add an `(org_id, occurred_at DESC, id DESC)` index in a new migration only if a sort over the range shows up.
+- Review 6: compute subtree membership once, and skip units outside the subtree before calling `Allows`.
+- Review 8: normalise the `unit` ID in one place.
+
+### Round 2 — verification
+
+QA's round-1 verdict was PASS, and QA's file passes unchanged, so QA was not re-run. The orchestrator checked commit `1763303`:
+- `gofmt -l .` printed nothing, and `go vet` passed on `./internal/audit` and `./internal/httpapi`.
+- `go test -race -count=1 ./internal/audit/ ./internal/httpapi/` passed.
+- The VEIN-104 coverage check passes.
+- The developer's full Go and web runs passed.
+
+For the story review:
+- A page cursor the reader cannot see gives an empty page. Units are never archived, and a unit with events cannot be deleted.
+- EXPLAIN at 290k events showed no full sort of the range, so no index was added.

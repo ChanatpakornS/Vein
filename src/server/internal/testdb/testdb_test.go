@@ -288,6 +288,64 @@ func TestWaitUntilBlockedReturnsOnceTheBackendWaitsForALock(t *testing.T) {
 	}
 }
 
+// WaitUntilWaitingOn returns once the backend waits for the holder through
+// another backend, which WaitUntilBlockedBy would not accept: the holder
+// locks the organisation's row; a middle transaction locks the root unit's
+// row and waits for the organisation's; the waiter waits for the root unit's.
+func TestWaitUntilWaitingOnReturnsOnceTheHolderBlocksTheBackendThroughAnother(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	o, err := org.CreateOrg(ctx, pool, "Hospital")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const lockRootRow = "SELECT 1 FROM units WHERE id = $1 FOR UPDATE"
+	holder := testdb.BeginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+	if _, err := holder.Exec(ctx, lockOrgRow, o.ID); err != nil {
+		t.Fatal(err)
+	}
+	middle := testdb.BeginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+	if _, err := middle.Exec(ctx, lockRootRow, o.RootUnitID); err != nil {
+		t.Fatal(err)
+	}
+	holderPID, middlePID := testdb.BackendPID(t, holder), testdb.BackendPID(t, middle)
+	middleDone := make(chan error, 1)
+	go func() {
+		_, err := middle.Exec(ctx, lockOrgRow, o.ID)
+		middleDone <- err
+	}()
+	testdb.WaitUntilBlockedBy(t, pool, middlePID, holderPID, middleDone)
+
+	waiter := testdb.BeginInOrg(t, pool, o.ID, pgx.ReadCommitted)
+	pid := testdb.BackendPID(t, waiter)
+	done := make(chan error, 1)
+	go func() {
+		_, err := waiter.Exec(ctx, lockRootRow, o.RootUnitID)
+		done <- err
+	}()
+	testdb.WaitUntilWaitingOn(t, pool, pid, holderPID, done)
+
+	var blockers []int32
+	if err := pool.QueryRow(ctx, "SELECT pg_blocking_pids($1)", pid).Scan(&blockers); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(blockers, holderPID) || !slices.Contains(blockers, middlePID) {
+		t.Errorf("backend %d waits for %v, want the middle transaction, %d, and not the holder, %d", pid, blockers, middlePID, holderPID)
+	}
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-middleDone; err != nil {
+		t.Fatalf("the middle transaction, once the holder ended: %v", err)
+	}
+	if err := middle.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Errorf("the waiter, once the middle transaction ended: %v", err)
+	}
+}
+
 // waitByEnv makes the test binary, run again by the test below, run the
 // WaitUntilBlockedBy case it names instead of the test as usual.
 const waitByEnv = "VEIN_TESTDB_WAIT_BY_CASE"
@@ -474,4 +532,38 @@ func lockableOrg(t *testing.T, pool *db.AppPool) string {
 		t.Fatalf("CreateOrg: %v", err)
 	}
 	return o.ID
+}
+
+// Scratch gives a test a migrated database of its own, as the schema owner,
+// so a test that changes the schema locks none of the shared database's
+// tables; the database is dropped when the test ends.
+func TestScratchIsAMigratedDatabaseDroppedAtTheEnd(t *testing.T) {
+	ctx := context.Background()
+	var name string
+	t.Run("a migrated database of its own", func(t *testing.T) {
+		pool := testdb.Scratch(t)
+		if err := pool.QueryRow(ctx, "SELECT current_database()").Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(name, "vein_scratch_") {
+			t.Errorf("database = %q, want a vein_scratch_ database", name)
+		}
+		var applied, want int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&applied); err != nil {
+			t.Fatal(err)
+		}
+		if err := testdb.Admin(t).QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&want); err != nil {
+			t.Fatal(err)
+		}
+		if applied != want || applied == 0 {
+			t.Errorf("%d migrations applied, want %d", applied, want)
+		}
+	})
+	var left bool
+	if err := testdb.Admin(t).QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left {
+		t.Errorf("scratch database %s left after its test", name)
+	}
 }

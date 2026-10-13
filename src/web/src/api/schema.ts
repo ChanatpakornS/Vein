@@ -95,7 +95,8 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    get?: never;
+    /** The assignments at the units where the caller holds roles.manage, by unit, then staff ID (AC-06) */
+    get: operations['listAssignments'];
     put?: never;
     /** Give a person a role at a unit and its subtree (AC-06); needs roles.manage and every permission of the role there */
     post: operations['assignRole'];
@@ -122,6 +123,142 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/people': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The people at home in units where the caller holds people.manage, by staff ID (AC-05) */
+    get: operations['listPeople'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/people/{id}/memberships': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Give a person a secondary unit (AC-05); needs people.manage at their home unit and at the unit */
+    post: operations['addMembership'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/people/{id}/memberships/{unitId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** End a secondary membership (AC-05); needs people.manage at the person's home unit and at the unit. The home unit cannot be removed (409 home_membership). Takes no body. */
+    delete: operations['removeMembership'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/people/{id}/active': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Deactivate or reactivate a person (AC-05); needs people.manage at their home unit and every permission of each of their roles at its unit (AC-06), for a reactivation those of the roles they get back. Setting the state they already have changes nothing. Deactivating ends their sessions; the last Org Admin cannot be deactivated (409 last_org_admin), and a person whose data was erased is not reactivated (409 person_erased). */
+    put: operations['setPersonActive'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/people/{id}/data': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Everything Vein holds about a person (AC-61), to hand them when they ask: their row, units, roles, LINE link, digest, shifts, listings, requests, the trade decisions they took, gave or took a shift in, notices, and the audit events they made or that are about them; never a password's hash, a code or a session. A deactivated person cannot sign in to getMyData, so until they are erased this is the only way they get their data. Needs people.manage at their home unit, and cover of every role they are assigned, active or not (AC-06) (403 forbidden); a person who is not the organisation's answers 404 not_found. Records person.data_exported. */
+    get: operations['getPersonData'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/people/{id}/erase': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Erase a person's data (AC-61): delete their password and codes, sessions, LINE link, digest, roles and notices, clear the reasons they wrote on their listings, replace those they wrote deciding a trade with (erased), and anonymise their name and staff ID, so rosters and trades keep their shape; the audit log keeps the names it holds, and records person.erased. Needs people.manage at their home unit, and cover of every role they are assigned, though they are inactive (AC-06) (403 forbidden). An active person answers 409 person_active: deactivate them first. Erasing a person erased before answers 200 with the person, changes nothing and records no event. */
+    post: operations['erasePerson'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/my-data': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Everything Vein holds about the signed-in person (AC-61), as getPersonData answers it, for them to download. A deactivated person cannot sign in: they get their data through someone who manages people (getPersonData) until they are erased. */
+    get: operations['getMyData'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/people/import': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Import a staff list (AC-05): the first sheet of an .xlsx file, a header row, then staff ID, name, track, rank and home unit in columns A to E, at most 5,000 people. Each row creates or updates one person, matched by staff ID ignoring the case of A to Z, with exactly one home membership; an update keeps the stored staff ID, and an import never changes whether a person is active. A list with any problem imports nothing and answers 422 import_invalid with params.problems (the first 200, each an ImportProblem) and params.count; an unreadable file answers 422 import_unreadable, an empty one import_empty, one of more than 5,000 people import_too_large. Needs people.manage at the home unit of everyone it creates or changes, before and after (403 otherwise, AC-06). A staff ID another request took first answers 409 staff_id_taken. The body may be up to 4 MiB. */
+    post: operations['importPeople'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/people/{id}/invite': {
     parameters: {
       query?: never;
@@ -133,6 +270,695 @@ export interface paths {
     put?: never;
     /** Give a person a new one-time code, shown once (AC-09); needs people.manage at their home unit and, since the code resets their password, every permission of each of their roles at its unit (403 otherwise, AC-06). Takes no body. */
     post: operations['invitePerson'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/units': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The unit tree, depth first from the root, children by name (AC-01) */
+    get: operations['listUnits'];
+    put?: never;
+    /** Add a unit under a parent, at any depth (AC-01); needs org.manage at the parent */
+    post: operations['createUnit'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/units/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Rename a unit, move it with its subtree, or mark or unmark it as a trading boundary (AC-01, AC-02); needs org.manage at the unit and, to move it, at its old parent and the new one. The changes apply together, so a new name need only be free under the parent the unit ends up under. The root cannot move and is always a boundary (409). A change that changes nothing neither counts a revision nor records an audit event. */
+    patch: operations['updateUnit'];
+    trace?: never;
+  };
+  '/tracks': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The tracks by name, each with its ranks from the lowest (AC-03) */
+    get: operations['listTracks'];
+    put?: never;
+    /** Add a track with its ranks, lowest first (AC-03); needs org.manage at the root */
+    post: operations['createTrack'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/shift-types': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The shift types, by code (AC-04) */
+    get: operations['listShiftTypes'];
+    put?: never;
+    /** Add a shift type (AC-04); needs org.manage at its unit, or at the root when it has none. A code is unique per track and unit. */
+    post: operations['createShiftType'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/shift-types/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Change every field of a shift type (AC-04); omitting unitId makes it organisation-wide; needs org.manage where it applies and where it will apply */
+    put: operations['updateShiftType'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/settings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The organisation's settings (AC-08); needs org.manage at the root */
+    get: operations['getSettings'];
+    /** Set the trade cutoff (1 to 720 hours) and the default language (AC-08); needs org.manage at the root */
+    put: operations['updateSettings'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/settings/line': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Connect the organisation's LINE Official Account (AC-08): its LINE Login channel, which linking uses from then on, and its Messaging API channel access token. The secret and token are never answered or audited. Needs org.manage at the root. */
+    put: operations['connectLine'];
+    post?: never;
+    /** Disconnect the organisation's LINE Official Account; needs org.manage at the root. Takes no body. */
+    delete: operations['disconnectLine'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/setup': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The setup checklist, each step in order with its completion state (AC-07); needs org.manage at the root */
+    get: operations['getSetup'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/setup/steps/{step}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Mark a step of the setup checklist done, or reopen it (AC-07); needs org.manage at the root. An unknown step answers 404. */
+    put: operations['markSetupStep'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/rules': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A track's rules at a unit, the root without unitId (AC-43, AC-44): for each settable rule the value that applies there, the unit it comes from (absent for the track's defaults) and whether that unit locked it, the bounds of its limit, and the unit's own row, if it has one. Needs org.manage at the unit; an unknown track or unit answers 404. */
+    get: operations['getRules'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/rules/{trackId}/defaults': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Start a track from the Nursing or the Medicine defaults of AC-44; needs org.manage at the root. Answers the track's rules at the root. */
+    put: operations['setRuleDefaults'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/rules/{trackId}/{unitId}/{rule}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Set a rule of a track at a unit, for the unit and its subtree, locked or not (AC-43). The body replaces the unit's row, so it carries every field the rule uses and no other, and always locked: a check takes severity and limit, or for type_quota severity and quotas; a toggle takes on. Needs org.manage at the unit. A unit below a lock answers 409 rule_locked; a value that is missing or out of bounds 422 rule_severity_invalid, rule_limit_invalid or rule_quota_invalid; a missing on or locked, or a field the rule does not use, 422 rule_field_invalid with the field in params.field; an unknown rule 404. */
+    put: operations['setRule'];
+    post?: never;
+    /** Remove a unit's own row for a rule, so the unit inherits it again (AC-43); needs org.manage at the unit. */
+    delete: operations['clearRule'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/units/{id}/rosters/{month}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A unit's roster for a month (AC-14), to a member of the unit or whoever holds roster.view or roster.manage there (403 otherwise). status is none until the month has a roster; a Draft is shown only to whoever holds roster.manage at the unit, and reads as none to anyone else. people lists the unit's active members, then any other holder of its shifts; times are in the organisation's time zone (AC-57). */
+    get: operations['getRoster'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/units/{id}/rosters/{month}/shifts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Add a shift to a unit's roster for a month, creating the roster as a Draft if the month has none (AC-14); needs roster.manage at the unit. The holder must be an active member of the unit (409 holder_inactive, 422 not_member) and the type one of their track (422 shift_type_wrong_track) that applies at the unit (422 shift_type_not_here); the date is in the month (422 date_invalid). The shift's track is its type's and its minimum rank the holder's unless minRankId names one of the track's (AC-15; 422 rank_not_in_track otherwise). A shift that shares a moment with another of the holder's, in any roster, answers 409 shift_overlap (AC-13). A missing or malformed holderId or shiftTypeId, or a malformed minRankId, answers 400 bad_request; a holder or type that does not exist, 404 not_found. */
+    post: operations['addShift'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/units/{id}/rosters/{month}/import': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Preview, or with apply write, a roster file for a unit and month (AC-13, AC-16); needs roster.manage at the unit (403 forbidden). The file becomes the roster, a Draft if the month has none: shifts it names that the roster has are kept, new ones added, others removed. Rows and cells with problems (unknown staff IDs, unknown codes, people who are not members of the unit, shifts that overlap another of the holder's, the same code twice in one cell included) are left out and listed, and the roster's shifts they cover stay as they are; the rest is saved. A traded shift or a vacancy is never changed or removed, and is listed as a conflict. apply needs the revision, 0 for a month with no roster, and the planFingerprint the preview answered; it saves exactly the previewed plan, and answers 409 roster_stale when the roster changed since or the plan, worked out again, differs from the previewed one (as when a holder was given a shift elsewhere since). An import that changes nothing is not counted or audited. A body without file, apply or revision, or an apply without planFingerprint, answers 400 bad_request. A file that is not a workbook answers 422 import_unreadable, one with no people import_empty, more than 5,000 import_too_large, and a header that does not number the month's days roster_header_invalid with the column at fault; a month that is not YYYY-MM from 2000 to 2099, 422 month_invalid. Times are in the organisation's time zone (AC-57). */
+    post: operations['importRoster'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/units/{id}/rosters/{month}/template': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The template of a unit's roster for a month (AC-13), an .xlsx file: a Roster sheet with the header the import reads and a row for each active member of the unit, by staff ID written as text, filled in with the codes of the roster's shifts under the person the roster gave each to, a traded one included (AC-16), and a Codes sheet of the codes that apply at the unit with their times. Importing it unchanged changes nothing, but removes the untraded shifts of anyone who is no longer an active member, who is no row of it. Needs roster.manage at the unit (403 forbidden); a unit that is not the organisation's answers 404 not_found, and a month that is not YYYY-MM from 2000 to 2099, 422 month_invalid. The file name drops characters a file name cannot hold. */
+    get: operations['rosterTemplate'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/units/{id}/rosters/{month}/export': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A unit's published roster for a month as an .xlsx file (AC-51): a title line, a header, and one line per shift by date and start, with its code, shift, start and end times, the staff ID and name of the person who holds it after every approved trade and reassignment (a vacancy's holder reads Vacancy), the name of the person the roster gave it to, and whether it was traded. ?lang=th or en picks the file's language, the organisation's default language otherwise. Needs roster.manage at the unit (403 forbidden); a unit that is not the organisation's or a month without a roster answers 404 not_found, a Draft 409 roster_not_published, and a month that is not YYYY-MM from 2000 to 2099, 422 month_invalid. */
+    get: operations['exportRoster'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/shifts/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One shift with its history (AC-21): where and when it is, its track and minimum rank, its holder, its status, its active listing, its roster's status, and the events about it, its trades' included, and its roster's publishing, oldest first, each with when, what, who, and the fields it changed. A reason someone wrote (on a release, an approval, a rejection or a reassignment) is shown only to its author and to those the trade views show it to: a release's to its holder, its picked requester and, while it is pending, the approvers it is routed to; a rejection's to the rejected requester and the holder; an approval's or a reassignment's to the holders before and after it. Vein's own reasons, such as listing_cancelled, show to anyone. A request's events (request.created, request.withdrawn, request.declined), and its requester's name as the actor of any other event, show only to the requester, the shift's holder (now, or who released it) and whoever holds trade.approve at the shift's unit; to anyone else the request's events are left out and that actor is empty. A published shift is its holder's, its unit's members' and whoever holds roster.view or roster.manage at its unit; a Draft's, only whoever holds roster.manage there. A published shift with an active listing whose unit is within the caller's reach (as its trade panel allows, AC-25) answers too, with its listing and an empty history. Any other shift, one that does not exist and a malformed ID answer 404 not_found. Times are in the organisation's time zone (AC-57). */
+    get: operations['getShift'];
+    /** Change every field of a shift (AC-14): its date in its roster's month, its type, its holder and its minimum rank, the holder's rank when left out (AC-15). Needs roster.manage at the shift's unit (403 forbidden). Checked as addShift checks a new one: a missing or malformed holderId or shiftTypeId, or a malformed minRankId, answers 400 bad_request; a shift, holder or type that does not exist, 404 not_found; an inactive holder, 409 holder_inactive; one who is not a member of the unit, 422 not_member; a type of another track, 422 shift_type_wrong_track, or one that does not apply at the unit, 422 shift_type_not_here; a date outside the roster's month, 422 date_invalid; a minimum rank not of the type's track, 422 rank_not_in_track; and a shift that shares a moment with another of the holder's, in any roster, 409 shift_overlap (AC-13). A change that changes nothing neither counts a revision nor records an audit event. */
+    put: operations['changeShift'];
+    post?: never;
+    /** Remove a shift (AC-14); needs roster.manage at its unit */
+    delete: operations['removeShift'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/rosters/{id}/publish': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Publish a Draft (AC-14): its shifts become visible to the unit's members, and each active member, home or secondary, gets an in-app notice. Needs roster.manage at the roster's unit (403 forbidden) and the revision the caller saw (409 roster_stale when it changed since). A roster that does not exist, or a malformed ID, answers 404 not_found. A published roster is answered as it is, with notified 0, and not audited again. */
+    post: operations['publishRoster'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/shifts/{id}/trade': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A published shift's trade panel for the caller (AC-25 to AC-29): when trading on it stops (cutoffAt), its toggles (AC-44), its active listing, and what the caller may do. The holder sees canRelease and, once it is listed, every live request with its rule results. Side effect on a safe method (plan decision D6): the holder's view rechecks the live requests first, under the listing's lock, and declines any no longer eligible, telling their requesters (AC-53); those declines are committed by this GET. Anyone else sees the listing, their own live request and canRequest; the listing's reason only when they listed it, made its picked request, or are an approver a vacancy or pending listing is routed to (AC-33). myReport, their own rule results (AC-25, AC-28), is given only to a caller with trade.participate, while the listing is open and they may request it whatever the rules say (not the holder, active, before the cutoff, never rejected for it, no live request); it leaves out the holder's side of the checks except those that fail. canRelease and canRequest are false for a caller without trade.participate at any unit. A shift is visible as getShift allows, and a listed one also to whoever has a unit whose nearest trading boundary holds it (AC-22 check 1); any other, a Draft's, one that does not exist and a malformed ID answer 404 not_found. Times are in the organisation's time zone (AC-57). */
+    get: operations['getTrade'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/shifts/{id}/release': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Release the caller's published shift before its cutoff (AC-26): a listing in open, with an on-top amount where the on-top field is on and a reason where one is required (AC-44). Needs trade.participate at some unit (403 forbidden). A shift the caller may not see, as for getTrade, answers 404 not_found. Someone who is not the holder answers 403 not_holder; an inactive holder, 409 person_inactive; a shift whose cutoff has passed, 409 cutoff_passed; one already listed, 409 already_listed (AC-27); an on-top amount where the field is off, 422 on_top_off, or outside 0 to max, 422 on_top_invalid; a missing reason where one is required, 422 reason_required; a reason over max characters, 422 reason_invalid. A Draft's shift, one that does not exist and a malformed ID answer 404 not_found. */
+    post: operations['releaseShift'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/listings/{id}/cancel': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Cancel the caller's open or pending listing (AC-30): it moves to cancelled, its live requests are declined, and everyone involved is told. Needs trade.participate at some unit (403 forbidden). A listing whose shift the caller may not see (as getShift allows, or within the caller's reach, AC-22 check 1), one that does not exist, or a malformed ID, answers 404 not_found. A vacancy answers 403 not_holder; then a listing no longer active, 409 already_decided (AC-52), which is checked before the holder; then someone who is not the shift's holder, 403 not_holder. */
+    post: operations['cancelListing'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/listings/{id}/requests': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Request an open listing for the caller (AC-28), with their rule results; these, and the report of a refusal, leave out the holder's side of the checks except those that fail (AC-25). Needs trade.participate at some unit (403 forbidden). A listing whose shift the caller may not see (as getShift allows, or within the caller's reach, AC-22 check 1) answers 404 not_found. A listing no longer open answers 409 already_decided; the holder, 409 own_shift; an inactive caller, 409 person_inactive; a shift whose cutoff has passed, 409 cutoff_passed; a second live request, 409 already_requested; a person an approver rejected for it, 409 rejected_before (AC-39); a vacancy no one could approve, 409 no_approver; a check failing at Block, 409 trade_blocked with the report in params (AC-41). A listing that does not exist, or a malformed ID, answers 404 not_found. */
+    post: operations['requestListing'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/listings/{id}/pick': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Pick a live request of the caller's open listing (AC-29): the listing moves to pending and the picked requester and the approvers are told (AC-33). The checks run in this order: a missing requestId, 400 bad_request; no trade.participate, 403 forbidden; a listing whose shift the caller may not see (as getShift allows, or within the caller's reach, AC-22 check 1), one that does not exist, or a malformed ID, 404 not_found; a vacancy, 409 wrong_kind, and a listing no longer open, 409 already_decided (AC-52), both before the holder; someone who is not the holder of the open listing, 403 not_holder; a requestId that is malformed, unknown or of another listing, 404 not_found; a request no longer live, 409 already_decided; a shift whose cutoff has passed, 409 cutoff_passed; a pick no one could approve, 409 no_approver. Then the live requests are rechecked, and the declines of those no longer eligible are kept even when the pick is refused (AC-53): a picked one no longer eligible answers 409 not_eligible; one a check blocks, 409 trade_blocked with the report in params (AC-41). After any other refusal nothing is kept. */
+    post: operations['pickRequest'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/requests/{id}/withdraw': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Withdraw the caller's live request before an approver decides it (AC-28): a picked request's listing returns to open, and the holder is told. Needs trade.participate at some unit (403 forbidden). Someone else's request whose listing the caller may not see (as getShift allows, or within the caller's reach, AC-22 check 1), one that does not exist, or a malformed ID, answers 404 not_found; someone else's request they may see, 403 not_requester; one no longer live, 409 already_decided (AC-52). */
+    post: operations['withdrawRequest'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/approvals': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The caller's approvals queue (AC-18, AC-33, AC-34), as an approval routes each decision: each pending release whose routing, leaving out its holder and its picked requester, reaches the caller, and each open vacancy with an active request whose routing, leaving out that request's requester, does; only listings of published rosters, soonest shift first, with how many live requests each has. Routing goes to the approvers at the nearest level from the shift's unit up that has one left, else to the Org Admins covering it, so an approver above that level, or an Org Admin while any level has one, has an empty queue. Needs trade.approve at some unit (403 forbidden). Times are in the organisation's time zone (AC-57). */
+    get: operations['listApprovals'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/listings/{id}/decision': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A listing as its approver decides it (AC-36 to AC-39): a pending release's picked request, or those of an open vacancy's active requests routed to the caller, each routed leaving out its requester, each rechecked now with its results, declining any no longer eligible, which is kept (AC-53); whether the caller may override (rule.override at the shift's unit); and when the cutoff is. The checks run in this order: a listing that does not exist, or a malformed ID, 404 not_found; no trade.approve at the shift's unit, 403 forbidden; a shift of a roster not published, 404 not_found; for a release, the shift's holder or the picked requester, 403 approver_conflict (AC-34), an inactive caller, 409 person_inactive, and a caller the trade is not routed to (AC-33), 403 forbidden; for a vacancy, an inactive caller, 409 person_inactive, then, with no active request routed to the caller, a caller who made every active request, 403 approver_conflict, and any other, 403 forbidden. An approver above the nearest level with an approver, or an Org Admin while any level has one, is not routed to and answers 403 forbidden. */
+    get: operations['getDecision'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/listings/{id}/approve': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Approve a pending release's picked request, or an open vacancy's request (AC-32, AC-36): every check runs again; the taker holds the shift, the listing is approved, the other requests are declined, the decision is kept with its results, and the parties, the declined and the taker's home approvers are told (AC-35). The organisation's lock is taken first, and the caller's grants and the unit tree are read under it. Access is checked before the body: a listing that does not exist, 404 not_found; no trade.approve at the shift's unit, 403 forbidden; a shift of a roster not published, 404 not_found. Then a missing requestId answers 400 bad_request; a request that does not exist, or one of another listing, 404 not_found; a party to the trade (the holder, or the taker: the picked requester of a release, or the requester of the vacancy's request), 403 approver_conflict (AC-34); an inactive caller, 409 person_inactive; a caller the trade is not routed to, 403 forbidden (AC-33), as an approver above the nearest level with an approver, or an Org Admin while any level has one, is not. A reason over 500 characters answers 422 reason_invalid; a listing decided already, or a request not the one to decide, 409 already_decided (AC-52). Past the cutoff the listing expires, which is kept, 409 expired (AC-55). Then the live requests are rechecked, and their declines are kept even when the approval is refused (AC-53): a request no longer eligible answers 409 not_eligible; a check failing at Block, 409 trade_blocked (AC-38); one at Override without override, 409 override_required; without rule.override at the shift's unit, 403 override_not_allowed; without a reason, 422 reason_required (AC-37); each of these with the report in params when there is one. After any other refusal nothing is kept. */
+    post: operations['approveListing'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/listings/{id}/reject': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Reject a pending release's picked request, with an optional reason (AC-39): the listing returns to open, the other requests stay active, the rejected person cannot request the listing again, and they and the holder are told. The organisation's lock is taken first, and access is checked as approveListing checks it: a listing that does not exist, 404 not_found; no trade.approve at the shift's unit, 403 forbidden; a shift of a roster not published, 404 not_found; then a missing requestId, 400 bad_request; a request that does not exist, or one of another listing, 404 not_found; a party, 403 approver_conflict; an inactive caller, 409 person_inactive; a caller the trade is not routed to, 403 forbidden. A reason over 500 characters answers 422 reason_invalid; a vacancy, 409 wrong_kind; a listing not pending, or a request not the picked one, 409 already_decided; past the cutoff, 409 expired, the expiry kept (AC-55). After any other refusal nothing is kept. */
+    post: operations['rejectListing'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/units/{id}/vacancies': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Post an unassigned shift at a unit, listed open (AC-32): its date, its type, whose track it takes (AC-15), and its minimum rank, the track's lowest when left out. Needs vacancy.post at the unit (403 forbidden), checked before the body; a unit that does not exist answers 404 not_found. Then a missing date or shiftTypeId answers 400 bad_request; an inactive caller, 409 person_inactive; a bad date, 422 date_invalid; a type that does not exist, 404 not_found; a type of another unit, 422 shift_type_not_here; a rank of another track, 422 rank_not_in_track; a month whose roster is not published, 409 roster_not_published; a shift whose cutoff has passed, 409 cutoff_passed. */
+    post: operations['postVacancy'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/shifts/{id}/candidates': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Who a shift inside its cutoff may be reassigned to (AC-40): every active person of its track but its holder and the caller with a membership whose boundary holds the shift and that is not deeper than it, best outcome first, then by name, each with their results but the cutoff's and the trade quota's; and whether the caller holds rule.override at the shift's unit. A shift that does not exist, or a malformed ID, answers 404 not_found; no shift.reassign at the shift's unit, 403 forbidden; an inactive caller, 409 person_inactive; a Draft's shift, 404 not_found; a shift that has started, 409 shift_started; one whose cutoff has not been reached, 409 not_urgent. */
+    get: operations['listCandidates'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/shifts/{id}/reassign': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Reassign a shift inside its cutoff to a person, with a reason (AC-40): any check failing at Block or Override needs override and rule.override at the shift's unit, but an overlap cannot be overridden. An active listing of the shift expires first. The old holder, the new holder and both home units' approvers are told. Access is checked as listCandidates checks it, before the body (404 not_found, 403 forbidden, 409 person_inactive). Then a missing personId answers 400 bad_request; a missing reason, 422 reason_required, and one over 500 characters, 422 reason_invalid; a Draft's shift, 404 not_found; a shift that has started, 409 shift_started, or before its cutoff, 409 not_urgent; the caller as holder or taker, 403 approver_conflict; the holder as taker, 409 own_shift; an inactive person, 409 person_inactive; a person out of reach, 409 not_eligible, with only the eligibility checks they fail in the report; an overlap, 409 trade_blocked; a failing check without override, 409 override_required, and without rule.override, 403 override_not_allowed; the last three with the whole report in params. Nothing is kept after a refusal. */
+    post: operations['reassignShift'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/my-shifts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The caller's own shifts in published rosters, of any unit, dated from from to to, both inclusive, by start: the dashboard's next seven days (AC-18) and the calendar's month (AC-19). A Draft's shifts are left out, the caller's own included. A missing or malformed date, or one outside 2000 to 2099, answers 422 date_invalid; a range that ends before it starts or covers more than 42 days, 422 range_invalid with maxDays. Times are in the organisation's time zone (AC-57). */
+    get: operations['listMyShifts'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/open-shifts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Open for me (AC-20, AC-25, decision D15): the open listings of shifts dated from from to to, both inclusive, in published rosters, of the caller's track, not their own, whose unit is inside the nearest trading boundary of one of the caller's units, eligible or not, by start: the dashboard's soonest five (AC-18), the calendar's counts (AC-19) and the vein list's tab (AC-20). A pending listing is not shown. Each shift carries its listing, without its reason; the caller's rule results, their own and the holder's failing ones; whether they have a live request (requested); and whether they may request it now (canRequest): they hold trade.participate at some unit, are active, have no live request and were not rejected for it, its cutoff is ahead, and no check blocks them. For a caller without trade.participate the rules do not run: each report is empty (outcome pass, no results) and canRequest is false. One check serves the range (AC-59). Dates are checked as listMyShifts checks them (422 date_invalid, 422 range_invalid). Times are in the organisation's time zone (AC-57). */
+    get: operations['listOpenShifts'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/my-trades': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The caller's trades in progress (AC-18): the active listings of the shifts they hold, each with its shift and how many live requests it has, and their live requests, each with its shift and the shift's listing, without its reason; each of a published roster, soonest shift first. Times are in the organisation's time zone (AC-57). */
+    get: operations['listMyTrades'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/unit-shifts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The shifts dated date in the published rosters of the caller's units, home and secondary, by start, then holder's name: the vein list's My unit's roster (AC-20). A shift belongs to the date it starts on. A missing or malformed date, or one outside 2000 to 2099, answers 422 date_invalid. Times are in the organisation's time zone (AC-57). */
+    get: operations['listUnitShifts'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/notifications': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** 50 of the caller's own in-app notices, unread first, then newest first, and how many of theirs are unread (AC-10, AC-14): once the listed ones are read, the next listing shows older unread ones */
+    get: operations['listNotifications'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/notifications/read': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Mark those of at most 50 notices that are the caller's own as read (AC-14); IDs of notices that are not theirs are passed over. More than 50 IDs, or one that is not a UUID, answers 400 bad_request. */
+    post: operations['readNotifications'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/digest': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Whether the caller opted in to the daily digest of new listings and vacancies they can book, and when it comes, HH:MM in the organisation's time zone, 18:00 unless they changed it (AC-49) */
+    get: operations['getDigest'];
+    /** Opt in to the daily digest at sendAt, change its time, or opt out (AC-49). subscribed is required: a body without it answers 400 bad_request. To opt in, a sendAt that is not HH:MM, 00:00 to 23:59, answers 422 digest_time_invalid; opting out ignores sendAt. */
+    put: operations['setDigest'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/audit-events': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The audit log the caller may read, newest first, 50 at a time (AC-50): the events of every unit where they hold audit.view and the units below it, and, at the root, those of the whole organisation. ?unit= narrows it to one unit and those below, which needs audit.view there; ?from= and ?to=, YYYY-MM-DD in the organisation's time zone, inclusive, at most 42 days, ?to= by default today and ?from= six days before ?to=; ?action= one action or the family it begins, such as listing; ?before= the ID of the last event of the page before, and one the caller cannot read gives an empty page. A malformed action or event ID answers 400 bad_request, a bad range 422. */
+    get: operations['listAuditEvents'];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -189,7 +1015,12 @@ export interface components {
     Org: {
       name: string;
       slug: string;
+      defaultLanguage: components['schemas']['Language'];
+      /** @description Where times are shown and compared, such as Asia/Bangkok (AC-57) */
+      timeZone: string;
     };
+    /** @enum {string} */
+    Language: 'th' | 'en';
     Person: {
       /** Format: uuid */
       id: string;
@@ -219,7 +1050,11 @@ export interface components {
       passwordSet: boolean;
       /** @description False until the person links LINE; the app then asks them to (AC-09) */
       lineLinked: boolean;
+      /** @description Whether LINE can be linked here: the organisation has connected its own channel, or the server has one. Without it, the app does not prompt the person to link LINE (AC-10) */
+      lineAvailable: boolean;
       grants: components['schemas']['Grant'][];
+      /** @description The units the person is a member of, whose rosters they see (AC-14): the home unit first, when there is one, then the secondary units ordered by ID, each unit once */
+      units: string[];
     };
     SignIn: {
       staffId: string;
@@ -270,6 +1105,818 @@ export interface components {
       code: string;
       /** Format: date-time */
       expiresAt: string;
+    };
+    Unit: {
+      /** Format: uuid */
+      id: string;
+      /**
+       * Format: uuid
+       * @description Absent for the root
+       */
+      parentId?: string;
+      name: string;
+      /** @description A trading boundary (AC-02); the root always is */
+      boundary: boolean;
+    };
+    NewUnit: {
+      /** Format: uuid */
+      parentId: string;
+      name: string;
+    };
+    /** @description Each field present is changed; at least one is required. A field sent as null, or an empty parentId, is a bad request (400). */
+    UnitChange: {
+      name?: string;
+      /** Format: uuid */
+      parentId?: string;
+      boundary?: boolean;
+    };
+    Rank: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+      level: number;
+    };
+    Track: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+      ranks: components['schemas']['Rank'][];
+    };
+    NewTrack: {
+      name: string;
+      ranks: string[];
+    };
+    ShiftType: {
+      /**
+       * Format: uuid
+       * @description Set in responses; ignored in requests
+       */
+      id?: string;
+      code: string;
+      label: string;
+      /** @description Local start time in the organisation's time zone */
+      start: string;
+      /** @description May run past midnight */
+      lengthMinutes: number;
+      colour: string;
+      /** Format: uuid */
+      trackId: string;
+      /**
+       * Format: uuid
+       * @description Absent for a type that applies across the organisation
+       */
+      unitId?: string;
+    };
+    ImportPeople: {
+      /** @description The .xlsx file */
+      file: string;
+    };
+    ImportResult: {
+      created: number;
+      updated: number;
+      unchanged: number;
+    };
+    /** @description One problem of an import_invalid refusal's params.problems */
+    ImportProblem: {
+      line: number;
+      /** @enum {string} */
+      column: 'staffId' | 'name' | 'track' | 'rank' | 'homeUnit';
+      /** @enum {string} */
+      code:
+        | 'staff_id_missing'
+        | 'staff_id_invalid'
+        | 'staff_id_repeated'
+        | 'name_missing'
+        | 'name_invalid'
+        | 'track_unknown'
+        | 'rank_unknown'
+        | 'unit_unknown'
+        | 'unit_ambiguous';
+    };
+    PersonDetail: {
+      /** Format: uuid */
+      id: string;
+      staffId: string;
+      name: string;
+      /** Format: uuid */
+      trackId: string;
+      /** Format: uuid */
+      rankId: string;
+      /** Format: uuid */
+      homeUnitId: string;
+      secondaryUnitIds: string[];
+      active: boolean;
+      /** @description The person's data was erased (AC-61): the name and staff ID are anonymous, and the person stays inactive. */
+      erased: boolean;
+    };
+    /** @description Everything Vein holds about a person (AC-61). Times are UTC. */
+    PersonalData: {
+      /** Format: date-time */
+      exportedAt: string;
+      person: {
+        /** Format: uuid */
+        id: string;
+        staffId: string;
+        name: string;
+        track: string;
+        rank: string;
+        active: boolean;
+        /** Format: date-time */
+        createdAt: string;
+        /** Format: date-time */
+        deactivatedAt?: string;
+        /** Format: date-time */
+        erasedAt?: string;
+        hasPassword: boolean;
+      };
+      units: {
+        name: string;
+        home: boolean;
+      }[];
+      roles: {
+        role: string;
+        unit: string;
+        /** Format: date-time */
+        assignedAt: string;
+      }[];
+      line?: {
+        userId: string;
+        /** Format: date-time */
+        consentedAt: string;
+        /** Format: date-time */
+        linkedAt: string;
+      };
+      digest?: {
+        sendAt: string;
+        /** Format: date-time */
+        optedInAt: string;
+      };
+      shifts: {
+        /** Format: date */
+        date: string;
+        unit: string;
+        code: string;
+        /** Format: date-time */
+        startsAt: string;
+        /** Format: date-time */
+        endsAt: string;
+        holds: boolean;
+        rostered: boolean;
+      }[];
+      listings: components['schemas']['PersonalTrade'][];
+      requests: components['schemas']['PersonalTrade'][];
+      /** @description The trade decisions the person took as an approver (asDecider), or gave (asHolder) or took (asTaker) a shift in. reason is the decider's. */
+      decisions: {
+        /** Format: date */
+        date: string;
+        unit: string;
+        outcome: string;
+        asDecider: boolean;
+        asHolder: boolean;
+        asTaker: boolean;
+        reason?: string;
+        override: boolean;
+        /** Format: date-time */
+        decidedAt: string;
+      }[];
+      notices: {
+        kind: string;
+        /** Format: date-time */
+        createdAt: string;
+        /** Format: date-time */
+        readAt?: string;
+        pushState: string;
+      }[];
+      /** @description The audit events the person made (made is true) and those about them, whose target is the person, such as a role given them, their deactivation or their erasure. Who made an event about them is not said. */
+      actions: {
+        /** Format: date-time */
+        at: string;
+        action: string;
+        target: string;
+        made: boolean;
+      }[];
+    };
+    PersonalTrade: {
+      /** Format: date */
+      date: string;
+      unit: string;
+      kind?: string;
+      state: string;
+      reason?: string;
+      onTop?: number;
+      /** Format: date-time */
+      createdAt: string;
+    };
+    NewMembership: {
+      /** Format: uuid */
+      unitId: string;
+    };
+    SetActive: {
+      active: boolean;
+    };
+    ListedAssignment: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      personId: string;
+      /** Format: uuid */
+      unitId: string;
+      role: components['schemas']['RoleRef'];
+      staffId: string;
+      personName: string;
+    };
+    Settings: {
+      tradeCutoffHours: number;
+      defaultLanguage: components['schemas']['Language'];
+      line: {
+        connected: boolean;
+        loginChannelId?: string;
+        /** Format: date-time */
+        connectedAt?: string;
+      };
+    };
+    SettingsChange: {
+      tradeCutoffHours: number;
+      defaultLanguage: components['schemas']['Language'];
+    };
+    LineConnect: {
+      loginChannelId: string;
+      loginChannelSecret: string;
+      messagingAccessToken: string;
+    };
+    /** @enum {string} */
+    SetupStepName: 'tree' | 'tracks' | 'shift_types' | 'people' | 'roles' | 'rules' | 'settings';
+    SetupStep: {
+      step: components['schemas']['SetupStepName'];
+      done: boolean;
+      /** Format: date-time */
+      doneAt?: string;
+    };
+    Setup: {
+      steps: components['schemas']['SetupStep'][];
+    };
+    StepChange: {
+      done: boolean;
+    };
+    /** @enum {string} */
+    RuleName:
+      'rest' | 'duty' | 'week' | 'days' | 'type_quota' | 'trade_quota' | 'reason' | 'on_top';
+    /** @enum {string} */
+    RuleSeverity: 'block' | 'override' | 'warn' | 'off';
+    /** @enum {string} */
+    RuleProfile: 'nursing' | 'medicine';
+    Quota: {
+      codes: string[];
+      max: number;
+    };
+    /** @description A check has severity and limit (minutes for rest, duty and week; days for days; trades for trade_quota), or for type_quota severity and quotas; a toggle has on. */
+    RuleValue: {
+      severity?: components['schemas']['RuleSeverity'];
+      limit?: number;
+      quotas?: components['schemas']['Quota'][];
+      on?: boolean;
+    };
+    Rule: components['schemas']['RuleValue'] & {
+      rule: components['schemas']['RuleName'];
+      /** Format: uuid */
+      from?: string;
+      locked: boolean;
+      min?: number;
+      max?: number;
+      own?: components['schemas']['RuleValue'] & {
+        locked: boolean;
+      };
+    };
+    RuleSettings: {
+      /** Format: uuid */
+      trackId: string;
+      /** Format: uuid */
+      unitId: string;
+      defaults: components['schemas']['RuleProfile'];
+      rules: components['schemas']['Rule'][];
+    };
+    /** @description A rule's whole row at a unit. severity and limit for rest, duty, week, days and trade_quota; severity and quotas for type_quota; on for reason and on_top. locked is always required. A field the rule does not use is refused. */
+    RuleChange: {
+      severity?: components['schemas']['RuleSeverity'];
+      limit?: number;
+      quotas?: components['schemas']['Quota'][];
+      on?: boolean;
+      locked: boolean;
+    };
+    RuleDefaults: {
+      defaults: components['schemas']['RuleProfile'];
+    };
+    /** @enum {string} */
+    RosterStatus: 'none' | 'draft' | 'published';
+    Roster: {
+      /**
+       * Format: uuid
+       * @description Absent while the month has no roster
+       */
+      id?: string;
+      /** Format: uuid */
+      unitId: string;
+      month: string;
+      status: components['schemas']['RosterStatus'];
+      /** @description Counts the roster's changes; 0 while it has none */
+      revision: number;
+      /**
+       * Format: date-time
+       * @description When the roster was published, in the organisation's time zone (AC-57); absent unless it is published
+       */
+      publishedAt?: string;
+      /** @description The organisation's time zone, such as Asia/Bangkok (AC-57) */
+      timeZone: string;
+      /** @description Whether the caller holds roster.manage at the unit */
+      canManage: boolean;
+      people: components['schemas']['RosterPerson'][];
+      shifts: components['schemas']['Shift'][];
+    };
+    RosterPerson: {
+      /** Format: uuid */
+      id: string;
+      staffId: string;
+      name: string;
+      /** Format: uuid */
+      trackId: string;
+      /** Format: uuid */
+      rankId: string;
+      /** @description False for a holder who is not a member of the unit */
+      member: boolean;
+    };
+    Shift: {
+      /** Format: uuid */
+      id: string;
+      /**
+       * Format: date
+       * @description The local date the shift starts on
+       */
+      date: string;
+      /** Format: uuid */
+      shiftTypeId: string;
+      /**
+       * Format: uuid
+       * @description Absent for a vacancy
+       */
+      holderId?: string;
+      /** Format: uuid */
+      minRankId: string;
+      /**
+       * Format: date-time
+       * @description With the organisation's offset
+       */
+      startsAt: string;
+      /** Format: date-time */
+      endsAt: string;
+      /** @description A trade or reassignment changed the holder */
+      traded: boolean;
+    };
+    ShiftChange: {
+      /** Format: date */
+      date: string;
+      /** Format: uuid */
+      shiftTypeId: string;
+      /** Format: uuid */
+      holderId: string;
+      /**
+       * Format: uuid
+       * @description Left out: the holder's rank (AC-15)
+       */
+      minRankId?: string;
+    };
+    PublishRoster: {
+      /** @description The roster's revision as the caller saw it */
+      revision: number;
+    };
+    PublishedRoster: {
+      status: components['schemas']['RosterStatus'];
+      revision: number;
+      /** Format: date-time */
+      publishedAt: string;
+      /** @description How many members got a notice */
+      notified: number;
+    };
+    /**
+     * @description rostered: held by the person the roster gave it to; traded: by someone a trade or reassignment gave it to; vacancy: by no one; open: listed, whoever holds it (AC-26, AC-32); pending: listed, and its holder has picked a request (AC-29)
+     * @enum {string}
+     */
+    VeinStatus: 'rostered' | 'traded' | 'vacancy' | 'open' | 'pending';
+    Holder: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+    };
+    Vein: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      unitId: string;
+      /**
+       * Format: date
+       * @description The local date the shift starts on
+       */
+      date: string;
+      /** Format: uuid */
+      shiftTypeId: string;
+      /** Format: uuid */
+      trackId: string;
+      /** Format: uuid */
+      minRankId: string;
+      /**
+       * Format: date-time
+       * @description With the organisation's offset
+       */
+      startsAt: string;
+      /** Format: date-time */
+      endsAt: string;
+      /** @description Absent for a vacancy */
+      holder?: components['schemas']['Holder'];
+      status: components['schemas']['VeinStatus'];
+      /** @description The shift's active listing; absent for none */
+      listing?: components['schemas']['VeinListing'];
+    };
+    /** @description A shift's active listing as the listing views show it (AC-20, AC-21): no reason */
+    VeinListing: {
+      /** Format: uuid */
+      id: string;
+      kind: components['schemas']['ListingKind'];
+      state: components['schemas']['ListingState'];
+      /** @description Baht on top of the shift's pay; absent for none */
+      onTop?: number;
+    };
+    Veins: {
+      /** @description The organisation's time zone, such as Asia/Bangkok (AC-57) */
+      timeZone: string;
+      shifts: components['schemas']['Vein'][];
+    };
+    VeinChange: {
+      /** @enum {string} */
+      field: 'date' | 'shiftType' | 'holder' | 'minRank' | 'state' | 'onTop' | 'reason';
+      /** @description Absent when there was none. A date is YYYY-MM-DD, a holder a name, a shift type and a minimum rank their IDs, a state a listing's or a request's, an on-top amount whole baht. */
+      from?: string;
+      /** @description Absent when there is none */
+      to?: string;
+    };
+    VeinEvent: {
+      /**
+       * Format: date-time
+       * @description With the organisation's offset
+       */
+      at: string;
+      /** @description shift.created, shift.updated, roster.published, or a trade's: listing.released, listing.picked, listing.reopened, listing.approved, listing.rejected, listing.cancelled, listing.expired, request.created, request.withdrawn, request.declined, vacancy.posted or shift.reassigned */
+      action: string;
+      /** @description The actor's name as it was; empty for a requester the caller may not see */
+      actor: string;
+      changes: components['schemas']['VeinChange'][];
+    };
+    VeinDetail: components['schemas']['Vein'] & {
+      rosterStatus: components['schemas']['RosterStatus'];
+      /** @description The organisation's time zone, such as Asia/Bangkok (AC-57) */
+      timeZone: string;
+      history: components['schemas']['VeinEvent'][];
+    };
+    /** @description One rule's result (AC-42): a failure gives the limit and the actual value, in what measure counts; an eligibility failure names its check in detail and its membership in unitId. */
+    RuleResult: {
+      /** @enum {string} */
+      rule:
+        | 'eligibility'
+        | 'overlap'
+        | 'cutoff'
+        | 'rest'
+        | 'duty'
+        | 'week'
+        | 'days'
+        | 'type_quota'
+        | 'trade_quota';
+      /** @enum {string} */
+      side: 'taker' | 'holder';
+      severity: components['schemas']['RuleSeverity'];
+      passed: boolean;
+      /** @enum {string} */
+      measure?: 'minutes' | 'count';
+      limit?: string;
+      actual?: string;
+      detail?: string;
+      /** Format: uuid */
+      unitId?: string;
+    };
+    /** @description Every result of one check, and their outcome: pass, warn, override (needs an override) or block (AC-29, AC-41) */
+    Report: {
+      /** @enum {string} */
+      outcome: 'pass' | 'warn' | 'override' | 'block';
+      results: components['schemas']['RuleResult'][];
+    };
+    /** @enum {string} */
+    ListingKind: 'release' | 'vacancy';
+    /** @enum {string} */
+    ListingState: 'open' | 'pending' | 'approved' | 'cancelled' | 'expired';
+    Listing: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      shiftId: string;
+      kind: components['schemas']['ListingKind'];
+      state: components['schemas']['ListingState'];
+      /** Format: uuid */
+      listedBy: string;
+      /** @description Baht on top of the shift's pay; absent for none */
+      onTop?: number;
+      reason?: string;
+      /** Format: uuid */
+      pickedRequestId?: string;
+      /** Format: date-time */
+      createdAt: string;
+      /** Format: date-time */
+      closedAt?: string;
+    };
+    /** @enum {string} */
+    RequestState: 'active' | 'picked' | 'approved' | 'withdrawn' | 'rejected' | 'declined';
+    /** @description One request; reason is why it was withdrawn by Vein, rejected or declined: an approver's words, or listing_cancelled, listing_expired, listing_taken, not_eligible, requester_inactive, shift_changed or holder_inactive */
+    TradeRequest: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      listingId: string;
+      requester: components['schemas']['Holder'];
+      state: components['schemas']['RequestState'];
+      reason?: string;
+      /** Format: date-time */
+      createdAt: string;
+      report?: components['schemas']['Report'];
+    };
+    Toggles: {
+      reasonRequired: boolean;
+      onTop: boolean;
+    };
+    Trade: {
+      /** Format: uuid */
+      shiftId: string;
+      /** Format: date-time */
+      cutoffAt: string;
+      toggles: components['schemas']['Toggles'];
+      canRelease: boolean;
+      listing?: components['schemas']['Listing'];
+      canRequest: boolean;
+      myRequest?: components['schemas']['TradeRequest'];
+      myReport?: components['schemas']['Report'];
+      requests: components['schemas']['TradeRequest'][];
+    };
+    Release: {
+      onTop?: number;
+      reason?: string;
+    };
+    MadeRequest: {
+      request: components['schemas']['TradeRequest'];
+      report: components['schemas']['Report'];
+    };
+    Pick: {
+      /** Format: uuid */
+      requestId: string;
+    };
+    Picked: {
+      listing: components['schemas']['Listing'];
+      report: components['schemas']['Report'];
+    };
+    Approval: {
+      listing: components['schemas']['Listing'];
+      shift: components['schemas']['Vein'];
+      picked?: components['schemas']['Holder'];
+      requests: number;
+    };
+    Approvals: {
+      timeZone: string;
+      approvals: components['schemas']['Approval'][];
+    };
+    Decision: {
+      listing: components['schemas']['Listing'];
+      shift: components['schemas']['Vein'];
+      /** Format: date-time */
+      cutoffAt: string;
+      mayOverride: boolean;
+      requests: components['schemas']['TradeRequest'][];
+    };
+    Approve: {
+      /** Format: uuid */
+      requestId: string;
+      override?: boolean;
+      reason?: string;
+    };
+    Reject: {
+      /** Format: uuid */
+      requestId: string;
+      reason?: string;
+    };
+    NewVacancy: {
+      /** Format: date */
+      date: string;
+      /** Format: uuid */
+      shiftTypeId: string;
+      /** Format: uuid */
+      minRankId?: string;
+    };
+    PostedVacancy: {
+      listing: components['schemas']['Listing'];
+      shift: components['schemas']['Vein'];
+    };
+    Candidate: {
+      person: components['schemas']['Holder'];
+      report: components['schemas']['Report'];
+    };
+    Candidates: {
+      mayOverride: boolean;
+      candidates: components['schemas']['Candidate'][];
+    };
+    Reassign: {
+      /** Format: uuid */
+      personId: string;
+      reason: string;
+      override?: boolean;
+    };
+    Reassigned: {
+      shift: components['schemas']['Vein'];
+      report: components['schemas']['Report'];
+    };
+    OpenShift: {
+      shift: components['schemas']['Vein'];
+      report: components['schemas']['Report'];
+      canRequest: boolean;
+      requested: boolean;
+    };
+    OpenShifts: {
+      timeZone: string;
+      shifts: components['schemas']['OpenShift'][];
+    };
+    MyListing: {
+      listing: components['schemas']['Listing'];
+      shift: components['schemas']['Vein'];
+      /** @description How many live requests it has */
+      requests: number;
+    };
+    MyRequest: {
+      request: components['schemas']['TradeRequest'];
+      shift: components['schemas']['Vein'];
+    };
+    MyTrades: {
+      timeZone: string;
+      listings: components['schemas']['MyListing'][];
+      requests: components['schemas']['MyRequest'][];
+    };
+    Notification: {
+      /** Format: uuid */
+      id: string;
+      /** @enum {string} */
+      kind:
+        | 'roster.published'
+        | 'trade.requested'
+        | 'trade.withdrawn'
+        | 'trade.picked'
+        | 'trade.approved'
+        | 'trade.rejected'
+        | 'trade.declined'
+        | 'trade.cancelled'
+        | 'trade.expired'
+        | 'trade.fyi'
+        | 'shift.reassigned'
+        | 'shift.flagged'
+        | 'trade.reminder'
+        | 'digest.daily';
+      /** Format: date-time */
+      createdAt: string;
+      read: boolean;
+      roster?: {
+        /** Format: uuid */
+        id: string;
+        /** Format: uuid */
+        unitId: string;
+        unitName: string;
+        month: string;
+      };
+      /**
+       * Format: uuid
+       * @description The shift a trade notice is about; absent once the shift is removed
+       */
+      shiftId?: string;
+      /** @description How many listings a digest names (AC-49); absent for other kinds */
+      count?: number;
+    };
+    AuditEvents: {
+      events: components['schemas']['AuditEvent'][];
+      /** @description Older events follow: ?before= the last one's ID reads them */
+      more: boolean;
+    };
+    AuditEvent: {
+      /** Format: uuid */
+      id: string;
+      /** Format: date-time */
+      at: string;
+      actor: {
+        /** @enum {string} */
+        kind: 'person' | 'operator' | 'system';
+        /** @description The actor's name as it was when they acted */
+        name: string;
+      };
+      action: string;
+      target: {
+        type: string;
+        /** Format: uuid */
+        id?: string;
+        label: string;
+      };
+      /** Format: uuid */
+      unitId?: string;
+      unitName?: string;
+      before: {
+        [key: string]: string;
+      };
+      after: {
+        [key: string]: string;
+      };
+    };
+    Digest: {
+      subscribed: boolean;
+      sendAt: string;
+    };
+    SetDigest: {
+      subscribed: boolean;
+      /** @description Required to opt in or change the time; ignored when opting out. */
+      sendAt?: string;
+    };
+    Notifications: {
+      unread: number;
+      notices: components['schemas']['Notification'][];
+    };
+    ReadNotifications: {
+      ids: string[];
+    };
+    RosterImport: {
+      /**
+       * Format: byte
+       * @description The .xlsx file, in base64
+       */
+      file: string;
+      /** @description false previews what the file would do */
+      apply: boolean;
+      /** @description The revision the preview answered; 0 for a month with no roster */
+      revision: number;
+      /** @description The planFingerprint the preview answered; required when apply is true (400 bad_request without it), 409 roster_stale when the plan is no longer that one */
+      planFingerprint?: string;
+    };
+    ImportedShift: {
+      /** Format: date */
+      date: string;
+      /** Format: uuid */
+      shiftTypeId: string;
+      /** Format: uuid */
+      holderId?: string;
+      /** Format: date-time */
+      startsAt: string;
+      /** Format: date-time */
+      endsAt: string;
+    };
+    RosterProblem: {
+      line: number;
+      /** @description A for the staff ID, a day's column, or empty for the whole row */
+      column: string;
+      day?: number;
+      /** @enum {string} */
+      code:
+        | 'staff_id_invalid'
+        | 'staff_id_missing'
+        | 'staff_id_repeated'
+        | 'staff_id_unknown'
+        | 'holder_inactive'
+        | 'not_member'
+        | 'cell_outside_template'
+        | 'day_outside_month'
+        | 'too_many_codes'
+        | 'code_unknown'
+        | 'shift_overlap';
+    };
+    RosterImportResult: {
+      applied: boolean;
+      status: components['schemas']['RosterStatus'];
+      revision: number;
+      addedCount: number;
+      removedCount: number;
+      kept: number;
+      added: components['schemas']['ImportedShift'][];
+      removed: components['schemas']['ImportedShift'][];
+      problemCount: number;
+      problems: components['schemas']['RosterProblem'][];
+      conflictCount: number;
+      /** @description Traded shifts and vacancies the file would change, which stay as they are (AC-16) */
+      conflicts: components['schemas']['Shift'][];
+      /** @description Names the plan this answer shows: every shift added and removed and every problem. Send it back with apply to save exactly this plan. */
+      planFingerprint: string;
+    };
+    RosterTemplate: {
+      /** @description The name to save the file as, such as "Ward 5A 2026-11.xlsx" */
+      fileName: string;
+      /**
+       * Format: byte
+       * @description The .xlsx file, in base64
+       */
+      file: string;
     };
     StartLineLink: {
       /** @description Must be true: the person agreed to link LINE. */
@@ -474,6 +2121,28 @@ export interface operations {
       422: components['responses']['Error'];
     };
   };
+  listAssignments: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The assignments */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ListedAssignment'][];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+    };
+  };
   assignRole: {
     parameters: {
       query?: never;
@@ -529,6 +2198,221 @@ export interface operations {
       409: components['responses']['Error'];
     };
   };
+  listPeople: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The people */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PersonDetail'][];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+    };
+  };
+  addMembership: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['NewMembership'];
+      };
+    };
+    responses: {
+      /** @description The person */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PersonDetail'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+    };
+  };
+  removeMembership: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        unitId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The person */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PersonDetail'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+    };
+  };
+  setPersonActive: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetActive'];
+      };
+    };
+    responses: {
+      /** @description The person */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PersonDetail'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+    };
+  };
+  getPersonData: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The person's data */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PersonalData'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+    };
+  };
+  erasePerson: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The person, erased */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PersonDetail'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+    };
+  };
+  getMyData: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Your data */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PersonalData'];
+        };
+      };
+      401: components['responses']['Error'];
+    };
+  };
+  importPeople: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ImportPeople'];
+      };
+    };
+    responses: {
+      /** @description What the import did */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ImportResult'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
   invitePerson: {
     parameters: {
       query?: never;
@@ -553,6 +2437,1368 @@ export interface operations {
       403: components['responses']['Error'];
       404: components['responses']['Error'];
       409: components['responses']['Error'];
+    };
+  };
+  listUnits: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The units */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Unit'][];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+    };
+  };
+  createUnit: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['NewUnit'];
+      };
+    };
+    responses: {
+      /** @description The unit */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Unit'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  updateUnit: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['UnitChange'];
+      };
+    };
+    responses: {
+      /** @description The unit */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Unit'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  listTracks: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The tracks */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Track'][];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+    };
+  };
+  createTrack: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['NewTrack'];
+      };
+    };
+    responses: {
+      /** @description The track */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Track'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  listShiftTypes: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The shift types */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ShiftType'][];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+    };
+  };
+  createShiftType: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ShiftType'];
+      };
+    };
+    responses: {
+      /** @description The shift type */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ShiftType'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  updateShiftType: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ShiftType'];
+      };
+    };
+    responses: {
+      /** @description The shift type */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ShiftType'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  getSettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The settings */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Settings'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+    };
+  };
+  updateSettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SettingsChange'];
+      };
+    };
+    responses: {
+      /** @description The settings */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Settings'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  connectLine: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['LineConnect'];
+      };
+    };
+    responses: {
+      /** @description The settings */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Settings'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  disconnectLine: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Disconnected, or never connected */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+    };
+  };
+  getSetup: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The checklist */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Setup'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+    };
+  };
+  markSetupStep: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        step: components['schemas']['SetupStepName'];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['StepChange'];
+      };
+    };
+    responses: {
+      /** @description The checklist */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Setup'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      413: components['responses']['Error'];
+    };
+  };
+  getRules: {
+    parameters: {
+      query: {
+        trackId: string;
+        unitId?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The rules */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RuleSettings'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+    };
+  };
+  setRuleDefaults: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        trackId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RuleDefaults'];
+      };
+    };
+    responses: {
+      /** @description The rules at the root */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RuleSettings'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  setRule: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        trackId: string;
+        unitId: string;
+        rule: components['schemas']['RuleName'];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RuleChange'];
+      };
+    };
+    responses: {
+      /** @description The rules at the unit */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RuleSettings'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  clearRule: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        trackId: string;
+        unitId: string;
+        rule: components['schemas']['RuleName'];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The rules at the unit */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RuleSettings'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+    };
+  };
+  getRoster: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        month: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The roster */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Roster'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  addShift: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        month: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ShiftChange'];
+      };
+    };
+    responses: {
+      /** @description The shift */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Shift'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  importRoster: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        month: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RosterImport'];
+      };
+    };
+    responses: {
+      /** @description What the file does, or would do */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RosterImportResult'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  rosterTemplate: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        month: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The template */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RosterTemplate'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  exportRoster: {
+    parameters: {
+      query?: {
+        lang?: 'th' | 'en';
+      };
+      header?: never;
+      path: {
+        id: string;
+        month: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The export */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RosterTemplate'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  getShift: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The shift */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['VeinDetail'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+    };
+  };
+  changeShift: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ShiftChange'];
+      };
+    };
+    responses: {
+      /** @description The shift */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Shift'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  removeShift: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Removed */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+    };
+  };
+  publishRoster: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PublishRoster'];
+      };
+    };
+    responses: {
+      /** @description The published roster */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PublishedRoster'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+    };
+  };
+  getTrade: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The trade panel */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Trade'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+    };
+  };
+  releaseShift: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['Release'];
+      };
+    };
+    responses: {
+      /** @description The listing */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Listing'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  cancelListing: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The cancelled listing */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Listing'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+    };
+  };
+  requestListing: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The request and the caller's results */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MadeRequest'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+    };
+  };
+  pickRequest: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['Pick'];
+      };
+    };
+    responses: {
+      /** @description The pending listing and the picked request's results */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Picked'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+    };
+  };
+  withdrawRequest: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The withdrawn request */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['TradeRequest'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+    };
+  };
+  listApprovals: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The queue */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Approvals'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+    };
+  };
+  getDecision: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The decision */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Decision'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+    };
+  };
+  approveListing: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['Approve'];
+      };
+    };
+    responses: {
+      /** @description The approved listing and its results */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Picked'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  rejectListing: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['Reject'];
+      };
+    };
+    responses: {
+      /** @description The listing, open again */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Listing'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  postVacancy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['NewVacancy'];
+      };
+    };
+    responses: {
+      /** @description The vacancy and its listing */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PostedVacancy'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  listCandidates: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The candidates */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Candidates'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+    };
+  };
+  reassignShift: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['Reassign'];
+      };
+    };
+    responses: {
+      /** @description The reassigned shift and its results */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Reassigned'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      409: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  listMyShifts: {
+    parameters: {
+      query: {
+        from: string;
+        to: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The shifts */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Veins'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  listOpenShifts: {
+    parameters: {
+      query: {
+        from: string;
+        to: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Open for me */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['OpenShifts'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  listMyTrades: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The caller's trades */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MyTrades'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+    };
+  };
+  listUnitShifts: {
+    parameters: {
+      query: {
+        date: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The shifts */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Veins'];
+        };
+      };
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  listNotifications: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The notices */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Notifications'];
+        };
+      };
+      401: components['responses']['Error'];
+    };
+  };
+  readNotifications: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ReadNotifications'];
+      };
+    };
+    responses: {
+      /** @description Marked */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      413: components['responses']['Error'];
+    };
+  };
+  getDigest: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The caller's digest */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Digest'];
+        };
+      };
+      401: components['responses']['Error'];
+    };
+  };
+  setDigest: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetDigest'];
+      };
+    };
+    responses: {
+      /** @description The caller's digest */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Digest'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      413: components['responses']['Error'];
+      422: components['responses']['Error'];
+    };
+  };
+  listAuditEvents: {
+    parameters: {
+      query?: {
+        unit?: string;
+        from?: string;
+        to?: string;
+        action?: string;
+        before?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of events */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AuditEvents'];
+        };
+      };
+      400: components['responses']['Error'];
+      401: components['responses']['Error'];
+      403: components['responses']['Error'];
+      404: components['responses']['Error'];
+      422: components['responses']['Error'];
     };
   };
   startLineLink: {

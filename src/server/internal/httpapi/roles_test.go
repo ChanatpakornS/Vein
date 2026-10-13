@@ -383,7 +383,7 @@ func TestAC58EveryRouteChecksAccess(t *testing.T) {
 	for _, rt := range routes {
 		path := strings.ReplaceAll(rt.path, "{id}", id)
 		var body any
-		if rt.method == http.MethodPost || rt.method == http.MethodPut {
+		if rt.method == http.MethodPost || rt.method == http.MethodPut || rt.method == http.MethodPatch {
 			body = map[string]any{}
 		}
 		if rt.access != public && rt.failTo == "" {

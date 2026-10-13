@@ -270,7 +270,7 @@ func Unassign(ctx context.Context, tx pgx.Tx, id string) (Assignment, error) {
 		if _, err := sp.Exec(ctx, `
 			SELECT p.id FROM persons p
 			WHERE p.id IN (SELECT person_id FROM role_assignments WHERE builtin_role = 'org_admin')
-			ORDER BY p.id FOR UPDATE`); err != nil {
+			ORDER BY p.id FOR NO KEY UPDATE`); err != nil {
 			return fmt.Errorf("lock Org Admins: %w", err)
 		}
 		if err := lockOrgAdminAssignments(ctx, sp); err != nil {
@@ -321,12 +321,16 @@ func Unassign(ctx context.Context, tx pgx.Tx, id string) (Assignment, error) {
 // removing or deactivating the last two Org Admins, the second waits for the
 // first, sees what it did, and is refused; and neither deadlocks the other,
 // because whoever holds the assignments' locks already holds every persons
-// row it needs.
+// row it needs. The persons rows are locked FOR NO KEY UPDATE, which still
+// excludes these locks and people.SetActive's, and lets through the
+// key-share lock that a foreign key to the person, such as a notice's,
+// takes: a trade action that holds a listing and tells the person
+// something never waits on a deactivation that waits for that listing.
 func CheckNotLastOrgAdmin(ctx context.Context, tx pgx.Tx, personID string) error {
 	if err := db.CheckID(personID); err != nil {
 		return fmt.Errorf("check last Org Admin: %w", err)
 	}
-	if _, err := tx.Exec(ctx, "SELECT id FROM persons WHERE id = $1 FOR UPDATE", personID); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT id FROM persons WHERE id = $1 FOR NO KEY UPDATE", personID); err != nil {
 		return fmt.Errorf("check last Org Admin: lock person: %w", err)
 	}
 	if err := lockOrgAdminAssignments(ctx, tx); err != nil {
@@ -382,6 +386,20 @@ func checkOthers(ctx context.Context, tx pgx.Tx, personID string) error {
 // not active, or not the organisation's, has none, as does an ID that is not
 // a UUID: it names no one, so it returns no grants and no error.
 func GrantsOf(ctx context.Context, tx pgx.Tx, personID string) (Grants, error) {
+	return grantsOf(ctx, tx, personID, true)
+}
+
+// AssignedGrantsOf returns the grants person personID's assignments give,
+// as GrantsOf does, whether or not they are active: what acting on an
+// inactive person must cover, as they keep their assignments until they
+// are erased.
+func AssignedGrantsOf(ctx context.Context, tx pgx.Tx, personID string) (Grants, error) {
+	return grantsOf(ctx, tx, personID, false)
+}
+
+// grantsOf returns person personID's grants, none if activeOnly and they
+// are not active.
+func grantsOf(ctx context.Context, tx pgx.Tx, personID string, activeOnly bool) (Grants, error) {
 	if err := db.CheckID(personID); err != nil {
 		return nil, nil
 	}
@@ -389,11 +407,11 @@ func GrantsOf(ctx context.Context, tx pgx.Tx, personID string) (Grants, error) {
 		SELECT ra.unit_id::text, coalesce(ra.builtin_role, ''),
 		       coalesce(array_agg(rp.permission) FILTER (WHERE rp.permission IS NOT NULL), '{}')
 		FROM role_assignments ra
-		JOIN persons p ON p.org_id = ra.org_id AND p.id = ra.person_id AND p.active
+		JOIN persons p ON p.org_id = ra.org_id AND p.id = ra.person_id AND (p.active OR NOT $2)
 		LEFT JOIN role_permissions rp ON rp.org_id = ra.org_id AND rp.role_id = ra.role_id
 		WHERE ra.person_id = $1
 		GROUP BY ra.id, ra.unit_id, ra.builtin_role
-		ORDER BY ra.id`, personID)
+		ORDER BY ra.id`, personID, activeOnly)
 	if err != nil {
 		return nil, fmt.Errorf("grants: %w", err)
 	}
@@ -415,6 +433,39 @@ func GrantsOf(ctx context.Context, tx pgx.Tx, personID string) (Grants, error) {
 		return nil, fmt.Errorf("grants: %w", err)
 	}
 	return grants, nil
+}
+
+// Listed is an assignment with its person's staff ID and name, as a list of
+// assignments shows it.
+type Listed struct {
+	Assignment
+	StaffID, PersonName string
+}
+
+// ListAssignments returns every assignment of the organisation tx is scoped
+// to, by unit, then the person's staff ID (AC-06). A transaction that no
+// organisation scopes sees none.
+func ListAssignments(ctx context.Context, tx pgx.Tx) ([]Listed, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT ra.id::text, ra.person_id::text, ra.unit_id::text, coalesce(ra.builtin_role, ''), coalesce(ra.role_id::text, ''),
+		       p.staff_id, p.name
+		FROM role_assignments ra
+		JOIN persons p ON p.org_id = ra.org_id AND p.id = ra.person_id
+		ORDER BY ra.unit_id, p.staff_id, ra.id`)
+	if err != nil {
+		return nil, fmt.Errorf("list assignments: %w", err)
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Listed, error) {
+		var l Listed
+		var builtin string
+		err := row.Scan(&l.ID, &l.PersonID, &l.UnitID, &builtin, &l.Role.CustomID, &l.StaffID, &l.PersonName)
+		l.Role.Builtin = BuiltinRole(builtin)
+		return l, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list assignments: %w", err)
+	}
+	return list, nil
 }
 
 // assignmentColumns are the columns scanAssignment reads, in its order.
@@ -453,4 +504,48 @@ func writeError(err error) error {
 		return fmt.Errorf("organisation: %w", db.ErrNotFound)
 	}
 	return err
+}
+
+// Holder is one assignment that gives a person a permission at a unit and
+// its subtree.
+type Holder struct {
+	PersonID string
+	UnitID   string
+	// OrgAdmin reports that the assignment is the built-in Org Admin role,
+	// which holds every permission and is where a decision goes when no
+	// one else can take it (AC-34).
+	OrgAdmin bool
+}
+
+// HoldersOf returns every assignment of an active person in the
+// organisation tx is scoped to whose role, built-in or custom, holds
+// permission p, by unit, then person, then whether it is Org Admin: who may
+// act on p where (AC-33). A permission no role holds has none.
+func HoldersOf(ctx context.Context, tx pgx.Tx, p Permission) ([]Holder, error) {
+	var builtins []string
+	for _, r := range BuiltinRoles {
+		if slices.Contains(builtinPermissions[r], p) {
+			builtins = append(builtins, string(r))
+		}
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT ra.person_id::text, ra.unit_id::text, coalesce(ra.builtin_role = 'org_admin', false)
+		FROM role_assignments ra
+		JOIN persons pe ON pe.org_id = ra.org_id AND pe.id = ra.person_id AND pe.active
+		WHERE ra.builtin_role = ANY ($1::text[])
+		   OR EXISTS (SELECT 1 FROM role_permissions rp
+		              WHERE rp.org_id = ra.org_id AND rp.role_id = ra.role_id AND rp.permission = $2)
+		ORDER BY ra.unit_id, ra.person_id, 3`, builtins, string(p))
+	if err != nil {
+		return nil, fmt.Errorf("holders of %s: %w", p, err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Holder, error) {
+		var h Holder
+		err := row.Scan(&h.PersonID, &h.UnitID, &h.OrgAdmin)
+		return h, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("holders of %s: %w", p, err)
+	}
+	return out, nil
 }

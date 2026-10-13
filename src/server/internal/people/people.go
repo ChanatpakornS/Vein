@@ -27,6 +27,9 @@ type Person struct {
 	// rank of every track is at eligibility.LowestRankLevel.
 	RankLevel int
 	Active    bool
+	// Erased reports that the person's data was erased (AC-61): their name
+	// and staff ID are anonymous, and they stay inactive.
+	Erased bool
 	// HomeUnitID is the person's one home unit.
 	HomeUnitID string
 	// SecondaryUnitIDs are the person's other units, ordered by ID, or nil if
@@ -83,6 +86,9 @@ var (
 	// ErrAlreadyMember reports a unit the person is already a member of, as
 	// their home unit or a secondary one.
 	ErrAlreadyMember = errors.New("the person is already a member of this unit")
+	// ErrErased reports a person whose data was erased (AC-61), who stays
+	// inactive.
+	ErrErased = errors.New("the person's data was erased")
 )
 
 // errEmptyName is the error for a name with no visible character: a missing
@@ -123,6 +129,25 @@ func CleanStaffID(staffID string) (string, error) {
 		}
 	}
 	return staffID, nil
+}
+
+// StaffIDKey returns the form in which two staff IDs are compared: staffID
+// with the ASCII letters A to Z lowered and every other character as it is,
+// so that N001 and n001 are one person (AC-05) and sign in alike (AC-09).
+// It matches persons.staff_id_key, lower(staff_id COLLATE "C"), from
+// migration 0011, which is unique within an organisation.
+//
+// Callers pass the staff ID CleanStaffID returns. StaffIDKey works on bytes,
+// lowering A to Z and keeping every other byte, so a string that is not
+// valid UTF-8 keeps its bytes too and two different ones never share a key.
+func StaffIDKey(staffID string) string {
+	b := []byte(staffID)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
 }
 
 // Create adds a person with their home membership to the organisation tx is
@@ -299,7 +324,7 @@ func Get(ctx context.Context, tx pgx.Tx, id string) (Person, error) {
 func get(ctx context.Context, tx pgx.Tx, id string) (Person, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT p.id::text, p.staff_id, p.name, p.track_id::text, p.rank_id::text, r.level, p.active,
-		       m.unit_id::text, m.is_home
+		       p.erased_at IS NOT NULL, m.unit_id::text, m.is_home
 		FROM persons p
 		JOIN ranks r ON r.org_id = p.org_id AND r.track_id = p.track_id AND r.id = p.rank_id
 		LEFT JOIN memberships m ON m.org_id = p.org_id AND m.person_id = p.id
@@ -315,7 +340,7 @@ func get(ctx context.Context, tx pgx.Tx, id string) (Person, error) {
 	for rows.Next() {
 		var unitID *string
 		var home *bool
-		if err := rows.Scan(&p.ID, &p.StaffID, &p.Name, &p.TrackID, &p.RankID, &p.RankLevel, &p.Active, &unitID, &home); err != nil {
+		if err := rows.Scan(&p.ID, &p.StaffID, &p.Name, &p.TrackID, &p.RankID, &p.RankLevel, &p.Active, &p.Erased, &unitID, &home); err != nil {
 			return Person{}, fmt.Errorf("get person %q: %w", id, err)
 		}
 		found = true
@@ -345,7 +370,7 @@ func get(ctx context.Context, tx pgx.Tx, id string) (Person, error) {
 // the check and the schema came to disagree.
 func writeError(err error) error {
 	switch {
-	case db.ConstraintViolated(err, "persons_staff_id_unique"):
+	case db.ConstraintViolated(err, "persons_staff_id_unique"), db.ConstraintViolated(err, "persons_staff_id_key_unique"):
 		return ErrDuplicateStaffID
 	case db.ConstraintViolated(err, "persons_rank_in_track"):
 		return ErrRankNotInTrack

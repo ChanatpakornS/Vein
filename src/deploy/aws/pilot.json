@@ -1,0 +1,518 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Vein Stage 1 pilot in AWS Asia Pacific (Thailand), ap-southeast-7: one server, PostgreSQL 17, and an encrypted bucket for nightly dumps. Every store of an organisation's data is in this stack, in this region (AC-62). Plan 6, Task 7; apply with deploy-stack.sh.",
+  "Parameters": {
+    "VpcId": {
+      "Type": "AWS::EC2::VPC::Id",
+      "Description": "The VPC: the region's default VPC is enough for the pilot."
+    },
+    "ServerSubnetId": {
+      "Type": "AWS::EC2::Subnet::Id",
+      "Description": "A public subnet of the VPC, for the server."
+    },
+    "DatabaseSubnetIds": {
+      "Type": "List<AWS::EC2::Subnet::Id>",
+      "Description": "Two or more subnets of the VPC in different zones, for the database."
+    },
+    "ServerImageId": {
+      "Type": "AWS::EC2::Image::Id",
+      "Description": "Amazon Linux 2023 for arm64: an image ID looked up once in ap-southeast-7 and passed on every deploy (README, Hosting). A new ID replaces the server and its disk."
+    },
+    "ServerInstanceType": {
+      "Type": "String",
+      "Default": "t4g.small",
+      "Description": "The server: arm64, to match ServerImageId and the arm64 release."
+    },
+    "DatabaseInstanceClass": {
+      "Type": "String",
+      "Default": "db.t4g.micro"
+    },
+    "DatabaseEngineVersion": {
+      "Type": "String",
+      "Default": "17.10",
+      "AllowedPattern": "^17\\.[0-9]+$",
+      "Description": "PostgreSQL 17's minor version; aws rds describe-db-engine-versions --engine postgres --region ap-southeast-7 lists the region's. RDS does not upgrade it by itself: a minor upgrade is a deliberate redeploy with a new value (README, Hosting)."
+    },
+    "DatabaseStorageGiB": {
+      "Type": "Number",
+      "Default": 20,
+      "MinValue": 20,
+      "MaxValue": 200
+    },
+    "DatabaseBackupDays": {
+      "Type": "Number",
+      "Default": 14,
+      "MinValue": 7,
+      "MaxValue": 35,
+      "Description": "How many days of point-in-time recovery the database keeps (open question: backup retention)."
+    },
+    "DumpRetentionDays": {
+      "Type": "Number",
+      "Default": 35,
+      "MinValue": 7,
+      "MaxValue": 400,
+      "Description": "How many days the bucket keeps each nightly dump (open question: backup retention)."
+    }
+  },
+  "Rules": {
+    "OnlyInThailand": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Equals": [
+              {
+                "Ref": "AWS::Region"
+              },
+              "ap-southeast-7"
+            ]
+          },
+          "AssertDescription": "AC-62: Vein's data is stored only in ap-southeast-7, Bangkok."
+        }
+      ]
+    }
+  },
+  "Resources": {
+    "ServerSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "vein-api: HTTPS, and HTTP for certificate challenges; no SSH (Session Manager instead)",
+        "VpcId": {
+          "Ref": "VpcId"
+        },
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "0.0.0.0/0"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIpv6": "::/0"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "0.0.0.0/0"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIpv6": "::/0"
+          }
+        ]
+      }
+    },
+    "DatabaseSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "PostgreSQL, from the server only",
+        "VpcId": {
+          "Ref": "VpcId"
+        },
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 5432,
+            "ToPort": 5432,
+            "SourceSecurityGroupId": {
+              "Fn::GetAtt": [
+                "ServerSecurityGroup",
+                "GroupId"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "OwnerPassword": {
+      "Type": "AWS::SecretsManager::Secret",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "Description": "vein_owner's password, for /etc/vein/owner.pgpass",
+        "GenerateSecretString": {
+          "PasswordLength": 40,
+          "ExcludePunctuation": true
+        }
+      }
+    },
+    "AppPassword": {
+      "Type": "AWS::SecretsManager::Secret",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "Description": "vein_app's password, for /etc/vein/app.pgpass",
+        "GenerateSecretString": {
+          "PasswordLength": 40,
+          "ExcludePunctuation": true
+        }
+      }
+    },
+    "DumpBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          ]
+        },
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        },
+        "LifecycleConfiguration": {
+          "Rules": [
+            {
+              "Id": "expire-dumps",
+              "Status": "Enabled",
+              "ExpirationInDays": {
+                "Ref": "DumpRetentionDays"
+              },
+              "NoncurrentVersionExpiration": {
+                "NoncurrentDays": 7
+              },
+              "AbortIncompleteMultipartUpload": {
+                "DaysAfterInitiation": 1
+              }
+            }
+          ]
+        }
+      }
+    },
+    "DumpBucketPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": {
+          "Ref": "DumpBucket"
+        },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "TLSOnly",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "DumpBucket",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::Sub": "${DumpBucket.Arn}/*"
+                }
+              ],
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "DatabaseSubnetGroup": {
+      "Type": "AWS::RDS::DBSubnetGroup",
+      "Properties": {
+        "DBSubnetGroupDescription": "Vein's database",
+        "SubnetIds": {
+          "Ref": "DatabaseSubnetIds"
+        }
+      }
+    },
+    "Database": {
+      "Type": "AWS::RDS::DBInstance",
+      "DeletionPolicy": "Snapshot",
+      "UpdateReplacePolicy": "Snapshot",
+      "Properties": {
+        "Engine": "postgres",
+        "EngineVersion": {
+          "Ref": "DatabaseEngineVersion"
+        },
+        "DBInstanceClass": {
+          "Ref": "DatabaseInstanceClass"
+        },
+        "AllocatedStorage": {
+          "Ref": "DatabaseStorageGiB"
+        },
+        "StorageType": "gp3",
+        "StorageEncrypted": true,
+        "MasterUsername": "vein_admin",
+        "ManageMasterUserPassword": true,
+        "DBSubnetGroupName": {
+          "Ref": "DatabaseSubnetGroup"
+        },
+        "VPCSecurityGroups": [
+          {
+            "Fn::GetAtt": [
+              "DatabaseSecurityGroup",
+              "GroupId"
+            ]
+          }
+        ],
+        "PubliclyAccessible": false,
+        "MultiAZ": false,
+        "BackupRetentionPeriod": {
+          "Ref": "DatabaseBackupDays"
+        },
+        "PreferredBackupWindow": "18:00-18:30",
+        "PreferredMaintenanceWindow": "sun:19:00-sun:19:30",
+        "AutoMinorVersionUpgrade": false,
+        "CopyTagsToSnapshot": true,
+        "DeletionProtection": true
+      }
+    },
+    "ServerRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+        ],
+        "Policies": [
+          {
+            "PolicyName": "vein-server",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "PutDumps",
+                  "Effect": "Allow",
+                  "Action": "s3:PutObject",
+                  "Resource": {
+                    "Fn::Sub": "${DumpBucket.Arn}/*"
+                  }
+                },
+                {
+                  "Sid": "ReadPasswords",
+                  "Effect": "Allow",
+                  "Action": "secretsmanager:GetSecretValue",
+                  "Resource": [
+                    {
+                      "Ref": "OwnerPassword"
+                    },
+                    {
+                      "Ref": "AppPassword"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "ServerInstanceProfile": {
+      "Type": "AWS::IAM::InstanceProfile",
+      "Properties": {
+        "Roles": [
+          {
+            "Ref": "ServerRole"
+          }
+        ]
+      }
+    },
+    "Server": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "ImageId": {
+          "Ref": "ServerImageId"
+        },
+        "InstanceType": {
+          "Ref": "ServerInstanceType"
+        },
+        "IamInstanceProfile": {
+          "Ref": "ServerInstanceProfile"
+        },
+        "SubnetId": {
+          "Ref": "ServerSubnetId"
+        },
+        "SecurityGroupIds": [
+          {
+            "Fn::GetAtt": [
+              "ServerSecurityGroup",
+              "GroupId"
+            ]
+          }
+        ],
+        "MetadataOptions": {
+          "HttpTokens": "required",
+          "HttpPutResponseHopLimit": 1
+        },
+        "BlockDeviceMappings": [
+          {
+            "DeviceName": "/dev/xvda",
+            "Ebs": {
+              "VolumeSize": 20,
+              "VolumeType": "gp3",
+              "Encrypted": true,
+              "DeleteOnTermination": true
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "vein-pilot"
+          }
+        ]
+      }
+    },
+    "ServerAddress": {
+      "Type": "AWS::EC2::EIP",
+      "Properties": {
+        "Domain": "vpc"
+      }
+    },
+    "ServerAddressAssociation": {
+      "Type": "AWS::EC2::EIPAssociation",
+      "Properties": {
+        "AllocationId": {
+          "Fn::GetAtt": [
+            "ServerAddress",
+            "AllocationId"
+          ]
+        },
+        "InstanceId": {
+          "Ref": "Server"
+        }
+      }
+    },
+    "ServerRecovery": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "AC-60: move the server to healthy hardware when AWS's own checks of its host fail",
+        "Namespace": "AWS/EC2",
+        "MetricName": "StatusCheckFailed_System",
+        "Dimensions": [
+          {
+            "Name": "InstanceId",
+            "Value": {
+              "Ref": "Server"
+            }
+          }
+        ],
+        "Statistic": "Maximum",
+        "Period": 60,
+        "EvaluationPeriods": 2,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "AlarmActions": [
+          {
+            "Fn::Sub": "arn:aws:automate:${AWS::Region}:ec2:recover"
+          }
+        ]
+      }
+    },
+    "ServerReboot": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "AC-60: reboot the server when its own operating system stops answering AWS's checks",
+        "Namespace": "AWS/EC2",
+        "MetricName": "StatusCheckFailed_Instance",
+        "Dimensions": [
+          {
+            "Name": "InstanceId",
+            "Value": {
+              "Ref": "Server"
+            }
+          }
+        ],
+        "Statistic": "Maximum",
+        "Period": 60,
+        "EvaluationPeriods": 3,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "AlarmActions": [
+          {
+            "Fn::Sub": "arn:aws:automate:${AWS::Region}:ec2:reboot"
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "ServerAddress": {
+      "Description": "Point *.<base domain> here (an A record)",
+      "Value": {
+        "Ref": "ServerAddress"
+      }
+    },
+    "ServerInstanceId": {
+      "Description": "For Session Manager: aws ssm start-session --target <id>",
+      "Value": {
+        "Ref": "Server"
+      }
+    },
+    "DatabaseHost": {
+      "Value": {
+        "Fn::GetAtt": [
+          "Database",
+          "Endpoint.Address"
+        ]
+      }
+    },
+    "DatabaseAdminSecret": {
+      "Description": "vein_admin's password, kept by RDS; an operator reads it with their own credentials to run sql/roles.sql. The server's role cannot.",
+      "Value": {
+        "Fn::GetAtt": [
+          "Database",
+          "MasterUserSecret.SecretArn"
+        ]
+      }
+    },
+    "OwnerPasswordSecret": {
+      "Value": {
+        "Ref": "OwnerPassword"
+      }
+    },
+    "AppPasswordSecret": {
+      "Value": {
+        "Ref": "AppPassword"
+      }
+    },
+    "DumpBucket": {
+      "Description": "VEIN_BACKUP_BUCKET for upload-backup.sh",
+      "Value": {
+        "Ref": "DumpBucket"
+      }
+    }
+  }
+}

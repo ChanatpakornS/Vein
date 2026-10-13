@@ -2,9 +2,9 @@
 
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useStartLineLink } from '../api/queries';
+import { useSession, useStartLineLink } from '../api/queries';
 import { browser } from '../browser';
 import { ErrorMessage } from '../components/ErrorMessage';
 
@@ -19,14 +19,21 @@ function isResult(value: string | null): value is Result {
 
 // LinkLineScreen asks the person to link LINE, which needs their explicit
 // consent: the button works only once they tick the box (AC-09). They may
-// skip it for now. When LINE sends them back, it says how it went. It reads
-// the query string, so its page wraps it in <Suspense>.
+// skip it for now. When LINE sends them back, it says how it went; the
+// address alone cannot say LINE is linked when the session says it is not.
+// Once linking starts the button stays disabled, so a second tap cannot
+// start a second link. It reads the query string, so its page wraps it in
+// <Suspense>.
 export function LinkLineScreen() {
   const { t } = useTranslation();
-  const result = useSearchParams().get('result');
+  const asked = useSearchParams().get('result');
+  const session = useSession();
   const start = useStartLineLink();
   const [consent, setConsent] = useState(false);
+  const starting = useRef(false);
   const consentId = useId();
+  const result: string | null =
+    asked === 'linked' && session.data?.lineLinked === false ? 'failed' : asked;
   return (
     <section className="flex flex-col gap-4">
       <h1 className="text-xl font-semibold">{t('linkLine.title')}</h1>
@@ -62,12 +69,19 @@ export function LinkLineScreen() {
           <ErrorMessage error={start.error} />
           <button
             type="button"
-            disabled={!consent || start.isPending}
+            disabled={!consent || start.isPending || start.isSuccess}
             className="rounded bg-green-700 px-4 py-2 text-white disabled:opacity-50"
             onClick={() => {
+              if (starting.current) {
+                return;
+              }
+              starting.current = true;
               start.mutate(undefined, {
                 onSuccess: ({ authorizeUrl }) => {
                   browser.assign(authorizeUrl);
+                },
+                onError: () => {
+                  starting.current = false;
                 },
               });
             }}

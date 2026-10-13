@@ -25,7 +25,7 @@ Target environment: Linux, macOS, or WSL.
 | `docs/plans/` | Roadmaps and implementation plans |
 | `docs/ticket/` | One file per ticket, `VEIN-001` onward |
 | `docs/index.md` | The documentation protocol itself |
-| `src/` | Project source code |
+| `src/` | Project source code; `src/deploy/README.md` says how it is checked, built and run |
 
 ## Capabilities layer
 

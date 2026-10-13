@@ -26,13 +26,17 @@ void i18n.use(initReactI18next).init({
 // this browser lets it: LINE's in-app browser and Safari may refuse
 // storage, and the switch must work there all the same.
 export function setLanguage(language: Language): void {
-  void i18n.changeLanguage(language);
-  document.documentElement.lang = language;
+  switchTo(language);
   try {
     localStorage.setItem(storageKey, language);
   } catch {
     // Storage is blocked; the choice lasts until the page is left.
   }
+}
+
+function switchTo(language: Language): void {
+  void i18n.changeLanguage(language);
+  document.documentElement.lang = language;
 }
 
 // storedLanguage is the language kept in this browser, or null if none is
@@ -49,6 +53,15 @@ function storedLanguage(): string | null {
 export function applyStoredLanguage(): void {
   if (storedLanguage() === 'en') {
     setLanguage('en');
+  }
+}
+
+// applyDefaultLanguage switches to the organisation's default language
+// (AC-08) unless this browser has kept a choice of its own, and keeps
+// nothing, so a later change of the default reaches this browser too.
+export function applyDefaultLanguage(language: Language): void {
+  if (storedLanguage() === null && i18n.language !== language) {
+    switchTo(language);
   }
 }
 

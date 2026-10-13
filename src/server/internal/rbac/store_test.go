@@ -3,6 +3,7 @@ package rbac_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -207,6 +208,29 @@ func TestAC06AssignmentsGrantTheirPermissionsOverTheSubtree(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+
+	t.Run("AC-06/an inactive person's assignments still give their grants", func(t *testing.T) {
+		err := testdb.InOrgRolledBack(t, pool, s.org.ID, func(tx pgx.Tx) error {
+			active, err := rbac.GrantsOf(ctx, tx, s.ann.ID)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "UPDATE persons SET active = false WHERE id = $1", s.ann.ID); err != nil {
+				return err
+			}
+			g, err := rbac.AssignedGrantsOf(ctx, tx, s.ann.ID)
+			if err != nil {
+				return err
+			}
+			if len(active) == 0 || fmt.Sprint(g) != fmt.Sprint(active) {
+				t.Errorf("AssignedGrantsOf an inactive person = %+v, want %+v", g, active)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // AC-58: another organisation's people, units, roles and assignments read
@@ -392,7 +416,7 @@ func TestAnOrganisationKeepsAnOrgAdminAtItsRoot(t *testing.T) {
 		secondPID, firstPID := testdb.BackendPID(t, second), testdb.BackendPID(t, first)
 		done := make(chan error, 1)
 		go func() { _, err := rbac.Unassign(ctx, second, beeAdmin.ID); done <- err }()
-		testdb.WaitUntilBlockedBy(t, pool, secondPID, firstPID, done)
+		testdb.WaitUntilWaitingOn(t, pool, secondPID, firstPID, done) // see TestAC06CheckNotLastOrgAdmin
 		if err := first.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -449,6 +473,11 @@ func TestAC06AssignRefusesAnInactivePerson(t *testing.T) {
 	testdb.NoDatabaseError(t, err)
 }
 
+// The cases below where a second transaction waits for a first one wait
+// with testdb.WaitUntilWaitingOn. Tests of other packages change the shared
+// database's persons table in transactions they roll back; such a change
+// queued behind the first transaction's lock on the table makes the second
+// wait behind the change, so the first blocks it only through the change.
 func TestAC06CheckNotLastOrgAdmin(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
@@ -515,7 +544,7 @@ func TestAC06CheckNotLastOrgAdmin(t *testing.T) {
 		done := make(chan error, 1)
 		// The plain update waits on its own, before any check.
 		go func() { done <- deactivate(ctx, second, s.bee.ID) }()
-		testdb.WaitUntilBlockedBy(t, pool, secondPID, firstPID, done)
+		testdb.WaitUntilWaitingOn(t, pool, secondPID, firstPID, done)
 		if err := first.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -547,7 +576,7 @@ func TestAC06CheckNotLastOrgAdmin(t *testing.T) {
 		secondPID, firstPID := testdb.BackendPID(t, second), testdb.BackendPID(t, first)
 		done := make(chan error, 1)
 		go func() { _, err := rbac.Unassign(ctx, second, ann.ID); done <- err }()
-		testdb.WaitUntilBlockedBy(t, pool, secondPID, firstPID, done)
+		testdb.WaitUntilWaitingOn(t, pool, secondPID, firstPID, done)
 		if err := first.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -573,7 +602,7 @@ func TestAC06CheckNotLastOrgAdmin(t *testing.T) {
 		secondPID, firstPID := testdb.BackendPID(t, second), testdb.BackendPID(t, first)
 		done := make(chan error, 1)
 		go func() { _, err := rbac.Unassign(ctx, second, ann.ID); done <- err }()
-		testdb.WaitUntilBlockedBy(t, pool, secondPID, firstPID, done)
+		testdb.WaitUntilWaitingOn(t, pool, secondPID, firstPID, done)
 		if err := rbac.CheckNotLastOrgAdmin(ctx, first, s.bee.ID); err != nil {
 			t.Fatalf("CheckNotLastOrgAdmin = %v, want nil", err)
 		}
@@ -608,7 +637,7 @@ func TestAC06CheckNotLastOrgAdmin(t *testing.T) {
 		secondPID, firstPID := testdb.BackendPID(t, second), testdb.BackendPID(t, first)
 		done := make(chan error, 1)
 		go func() { done <- rbac.CheckNotLastOrgAdmin(ctx, second, s.bee.ID) }()
-		testdb.WaitUntilBlockedBy(t, pool, secondPID, firstPID, done)
+		testdb.WaitUntilWaitingOn(t, pool, secondPID, firstPID, done)
 		if err := first.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}

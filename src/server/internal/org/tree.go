@@ -3,8 +3,11 @@
 package org
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 )
 
 // Unit is one node of an organisation's tree: a hospital, department, ward or team.
@@ -192,4 +195,33 @@ func (t *Tree) CheckMove(id, newParentID string) error {
 		return fmt.Errorf("%w: %q under %q", ErrCycle, id, newParentID)
 	}
 	return nil
+}
+
+// Units returns every unit of the tree, depth first from the root, with the
+// children of each unit ordered by name, then by ID. A nil or zero Tree has
+// none.
+func (t *Tree) Units() []Unit {
+	if t == nil || t.rootID == "" {
+		return nil
+	}
+	children := make(map[string][]Unit, len(t.units))
+	for _, u := range t.units {
+		if u.ParentID != "" {
+			children[u.ParentID] = append(children[u.ParentID], u)
+		}
+	}
+	out := make([]Unit, 0, len(t.units))
+	var walk func(u Unit)
+	walk = func(u Unit) {
+		out = append(out, u)
+		kids := children[u.ID]
+		slices.SortFunc(kids, func(a, b Unit) int {
+			return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.ID, b.ID))
+		})
+		for _, k := range kids {
+			walk(k)
+		}
+	}
+	walk(t.units[t.rootID])
+	return out
 }

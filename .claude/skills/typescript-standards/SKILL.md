@@ -77,7 +77,7 @@ app built as a static export, which vein-api serves on the API's origin.
   without horizontal scrolling (AC-12).
 - Once a screen needs them: UI components come from shadcn/ui (Base UI),
   copied into `src/components/ui`, and only those a screen uses; list
-  filters, the calendar month and paging live in the URL, through nuqs.
+  filters, the calendar month and paging live in the URL, through `useQueryParams`.
 
 ## Tests
 

@@ -6,8 +6,11 @@ package testdb
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"sync"
 	"testing"
@@ -59,6 +62,45 @@ func Admin(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	migrated(t)
 	return open(t, db.Open, env("VEIN_TEST_ADMIN_URL", defaultAdminURL))
+}
+
+// Scratch returns a pool connected as the schema owner to a migrated database
+// of the test's own, named vein_scratch_ and 12 hex digits, which is dropped
+// when the test ends. A test that changes the schema, even in a transaction
+// it rolls back, uses it: on the shared database an ALTER TABLE holds its
+// table against every other test binary's reads until the transaction ends,
+// for as long as the shared table, which grows with every run, takes to
+// rewrite.
+func Scratch(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	ctx := context.Background()
+	admin := Admin(t)
+	suffix := make([]byte, 6)
+	if _, err := rand.Read(suffix); err != nil {
+		t.Fatal(err)
+	}
+	name := "vein_scratch_" + hex.EncodeToString(suffix)
+	// CREATE DATABASE takes no parameters; the name is random hex.
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatalf("create scratch database: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); err != nil {
+			t.Errorf("drop scratch database %s: %v", name, err)
+		}
+	})
+	u, err := url.Parse(env("VEIN_TEST_ADMIN_URL", defaultAdminURL))
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		t.Fatal("a scratch database needs VEIN_TEST_ADMIN_URL as a postgres:// URL")
+	}
+	u.Path = "/" + name
+	// Registered after the drop, so the pool closes before the database is
+	// dropped.
+	pool := open(t, db.Open, u.String())
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatalf("migrate scratch database: %v", err)
+	}
+	return pool
 }
 
 // InOrg runs fn with db.InOrg and fails the test if it returns an error.
@@ -160,6 +202,27 @@ func WaitUntilBlockedBy(t *testing.T, pool Querier, pid, holder int32, done <-ch
 	t.Helper()
 	waitUntil(t, pool, done, fmt.Sprintf("a lock backend %d holds", holder),
 		"SELECT $2::int4 = ANY (pg_blocking_pids($1))", pid, holder)
+}
+
+// WaitUntilWaitingOn returns once backend pid cannot go on until backend
+// holder ends: holder blocks pid, or blocks a backend that blocks pid, and so
+// on, as pg_blocking_pids reports. It fails the test as WaitUntilBlockedBy
+// does.
+//
+// Use it where tests in other packages may queue for a lock on the same
+// table between pid and holder: tests share one database, and a schema
+// change queued behind holder makes pid wait behind the schema change, so
+// holder blocks pid only through it. pid still cannot finish before holder
+// ends, which is what a test that then ends holder relies on.
+func WaitUntilWaitingOn(t *testing.T, pool Querier, pid, holder int32, done <-chan error) {
+	t.Helper()
+	waitUntil(t, pool, done, fmt.Sprintf("backend %d, directly or through other backends", holder), `
+		WITH RECURSIVE blockers (pid) AS (
+		    SELECT unnest(pg_blocking_pids($1::int4))
+		    UNION
+		    SELECT unnest(pg_blocking_pids(b.pid)) FROM blockers b
+		)
+		SELECT EXISTS (SELECT 1 FROM blockers WHERE pid = $2::int4)`, pid, holder)
 }
 
 // waitUntil polls query, which reports whether a backend waits for what, on

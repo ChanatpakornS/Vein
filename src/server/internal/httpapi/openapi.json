@@ -113,6 +113,17 @@
       }
     },
     "/role-assignments": {
+      "get": {
+        "operationId": "listAssignments",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "roles.manage",
+        "summary": "The assignments at the units where the caller holds roles.manage, by unit, then staff ID (AC-06)",
+        "responses": {
+          "200": { "description": "The assignments", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/ListedAssignment" } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      },
       "post": {
         "operationId": "assignRole",
         "x-vein-access": "permitted",
@@ -147,6 +158,136 @@
         }
       }
     },
+    "/people": {
+      "get": {
+        "operationId": "listPeople",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "people.manage",
+        "summary": "The people at home in units where the caller holds people.manage, by staff ID (AC-05)",
+        "responses": {
+          "200": { "description": "The people", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/PersonDetail" } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/people/{id}/memberships": {
+      "post": {
+        "operationId": "addMembership",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "people.manage",
+        "summary": "Give a person a secondary unit (AC-05); needs people.manage at their home unit and at the unit",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NewMembership" } } } },
+        "responses": {
+          "200": { "description": "The person", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PersonDetail" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/people/{id}/memberships/{unitId}": {
+      "delete": {
+        "operationId": "removeMembership",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "people.manage",
+        "summary": "End a secondary membership (AC-05); needs people.manage at the person's home unit and at the unit. The home unit cannot be removed (409 home_membership). Takes no body.",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "unitId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "The person", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PersonDetail" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/people/{id}/active": {
+      "put": {
+        "operationId": "setPersonActive",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "people.manage",
+        "summary": "Deactivate or reactivate a person (AC-05); needs people.manage at their home unit and every permission of each of their roles at its unit (AC-06), for a reactivation those of the roles they get back. Setting the state they already have changes nothing. Deactivating ends their sessions; the last Org Admin cannot be deactivated (409 last_org_admin), and a person whose data was erased is not reactivated (409 person_erased).",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SetActive" } } } },
+        "responses": {
+          "200": { "description": "The person", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PersonDetail" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/people/{id}/data": {
+      "get": {
+        "operationId": "getPersonData",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "people.manage",
+        "summary": "Everything Vein holds about a person (AC-61), to hand them when they ask: their row, units, roles, LINE link, digest, shifts, listings, requests, the trade decisions they took, gave or took a shift in, notices, and the audit events they made or that are about them; never a password's hash, a code or a session. A deactivated person cannot sign in to getMyData, so until they are erased this is the only way they get their data. Needs people.manage at their home unit, and cover of every role they are assigned, active or not (AC-06) (403 forbidden); a person who is not the organisation's answers 404 not_found. Records person.data_exported.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "The person's data", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PersonalData" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/people/{id}/erase": {
+      "post": {
+        "operationId": "erasePerson",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "people.manage",
+        "summary": "Erase a person's data (AC-61): delete their password and codes, sessions, LINE link, digest, roles and notices, clear the reasons they wrote on their listings, replace those they wrote deciding a trade with (erased), and anonymise their name and staff ID, so rosters and trades keep their shape; the audit log keeps the names it holds, and records person.erased. Needs people.manage at their home unit, and cover of every role they are assigned, though they are inactive (AC-06) (403 forbidden). An active person answers 409 person_active: deactivate them first. Erasing a person erased before answers 200 with the person, changes nothing and records no event.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "The person, erased", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PersonDetail" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/my-data": {
+      "get": {
+        "operationId": "getMyData",
+        "x-vein-access": "member",
+        "summary": "Everything Vein holds about the signed-in person (AC-61), as getPersonData answers it, for them to download. A deactivated person cannot sign in: they get their data through someone who manages people (getPersonData) until they are erased.",
+        "responses": {
+          "200": { "description": "Your data", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PersonalData" } } } },
+          "401": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/people/import": {
+      "post": {
+        "operationId": "importPeople",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "people.manage",
+        "summary": "Import a staff list (AC-05): the first sheet of an .xlsx file, a header row, then staff ID, name, track, rank and home unit in columns A to E, at most 5,000 people. Each row creates or updates one person, matched by staff ID ignoring the case of A to Z, with exactly one home membership; an update keeps the stored staff ID, and an import never changes whether a person is active. A list with any problem imports nothing and answers 422 import_invalid with params.problems (the first 200, each an ImportProblem) and params.count; an unreadable file answers 422 import_unreadable, an empty one import_empty, one of more than 5,000 people import_too_large. Needs people.manage at the home unit of everyone it creates or changes, before and after (403 otherwise, AC-06). A staff ID another request took first answers 409 staff_id_taken. The body may be up to 4 MiB.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ImportPeople" } } } },
+        "responses": {
+          "200": { "description": "What the import did", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ImportResult" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/people/{id}/invite": {
       "post": {
         "operationId": "invitePerson",
@@ -160,6 +301,819 @@
           "403": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/units": {
+      "get": {
+        "operationId": "listUnits",
+        "x-vein-access": "member",
+        "summary": "The unit tree, depth first from the root, children by name (AC-01)",
+        "responses": {
+          "200": { "description": "The units", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Unit" } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "post": {
+        "operationId": "createUnit",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Add a unit under a parent, at any depth (AC-01); needs org.manage at the parent",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NewUnit" } } } },
+        "responses": {
+          "201": { "description": "The unit", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Unit" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/units/{id}": {
+      "patch": {
+        "operationId": "updateUnit",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Rename a unit, move it with its subtree, or mark or unmark it as a trading boundary (AC-01, AC-02); needs org.manage at the unit and, to move it, at its old parent and the new one. The changes apply together, so a new name need only be free under the parent the unit ends up under. The root cannot move and is always a boundary (409). A change that changes nothing neither counts a revision nor records an audit event.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnitChange" } } } },
+        "responses": {
+          "200": { "description": "The unit", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Unit" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/tracks": {
+      "get": {
+        "operationId": "listTracks",
+        "x-vein-access": "member",
+        "summary": "The tracks by name, each with its ranks from the lowest (AC-03)",
+        "responses": {
+          "200": { "description": "The tracks", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Track" } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "post": {
+        "operationId": "createTrack",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Add a track with its ranks, lowest first (AC-03); needs org.manage at the root",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NewTrack" } } } },
+        "responses": {
+          "201": { "description": "The track", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Track" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/shift-types": {
+      "get": {
+        "operationId": "listShiftTypes",
+        "x-vein-access": "member",
+        "summary": "The shift types, by code (AC-04)",
+        "responses": {
+          "200": { "description": "The shift types", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/ShiftType" } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "post": {
+        "operationId": "createShiftType",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Add a shift type (AC-04); needs org.manage at its unit, or at the root when it has none. A code is unique per track and unit.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ShiftType" } } } },
+        "responses": {
+          "201": { "description": "The shift type", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ShiftType" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/shift-types/{id}": {
+      "put": {
+        "operationId": "updateShiftType",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Change every field of a shift type (AC-04); omitting unitId makes it organisation-wide; needs org.manage where it applies and where it will apply",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ShiftType" } } } },
+        "responses": {
+          "200": { "description": "The shift type", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ShiftType" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/settings": {
+      "get": {
+        "operationId": "getSettings",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "The organisation's settings (AC-08); needs org.manage at the root",
+        "responses": {
+          "200": { "description": "The settings", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Settings" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "put": {
+        "operationId": "updateSettings",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Set the trade cutoff (1 to 720 hours) and the default language (AC-08); needs org.manage at the root",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SettingsChange" } } } },
+        "responses": {
+          "200": { "description": "The settings", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Settings" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/settings/line": {
+      "put": {
+        "operationId": "connectLine",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Connect the organisation's LINE Official Account (AC-08): its LINE Login channel, which linking uses from then on, and its Messaging API channel access token. The secret and token are never answered or audited. Needs org.manage at the root.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LineConnect" } } } },
+        "responses": {
+          "200": { "description": "The settings", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Settings" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectLine",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Disconnect the organisation's LINE Official Account; needs org.manage at the root. Takes no body.",
+        "responses": {
+          "204": { "description": "Disconnected, or never connected" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/setup": {
+      "get": {
+        "operationId": "getSetup",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "The setup checklist, each step in order with its completion state (AC-07); needs org.manage at the root",
+        "responses": {
+          "200": { "description": "The checklist", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Setup" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/setup/steps/{step}": {
+      "put": {
+        "operationId": "markSetupStep",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Mark a step of the setup checklist done, or reopen it (AC-07); needs org.manage at the root. An unknown step answers 404.",
+        "parameters": [{ "name": "step", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/SetupStepName" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StepChange" } } } },
+        "responses": {
+          "200": { "description": "The checklist", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Setup" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/rules": {
+      "get": {
+        "operationId": "getRules",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "A track's rules at a unit, the root without unitId (AC-43, AC-44): for each settable rule the value that applies there, the unit it comes from (absent for the track's defaults) and whether that unit locked it, the bounds of its limit, and the unit's own row, if it has one. Needs org.manage at the unit; an unknown track or unit answers 404.",
+        "parameters": [
+          { "name": "trackId", "in": "query", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "unitId", "in": "query", "required": false, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "The rules", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RuleSettings" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/rules/{trackId}/defaults": {
+      "put": {
+        "operationId": "setRuleDefaults",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Start a track from the Nursing or the Medicine defaults of AC-44; needs org.manage at the root. Answers the track's rules at the root.",
+        "parameters": [{ "name": "trackId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RuleDefaults" } } } },
+        "responses": {
+          "200": { "description": "The rules at the root", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RuleSettings" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/rules/{trackId}/{unitId}/{rule}": {
+      "put": {
+        "operationId": "setRule",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Set a rule of a track at a unit, for the unit and its subtree, locked or not (AC-43). The body replaces the unit's row, so it carries every field the rule uses and no other, and always locked: a check takes severity and limit, or for type_quota severity and quotas; a toggle takes on. Needs org.manage at the unit. A unit below a lock answers 409 rule_locked; a value that is missing or out of bounds 422 rule_severity_invalid, rule_limit_invalid or rule_quota_invalid; a missing on or locked, or a field the rule does not use, 422 rule_field_invalid with the field in params.field; an unknown rule 404.",
+        "parameters": [
+          { "name": "trackId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "unitId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "rule", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/RuleName" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RuleChange" } } } },
+        "responses": {
+          "200": { "description": "The rules at the unit", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RuleSettings" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "delete": {
+        "operationId": "clearRule",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "org.manage",
+        "summary": "Remove a unit's own row for a rule, so the unit inherits it again (AC-43); needs org.manage at the unit.",
+        "parameters": [
+          { "name": "trackId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "unitId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "rule", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/RuleName" } }
+        ],
+        "responses": {
+          "200": { "description": "The rules at the unit", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RuleSettings" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/units/{id}/rosters/{month}": {
+      "get": {
+        "operationId": "getRoster",
+        "x-vein-access": "member",
+        "summary": "A unit's roster for a month (AC-14), to a member of the unit or whoever holds roster.view or roster.manage there (403 otherwise). status is none until the month has a roster; a Draft is shown only to whoever holds roster.manage at the unit, and reads as none to anyone else. people lists the unit's active members, then any other holder of its shifts; times are in the organisation's time zone (AC-57).",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "month", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" } }
+        ],
+        "responses": {
+          "200": { "description": "The roster", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Roster" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/units/{id}/rosters/{month}/shifts": {
+      "post": {
+        "operationId": "addShift",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "roster.manage",
+        "summary": "Add a shift to a unit's roster for a month, creating the roster as a Draft if the month has none (AC-14); needs roster.manage at the unit. The holder must be an active member of the unit (409 holder_inactive, 422 not_member) and the type one of their track (422 shift_type_wrong_track) that applies at the unit (422 shift_type_not_here); the date is in the month (422 date_invalid). The shift's track is its type's and its minimum rank the holder's unless minRankId names one of the track's (AC-15; 422 rank_not_in_track otherwise). A shift that shares a moment with another of the holder's, in any roster, answers 409 shift_overlap (AC-13). A missing or malformed holderId or shiftTypeId, or a malformed minRankId, answers 400 bad_request; a holder or type that does not exist, 404 not_found.",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "month", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ShiftChange" } } } },
+        "responses": {
+          "201": { "description": "The shift", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Shift" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/units/{id}/rosters/{month}/import": {
+      "post": {
+        "operationId": "importRoster",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "roster.manage",
+        "summary": "Preview, or with apply write, a roster file for a unit and month (AC-13, AC-16); needs roster.manage at the unit (403 forbidden). The file becomes the roster, a Draft if the month has none: shifts it names that the roster has are kept, new ones added, others removed. Rows and cells with problems (unknown staff IDs, unknown codes, people who are not members of the unit, shifts that overlap another of the holder's, the same code twice in one cell included) are left out and listed, and the roster's shifts they cover stay as they are; the rest is saved. A traded shift or a vacancy is never changed or removed, and is listed as a conflict. apply needs the revision, 0 for a month with no roster, and the planFingerprint the preview answered; it saves exactly the previewed plan, and answers 409 roster_stale when the roster changed since or the plan, worked out again, differs from the previewed one (as when a holder was given a shift elsewhere since). An import that changes nothing is not counted or audited. A body without file, apply or revision, or an apply without planFingerprint, answers 400 bad_request. A file that is not a workbook answers 422 import_unreadable, one with no people import_empty, more than 5,000 import_too_large, and a header that does not number the month's days roster_header_invalid with the column at fault; a month that is not YYYY-MM from 2000 to 2099, 422 month_invalid. Times are in the organisation's time zone (AC-57).",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "month", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RosterImport" } } } },
+        "responses": {
+          "200": { "description": "What the file does, or would do", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RosterImportResult" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/units/{id}/rosters/{month}/template": {
+      "get": {
+        "operationId": "rosterTemplate",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "roster.manage",
+        "summary": "The template of a unit's roster for a month (AC-13), an .xlsx file: a Roster sheet with the header the import reads and a row for each active member of the unit, by staff ID written as text, filled in with the codes of the roster's shifts under the person the roster gave each to, a traded one included (AC-16), and a Codes sheet of the codes that apply at the unit with their times. Importing it unchanged changes nothing, but removes the untraded shifts of anyone who is no longer an active member, who is no row of it. Needs roster.manage at the unit (403 forbidden); a unit that is not the organisation's answers 404 not_found, and a month that is not YYYY-MM from 2000 to 2099, 422 month_invalid. The file name drops characters a file name cannot hold.",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "month", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" } }
+        ],
+        "responses": {
+          "200": { "description": "The template", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RosterTemplate" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/units/{id}/rosters/{month}/export": {
+      "get": {
+        "operationId": "exportRoster",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "roster.manage",
+        "summary": "A unit's published roster for a month as an .xlsx file (AC-51): a title line, a header, and one line per shift by date and start, with its code, shift, start and end times, the staff ID and name of the person who holds it after every approved trade and reassignment (a vacancy's holder reads Vacancy), the name of the person the roster gave it to, and whether it was traded. ?lang=th or en picks the file's language, the organisation's default language otherwise. Needs roster.manage at the unit (403 forbidden); a unit that is not the organisation's or a month without a roster answers 404 not_found, a Draft 409 roster_not_published, and a month that is not YYYY-MM from 2000 to 2099, 422 month_invalid.",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "month", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" } },
+          { "name": "lang", "in": "query", "required": false, "schema": { "type": "string", "enum": ["th", "en"] } }
+        ],
+        "responses": {
+          "200": { "description": "The export", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RosterTemplate" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/shifts/{id}": {
+      "get": {
+        "operationId": "getShift",
+        "x-vein-access": "member",
+        "summary": "One shift with its history (AC-21): where and when it is, its track and minimum rank, its holder, its status, its active listing, its roster's status, and the events about it, its trades' included, and its roster's publishing, oldest first, each with when, what, who, and the fields it changed. A reason someone wrote (on a release, an approval, a rejection or a reassignment) is shown only to its author and to those the trade views show it to: a release's to its holder, its picked requester and, while it is pending, the approvers it is routed to; a rejection's to the rejected requester and the holder; an approval's or a reassignment's to the holders before and after it. Vein's own reasons, such as listing_cancelled, show to anyone. A request's events (request.created, request.withdrawn, request.declined), and its requester's name as the actor of any other event, show only to the requester, the shift's holder (now, or who released it) and whoever holds trade.approve at the shift's unit; to anyone else the request's events are left out and that actor is empty. A published shift is its holder's, its unit's members' and whoever holds roster.view or roster.manage at its unit; a Draft's, only whoever holds roster.manage there. A published shift with an active listing whose unit is within the caller's reach (as its trade panel allows, AC-25) answers too, with its listing and an empty history. Any other shift, one that does not exist and a malformed ID answer 404 not_found. Times are in the organisation's time zone (AC-57).",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "The shift", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VeinDetail" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "put": {
+        "operationId": "changeShift",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "roster.manage",
+        "summary": "Change every field of a shift (AC-14): its date in its roster's month, its type, its holder and its minimum rank, the holder's rank when left out (AC-15). Needs roster.manage at the shift's unit (403 forbidden). Checked as addShift checks a new one: a missing or malformed holderId or shiftTypeId, or a malformed minRankId, answers 400 bad_request; a shift, holder or type that does not exist, 404 not_found; an inactive holder, 409 holder_inactive; one who is not a member of the unit, 422 not_member; a type of another track, 422 shift_type_wrong_track, or one that does not apply at the unit, 422 shift_type_not_here; a date outside the roster's month, 422 date_invalid; a minimum rank not of the type's track, 422 rank_not_in_track; and a shift that shares a moment with another of the holder's, in any roster, 409 shift_overlap (AC-13). A change that changes nothing neither counts a revision nor records an audit event.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ShiftChange" } } } },
+        "responses": {
+          "200": { "description": "The shift", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Shift" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "delete": {
+        "operationId": "removeShift",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "roster.manage",
+        "summary": "Remove a shift (AC-14); needs roster.manage at its unit",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "204": { "description": "Removed" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/rosters/{id}/publish": {
+      "post": {
+        "operationId": "publishRoster",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "roster.manage",
+        "summary": "Publish a Draft (AC-14): its shifts become visible to the unit's members, and each active member, home or secondary, gets an in-app notice. Needs roster.manage at the roster's unit (403 forbidden) and the revision the caller saw (409 roster_stale when it changed since). A roster that does not exist, or a malformed ID, answers 404 not_found. A published roster is answered as it is, with notified 0, and not audited again.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PublishRoster" } } } },
+        "responses": {
+          "200": { "description": "The published roster", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PublishedRoster" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/shifts/{id}/trade": {
+      "get": {
+        "operationId": "getTrade",
+        "x-vein-access": "member",
+        "summary": "A published shift's trade panel for the caller (AC-25 to AC-29): when trading on it stops (cutoffAt), its toggles (AC-44), its active listing, and what the caller may do. The holder sees canRelease and, once it is listed, every live request with its rule results. Side effect on a safe method (plan decision D6): the holder's view rechecks the live requests first, under the listing's lock, and declines any no longer eligible, telling their requesters (AC-53); those declines are committed by this GET. Anyone else sees the listing, their own live request and canRequest; the listing's reason only when they listed it, made its picked request, or are an approver a vacancy or pending listing is routed to (AC-33). myReport, their own rule results (AC-25, AC-28), is given only to a caller with trade.participate, while the listing is open and they may request it whatever the rules say (not the holder, active, before the cutoff, never rejected for it, no live request); it leaves out the holder's side of the checks except those that fail. canRelease and canRequest are false for a caller without trade.participate at any unit. A shift is visible as getShift allows, and a listed one also to whoever has a unit whose nearest trading boundary holds it (AC-22 check 1); any other, a Draft's, one that does not exist and a malformed ID answer 404 not_found. Times are in the organisation's time zone (AC-57).",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "The trade panel", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Trade" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/shifts/{id}/release": {
+      "post": {
+        "operationId": "releaseShift",
+        "x-vein-access": "member",
+        "summary": "Release the caller's published shift before its cutoff (AC-26): a listing in open, with an on-top amount where the on-top field is on and a reason where one is required (AC-44). Needs trade.participate at some unit (403 forbidden). A shift the caller may not see, as for getTrade, answers 404 not_found. Someone who is not the holder answers 403 not_holder; an inactive holder, 409 person_inactive; a shift whose cutoff has passed, 409 cutoff_passed; one already listed, 409 already_listed (AC-27); an on-top amount where the field is off, 422 on_top_off, or outside 0 to max, 422 on_top_invalid; a missing reason where one is required, 422 reason_required; a reason over max characters, 422 reason_invalid. A Draft's shift, one that does not exist and a malformed ID answer 404 not_found.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Release" } } } },
+        "responses": {
+          "201": { "description": "The listing", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Listing" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/listings/{id}/cancel": {
+      "post": {
+        "operationId": "cancelListing",
+        "x-vein-access": "member",
+        "summary": "Cancel the caller's open or pending listing (AC-30): it moves to cancelled, its live requests are declined, and everyone involved is told. Needs trade.participate at some unit (403 forbidden). A listing whose shift the caller may not see (as getShift allows, or within the caller's reach, AC-22 check 1), one that does not exist, or a malformed ID, answers 404 not_found. A vacancy answers 403 not_holder; then a listing no longer active, 409 already_decided (AC-52), which is checked before the holder; then someone who is not the shift's holder, 403 not_holder.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "The cancelled listing", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Listing" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/listings/{id}/requests": {
+      "post": {
+        "operationId": "requestListing",
+        "x-vein-access": "member",
+        "summary": "Request an open listing for the caller (AC-28), with their rule results; these, and the report of a refusal, leave out the holder's side of the checks except those that fail (AC-25). Needs trade.participate at some unit (403 forbidden). A listing whose shift the caller may not see (as getShift allows, or within the caller's reach, AC-22 check 1) answers 404 not_found. A listing no longer open answers 409 already_decided; the holder, 409 own_shift; an inactive caller, 409 person_inactive; a shift whose cutoff has passed, 409 cutoff_passed; a second live request, 409 already_requested; a person an approver rejected for it, 409 rejected_before (AC-39); a vacancy no one could approve, 409 no_approver; a check failing at Block, 409 trade_blocked with the report in params (AC-41). A listing that does not exist, or a malformed ID, answers 404 not_found.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "201": { "description": "The request and the caller's results", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MadeRequest" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/listings/{id}/pick": {
+      "post": {
+        "operationId": "pickRequest",
+        "x-vein-access": "member",
+        "summary": "Pick a live request of the caller's open listing (AC-29): the listing moves to pending and the picked requester and the approvers are told (AC-33). The checks run in this order: a missing requestId, 400 bad_request; no trade.participate, 403 forbidden; a listing whose shift the caller may not see (as getShift allows, or within the caller's reach, AC-22 check 1), one that does not exist, or a malformed ID, 404 not_found; a vacancy, 409 wrong_kind, and a listing no longer open, 409 already_decided (AC-52), both before the holder; someone who is not the holder of the open listing, 403 not_holder; a requestId that is malformed, unknown or of another listing, 404 not_found; a request no longer live, 409 already_decided; a shift whose cutoff has passed, 409 cutoff_passed; a pick no one could approve, 409 no_approver. Then the live requests are rechecked, and the declines of those no longer eligible are kept even when the pick is refused (AC-53): a picked one no longer eligible answers 409 not_eligible; one a check blocks, 409 trade_blocked with the report in params (AC-41). After any other refusal nothing is kept.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Pick" } } } },
+        "responses": {
+          "200": { "description": "The pending listing and the picked request's results", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Picked" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/requests/{id}/withdraw": {
+      "post": {
+        "operationId": "withdrawRequest",
+        "x-vein-access": "member",
+        "summary": "Withdraw the caller's live request before an approver decides it (AC-28): a picked request's listing returns to open, and the holder is told. Needs trade.participate at some unit (403 forbidden). Someone else's request whose listing the caller may not see (as getShift allows, or within the caller's reach, AC-22 check 1), one that does not exist, or a malformed ID, answers 404 not_found; someone else's request they may see, 403 not_requester; one no longer live, 409 already_decided (AC-52).",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "The withdrawn request", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TradeRequest" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/approvals": {
+      "get": {
+        "operationId": "listApprovals",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "trade.approve",
+        "summary": "The caller's approvals queue (AC-18, AC-33, AC-34), as an approval routes each decision: each pending release whose routing, leaving out its holder and its picked requester, reaches the caller, and each open vacancy with an active request whose routing, leaving out that request's requester, does; only listings of published rosters, soonest shift first, with how many live requests each has. Routing goes to the approvers at the nearest level from the shift's unit up that has one left, else to the Org Admins covering it, so an approver above that level, or an Org Admin while any level has one, has an empty queue. Needs trade.approve at some unit (403 forbidden). Times are in the organisation's time zone (AC-57).",
+        "responses": {
+          "200": { "description": "The queue", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Approvals" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/listings/{id}/decision": {
+      "get": {
+        "operationId": "getDecision",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "trade.approve",
+        "summary": "A listing as its approver decides it (AC-36 to AC-39): a pending release's picked request, or those of an open vacancy's active requests routed to the caller, each routed leaving out its requester, each rechecked now with its results, declining any no longer eligible, which is kept (AC-53); whether the caller may override (rule.override at the shift's unit); and when the cutoff is. The checks run in this order: a listing that does not exist, or a malformed ID, 404 not_found; no trade.approve at the shift's unit, 403 forbidden; a shift of a roster not published, 404 not_found; for a release, the shift's holder or the picked requester, 403 approver_conflict (AC-34), an inactive caller, 409 person_inactive, and a caller the trade is not routed to (AC-33), 403 forbidden; for a vacancy, an inactive caller, 409 person_inactive, then, with no active request routed to the caller, a caller who made every active request, 403 approver_conflict, and any other, 403 forbidden. An approver above the nearest level with an approver, or an Org Admin while any level has one, is not routed to and answers 403 forbidden.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "The decision", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Decision" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/listings/{id}/approve": {
+      "post": {
+        "operationId": "approveListing",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "trade.approve",
+        "summary": "Approve a pending release's picked request, or an open vacancy's request (AC-32, AC-36): every check runs again; the taker holds the shift, the listing is approved, the other requests are declined, the decision is kept with its results, and the parties, the declined and the taker's home approvers are told (AC-35). The organisation's lock is taken first, and the caller's grants and the unit tree are read under it. Access is checked before the body: a listing that does not exist, 404 not_found; no trade.approve at the shift's unit, 403 forbidden; a shift of a roster not published, 404 not_found. Then a missing requestId answers 400 bad_request; a request that does not exist, or one of another listing, 404 not_found; a party to the trade (the holder, or the taker: the picked requester of a release, or the requester of the vacancy's request), 403 approver_conflict (AC-34); an inactive caller, 409 person_inactive; a caller the trade is not routed to, 403 forbidden (AC-33), as an approver above the nearest level with an approver, or an Org Admin while any level has one, is not. A reason over 500 characters answers 422 reason_invalid; a listing decided already, or a request not the one to decide, 409 already_decided (AC-52). Past the cutoff the listing expires, which is kept, 409 expired (AC-55). Then the live requests are rechecked, and their declines are kept even when the approval is refused (AC-53): a request no longer eligible answers 409 not_eligible; a check failing at Block, 409 trade_blocked (AC-38); one at Override without override, 409 override_required; without rule.override at the shift's unit, 403 override_not_allowed; without a reason, 422 reason_required (AC-37); each of these with the report in params when there is one. After any other refusal nothing is kept.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Approve" } } } },
+        "responses": {
+          "200": { "description": "The approved listing and its results", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Picked" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/listings/{id}/reject": {
+      "post": {
+        "operationId": "rejectListing",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "trade.approve",
+        "summary": "Reject a pending release's picked request, with an optional reason (AC-39): the listing returns to open, the other requests stay active, the rejected person cannot request the listing again, and they and the holder are told. The organisation's lock is taken first, and access is checked as approveListing checks it: a listing that does not exist, 404 not_found; no trade.approve at the shift's unit, 403 forbidden; a shift of a roster not published, 404 not_found; then a missing requestId, 400 bad_request; a request that does not exist, or one of another listing, 404 not_found; a party, 403 approver_conflict; an inactive caller, 409 person_inactive; a caller the trade is not routed to, 403 forbidden. A reason over 500 characters answers 422 reason_invalid; a vacancy, 409 wrong_kind; a listing not pending, or a request not the picked one, 409 already_decided; past the cutoff, 409 expired, the expiry kept (AC-55). After any other refusal nothing is kept.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Reject" } } } },
+        "responses": {
+          "200": { "description": "The listing, open again", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Listing" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/units/{id}/vacancies": {
+      "post": {
+        "operationId": "postVacancy",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "vacancy.post",
+        "summary": "Post an unassigned shift at a unit, listed open (AC-32): its date, its type, whose track it takes (AC-15), and its minimum rank, the track's lowest when left out. Needs vacancy.post at the unit (403 forbidden), checked before the body; a unit that does not exist answers 404 not_found. Then a missing date or shiftTypeId answers 400 bad_request; an inactive caller, 409 person_inactive; a bad date, 422 date_invalid; a type that does not exist, 404 not_found; a type of another unit, 422 shift_type_not_here; a rank of another track, 422 rank_not_in_track; a month whose roster is not published, 409 roster_not_published; a shift whose cutoff has passed, 409 cutoff_passed.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NewVacancy" } } } },
+        "responses": {
+          "201": { "description": "The vacancy and its listing", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PostedVacancy" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/shifts/{id}/candidates": {
+      "get": {
+        "operationId": "listCandidates",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "shift.reassign",
+        "summary": "Who a shift inside its cutoff may be reassigned to (AC-40): every active person of its track but its holder and the caller with a membership whose boundary holds the shift and that is not deeper than it, best outcome first, then by name, each with their results but the cutoff's and the trade quota's; and whether the caller holds rule.override at the shift's unit. A shift that does not exist, or a malformed ID, answers 404 not_found; no shift.reassign at the shift's unit, 403 forbidden; an inactive caller, 409 person_inactive; a Draft's shift, 404 not_found; a shift that has started, 409 shift_started; one whose cutoff has not been reached, 409 not_urgent.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "The candidates", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Candidates" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/shifts/{id}/reassign": {
+      "post": {
+        "operationId": "reassignShift",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "shift.reassign",
+        "summary": "Reassign a shift inside its cutoff to a person, with a reason (AC-40): any check failing at Block or Override needs override and rule.override at the shift's unit, but an overlap cannot be overridden. An active listing of the shift expires first. The old holder, the new holder and both home units' approvers are told. Access is checked as listCandidates checks it, before the body (404 not_found, 403 forbidden, 409 person_inactive). Then a missing personId answers 400 bad_request; a missing reason, 422 reason_required, and one over 500 characters, 422 reason_invalid; a Draft's shift, 404 not_found; a shift that has started, 409 shift_started, or before its cutoff, 409 not_urgent; the caller as holder or taker, 403 approver_conflict; the holder as taker, 409 own_shift; an inactive person, 409 person_inactive; a person out of reach, 409 not_eligible, with only the eligibility checks they fail in the report; an overlap, 409 trade_blocked; a failing check without override, 409 override_required, and without rule.override, 403 override_not_allowed; the last three with the whole report in params. Nothing is kept after a refusal.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Reassign" } } } },
+        "responses": {
+          "200": { "description": "The reassigned shift and its results", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Reassigned" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/my-shifts": {
+      "get": {
+        "operationId": "listMyShifts",
+        "x-vein-access": "member",
+        "summary": "The caller's own shifts in published rosters, of any unit, dated from from to to, both inclusive, by start: the dashboard's next seven days (AC-18) and the calendar's month (AC-19). A Draft's shifts are left out, the caller's own included. A missing or malformed date, or one outside 2000 to 2099, answers 422 date_invalid; a range that ends before it starts or covers more than 42 days, 422 range_invalid with maxDays. Times are in the organisation's time zone (AC-57).",
+        "parameters": [
+          { "name": "from", "in": "query", "required": true, "schema": { "type": "string", "format": "date" } },
+          { "name": "to", "in": "query", "required": true, "schema": { "type": "string", "format": "date" } }
+        ],
+        "responses": {
+          "200": { "description": "The shifts", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Veins" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/open-shifts": {
+      "get": {
+        "operationId": "listOpenShifts",
+        "x-vein-access": "member",
+        "summary": "Open for me (AC-20, AC-25, decision D15): the open listings of shifts dated from from to to, both inclusive, in published rosters, of the caller's track, not their own, whose unit is inside the nearest trading boundary of one of the caller's units, eligible or not, by start: the dashboard's soonest five (AC-18), the calendar's counts (AC-19) and the vein list's tab (AC-20). A pending listing is not shown. Each shift carries its listing, without its reason; the caller's rule results, their own and the holder's failing ones; whether they have a live request (requested); and whether they may request it now (canRequest): they hold trade.participate at some unit, are active, have no live request and were not rejected for it, its cutoff is ahead, and no check blocks them. For a caller without trade.participate the rules do not run: each report is empty (outcome pass, no results) and canRequest is false. One check serves the range (AC-59). Dates are checked as listMyShifts checks them (422 date_invalid, 422 range_invalid). Times are in the organisation's time zone (AC-57).",
+        "parameters": [
+          { "name": "from", "in": "query", "required": true, "schema": { "type": "string", "format": "date" } },
+          { "name": "to", "in": "query", "required": true, "schema": { "type": "string", "format": "date" } }
+        ],
+        "responses": {
+          "200": { "description": "Open for me", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OpenShifts" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/my-trades": {
+      "get": {
+        "operationId": "listMyTrades",
+        "x-vein-access": "member",
+        "summary": "The caller's trades in progress (AC-18): the active listings of the shifts they hold, each with its shift and how many live requests it has, and their live requests, each with its shift and the shift's listing, without its reason; each of a published roster, soonest shift first. Times are in the organisation's time zone (AC-57).",
+        "responses": {
+          "200": { "description": "The caller's trades", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MyTrades" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/unit-shifts": {
+      "get": {
+        "operationId": "listUnitShifts",
+        "x-vein-access": "member",
+        "summary": "The shifts dated date in the published rosters of the caller's units, home and secondary, by start, then holder's name: the vein list's My unit's roster (AC-20). A shift belongs to the date it starts on. A missing or malformed date, or one outside 2000 to 2099, answers 422 date_invalid. Times are in the organisation's time zone (AC-57).",
+        "parameters": [{ "name": "date", "in": "query", "required": true, "schema": { "type": "string", "format": "date" } }],
+        "responses": {
+          "200": { "description": "The shifts", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Veins" } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/notifications": {
+      "get": {
+        "operationId": "listNotifications",
+        "x-vein-access": "member",
+        "summary": "50 of the caller's own in-app notices, unread first, then newest first, and how many of theirs are unread (AC-10, AC-14): once the listed ones are read, the next listing shows older unread ones",
+        "responses": {
+          "200": { "description": "The notices", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Notifications" } } } },
+          "401": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/notifications/read": {
+      "post": {
+        "operationId": "readNotifications",
+        "x-vein-access": "member",
+        "summary": "Mark those of at most 50 notices that are the caller's own as read (AC-14); IDs of notices that are not theirs are passed over. More than 50 IDs, or one that is not a UUID, answers 400 bad_request.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReadNotifications" } } } },
+        "responses": {
+          "204": { "description": "Marked" },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/digest": {
+      "get": {
+        "operationId": "getDigest",
+        "x-vein-access": "member",
+        "summary": "Whether the caller opted in to the daily digest of new listings and vacancies they can book, and when it comes, HH:MM in the organisation's time zone, 18:00 unless they changed it (AC-49)",
+        "responses": {
+          "200": { "description": "The caller's digest", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Digest" } } } },
+          "401": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "put": {
+        "operationId": "setDigest",
+        "x-vein-access": "member",
+        "summary": "Opt in to the daily digest at sendAt, change its time, or opt out (AC-49). subscribed is required: a body without it answers 400 bad_request. To opt in, a sendAt that is not HH:MM, 00:00 to 23:59, answers 422 digest_time_invalid; opting out ignores sendAt.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SetDigest" } } } },
+        "responses": {
+          "200": { "description": "The caller's digest", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Digest" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/audit-events": {
+      "get": {
+        "operationId": "listAuditEvents",
+        "x-vein-access": "permitted",
+        "x-vein-permission": "audit.view",
+        "summary": "The audit log the caller may read, newest first, 50 at a time (AC-50): the events of every unit where they hold audit.view and the units below it, and, at the root, those of the whole organisation. ?unit= narrows it to one unit and those below, which needs audit.view there; ?from= and ?to=, YYYY-MM-DD in the organisation's time zone, inclusive, at most 42 days, ?to= by default today and ?from= six days before ?to=; ?action= one action or the family it begins, such as listing; ?before= the ID of the last event of the page before, and one the caller cannot read gives an empty page. A malformed action or event ID answers 400 bad_request, a bad range 422.",
+        "parameters": [
+          { "name": "unit", "in": "query", "schema": { "type": "string", "format": "uuid" } },
+          { "name": "from", "in": "query", "schema": { "type": "string", "format": "date" } },
+          { "name": "to", "in": "query", "schema": { "type": "string", "format": "date" } },
+          { "name": "action", "in": "query", "schema": { "type": "string" } },
+          { "name": "before", "in": "query", "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "A page of events", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuditEvents" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
         }
       }
     },
@@ -228,9 +1182,15 @@
       },
       "Org": {
         "type": "object",
-        "required": ["name", "slug"],
-        "properties": { "name": { "type": "string" }, "slug": { "type": "string" } }
+        "required": ["name", "slug", "defaultLanguage", "timeZone"],
+        "properties": {
+          "name": { "type": "string" },
+          "slug": { "type": "string" },
+          "defaultLanguage": { "$ref": "#/components/schemas/Language" },
+          "timeZone": { "type": "string", "description": "Where times are shown and compared, such as Asia/Bangkok (AC-57)" }
+        }
       },
+      "Language": { "type": "string", "enum": ["th", "en"] },
       "Person": {
         "type": "object",
         "required": ["id", "staffId", "name"],
@@ -250,12 +1210,14 @@
       },
       "Session": {
         "type": "object",
-        "required": ["person", "passwordSet", "lineLinked", "grants"],
+        "required": ["person", "passwordSet", "lineLinked", "lineAvailable", "grants", "units"],
         "properties": {
           "person": { "$ref": "#/components/schemas/Person" },
           "passwordSet": { "type": "boolean" },
           "lineLinked": { "type": "boolean", "description": "False until the person links LINE; the app then asks them to (AC-09)" },
-          "grants": { "type": "array", "items": { "$ref": "#/components/schemas/Grant" } }
+          "lineAvailable": { "type": "boolean", "description": "Whether LINE can be linked here: the organisation has connected its own channel, or the server has one. Without it, the app does not prompt the person to link LINE (AC-10)" },
+          "grants": { "type": "array", "items": { "$ref": "#/components/schemas/Grant" } },
+          "units": { "type": "array", "description": "The units the person is a member of, whose rosters they see (AC-14): the home unit first, when there is one, then the secondary units ordered by ID, each unit once", "items": { "type": "string", "format": "uuid" } }
         }
       },
       "SignIn": {
@@ -327,6 +1289,853 @@
         "type": "object",
         "required": ["code", "expiresAt"],
         "properties": { "code": { "type": "string" }, "expiresAt": { "type": "string", "format": "date-time" } }
+      },
+      "Unit": {
+        "type": "object",
+        "required": ["id", "name", "boundary"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "parentId": { "type": "string", "format": "uuid", "description": "Absent for the root" },
+          "name": { "type": "string" },
+          "boundary": { "type": "boolean", "description": "A trading boundary (AC-02); the root always is" }
+        }
+      },
+      "NewUnit": {
+        "type": "object",
+        "required": ["parentId", "name"],
+        "additionalProperties": false,
+        "properties": { "parentId": { "type": "string", "format": "uuid" }, "name": { "type": "string" } }
+      },
+      "UnitChange": {
+        "type": "object",
+        "description": "Each field present is changed; at least one is required. A field sent as null, or an empty parentId, is a bad request (400).",
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "parentId": { "type": "string", "format": "uuid" },
+          "boundary": { "type": "boolean" }
+        }
+      },
+      "Rank": {
+        "type": "object",
+        "required": ["id", "name", "level"],
+        "properties": { "id": { "type": "string", "format": "uuid" }, "name": { "type": "string" }, "level": { "type": "integer", "minimum": 1 } }
+      },
+      "Track": {
+        "type": "object",
+        "required": ["id", "name", "ranks"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "ranks": { "type": "array", "items": { "$ref": "#/components/schemas/Rank" } }
+        }
+      },
+      "NewTrack": {
+        "type": "object",
+        "required": ["name", "ranks"],
+        "additionalProperties": false,
+        "properties": { "name": { "type": "string" }, "ranks": { "type": "array", "items": { "type": "string" }, "minItems": 1 } }
+      },
+      "ShiftType": {
+        "type": "object",
+        "required": ["code", "label", "start", "lengthMinutes", "colour", "trackId"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "format": "uuid", "description": "Set in responses; ignored in requests" },
+          "code": { "type": "string", "maxLength": 16 },
+          "label": { "type": "string" },
+          "start": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$", "description": "Local start time in the organisation's time zone" },
+          "lengthMinutes": { "type": "integer", "minimum": 1, "maximum": 1440, "description": "May run past midnight" },
+          "colour": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+          "trackId": { "type": "string", "format": "uuid" },
+          "unitId": { "type": "string", "format": "uuid", "description": "Absent for a type that applies across the organisation" }
+        }
+      },
+      "ImportPeople": {
+        "type": "object",
+        "required": ["file"],
+        "additionalProperties": false,
+        "properties": { "file": { "type": "string", "contentEncoding": "base64", "description": "The .xlsx file" } }
+      },
+      "ImportResult": {
+        "type": "object",
+        "required": ["created", "updated", "unchanged"],
+        "properties": { "created": { "type": "integer" }, "updated": { "type": "integer" }, "unchanged": { "type": "integer" } }
+      },
+      "ImportProblem": {
+        "type": "object",
+        "description": "One problem of an import_invalid refusal's params.problems",
+        "required": ["line", "column", "code"],
+        "properties": {
+          "line": { "type": "integer" },
+          "column": { "type": "string", "enum": ["staffId", "name", "track", "rank", "homeUnit"] },
+          "code": { "type": "string", "enum": ["staff_id_missing", "staff_id_invalid", "staff_id_repeated", "name_missing", "name_invalid", "track_unknown", "rank_unknown", "unit_unknown", "unit_ambiguous"] }
+        }
+      },
+      "PersonDetail": {
+        "type": "object",
+        "required": ["id", "staffId", "name", "trackId", "rankId", "homeUnitId", "secondaryUnitIds", "active", "erased"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "staffId": { "type": "string" },
+          "name": { "type": "string" },
+          "trackId": { "type": "string", "format": "uuid" },
+          "rankId": { "type": "string", "format": "uuid" },
+          "homeUnitId": { "type": "string", "format": "uuid" },
+          "secondaryUnitIds": { "type": "array", "items": { "type": "string", "format": "uuid" } },
+          "active": { "type": "boolean" },
+          "erased": { "type": "boolean", "description": "The person's data was erased (AC-61): the name and staff ID are anonymous, and the person stays inactive." }
+        }
+      },
+      "PersonalData": {
+        "type": "object",
+        "description": "Everything Vein holds about a person (AC-61). Times are UTC.",
+        "required": ["exportedAt", "person", "units", "roles", "shifts", "listings", "requests", "decisions", "notices", "actions"],
+        "properties": {
+          "exportedAt": { "type": "string", "format": "date-time" },
+          "person": {
+            "type": "object",
+            "required": ["id", "staffId", "name", "track", "rank", "active", "createdAt", "hasPassword"],
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "staffId": { "type": "string" },
+              "name": { "type": "string" },
+              "track": { "type": "string" },
+              "rank": { "type": "string" },
+              "active": { "type": "boolean" },
+              "createdAt": { "type": "string", "format": "date-time" },
+              "deactivatedAt": { "type": "string", "format": "date-time" },
+              "erasedAt": { "type": "string", "format": "date-time" },
+              "hasPassword": { "type": "boolean" }
+            }
+          },
+          "units": { "type": "array", "items": { "type": "object", "required": ["name", "home"], "properties": { "name": { "type": "string" }, "home": { "type": "boolean" } } } },
+          "roles": { "type": "array", "items": { "type": "object", "required": ["role", "unit", "assignedAt"], "properties": { "role": { "type": "string" }, "unit": { "type": "string" }, "assignedAt": { "type": "string", "format": "date-time" } } } },
+          "line": { "type": "object", "required": ["userId", "consentedAt", "linkedAt"], "properties": { "userId": { "type": "string" }, "consentedAt": { "type": "string", "format": "date-time" }, "linkedAt": { "type": "string", "format": "date-time" } } },
+          "digest": { "type": "object", "required": ["sendAt", "optedInAt"], "properties": { "sendAt": { "type": "string" }, "optedInAt": { "type": "string", "format": "date-time" } } },
+          "shifts": { "type": "array", "items": { "type": "object", "required": ["date", "unit", "code", "startsAt", "endsAt", "holds", "rostered"], "properties": { "date": { "type": "string", "format": "date" }, "unit": { "type": "string" }, "code": { "type": "string" }, "startsAt": { "type": "string", "format": "date-time" }, "endsAt": { "type": "string", "format": "date-time" }, "holds": { "type": "boolean" }, "rostered": { "type": "boolean" } } } },
+          "listings": { "type": "array", "items": { "$ref": "#/components/schemas/PersonalTrade" } },
+          "requests": { "type": "array", "items": { "$ref": "#/components/schemas/PersonalTrade" } },
+          "decisions": { "type": "array", "description": "The trade decisions the person took as an approver (asDecider), or gave (asHolder) or took (asTaker) a shift in. reason is the decider's.", "items": { "type": "object", "required": ["date", "unit", "outcome", "asDecider", "asHolder", "asTaker", "override", "decidedAt"], "properties": { "date": { "type": "string", "format": "date" }, "unit": { "type": "string" }, "outcome": { "type": "string" }, "asDecider": { "type": "boolean" }, "asHolder": { "type": "boolean" }, "asTaker": { "type": "boolean" }, "reason": { "type": "string" }, "override": { "type": "boolean" }, "decidedAt": { "type": "string", "format": "date-time" } } } },
+          "notices": { "type": "array", "items": { "type": "object", "required": ["kind", "createdAt", "pushState"], "properties": { "kind": { "type": "string" }, "createdAt": { "type": "string", "format": "date-time" }, "readAt": { "type": "string", "format": "date-time" }, "pushState": { "type": "string" } } } },
+          "actions": { "type": "array", "description": "The audit events the person made (made is true) and those about them, whose target is the person, such as a role given them, their deactivation or their erasure. Who made an event about them is not said.", "items": { "type": "object", "required": ["at", "action", "target", "made"], "properties": { "at": { "type": "string", "format": "date-time" }, "action": { "type": "string" }, "target": { "type": "string" }, "made": { "type": "boolean" } } } }
+        }
+      },
+      "PersonalTrade": {
+        "type": "object",
+        "required": ["date", "unit", "state", "createdAt"],
+        "properties": {
+          "date": { "type": "string", "format": "date" },
+          "unit": { "type": "string" },
+          "kind": { "type": "string" },
+          "state": { "type": "string" },
+          "reason": { "type": "string" },
+          "onTop": { "type": "integer" },
+          "createdAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "NewMembership": {
+        "type": "object",
+        "required": ["unitId"],
+        "additionalProperties": false,
+        "properties": { "unitId": { "type": "string", "format": "uuid" } }
+      },
+      "SetActive": {
+        "type": "object",
+        "required": ["active"],
+        "additionalProperties": false,
+        "properties": { "active": { "type": "boolean" } }
+      },
+      "ListedAssignment": {
+        "type": "object",
+        "required": ["id", "personId", "unitId", "role", "staffId", "personName"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "personId": { "type": "string", "format": "uuid" },
+          "unitId": { "type": "string", "format": "uuid" },
+          "role": { "$ref": "#/components/schemas/RoleRef" },
+          "staffId": { "type": "string" },
+          "personName": { "type": "string" }
+        }
+      },
+      "Settings": {
+        "type": "object",
+        "required": ["tradeCutoffHours", "defaultLanguage", "line"],
+        "properties": {
+          "tradeCutoffHours": { "type": "integer", "minimum": 1, "maximum": 720 },
+          "defaultLanguage": { "$ref": "#/components/schemas/Language" },
+          "line": {
+            "type": "object",
+            "required": ["connected"],
+            "properties": {
+              "connected": { "type": "boolean" },
+              "loginChannelId": { "type": "string" },
+              "connectedAt": { "type": "string", "format": "date-time" }
+            }
+          }
+        }
+      },
+      "SettingsChange": {
+        "type": "object",
+        "required": ["tradeCutoffHours", "defaultLanguage"],
+        "additionalProperties": false,
+        "properties": {
+          "tradeCutoffHours": { "type": "integer", "minimum": 1, "maximum": 720 },
+          "defaultLanguage": { "$ref": "#/components/schemas/Language" }
+        }
+      },
+      "LineConnect": {
+        "type": "object",
+        "required": ["loginChannelId", "loginChannelSecret", "messagingAccessToken"],
+        "additionalProperties": false,
+        "properties": {
+          "loginChannelId": { "type": "string", "pattern": "^[0-9]{6,20}$" },
+          "loginChannelSecret": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+          "messagingAccessToken": { "type": "string" }
+        }
+      },
+      "SetupStepName": { "type": "string", "enum": ["tree", "tracks", "shift_types", "people", "roles", "rules", "settings"] },
+      "SetupStep": {
+        "type": "object",
+        "required": ["step", "done"],
+        "additionalProperties": false,
+        "properties": {
+          "step": { "$ref": "#/components/schemas/SetupStepName" },
+          "done": { "type": "boolean" },
+          "doneAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "Setup": {
+        "type": "object",
+        "required": ["steps"],
+        "additionalProperties": false,
+        "properties": { "steps": { "type": "array", "items": { "$ref": "#/components/schemas/SetupStep" } } }
+      },
+      "StepChange": {
+        "type": "object",
+        "required": ["done"],
+        "additionalProperties": false,
+        "properties": { "done": { "type": "boolean" } }
+      },
+      "RuleName": { "type": "string", "enum": ["rest", "duty", "week", "days", "type_quota", "trade_quota", "reason", "on_top"] },
+      "RuleSeverity": { "type": "string", "enum": ["block", "override", "warn", "off"] },
+      "RuleProfile": { "type": "string", "enum": ["nursing", "medicine"] },
+      "Quota": {
+        "type": "object",
+        "required": ["codes", "max"],
+        "additionalProperties": false,
+        "properties": {
+          "codes": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 4 },
+          "max": { "type": "integer", "minimum": 0, "maximum": 31 }
+        }
+      },
+      "RuleValue": {
+        "type": "object",
+        "description": "A check has severity and limit (minutes for rest, duty and week; days for days; trades for trade_quota), or for type_quota severity and quotas; a toggle has on.",
+        "properties": {
+          "severity": { "$ref": "#/components/schemas/RuleSeverity" },
+          "limit": { "type": "integer" },
+          "quotas": { "type": "array", "items": { "$ref": "#/components/schemas/Quota" } },
+          "on": { "type": "boolean" }
+        }
+      },
+      "Rule": {
+        "allOf": [
+          { "$ref": "#/components/schemas/RuleValue" },
+          {
+            "type": "object",
+            "required": ["rule", "locked"],
+            "properties": {
+              "rule": { "$ref": "#/components/schemas/RuleName" },
+              "from": { "type": "string", "format": "uuid" },
+              "locked": { "type": "boolean" },
+              "min": { "type": "integer" },
+              "max": { "type": "integer" },
+              "own": {
+                "allOf": [
+                  { "$ref": "#/components/schemas/RuleValue" },
+                  { "type": "object", "required": ["locked"], "properties": { "locked": { "type": "boolean" } } }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "RuleSettings": {
+        "type": "object",
+        "required": ["trackId", "unitId", "defaults", "rules"],
+        "properties": {
+          "trackId": { "type": "string", "format": "uuid" },
+          "unitId": { "type": "string", "format": "uuid" },
+          "defaults": { "$ref": "#/components/schemas/RuleProfile" },
+          "rules": { "type": "array", "items": { "$ref": "#/components/schemas/Rule" } }
+        }
+      },
+      "RuleChange": {
+        "type": "object",
+        "description": "A rule's whole row at a unit. severity and limit for rest, duty, week, days and trade_quota; severity and quotas for type_quota; on for reason and on_top. locked is always required. A field the rule does not use is refused.",
+        "required": ["locked"],
+        "additionalProperties": false,
+        "properties": {
+          "severity": { "$ref": "#/components/schemas/RuleSeverity" },
+          "limit": { "type": "integer" },
+          "quotas": { "type": "array", "items": { "$ref": "#/components/schemas/Quota" } },
+          "on": { "type": "boolean" },
+          "locked": { "type": "boolean" }
+        }
+      },
+      "RuleDefaults": {
+        "type": "object",
+        "required": ["defaults"],
+        "additionalProperties": false,
+        "properties": { "defaults": { "$ref": "#/components/schemas/RuleProfile" } }
+      },
+      "RosterStatus": { "type": "string", "enum": ["none", "draft", "published"] },
+      "Roster": {
+        "type": "object",
+        "required": ["unitId", "month", "status", "revision", "timeZone", "canManage", "people", "shifts"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid", "description": "Absent while the month has no roster" },
+          "unitId": { "type": "string", "format": "uuid" },
+          "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
+          "status": { "$ref": "#/components/schemas/RosterStatus" },
+          "revision": { "type": "integer", "minimum": 0, "description": "Counts the roster's changes; 0 while it has none" },
+          "publishedAt": { "type": "string", "format": "date-time", "description": "When the roster was published, in the organisation's time zone (AC-57); absent unless it is published" },
+          "timeZone": { "type": "string", "description": "The organisation's time zone, such as Asia/Bangkok (AC-57)" },
+          "canManage": { "type": "boolean", "description": "Whether the caller holds roster.manage at the unit" },
+          "people": { "type": "array", "items": { "$ref": "#/components/schemas/RosterPerson" } },
+          "shifts": { "type": "array", "items": { "$ref": "#/components/schemas/Shift" } }
+        }
+      },
+      "RosterPerson": {
+        "type": "object",
+        "required": ["id", "staffId", "name", "trackId", "rankId", "member"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "staffId": { "type": "string" },
+          "name": { "type": "string" },
+          "trackId": { "type": "string", "format": "uuid" },
+          "rankId": { "type": "string", "format": "uuid" },
+          "member": { "type": "boolean", "description": "False for a holder who is not a member of the unit" }
+        }
+      },
+      "Shift": {
+        "type": "object",
+        "required": ["id", "date", "shiftTypeId", "minRankId", "startsAt", "endsAt", "traded"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "date": { "type": "string", "format": "date", "description": "The local date the shift starts on" },
+          "shiftTypeId": { "type": "string", "format": "uuid" },
+          "holderId": { "type": "string", "format": "uuid", "description": "Absent for a vacancy" },
+          "minRankId": { "type": "string", "format": "uuid" },
+          "startsAt": { "type": "string", "format": "date-time", "description": "With the organisation's offset" },
+          "endsAt": { "type": "string", "format": "date-time" },
+          "traded": { "type": "boolean", "description": "A trade or reassignment changed the holder" }
+        }
+      },
+      "ShiftChange": {
+        "type": "object",
+        "required": ["date", "shiftTypeId", "holderId"],
+        "additionalProperties": false,
+        "properties": {
+          "date": { "type": "string", "format": "date" },
+          "shiftTypeId": { "type": "string", "format": "uuid" },
+          "holderId": { "type": "string", "format": "uuid" },
+          "minRankId": { "type": "string", "format": "uuid", "description": "Left out: the holder's rank (AC-15)" }
+        }
+      },
+      "PublishRoster": {
+        "type": "object",
+        "required": ["revision"],
+        "additionalProperties": false,
+        "properties": { "revision": { "type": "integer", "description": "The roster's revision as the caller saw it" } }
+      },
+      "PublishedRoster": {
+        "type": "object",
+        "required": ["status", "revision", "publishedAt", "notified"],
+        "properties": {
+          "status": { "$ref": "#/components/schemas/RosterStatus" },
+          "revision": { "type": "integer" },
+          "publishedAt": { "type": "string", "format": "date-time" },
+          "notified": { "type": "integer", "description": "How many members got a notice" }
+        }
+      },
+      "VeinStatus": {
+        "type": "string",
+        "enum": ["rostered", "traded", "vacancy", "open", "pending"],
+        "description": "rostered: held by the person the roster gave it to; traded: by someone a trade or reassignment gave it to; vacancy: by no one; open: listed, whoever holds it (AC-26, AC-32); pending: listed, and its holder has picked a request (AC-29)"
+      },
+      "Holder": {
+        "type": "object",
+        "required": ["id", "name"],
+        "properties": { "id": { "type": "string", "format": "uuid" }, "name": { "type": "string" } }
+      },
+      "Vein": {
+        "type": "object",
+        "required": ["id", "unitId", "date", "shiftTypeId", "trackId", "minRankId", "startsAt", "endsAt", "status"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "unitId": { "type": "string", "format": "uuid" },
+          "date": { "type": "string", "format": "date", "description": "The local date the shift starts on" },
+          "shiftTypeId": { "type": "string", "format": "uuid" },
+          "trackId": { "type": "string", "format": "uuid" },
+          "minRankId": { "type": "string", "format": "uuid" },
+          "startsAt": { "type": "string", "format": "date-time", "description": "With the organisation's offset" },
+          "endsAt": { "type": "string", "format": "date-time" },
+          "holder": { "$ref": "#/components/schemas/Holder", "description": "Absent for a vacancy" },
+          "status": { "$ref": "#/components/schemas/VeinStatus" },
+          "listing": { "$ref": "#/components/schemas/VeinListing", "description": "The shift's active listing; absent for none" }
+        }
+      },
+      "VeinListing": {
+        "type": "object",
+        "required": ["id", "kind", "state"],
+        "description": "A shift's active listing as the listing views show it (AC-20, AC-21): no reason",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "kind": { "$ref": "#/components/schemas/ListingKind" },
+          "state": { "$ref": "#/components/schemas/ListingState" },
+          "onTop": { "type": "integer", "minimum": 1, "maximum": 100000, "description": "Baht on top of the shift's pay; absent for none" }
+        }
+      },
+      "Veins": {
+        "type": "object",
+        "required": ["timeZone", "shifts"],
+        "properties": {
+          "timeZone": { "type": "string", "description": "The organisation's time zone, such as Asia/Bangkok (AC-57)" },
+          "shifts": { "type": "array", "items": { "$ref": "#/components/schemas/Vein" } }
+        }
+      },
+      "VeinChange": {
+        "type": "object",
+        "required": ["field"],
+        "properties": {
+          "field": { "type": "string", "enum": ["date", "shiftType", "holder", "minRank", "state", "onTop", "reason"] },
+          "from": { "type": "string", "description": "Absent when there was none. A date is YYYY-MM-DD, a holder a name, a shift type and a minimum rank their IDs, a state a listing's or a request's, an on-top amount whole baht." },
+          "to": { "type": "string", "description": "Absent when there is none" }
+        }
+      },
+      "VeinEvent": {
+        "type": "object",
+        "required": ["at", "action", "actor", "changes"],
+        "properties": {
+          "at": { "type": "string", "format": "date-time", "description": "With the organisation's offset" },
+          "action": { "type": "string", "description": "shift.created, shift.updated, roster.published, or a trade's: listing.released, listing.picked, listing.reopened, listing.approved, listing.rejected, listing.cancelled, listing.expired, request.created, request.withdrawn, request.declined, vacancy.posted or shift.reassigned" },
+          "actor": { "type": "string", "description": "The actor's name as it was; empty for a requester the caller may not see" },
+          "changes": { "type": "array", "items": { "$ref": "#/components/schemas/VeinChange" } }
+        }
+      },
+      "VeinDetail": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Vein" },
+          {
+            "type": "object",
+            "required": ["rosterStatus", "timeZone", "history"],
+            "properties": {
+              "rosterStatus": { "$ref": "#/components/schemas/RosterStatus" },
+              "timeZone": { "type": "string", "description": "The organisation's time zone, such as Asia/Bangkok (AC-57)" },
+              "history": { "type": "array", "items": { "$ref": "#/components/schemas/VeinEvent" } }
+            }
+          }
+        ]
+      },
+      "RuleResult": {
+        "type": "object",
+        "required": ["rule", "side", "severity", "passed"],
+        "description": "One rule's result (AC-42): a failure gives the limit and the actual value, in what measure counts; an eligibility failure names its check in detail and its membership in unitId.",
+        "properties": {
+          "rule": { "type": "string", "enum": ["eligibility", "overlap", "cutoff", "rest", "duty", "week", "days", "type_quota", "trade_quota"] },
+          "side": { "type": "string", "enum": ["taker", "holder"] },
+          "severity": { "$ref": "#/components/schemas/RuleSeverity" },
+          "passed": { "type": "boolean" },
+          "measure": { "type": "string", "enum": ["minutes", "count"] },
+          "limit": { "type": "string" },
+          "actual": { "type": "string" },
+          "detail": { "type": "string" },
+          "unitId": { "type": "string", "format": "uuid" }
+        }
+      },
+      "Report": {
+        "type": "object",
+        "required": ["outcome", "results"],
+        "description": "Every result of one check, and their outcome: pass, warn, override (needs an override) or block (AC-29, AC-41)",
+        "properties": {
+          "outcome": { "type": "string", "enum": ["pass", "warn", "override", "block"] },
+          "results": { "type": "array", "items": { "$ref": "#/components/schemas/RuleResult" } }
+        }
+      },
+      "ListingKind": {
+        "type": "string",
+        "enum": ["release", "vacancy"]
+      },
+      "ListingState": {
+        "type": "string",
+        "enum": ["open", "pending", "approved", "cancelled", "expired"]
+      },
+      "Listing": {
+        "type": "object",
+        "required": ["id", "shiftId", "kind", "state", "listedBy", "createdAt"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "shiftId": { "type": "string", "format": "uuid" },
+          "kind": { "$ref": "#/components/schemas/ListingKind" },
+          "state": { "$ref": "#/components/schemas/ListingState" },
+          "listedBy": { "type": "string", "format": "uuid" },
+          "onTop": { "type": "integer", "minimum": 1, "maximum": 100000, "description": "Baht on top of the shift's pay; absent for none" },
+          "reason": { "type": "string" },
+          "pickedRequestId": { "type": "string", "format": "uuid" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "closedAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "RequestState": {
+        "type": "string",
+        "enum": ["active", "picked", "approved", "withdrawn", "rejected", "declined"]
+      },
+      "TradeRequest": {
+        "type": "object",
+        "required": ["id", "listingId", "requester", "state", "createdAt"],
+        "description": "One request; reason is why it was withdrawn by Vein, rejected or declined: an approver's words, or listing_cancelled, listing_expired, listing_taken, not_eligible, requester_inactive, shift_changed or holder_inactive",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "listingId": { "type": "string", "format": "uuid" },
+          "requester": { "$ref": "#/components/schemas/Holder" },
+          "state": { "$ref": "#/components/schemas/RequestState" },
+          "reason": { "type": "string" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "report": { "$ref": "#/components/schemas/Report" }
+        }
+      },
+      "Toggles": {
+        "type": "object",
+        "required": ["reasonRequired", "onTop"],
+        "properties": { "reasonRequired": { "type": "boolean" }, "onTop": { "type": "boolean" } }
+      },
+      "Trade": {
+        "type": "object",
+        "required": ["shiftId", "cutoffAt", "toggles", "canRelease", "canRequest", "requests"],
+        "properties": {
+          "shiftId": { "type": "string", "format": "uuid" },
+          "cutoffAt": { "type": "string", "format": "date-time" },
+          "toggles": { "$ref": "#/components/schemas/Toggles" },
+          "canRelease": { "type": "boolean" },
+          "listing": { "$ref": "#/components/schemas/Listing" },
+          "canRequest": { "type": "boolean" },
+          "myRequest": { "$ref": "#/components/schemas/TradeRequest" },
+          "myReport": { "$ref": "#/components/schemas/Report" },
+          "requests": { "type": "array", "items": { "$ref": "#/components/schemas/TradeRequest" } }
+        }
+      },
+      "Release": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "onTop": { "type": "integer", "minimum": 0, "maximum": 100000 },
+          "reason": { "type": "string", "maxLength": 500 }
+        }
+      },
+      "MadeRequest": {
+        "type": "object",
+        "required": ["request", "report"],
+        "properties": { "request": { "$ref": "#/components/schemas/TradeRequest" }, "report": { "$ref": "#/components/schemas/Report" } }
+      },
+      "Pick": {
+        "type": "object",
+        "required": ["requestId"],
+        "additionalProperties": false,
+        "properties": { "requestId": { "type": "string", "format": "uuid" } }
+      },
+      "Picked": {
+        "type": "object",
+        "required": ["listing", "report"],
+        "properties": { "listing": { "$ref": "#/components/schemas/Listing" }, "report": { "$ref": "#/components/schemas/Report" } }
+      },
+      "Approval": {
+        "type": "object",
+        "required": ["listing", "shift", "requests"],
+        "properties": {
+          "listing": { "$ref": "#/components/schemas/Listing" },
+          "shift": { "$ref": "#/components/schemas/Vein" },
+          "picked": { "$ref": "#/components/schemas/Holder" },
+          "requests": { "type": "integer" }
+        }
+      },
+      "Approvals": {
+        "type": "object",
+        "required": ["timeZone", "approvals"],
+        "properties": {
+          "timeZone": { "type": "string" },
+          "approvals": { "type": "array", "items": { "$ref": "#/components/schemas/Approval" } }
+        }
+      },
+      "Decision": {
+        "type": "object",
+        "required": ["listing", "shift", "cutoffAt", "mayOverride", "requests"],
+        "properties": {
+          "listing": { "$ref": "#/components/schemas/Listing" },
+          "shift": { "$ref": "#/components/schemas/Vein" },
+          "cutoffAt": { "type": "string", "format": "date-time" },
+          "mayOverride": { "type": "boolean" },
+          "requests": { "type": "array", "items": { "$ref": "#/components/schemas/TradeRequest" } }
+        }
+      },
+      "Approve": {
+        "type": "object",
+        "required": ["requestId"],
+        "additionalProperties": false,
+        "properties": {
+          "requestId": { "type": "string", "format": "uuid" },
+          "override": { "type": "boolean" },
+          "reason": { "type": "string", "maxLength": 500 }
+        }
+      },
+      "Reject": {
+        "type": "object",
+        "required": ["requestId"],
+        "additionalProperties": false,
+        "properties": { "requestId": { "type": "string", "format": "uuid" }, "reason": { "type": "string", "maxLength": 500 } }
+      },
+      "NewVacancy": {
+        "type": "object",
+        "required": ["date", "shiftTypeId"],
+        "additionalProperties": false,
+        "properties": {
+          "date": { "type": "string", "format": "date" },
+          "shiftTypeId": { "type": "string", "format": "uuid" },
+          "minRankId": { "type": "string", "format": "uuid" }
+        }
+      },
+      "PostedVacancy": {
+        "type": "object",
+        "required": ["listing", "shift"],
+        "properties": { "listing": { "$ref": "#/components/schemas/Listing" }, "shift": { "$ref": "#/components/schemas/Vein" } }
+      },
+      "Candidate": {
+        "type": "object",
+        "required": ["person", "report"],
+        "properties": { "person": { "$ref": "#/components/schemas/Holder" }, "report": { "$ref": "#/components/schemas/Report" } }
+      },
+      "Candidates": {
+        "type": "object",
+        "required": ["mayOverride", "candidates"],
+        "properties": {
+          "mayOverride": { "type": "boolean" },
+          "candidates": { "type": "array", "items": { "$ref": "#/components/schemas/Candidate" } }
+        }
+      },
+      "Reassign": {
+        "type": "object",
+        "required": ["personId", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "personId": { "type": "string", "format": "uuid" },
+          "reason": { "type": "string", "maxLength": 500 },
+          "override": { "type": "boolean" }
+        }
+      },
+      "Reassigned": {
+        "type": "object",
+        "required": ["shift", "report"],
+        "properties": { "shift": { "$ref": "#/components/schemas/Vein" }, "report": { "$ref": "#/components/schemas/Report" } }
+      },
+      "OpenShift": {
+        "type": "object",
+        "required": ["shift", "report", "canRequest", "requested"],
+        "properties": {
+          "shift": { "$ref": "#/components/schemas/Vein" },
+          "report": { "$ref": "#/components/schemas/Report" },
+          "canRequest": { "type": "boolean" },
+          "requested": { "type": "boolean" }
+        }
+      },
+      "OpenShifts": {
+        "type": "object",
+        "required": ["timeZone", "shifts"],
+        "properties": {
+          "timeZone": { "type": "string" },
+          "shifts": { "type": "array", "items": { "$ref": "#/components/schemas/OpenShift" } }
+        }
+      },
+      "MyListing": {
+        "type": "object",
+        "required": ["listing", "shift", "requests"],
+        "properties": {
+          "listing": { "$ref": "#/components/schemas/Listing" },
+          "shift": { "$ref": "#/components/schemas/Vein" },
+          "requests": { "type": "integer", "description": "How many live requests it has" }
+        }
+      },
+      "MyRequest": {
+        "type": "object",
+        "required": ["request", "shift"],
+        "properties": { "request": { "$ref": "#/components/schemas/TradeRequest" }, "shift": { "$ref": "#/components/schemas/Vein" } }
+      },
+      "MyTrades": {
+        "type": "object",
+        "required": ["timeZone", "listings", "requests"],
+        "properties": {
+          "timeZone": { "type": "string" },
+          "listings": { "type": "array", "items": { "$ref": "#/components/schemas/MyListing" } },
+          "requests": { "type": "array", "items": { "$ref": "#/components/schemas/MyRequest" } }
+        }
+      },
+      "Notification": {
+        "type": "object",
+        "required": ["id", "kind", "createdAt", "read"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "kind": {
+            "type": "string",
+            "enum": ["roster.published", "trade.requested", "trade.withdrawn", "trade.picked", "trade.approved", "trade.rejected", "trade.declined",
+              "trade.cancelled", "trade.expired", "trade.fyi", "shift.reassigned", "shift.flagged", "trade.reminder", "digest.daily"]
+          },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "read": { "type": "boolean" },
+          "roster": {
+            "type": "object",
+            "required": ["id", "unitId", "unitName", "month"],
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "unitId": { "type": "string", "format": "uuid" },
+              "unitName": { "type": "string" },
+              "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" }
+            }
+          },
+          "shiftId": { "type": "string", "format": "uuid", "description": "The shift a trade notice is about; absent once the shift is removed" },
+          "count": { "type": "integer", "minimum": 1, "description": "How many listings a digest names (AC-49); absent for other kinds" }
+        }
+      },
+      "AuditEvents": {
+        "type": "object",
+        "required": ["events", "more"],
+        "properties": {
+          "events": { "type": "array", "items": { "$ref": "#/components/schemas/AuditEvent" } },
+          "more": { "type": "boolean", "description": "Older events follow: ?before= the last one's ID reads them" }
+        }
+      },
+      "AuditEvent": {
+        "type": "object",
+        "required": ["id", "at", "actor", "action", "target", "before", "after"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "at": { "type": "string", "format": "date-time" },
+          "actor": {
+            "type": "object",
+            "required": ["kind", "name"],
+            "properties": {
+              "kind": { "type": "string", "enum": ["person", "operator", "system"] },
+              "name": { "type": "string", "description": "The actor's name as it was when they acted" }
+            }
+          },
+          "action": { "type": "string" },
+          "target": {
+            "type": "object",
+            "required": ["type", "label"],
+            "properties": {
+              "type": { "type": "string" },
+              "id": { "type": "string", "format": "uuid" },
+              "label": { "type": "string" }
+            }
+          },
+          "unitId": { "type": "string", "format": "uuid" },
+          "unitName": { "type": "string" },
+          "before": { "type": "object", "additionalProperties": { "type": "string" } },
+          "after": { "type": "object", "additionalProperties": { "type": "string" } }
+        }
+      },
+      "Digest": {
+        "type": "object",
+        "required": ["subscribed", "sendAt"],
+        "properties": {
+          "subscribed": { "type": "boolean" },
+          "sendAt": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+        }
+      },
+      "SetDigest": {
+        "type": "object",
+        "required": ["subscribed"],
+        "additionalProperties": false,
+        "properties": {
+          "subscribed": { "type": "boolean" },
+          "sendAt": { "type": "string", "description": "Required to opt in or change the time; ignored when opting out.", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+        }
+      },
+      "Notifications": {
+        "type": "object",
+        "required": ["unread", "notices"],
+        "properties": {
+          "unread": { "type": "integer" },
+          "notices": { "type": "array", "items": { "$ref": "#/components/schemas/Notification" } }
+        }
+      },
+      "ReadNotifications": {
+        "type": "object",
+        "required": ["ids"],
+        "additionalProperties": false,
+        "properties": { "ids": { "type": "array", "maxItems": 50, "items": { "type": "string", "format": "uuid" } } }
+      },
+      "RosterImport": {
+        "type": "object",
+        "required": ["file", "apply", "revision"],
+        "additionalProperties": false,
+        "properties": {
+          "file": { "type": "string", "format": "byte", "description": "The .xlsx file, in base64" },
+          "apply": { "type": "boolean", "description": "false previews what the file would do" },
+          "revision": { "type": "integer", "description": "The revision the preview answered; 0 for a month with no roster" },
+          "planFingerprint": { "type": "string", "minLength": 1, "description": "The planFingerprint the preview answered; required when apply is true (400 bad_request without it), 409 roster_stale when the plan is no longer that one" }
+        }
+      },
+      "ImportedShift": {
+        "type": "object",
+        "required": ["date", "shiftTypeId", "startsAt", "endsAt"],
+        "properties": {
+          "date": { "type": "string", "format": "date" },
+          "shiftTypeId": { "type": "string", "format": "uuid" },
+          "holderId": { "type": "string", "format": "uuid" },
+          "startsAt": { "type": "string", "format": "date-time" },
+          "endsAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "RosterProblem": {
+        "type": "object",
+        "required": ["line", "column", "code"],
+        "properties": {
+          "line": { "type": "integer" },
+          "column": { "type": "string", "description": "A for the staff ID, a day's column, or empty for the whole row" },
+          "day": { "type": "integer" },
+          "code": {
+            "type": "string",
+            "enum": ["staff_id_invalid", "staff_id_missing", "staff_id_repeated", "staff_id_unknown", "holder_inactive", "not_member",
+              "cell_outside_template", "day_outside_month", "too_many_codes", "code_unknown", "shift_overlap"]
+          }
+        }
+      },
+      "RosterImportResult": {
+        "type": "object",
+        "required": ["applied", "status", "revision", "addedCount", "removedCount", "kept", "added", "removed", "problemCount", "problems", "conflictCount", "conflicts", "planFingerprint"],
+        "properties": {
+          "applied": { "type": "boolean" },
+          "status": { "$ref": "#/components/schemas/RosterStatus" },
+          "revision": { "type": "integer" },
+          "addedCount": { "type": "integer" },
+          "removedCount": { "type": "integer" },
+          "kept": { "type": "integer" },
+          "added": { "type": "array", "maxItems": 500, "items": { "$ref": "#/components/schemas/ImportedShift" } },
+          "removed": { "type": "array", "maxItems": 500, "items": { "$ref": "#/components/schemas/ImportedShift" } },
+          "problemCount": { "type": "integer" },
+          "problems": { "type": "array", "maxItems": 200, "items": { "$ref": "#/components/schemas/RosterProblem" } },
+          "conflictCount": { "type": "integer" },
+          "conflicts": { "type": "array", "maxItems": 500, "description": "Traded shifts and vacancies the file would change, which stay as they are (AC-16)", "items": { "$ref": "#/components/schemas/Shift" } },
+          "planFingerprint": { "type": "string", "description": "Names the plan this answer shows: every shift added and removed and every problem. Send it back with apply to save exactly this plan." }
+        }
+      },
+      "RosterTemplate": {
+        "type": "object",
+        "required": ["fileName", "file"],
+        "properties": {
+          "fileName": { "type": "string", "description": "The name to save the file as, such as \"Ward 5A 2026-11.xlsx\"" },
+          "file": { "type": "string", "format": "byte", "description": "The .xlsx file, in base64" }
+        }
       },
       "StartLineLink": {
         "type": "object",

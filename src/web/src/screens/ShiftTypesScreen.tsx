@@ -1,0 +1,262 @@
+'use client';
+
+import Link from 'next/link';
+import { useId, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useSaveShiftType, useShiftTypes, useTracks, useUnits, type ShiftType } from '../api/admin';
+import type { Track, Unit } from '../api/admin';
+import { AdminPage } from '../components/AdminPage';
+import { ErrorMessage } from '../components/ErrorMessage';
+import { Field } from '../components/Field';
+import { UnitSelect } from '../components/UnitSelect';
+import { useFocusOnOpen } from '../components/useFocusOnOpen';
+
+// ShiftTypesScreen lists the shift types and defines or changes one: its
+// code, label, start time, length, colour, track and an optional unit
+// (AC-04). A type may run past midnight, which the list shows. Colours are
+// drawn with SVG, since the page's Content-Security-Policy refuses inline
+// styles.
+export function ShiftTypesScreen() {
+  const { t } = useTranslation();
+  const types = useShiftTypes();
+  const tracks = useTracks();
+  const units = useUnits();
+  // The form edits the type editingId names, with its values from the list
+  // as it is now; a type gone from the list leaves the form adding one.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editing = types.data?.find((st) => st.id === editingId) ?? null;
+  // added counts the types added here, so the form starts empty after each.
+  const [added, setAdded] = useState(0);
+  const trackName = new Map(tracks.data?.map((tr) => [tr.id, tr.name]));
+  const unitName = new Map(units.data?.map((u) => [u.id, u.name]));
+  return (
+    <AdminPage title={t('shiftTypes.title')}>
+      {types.isPending && <p>{t('app.loading')}</p>}
+      <ErrorMessage error={types.error ?? tracks.error ?? units.error} />
+      <table className="w-full text-left">
+        <thead>
+          <tr>
+            <th>{t('shiftTypes.code')}</th>
+            <th>{t('shiftTypes.label')}</th>
+            <th>{t('shiftTypes.hours')}</th>
+            <th>{t('shiftTypes.track')}</th>
+            <th>{t('shiftTypes.unit')}</th>
+            <th>
+              <span className="sr-only">{t('shiftTypes.actions')}</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {types.data?.map((st) => (
+            <tr key={st.id}>
+              <td>
+                <svg width="12" height="12" aria-hidden="true" className="mr-1 inline">
+                  <rect width="12" height="12" fill={st.colour} />
+                </svg>
+                {st.code}
+              </td>
+              <td>{st.label}</td>
+              <td>
+                {st.start}–{endOf(st)}
+                {crossesMidnight(st) && ` ${t('shiftTypes.nextDay')}`}
+              </td>
+              <td>{trackName.get(st.trackId)}</td>
+              <td>{st.unitId ? unitName.get(st.unitId) : t('shiftTypes.everywhere')}</td>
+              <td>
+                <button
+                  type="button"
+                  className="rounded border border-slate-400 px-3 py-1"
+                  onClick={() => {
+                    setEditingId(st.id ?? null);
+                  }}
+                >
+                  {t('shiftTypes.edit', { code: st.code })}
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {tracks.data?.length === 0 && (
+        <p>
+          {t('shiftTypes.noTracks')}{' '}
+          <Link href="/admin/tracks" className="underline">
+            {t('shiftTypes.addTrackFirst')}
+          </Link>
+        </p>
+      )}
+      {tracks.data && tracks.data.length > 0 && units.data && (
+        <ShiftTypeForm
+          key={editing?.id ?? `new-${String(added)}`}
+          type={editing}
+          tracks={tracks.data}
+          units={units.data}
+          onDone={() => {
+            if (!editing) {
+              setAdded((n) => n + 1);
+            }
+            setEditingId(null);
+          }}
+        />
+      )}
+    </AdminPage>
+  );
+}
+
+function minutesOf(clock: string): number {
+  const [h = 0, m = 0] = clock.split(':').map(Number);
+  return h * 60 + m;
+}
+
+// endOf is the local time the shift ends.
+export function endOf(st: ShiftType): string {
+  const end = (minutesOf(st.start) + st.lengthMinutes) % 1440;
+  return `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
+}
+
+export function crossesMidnight(st: ShiftType): boolean {
+  return minutesOf(st.start) + st.lengthMinutes > 1440;
+}
+
+function ShiftTypeForm(props: {
+  type: ShiftType | null;
+  tracks: Track[];
+  units: Unit[];
+  onDone: () => void;
+}) {
+  const { t } = useTranslation();
+  const save = useSaveShiftType();
+  const [form, setForm] = useState<ShiftType>(
+    props.type ?? {
+      code: '',
+      label: '',
+      start: '07:00',
+      lengthMinutes: 480,
+      colour: '#3b82f6',
+      trackId: props.tracks[0]?.id ?? '',
+    },
+  );
+  const heading = useFocusOnOpen<HTMLHeadingElement>(props.type !== null);
+  const ids = { start: useId(), length: useId(), colour: useId(), track: useId() };
+  const set = (change: Partial<ShiftType>) => {
+    setForm((f) => ({ ...f, ...change }));
+  };
+  return (
+    <form
+      className="flex flex-col gap-3 rounded border border-slate-300 p-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate(form, { onSuccess: props.onDone });
+      }}
+    >
+      <h2 ref={heading} tabIndex={-1} className="font-semibold">
+        {props.type ? t('shiftTypes.editTitle', { code: props.type.code }) : t('shiftTypes.add')}
+      </h2>
+      <Field
+        label={t('shiftTypes.code')}
+        value={form.code}
+        onChange={(code) => {
+          set({ code });
+        }}
+        autoComplete="off"
+      />
+      <Field
+        label={t('shiftTypes.label')}
+        value={form.label}
+        onChange={(label) => {
+          set({ label });
+        }}
+        autoComplete="off"
+      />
+      <label htmlFor={ids.start} className="font-medium">
+        {t('shiftTypes.start')}
+      </label>
+      <input
+        id={ids.start}
+        type="time"
+        required
+        value={form.start}
+        className="rounded border border-slate-400 px-3 py-2"
+        onChange={(e) => {
+          set({ start: e.target.value });
+        }}
+      />
+      <label htmlFor={ids.length} className="font-medium">
+        {t('shiftTypes.length')}
+      </label>
+      <input
+        id={ids.length}
+        type="number"
+        min={1}
+        max={1440}
+        required
+        value={Number.isNaN(form.lengthMinutes) ? '' : form.lengthMinutes}
+        className="rounded border border-slate-400 px-3 py-2"
+        onChange={(e) => {
+          set({ lengthMinutes: e.target.valueAsNumber });
+        }}
+      />
+      <label htmlFor={ids.colour} className="font-medium">
+        {t('shiftTypes.colour')}
+      </label>
+      <input
+        id={ids.colour}
+        type="color"
+        value={form.colour}
+        className="h-10 w-16"
+        onChange={(e) => {
+          set({ colour: e.target.value });
+        }}
+      />
+      <label htmlFor={ids.track} className="font-medium">
+        {t('shiftTypes.track')}
+      </label>
+      <select
+        id={ids.track}
+        value={form.trackId}
+        className="rounded border border-slate-400 px-3 py-2"
+        onChange={(e) => {
+          set({ trackId: e.target.value });
+        }}
+      >
+        {props.tracks.map((tr) => (
+          <option key={tr.id} value={tr.id}>
+            {tr.name}
+          </option>
+        ))}
+      </select>
+      <UnitSelect
+        label={t('shiftTypes.unit')}
+        units={props.units}
+        value={form.unitId ?? ''}
+        none={t('shiftTypes.everywhere')}
+        onChange={(unitId) => {
+          setForm((f) => {
+            const next = { ...f };
+            delete next.unitId;
+            return unitId ? { ...next, unitId } : next;
+          });
+        }}
+      />
+      <ErrorMessage error={save.error} />
+      <div className="flex gap-2">
+        <button
+          type="submit"
+          disabled={save.isPending}
+          className="rounded bg-slate-800 px-4 py-2 text-white"
+        >
+          {t('shiftTypes.save')}
+        </button>
+        {props.type && (
+          <button
+            type="button"
+            className="rounded border border-slate-400 px-4 py-2"
+            onClick={props.onDone}
+          >
+            {t('shiftTypes.cancel')}
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}

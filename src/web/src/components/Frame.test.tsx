@@ -25,10 +25,23 @@ describe('the app frame', () => {
     expect(await screen.findByRole('heading', { name: 'เข้าสู่ระบบ' })).toBeInTheDocument();
   });
 
-  it('says so when no hospital uses the address', async () => {
+  it('says so when no hospital uses the address, and shows nothing else', async () => {
     mockFetch({ 'GET /api/v1/org': () => apiError(404, 'not_found') });
     renderAt(<SignInScreen />, '/sign-in');
     expect(await screen.findByRole('alert')).toHaveTextContent('ไม่พบโรงพยาบาลของที่อยู่นี้');
+    expect(screen.queryByRole('heading', { name: 'เข้าสู่ระบบ' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('main')).not.toBeInTheDocument();
+  });
+
+  it("AC-08 speaks the hospital's default language until this browser picks one", async () => {
+    localStorage.clear();
+    mockFetch({
+      'GET /api/v1/org': () =>
+        json({ name: 'Wattana Hospital', slug: 'wattana', defaultLanguage: 'en' }),
+    });
+    renderAt(<SignInScreen />, '/sign-in');
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+    expect(localStorage.getItem('vein.language')).toBeNull();
   });
 
   describe('when the hospital cannot be loaded', () => {

@@ -14,9 +14,20 @@
 //	                  rebuild) or, in development, proxied to the Next dev
 //	                  server on this machine at VEIN_WEB_DEV_URL, if either
 //	                  is set; with the dev proxy, VEIN_ADDR must be a
-//	                  loopback address and defaults to 127.0.0.1:8080
+//	                  loopback address and defaults to 127.0.0.1:8080;
+//	                  with VEIN_TLS_CACHE_DIR set, it serves HTTPS on
+//	                  VEIN_HTTPS_ADDR (default :443) with Let's Encrypt
+//	                  certificates for each organisation's address, and
+//	                  VEIN_ADDR (default :80) only answers the certificate
+//	                  challenges and redirects to HTTPS; it expires listings
+//	                  at their cutoff every VEIN_SWEEP_INTERVAL, and does the
+//	                  notification work (reminders, digests, LINE pushes)
+//	                  every VEIN_NOTIFY_INTERVAL, pushing to LINE only with
+//	                  VEIN_LINE_PUSH=on; and it anonymises the staff
+//	                  deactivated a year ago every VEIN_ANONYMISE_INTERVAL
 //	vein-api migrate  apply the database migrations, connecting as the
 //	                  schema owner from VEIN_MIGRATE_URL
+//	vein-api version  print the build's version
 //	vein-api create-org -name N -slug S -admin-staff-id ID -admin-name A [-track T] [-rank R]
 //	                  create an organisation at <S>.<VEIN_BASE_DOMAIN> with its
 //	                  first Org Admin, and print their one-time code; connects
@@ -26,6 +37,12 @@
 // the schema. Serving refuses a role that row-level security does not
 // restrict, and a database that has not been migrated (see db.OpenApp).
 //
+// Logs go to stderr, as text lines or, with VEIN_LOG_FORMAT=json, one JSON
+// object per line. The error vein-api exits 1 on is, with
+// VEIN_LOG_FORMAT=json, one JSON object at level ERROR with the error in
+// "err"; otherwise, and for an invalid VEIN_LOG_FORMAT, a plain
+// "vein-api: <error>" line.
+//
 // On SIGINT or SIGTERM the server stops accepting connections and waits up
 // to 10 seconds for requests in flight. A second signal ends it at once.
 package main
@@ -34,6 +51,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -49,6 +67,10 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/httpapi"
 	"github.com/ChanatpakornS/Vein/src/server/internal/line"
+	"github.com/ChanatpakornS/Vein/src/server/internal/notify"
+	"github.com/ChanatpakornS/Vein/src/server/internal/org"
+	"github.com/ChanatpakornS/Vein/src/server/internal/pdpa"
+	"github.com/ChanatpakornS/Vein/src/server/internal/trade"
 )
 
 // shutdownTimeout bounds how long serve waits for requests in flight once
@@ -63,13 +85,25 @@ const defaultAddr = ":8080"
 const defaultDevAddr = "127.0.0.1:8080"
 
 func main() {
+	logger, err := newLogger(os.Getenv, os.Stderr)
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "vein-api:", err)
+		os.Exit(1)
+	}
+	slog.SetDefault(logger)
 	ctx, stop := notifyContext()
-	err := run(ctx, os.Args[1:], os.Getenv)
+	err = run(ctx, os.Args[1:], os.Getenv)
 	stop()
 	if err != nil {
-		// If stderr cannot be written, the exit status still reports the
+		// With VEIN_LOG_FORMAT=json, through the logger, so the failure is
+		// one JSON object like every other line; as text, a plain line. If
+		// stderr cannot be written, the exit status still reports the
 		// failure.
-		_, _ = fmt.Fprintln(os.Stderr, "vein-api:", err)
+		if jsonLogs(os.Getenv) {
+			logger.Error("vein-api: exiting", "err", err.Error())
+		} else {
+			_, _ = fmt.Fprintln(os.Stderr, "vein-api:", err)
+		}
 		os.Exit(1)
 	}
 }
@@ -113,8 +147,9 @@ func notifyContextWith(sigc chan os.Signal, release func(chan<- os.Signal)) (con
 
 // run runs the command args names, reading its settings with getenv. No
 // argument serves; "migrate" migrates; "create-org" creates an organisation
-// (see createOrg). It refuses any other command, and any argument after
-// "migrate", before it reads a setting.
+// (see createOrg); "version" prints the build's version. It refuses any
+// other command, and any argument after "migrate" or "version", before it
+// reads a setting.
 func run(ctx context.Context, args []string, getenv func(string) string) error {
 	if len(args) == 0 {
 		return serve(ctx, getenv, new(net.ListenConfig).Listen, nil)
@@ -122,11 +157,14 @@ func run(ctx context.Context, args []string, getenv func(string) string) error {
 	if args[0] == "create-org" {
 		return createOrg(ctx, args[1:], getenv, os.Stdout, time.Now())
 	}
-	if args[0] != "migrate" {
+	if args[0] != "migrate" && args[0] != "version" {
 		return fmt.Errorf("unknown command %s", shown(args[0]))
 	}
 	if len(args) > 1 {
-		return fmt.Errorf("unexpected argument %s after migrate", shown(args[1]))
+		return fmt.Errorf("unexpected argument %s after %s", shown(args[1]), args[0])
+	}
+	if args[0] == "version" {
+		return printVersion(os.Stdout)
 	}
 	return migrate(ctx, getenv)
 }
@@ -171,7 +209,10 @@ func migrate(ctx context.Context, getenv func(string) string) error {
 // serve serves the API on the address listenAddr gives, connecting as the
 // application role from VEIN_DATABASE_URL, until ctx ends; then it shuts
 // down within shutdownTimeout (see serveOn). It returns nil after a clean
-// shutdown.
+// shutdown. Once it listens, and until it returns, it expires listings at
+// their cutoff every sweepInterval, does the notification work every
+// notifyInterval, and anonymises the staff deactivated a year ago every
+// anonymiseInterval, unless one is 0.
 //
 // serve opens its listener with listen, given ctx. If ready is not nil,
 // serve calls it with the address it listens on before it accepts
@@ -184,7 +225,27 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
+	tlsOn, err := readTLSSettings(getenv, deps.BaseDomain)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
 	addr, err := listenAddr(getenv)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	every, err := sweepInterval(getenv)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	notifyEvery, err := notifyInterval(getenv)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	anonymiseEvery, err := anonymiseInterval(getenv)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	messenger, err := linePush(getenv)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
@@ -200,15 +261,76 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 	// Deferred before serveOn runs, so the pool outlives the shutdown that
 	// waits for requests using it.
 	defer pool.Close()
+	// The cutoff sweep (AC-31), the notifier (AC-47 to AC-49) and the
+	// anonymiser (AC-61) start once serve listens and run until serve
+	// returns; stopping them and waiting for them, deferred after the
+	// pool's Close, come first.
+	cfg := notify.Config{Messenger: messenger, AppURL: appURLFor(deps.BaseDomain, addr)}
+	sweep := func() (stop func()) {
+		jobsCtx, cancel := context.WithCancel(ctx)
+		var waits []func()
+		if every != 0 {
+			waits = append(waits, trade.StartSweeper(jobsCtx, pool, every, time.Now, nil, slog.Default()))
+		}
+		if notifyEvery != 0 {
+			waits = append(waits, notify.Start(jobsCtx, pool, notifyEvery, time.Now, cfg, nil, slog.Default()))
+		}
+		if anonymiseEvery != 0 {
+			waits = append(waits, pdpa.StartAnonymiser(jobsCtx, pool, anonymiseEvery, time.Now, nil, slog.Default()))
+		}
+		return func() {
+			cancel()
+			for _, wait := range waits {
+				wait()
+			}
+		}
+	}
 
+	if tlsOn != nil {
+		return serveTLS(ctx, tlsOn, deps, listen, ready, sweep)
+	}
 	ln, err := listen(ctx, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
+	defer sweep()()
 	if ready != nil {
 		ready(ln.Addr().String())
 	}
+	slog.InfoContext(ctx, "vein-api: serving", "version", version, "addr", ln.Addr().String())
 	return serveOn(ctx, ln, httpapi.NewServer(deps), shutdownTimeout)
+}
+
+// serveTLS serves deps over HTTPS on s's addresses, with certificates for
+// each organisation's address (see hostPolicy), until ctx ends. ready, if
+// not nil, gets the HTTPS address. Once both addresses listen, it calls
+// sweep, and the function sweep returns when it returns.
+func serveTLS(ctx context.Context, s *tlsSettings, deps httpapi.Deps, listen listenFunc, ready func(addr string),
+	sweep func() (stop func())) error {
+	policy := hostPolicy(deps.BaseDomain, hostLookupTimeout, slog.Default(), func(ctx context.Context, slug string) error {
+		_, err := org.IDBySlug(ctx, deps.Pool, slug)
+		return err
+	})
+	m := s.manager(policy)
+	if s.email == "" {
+		slog.WarnContext(ctx, "vein-api: VEIN_ACME_EMAIL is empty; the certificate authority has no contact to warn about expiring certificates")
+	}
+	httpsLn, err := listen(ctx, "tcp", s.httpsAddr)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	httpLn, err := listen(ctx, "tcp", s.httpAddr)
+	if err != nil {
+		_ = httpsLn.Close() // never served; the listen error is the one to report
+		return fmt.Errorf("serve: %w", err)
+	}
+	defer sweep()()
+	if ready != nil {
+		ready(httpsLn.Addr().String())
+	}
+	slog.InfoContext(ctx, "vein-api: serving", "version", version,
+		"https", httpsLn.Addr().String(), "http", httpLn.Addr().String())
+	return serveTLSOn(ctx, httpLn, httpsLn, m.HTTPHandler(httpsRedirect(policy)), httpapi.NewServer(deps), tlsConfig(m), shutdownTimeout)
 }
 
 // serverDeps returns the server's settings: the pool, the base domain from
@@ -354,6 +476,81 @@ func listenAddr(getenv func(string) string) (string, error) {
 		return "", errors.New("VEIN_ADDR must be a loopback address, such as 127.0.0.1:8080, while VEIN_WEB_DEV_URL is set")
 	}
 	return addr, nil
+}
+
+// sweepInterval returns how often serve expires listings at their cutoff
+// (AC-31), from VEIN_SWEEP_INTERVAL: a Go duration, such as 30s or 1m,
+// trade.SweepEvery when unset, and 0 to turn the sweep off. It returns an
+// error naming the variable if it is not a duration or is negative.
+func sweepInterval(getenv func(string) string) (time.Duration, error) {
+	return interval(getenv, "VEIN_SWEEP_INTERVAL", trade.SweepEvery, 0,
+		"VEIN_SWEEP_INTERVAL must be a duration, such as 1m, or 0 to turn the sweep off")
+}
+
+// notifyInterval returns how often serve does the notification work
+// (AC-47 to AC-49), from VEIN_NOTIFY_INTERVAL: a Go duration, notify.Every
+// when unset, and 0 to turn the notifier off. It returns an error naming
+// the variable if it is not a duration or is negative.
+func notifyInterval(getenv func(string) string) (time.Duration, error) {
+	return interval(getenv, "VEIN_NOTIFY_INTERVAL", notify.Every, 0,
+		"VEIN_NOTIFY_INTERVAL must be a duration, such as 30s, or 0 to turn the notifier off")
+}
+
+// anonymiseInterval returns how often serve anonymises the staff
+// deactivated a year ago (AC-61), from VEIN_ANONYMISE_INTERVAL: a Go
+// duration of at least a second, pdpa.Every when unset, and 0 to turn the
+// anonymiser off. It returns an error naming the variable if it is not a
+// duration, is negative, or is under a second, which would run the
+// anonymiser's rounds back to back.
+func anonymiseInterval(getenv func(string) string) (time.Duration, error) {
+	return interval(getenv, "VEIN_ANONYMISE_INTERVAL", pdpa.Every, time.Second,
+		"VEIN_ANONYMISE_INTERVAL must be a duration of at least 1s, such as 1h, or 0 to turn the anonymiser off")
+}
+
+// interval returns how often serve runs a job, from the variable name: a
+// Go duration, def when unset, and 0 to turn the job off. It returns an
+// error with msg if the value is not a duration, is negative, or is
+// positive but under least.
+func interval(getenv func(string) string, name string, def, least time.Duration, msg string) (time.Duration, error) {
+	v := strings.TrimSpace(getenv(name))
+	if v == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 || (d > 0 && d < least) {
+		return 0, errors.New(msg)
+	}
+	return d, nil
+}
+
+// linePush returns what the notifier pushes to LINE with, from
+// VEIN_LINE_PUSH: LINE's Messaging API for on, and nil, which pushes
+// nothing and leaves every notice in the app, when unset or off. Pushing
+// is off unless asked for, so no test or development server ever sends
+// LINE a message. It returns an error naming the variable for any other
+// value.
+func linePush(getenv func(string) string) (line.Messenger, error) {
+	switch strings.TrimSpace(getenv("VEIN_LINE_PUSH")) {
+	case "", "off":
+		return nil, nil
+	case "on":
+		return &line.MessagingClient{}, nil
+	}
+	return nil, errors.New("VEIN_LINE_PUSH must be on or off")
+}
+
+// appURLFor returns the app's address at an organisation's subdomain of
+// domain, which LINE messages link to: HTTPS, except on the development
+// domain localhost, which is plain HTTP on addr's port.
+func appURLFor(domain, addr string) func(slug string) string {
+	if domain != defaultBaseDomain {
+		return func(slug string) string { return "https://" + slug + "." + domain }
+	}
+	port := ""
+	if _, p, err := net.SplitHostPort(addr); err == nil && p != "" && p != "80" {
+		port = ":" + p
+	}
+	return func(slug string) string { return "http://" + slug + "." + domain + port }
 }
 
 // loopbackHost reports whether host, from a URL or a listen address, is

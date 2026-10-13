@@ -23,6 +23,7 @@ func TestWriteErrorMapsConstraintsToTheirErrors(t *testing.T) {
 		want             []error
 	}{
 		{"persons_staff_id_unique", "23505", []error{ErrDuplicateStaffID}},
+		{"persons_staff_id_key_unique", "23505", []error{ErrDuplicateStaffID}},
 		{"persons_rank_in_track", "23503", []error{ErrRankNotInTrack}},
 		{"persons_track_fk", "23503", []error{db.ErrNotFound}},
 		{"memberships_person_fk", "23503", []error{db.ErrNotFound}},

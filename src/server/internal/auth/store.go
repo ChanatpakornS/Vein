@@ -314,6 +314,20 @@ func SignOut(ctx context.Context, tx pgx.Tx, sessionID string) error {
 	return nil
 }
 
+// EndSessions ends every session of person personID in the organisation tx
+// is scoped to, as deactivating them does (AC-05), so reactivating them later
+// brings none back. Like SignOut, it is not an error that there are none, or
+// that personID names no one.
+func EndSessions(ctx context.Context, tx pgx.Tx, personID string) error {
+	if err := db.CheckID(personID); err != nil {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE person_id = $1", personID); err != nil {
+		return fmt.Errorf("end sessions: %w", err)
+	}
+	return nil
+}
+
 // credentialsRow is a person's credentials, locked for a sign-in.
 type credentialsRow struct {
 	personID      string
@@ -336,11 +350,18 @@ func (c credentialsRow) checkLock(h Hasher, secret string, now time.Time) error 
 }
 
 // lockCredentials returns, locked until tx ends, the credentials of the
-// active person whose staff ID is staffID, so concurrent attempts are
-// counted one after another. A staff ID that names no active person with
-// credentials returns ErrInvalidCredentials after spending a hash's time on
-// secret, which callers pass through hashable first, and a locked person a
-// *LockedError after spending the same.
+// active person of the organisation tx is scoped to whose staff ID is
+// staffID, compared as people.StaffIDKey compares them. The query names the
+// organisation as well as leaving it to row-level security, so a role that
+// bypasses the policy reaches no other organisation's person. The row is
+// locked so concurrent attempts are counted one after another, and the
+// person's row is share-locked, so an attempt that meets a deactivation in
+// flight waits for it, then reads the person again and finds them inactive
+// (AC-05): no session is made after the deactivation ended theirs. A
+// staff ID that names no active person with credentials returns
+// ErrInvalidCredentials after spending a hash's time on secret, which
+// callers pass through hashable first, and a locked person a *LockedError
+// after spending the same.
 func lockCredentials(ctx context.Context, tx pgx.Tx, h Hasher, staffID, secret string, now time.Time) (credentialsRow, error) {
 	staffID, err := people.CleanStaffID(staffID)
 	if err != nil {
@@ -351,8 +372,8 @@ func lockCredentials(ctx context.Context, tx pgx.Tx, h Hasher, staffID, secret s
 	err = tx.QueryRow(ctx, `
 		SELECT c.person_id::text, c.password_hash, c.code_hash, c.code_expires_at, c.failed_attempts, c.locked_until
 		FROM persons p JOIN credentials c ON c.org_id = p.org_id AND c.person_id = p.id
-		WHERE p.staff_id = $1 AND p.active
-		FOR UPDATE OF c`, staffID,
+		WHERE p.org_id = current_org_id() AND p.staff_id_key = $1 AND p.active
+		FOR UPDATE OF c FOR SHARE OF p`, people.StaffIDKey(staffID),
 	).Scan(&c.personID, &c.passwordHash, &c.codeHash, &c.codeExpiresAt, &c.failed, &c.lockedUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		h.Waste(secret)

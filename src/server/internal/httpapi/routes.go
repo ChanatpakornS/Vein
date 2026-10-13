@@ -3,10 +3,12 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
 	"github.com/ChanatpakornS/Vein/src/server/internal/line"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
+	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 )
 
@@ -22,9 +24,81 @@ var routes = []route{
 	{method: http.MethodPut, path: "/api/v1/session/password", access: signedIn, body: bodyOf[setPasswordBody], handle: setPassword},
 	{method: http.MethodGet, path: "/api/v1/roles", access: permitted, perm: rbac.ManageRoles, handle: listRoles},
 	{method: http.MethodPost, path: "/api/v1/roles", access: permitted, perm: rbac.ManageRoles, body: bodyOf[newRoleBody], handle: createRole},
+	{method: http.MethodGet, path: "/api/v1/role-assignments", access: permitted, perm: rbac.ManageRoles, handle: listAssignments},
 	{method: http.MethodPost, path: "/api/v1/role-assignments", access: permitted, perm: rbac.ManageRoles, body: bodyOf[newAssignmentBody], handle: assignRole},
 	{method: http.MethodDelete, path: "/api/v1/role-assignments/{id}", access: permitted, perm: rbac.ManageRoles, handle: unassignRole},
 	{method: http.MethodPost, path: "/api/v1/people/{id}/invite", access: permitted, perm: rbac.ManagePeople, handle: invitePerson},
+	{method: http.MethodGet, path: "/api/v1/people", access: permitted, perm: rbac.ManagePeople, handle: listPeople},
+	{method: http.MethodPost, path: "/api/v1/people/{id}/memberships", access: permitted, perm: rbac.ManagePeople, body: bodyOf[membershipBody], handle: addMembership},
+	{method: http.MethodDelete, path: "/api/v1/people/{id}/memberships/{unitId}", access: permitted, perm: rbac.ManagePeople, handle: removeMembership},
+	{method: http.MethodPut, path: "/api/v1/people/{id}/active", access: permitted, perm: rbac.ManagePeople, body: bodyOf[activeBody], handle: setPersonActive},
+	{method: http.MethodGet, path: "/api/v1/people/{id}/data", access: permitted, perm: rbac.ManagePeople, handle: getPersonData},
+	{method: http.MethodPost, path: "/api/v1/people/{id}/erase", access: permitted, perm: rbac.ManagePeople, handle: erasePerson},
+	{method: http.MethodGet, path: "/api/v1/my-data", access: member, handle: getMyData},
+	{method: http.MethodPost, path: "/api/v1/people/import", access: permitted, perm: rbac.ManagePeople, body: bodyOf[importBody],
+		maxBody: maxImportBytes, handle: importPeople},
+	{method: http.MethodGet, path: "/api/v1/settings", access: permitted, perm: rbac.ManageOrg, handle: getSettings},
+	{method: http.MethodPut, path: "/api/v1/settings", access: permitted, perm: rbac.ManageOrg, body: bodyOf[settingsChangeBody], handle: updateSettings},
+	{method: http.MethodPut, path: "/api/v1/settings/line", access: permitted, perm: rbac.ManageOrg, body: bodyOf[lineConnectBody], handle: connectLine},
+	{method: http.MethodDelete, path: "/api/v1/settings/line", access: permitted, perm: rbac.ManageOrg, handle: disconnectLine},
+	{method: http.MethodGet, path: "/api/v1/setup", access: permitted, perm: rbac.ManageOrg, handle: getSetup},
+	{method: http.MethodPut, path: "/api/v1/setup/steps/{step}", access: permitted, perm: rbac.ManageOrg, body: bodyOf[stepChangeBody], handle: markSetupStep},
+	{method: http.MethodGet, path: "/api/v1/rules", access: permitted, perm: rbac.ManageOrg, handle: getRules},
+	{method: http.MethodPut, path: "/api/v1/rules/{trackId}/defaults", access: permitted, perm: rbac.ManageOrg,
+		body: bodyOf[ruleDefaultsBody], handle: setRuleDefaults},
+	{method: http.MethodPut, path: "/api/v1/rules/{trackId}/{unitId}/{rule}", access: permitted, perm: rbac.ManageOrg,
+		body: bodyOf[ruleChangeBody], handle: setRule},
+	{method: http.MethodDelete, path: "/api/v1/rules/{trackId}/{unitId}/{rule}", access: permitted, perm: rbac.ManageOrg,
+		handle: clearRule},
+	{method: http.MethodGet, path: "/api/v1/units", access: member, handle: listUnits},
+	{method: http.MethodPost, path: "/api/v1/units", access: permitted, perm: rbac.ManageOrg, body: bodyOf[newUnitBody], handle: createUnit},
+	{method: http.MethodPatch, path: "/api/v1/units/{id}", access: permitted, perm: rbac.ManageOrg, body: bodyOf[unitChangeBody], handle: updateUnit},
+	{method: http.MethodGet, path: "/api/v1/tracks", access: member, handle: listTracks},
+	{method: http.MethodPost, path: "/api/v1/tracks", access: permitted, perm: rbac.ManageOrg, body: bodyOf[newTrackBody], handle: createTrack},
+	{method: http.MethodGet, path: "/api/v1/shift-types", access: member, handle: listShiftTypes},
+	{method: http.MethodPost, path: "/api/v1/shift-types", access: permitted, perm: rbac.ManageOrg, body: bodyOf[shiftTypeBody], handle: createShiftType},
+	{method: http.MethodPut, path: "/api/v1/shift-types/{id}", access: permitted, perm: rbac.ManageOrg, body: bodyOf[shiftTypeBody], handle: updateShiftType},
+	{method: http.MethodGet, path: "/api/v1/units/{id}/rosters/{month}", access: member, handle: getRoster},
+	{method: http.MethodPost, path: "/api/v1/units/{id}/rosters/{month}/shifts", access: permitted, perm: rbac.ManageRoster,
+		body: bodyOf[shiftChangeBody], handle: addShift},
+	{method: http.MethodPost, path: "/api/v1/units/{id}/rosters/{month}/import", access: permitted, perm: rbac.ManageRoster,
+		body: bodyOf[rosterImportBody], maxBody: maxImportBytes, handle: importRoster},
+	{method: http.MethodGet, path: "/api/v1/units/{id}/rosters/{month}/template", access: permitted, perm: rbac.ManageRoster,
+		handle: rosterTemplate},
+	{method: http.MethodGet, path: "/api/v1/units/{id}/rosters/{month}/export", access: permitted, perm: rbac.ManageRoster,
+		handle: exportRoster},
+	{method: http.MethodGet, path: "/api/v1/shifts/{id}", access: member, handle: getShift},
+	{method: http.MethodPut, path: "/api/v1/shifts/{id}", access: permitted, perm: rbac.ManageRoster, body: bodyOf[shiftChangeBody],
+		handle: changeShift},
+	{method: http.MethodDelete, path: "/api/v1/shifts/{id}", access: permitted, perm: rbac.ManageRoster, handle: removeShift},
+	{method: http.MethodPost, path: "/api/v1/rosters/{id}/publish", access: permitted, perm: rbac.ManageRoster,
+		body: bodyOf[publishBody], handle: publishRoster},
+	{method: http.MethodGet, path: "/api/v1/shifts/{id}/trade", access: member, handle: getTrade},
+	{method: http.MethodPost, path: "/api/v1/shifts/{id}/release", access: member, body: bodyOf[releaseBody], handle: releaseShift},
+	{method: http.MethodPost, path: "/api/v1/listings/{id}/cancel", access: member, handle: cancelListing},
+	{method: http.MethodPost, path: "/api/v1/listings/{id}/requests", access: member, handle: requestListing},
+	{method: http.MethodPost, path: "/api/v1/listings/{id}/pick", access: member, body: bodyOf[pickBody], handle: pickRequest},
+	{method: http.MethodPost, path: "/api/v1/requests/{id}/withdraw", access: member, handle: withdrawRequest},
+	{method: http.MethodGet, path: "/api/v1/approvals", access: permitted, perm: rbac.ApproveTrade, handle: listApprovals},
+	{method: http.MethodGet, path: "/api/v1/listings/{id}/decision", access: permitted, perm: rbac.ApproveTrade, handle: getDecision},
+	{method: http.MethodPost, path: "/api/v1/listings/{id}/approve", access: permitted, perm: rbac.ApproveTrade,
+		body: bodyOf[approveBody], handle: approveListing},
+	{method: http.MethodPost, path: "/api/v1/listings/{id}/reject", access: permitted, perm: rbac.ApproveTrade,
+		body: bodyOf[rejectBody], handle: rejectListing},
+	{method: http.MethodPost, path: "/api/v1/units/{id}/vacancies", access: permitted, perm: rbac.PostVacancy,
+		body: bodyOf[vacancyBody], handle: postVacancy},
+	{method: http.MethodGet, path: "/api/v1/shifts/{id}/candidates", access: permitted, perm: rbac.ReassignShift, handle: listCandidates},
+	{method: http.MethodPost, path: "/api/v1/shifts/{id}/reassign", access: permitted, perm: rbac.ReassignShift,
+		body: bodyOf[reassignBody], handle: reassignShift},
+	{method: http.MethodGet, path: "/api/v1/my-shifts", access: member, handle: listMyShifts},
+	{method: http.MethodGet, path: "/api/v1/open-shifts", access: member, handle: listOpenShifts},
+	{method: http.MethodGet, path: "/api/v1/my-trades", access: member, handle: listMyTrades},
+	{method: http.MethodGet, path: "/api/v1/unit-shifts", access: member, handle: listUnitShifts},
+	{method: http.MethodGet, path: "/api/v1/notifications", access: member, handle: listNotices},
+	{method: http.MethodPost, path: "/api/v1/notifications/read", access: member, body: bodyOf[readNoticesBody], handle: readNotices},
+	{method: http.MethodGet, path: "/api/v1/digest", access: member, handle: getDigest},
+	{method: http.MethodPut, path: "/api/v1/digest", access: member, body: bodyOf[setDigestBody], handle: setDigest},
+	{method: http.MethodGet, path: "/api/v1/audit-events", access: permitted, perm: rbac.ViewAudit, handle: listAuditEvents},
 	{method: http.MethodPost, path: "/api/v1/line/link", access: member, body: bodyOf[startLinkBody], handle: startLineLink},
 	{method: http.MethodGet, path: "/api/v1/line/callback", access: member, handle: finishLineLink, failTo: lineFailed},
 	{method: http.MethodDelete, path: "/api/v1/line/link", access: member, handle: unlinkLine},
@@ -33,10 +107,14 @@ var routes = []route{
 // bodyOf returns a new *T, for a route's body field.
 func bodyOf[T any]() any { return new(T) }
 
-// orgBody is the public face of the organisation the host names.
+// orgBody is the public face of the organisation the host names, with the
+// language the app starts in (AC-08) and the time zone its times are shown
+// in (AC-57).
 type orgBody struct {
-	Name string `json:"name"`
-	Slug string `json:"slug"`
+	Name            string `json:"name"`
+	Slug            string `json:"slug"`
+	DefaultLanguage string `json:"defaultLanguage"`
+	TimeZone        string `json:"timeZone"`
 }
 
 func getOrg(c *call) (int, any, error) {
@@ -44,7 +122,11 @@ func getOrg(c *call) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	return http.StatusOK, orgBody{Name: o.Name, Slug: o.Slug}, nil
+	s, err := org.GetSettings(c.ctx, c.tx)
+	if err != nil {
+		return 0, nil, err
+	}
+	return http.StatusOK, orgBody{Name: o.Name, Slug: o.Slug, DefaultLanguage: s.DefaultLanguage, TimeZone: o.TimeZone}, nil
 }
 
 // sessionBody is the signed-in person, as the app needs them.
@@ -53,8 +135,16 @@ type sessionBody struct {
 	PasswordSet bool       `json:"passwordSet"`
 	// LineLinked is false until the person links LINE; the app then asks
 	// them to (AC-09).
-	LineLinked bool        `json:"lineLinked"`
-	Grants     []grantBody `json:"grants"`
+	LineLinked bool `json:"lineLinked"`
+	// LineAvailable says whether LINE can be linked here: the organisation
+	// has connected its own channel, or the server has one. Without it, the
+	// app does not prompt a person to link LINE (AC-10).
+	LineAvailable bool        `json:"lineAvailable"`
+	Grants        []grantBody `json:"grants"`
+	// Units are the units the person is a member of, whose rosters they see
+	// (AC-14): the home unit first, when there is one, then the secondary
+	// units ordered by ID, each unit once. Never null.
+	Units []string `json:"units"`
 }
 
 type personBody struct {
@@ -78,16 +168,35 @@ func (c *call) session(p auth.Principal) (sessionBody, error) {
 	if err != nil {
 		return sessionBody{}, err
 	}
+	me, err := people.Get(c.ctx, c.tx, p.PersonID)
+	if err != nil {
+		return sessionBody{}, err
+	}
 	b := sessionBody{
-		Person:      personBody{ID: p.PersonID, StaffID: p.StaffID, Name: p.Name},
-		PasswordSet: p.PasswordSet,
-		LineLinked:  linked,
-		Grants:      make([]grantBody, 0, len(grants)),
+		Person:        personBody{ID: p.PersonID, StaffID: p.StaffID, Name: p.Name},
+		PasswordSet:   p.PasswordSet,
+		LineLinked:    linked,
+		LineAvailable: c.lineAvailable(),
+		Grants:        make([]grantBody, 0, len(grants)),
+		Units:         sessionUnits(me),
 	}
 	for _, g := range grants {
 		b.Grants = append(b.Grants, grantBody{UnitID: g.UnitID, Permissions: g.Permissions})
 	}
 	return b, nil
+}
+
+// sessionUnits returns p's units for the session: the home unit first, when
+// there is one, then the secondary units in their order, each unit once, in a
+// slice that is never nil.
+func sessionUnits(p people.Person) []string {
+	ids := make([]string, 0, 1+len(p.SecondaryUnitIDs))
+	for _, id := range p.UnitIDs() {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // signedInAs sets the cookie for s and returns its session body.

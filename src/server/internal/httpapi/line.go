@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -37,14 +38,18 @@ func startLineLink(c *call) (int, any, error) {
 	if !in.Consent {
 		return 0, nil, errConsentRequired
 	}
-	if c.srv.LINE == nil {
+	provider, _, err := c.lineProvider()
+	if err != nil {
+		return 0, nil, err
+	}
+	if provider == nil {
 		return 0, nil, errLINEUnavailable
 	}
 	state, err := line.Begin(c.ctx, c.tx, c.principal.PersonID, c.principal.SessionID, c.now)
 	if err != nil {
 		return 0, nil, err
 	}
-	return http.StatusOK, authorizeBody{AuthorizeURL: c.srv.LINE.AuthorizeURL(state, c.lineRedirectURI())}, nil
+	return http.StatusOK, authorizeBody{AuthorizeURL: provider.AuthorizeURL(state, c.lineRedirectURI())}, nil
 }
 
 // finishLineLink is where LINE sends the browser back. It claims the
@@ -53,10 +58,16 @@ func startLineLink(c *call) (int, any, error) {
 // LINE confirm the code; then links the person in a new transaction. A
 // failure between the two leaves the state used, which is safe. Every
 // outcome sends the browser back to the app's LINE page; a failure's cause
-// goes to the log.
+// goes to the log, a failure to read the organisation's channel included.
 func finishLineLink(c *call) (int, any, error) {
 	q := c.r.URL.Query()
-	if c.srv.LINE == nil {
+	provider, own, err := c.lineProvider()
+	if err != nil {
+		slog.ErrorContext(c.ctx, "api: could not read the organisation's LINE channel",
+			"route", c.route.path, "person", c.principal.PersonID, "err", err)
+		return back(lineFailed)
+	}
+	if provider == nil {
 		return back(lineFailed)
 	}
 	req, err := line.Claim(c.ctx, c.tx, c.principal.SessionID, q.Get("state"), c.now)
@@ -73,7 +84,15 @@ func finishLineLink(c *call) (int, any, error) {
 	if q.Get("error") != "" || q.Get("code") == "" {
 		return back(lineCancelled)
 	}
-	c.after = func() (int, any, error) { return c.confirmLink(req, q.Get("code")) }
+	// Whether the organisation's channel changed after the person
+	// consented, which makes LINE refuse a code issued for the old one. A
+	// link request names no channel, so with the server's channel, which
+	// may follow a disconnect, it is unknown.
+	changed := "unknown"
+	if own != nil {
+		changed = strconv.FormatBool(own.ConnectedAt.After(req.ConsentedAt))
+	}
+	c.after = func() (int, any, error) { return c.confirmLink(provider, changed, req, q.Get("code")) }
 	return back(lineFailed) // replaced by after's answer
 }
 
@@ -82,11 +101,13 @@ func back(to string) (int, any, error) { return http.StatusSeeOther, redirect{lo
 
 // confirmLink has LINE turn code into the person's LINE user ID, with no
 // transaction held, then links them under the consent req records and
-// audits it in a transaction of its own.
-func (c *call) confirmLink(req line.Request, code string) (int, any, error) {
-	userID, err := c.srv.LINE.UserID(c.ctx, code, c.lineRedirectURI())
+// audits it in a transaction of its own. channelChanged, for the log, says
+// whether the organisation's channel changed since the person consented.
+func (c *call) confirmLink(provider line.Provider, channelChanged string, req line.Request, code string) (int, any, error) {
+	userID, err := provider.UserID(c.ctx, code, c.lineRedirectURI())
 	if err != nil {
-		slog.WarnContext(c.ctx, "api: LINE did not confirm a link", "route", c.route.path, "person", req.PersonID, "err", err)
+		slog.WarnContext(c.ctx, "api: LINE did not confirm a link", "route", c.route.path, "person", req.PersonID,
+			"channelChanged", channelChanged, "err", err)
 		return back(lineFailed)
 	}
 	taken := false
@@ -149,4 +170,17 @@ func (c *call) lineRedirectURI() string {
 		scheme = "https"
 	}
 	return scheme + "://" + c.host + "/api/v1/line/callback"
+}
+
+// lineAvailable reports whether LINE can be linked at the organisation: it
+// has connected its own channel, or the server has one (AC-10). A failure
+// to read the organisation's channel is logged and reads as false, so that
+// the session, which says it, still answers.
+func (c *call) lineAvailable() bool {
+	provider, _, err := c.lineProvider()
+	if err != nil {
+		slog.ErrorContext(c.ctx, "api: could not read the organisation's LINE channel", "route", c.route.path, "err", err)
+		return false
+	}
+	return provider != nil
 }

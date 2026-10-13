@@ -411,6 +411,71 @@ func TestAC58EveryPermittedRouteRefusesAMissingPermissionWith403(t *testing.T) {
 				full = strings.ReplaceAll(full, "{id}", as.ID)
 			case "POST /people/{id}/invite":
 				full, body = strings.ReplaceAll(full, "{id}", target.ID), `{}`
+			case "POST /units":
+				body = `{"parentId":"` + a.ward.ID + `","name":"Probe ` + target.StaffID + `"}`
+			case "PATCH /units/{id}":
+				full, body = strings.ReplaceAll(full, "{id}", a.ward.ID), `{"name":"Probe `+target.StaffID+`"}`
+			case "POST /tracks":
+				body = `{"name":"Probe ` + target.StaffID + `","ranks":["R1"]}`
+			case "GET /people", "GET /role-assignments", "GET /settings", "DELETE /settings/line", "GET /setup":
+			case "PUT /setup/steps/{step}":
+				full, body = strings.ReplaceAll(full, "{step}", "tree"), `{"done":true}`
+			case "PUT /settings":
+				body = `{"tradeCutoffHours":12,"defaultLanguage":"en"}`
+			case "PUT /settings/line":
+				body = `{"loginChannelId":"1234567890","loginChannelSecret":"0123456789abcdef0123456789abcdef","messagingAccessToken":"abcdefghijklmnopqrstuvwxyz"}`
+			case "POST /people/{id}/memberships":
+				full, body = strings.ReplaceAll(full, "{id}", target.ID), `{"unitId":"`+a.medicine.ID+`"}`
+			case "DELETE /people/{id}/memberships/{unitId}":
+				a.member(target.ID, a.medicine.ID)
+				full = strings.NewReplacer("{id}", target.ID, "{unitId}", a.medicine.ID).Replace(full)
+			case "GET /people/{id}/data", "POST /people/{id}/erase":
+				full = strings.ReplaceAll(full, "{id}", target.ID)
+			case "PUT /people/{id}/active":
+				full, body = strings.ReplaceAll(full, "{id}", target.ID), `{"active":false}`
+			case "POST /people/import":
+				body = `{"file":""}`
+			case "POST /shift-types", "PUT /shift-types/{id}":
+				body = `{"code":"P` + target.StaffID + `","label":"Probe","start":"07:00","lengthMinutes":480,"colour":"#ffd700","trackId":"` + a.track.ID + `"}`
+				if method == http.MethodPut {
+					full = strings.ReplaceAll(full, "{id}", a.shiftType())
+				}
+			case "POST /units/{id}/rosters/{month}/shifts":
+				full = strings.NewReplacer("{id}", a.ward.ID, "{month}", nextMonth(t)).Replace(full)
+				body = `{"date":"` + nextMonth(t) + `-01","shiftTypeId":"` + a.shiftType() + `","holderId":"` + target.ID + `"}`
+			case "PUT /shifts/{id}":
+				full = strings.ReplaceAll(full, "{id}", a.shift(target))
+				body = `{"date":"` + nextMonth(t) + `-02","shiftTypeId":"` + a.shiftType() + `","holderId":"` + target.ID + `"}`
+			case "DELETE /shifts/{id}":
+				full = strings.ReplaceAll(full, "{id}", a.shift(target))
+			case "POST /units/{id}/rosters/{month}/import":
+				full = strings.NewReplacer("{id}", a.ward.ID, "{month}", nextMonth(t)).Replace(full)
+				body = `{"file":"","apply":false,"revision":0}`
+			case "GET /units/{id}/rosters/{month}/template", "GET /units/{id}/rosters/{month}/export":
+				full = strings.NewReplacer("{id}", a.ward.ID, "{month}", nextMonth(t)).Replace(full)
+			case "POST /rosters/{id}/publish":
+				full, body = strings.ReplaceAll(full, "{id}", a.draft()), `{"revision":1}`
+			case "GET /rules":
+				full += "?trackId=" + a.track.ID + "&unitId=" + a.ward.ID
+			case "PUT /rules/{trackId}/defaults":
+				full, body = strings.ReplaceAll(full, "{trackId}", a.track.ID), `{"defaults":"medicine"}`
+			case "PUT /rules/{trackId}/{unitId}/{rule}", "DELETE /rules/{trackId}/{unitId}/{rule}":
+				full = strings.NewReplacer("{trackId}", a.track.ID, "{unitId}", a.ward.ID, "{rule}", "rest").Replace(full)
+				if method == http.MethodPut {
+					body = `{"severity":"block","limit":600}`
+				}
+			case "GET /approvals", "GET /audit-events":
+			case "GET /listings/{id}/decision":
+				full = strings.ReplaceAll(full, "{id}", a.listing(target))
+			case "POST /listings/{id}/approve", "POST /listings/{id}/reject":
+				full, body = strings.ReplaceAll(full, "{id}", a.listing(target)), `{"requestId":"`+target.ID+`"}`
+			case "POST /units/{id}/vacancies":
+				full = strings.ReplaceAll(full, "{id}", a.ward.ID)
+				body = `{"date":"` + nextMonth(t) + `-01","shiftTypeId":"` + a.shiftType() + `"}`
+			case "GET /shifts/{id}/candidates":
+				full = strings.ReplaceAll(full, "{id}", a.shift(target))
+			case "POST /shifts/{id}/reassign":
+				full, body = strings.ReplaceAll(full, "{id}", a.shift(target)), `{"personId":"`+target.ID+`","reason":"probe"}`
 			default:
 				t.Fatalf("no existing target known for %s: add one to this test", k)
 			}
