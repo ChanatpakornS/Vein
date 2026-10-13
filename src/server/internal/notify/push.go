@@ -230,10 +230,15 @@ func claim(ctx context.Context, tx pgx.Tx, appURL func(string) string, now time.
 	if err != nil {
 		return nil, "", err
 	}
+	// The claim is a materialised CTE, so it runs once. As a subquery of
+	// the UPDATE, a plan may run it again for each row updated, and each
+	// run skips the rows already updated, so more than batch are claimed.
 	rows, err := tx.Query(ctx, `
+		WITH c AS MATERIALIZED (
+		    SELECT n.id FROM notifications n WHERE `+due+` AND n.push_tries < $5
+		    ORDER BY n.created_at, n.id LIMIT $4 FOR UPDATE SKIP LOCKED)
 		UPDATE notifications n SET push_state = $2, push_tries = n.push_tries + 1, push_after = $3
-		WHERE n.id IN (SELECT n.id FROM notifications n WHERE `+due+` AND n.push_tries < $5
-		               ORDER BY n.created_at, n.id LIMIT $4 FOR UPDATE SKIP LOCKED)
+		FROM c WHERE n.id = c.id
 		RETURNING n.id::text`, now, notice.PushSending, now.Add(claimFor), batch, MaxTries)
 	if err != nil {
 		return nil, "", fmt.Errorf("claim notices: %w", err)
