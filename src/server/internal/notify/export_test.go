@@ -25,6 +25,21 @@ func RecordEach(ctx context.Context, pool *db.AppPool, orgID string, ids []strin
 	return p, err
 }
 
+// Claim claims in tx, at now, the notices one push would send, and returns
+// their IDs.
+func Claim(ctx context.Context, tx pgx.Tx, appURL func(string) string, now time.Time) ([]string, error) {
+	var p Pushed
+	jobs, _, err := claim(ctx, tx, appURL, now, &p)
+	ids := make([]string, len(jobs))
+	for i, j := range jobs {
+		ids[i] = j.id
+	}
+	return ids, err
+}
+
+// Batch is the most notices one organisation pushes in one round.
+const Batch = batch
+
 // FailReminders makes each round's reminders fail with fn, which returns
 // the error or panics, until t ends.
 func FailReminders(t *testing.T, fn func() error) {

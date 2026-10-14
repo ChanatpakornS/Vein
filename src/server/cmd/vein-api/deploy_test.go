@@ -446,7 +446,7 @@ func TestAC60TheGoLiveRunbookPutsTheHumanStepsInOrder(t *testing.T) {
 			"The first backup":                  {"`sudo systemctl start vein-backup`", "before the ward imports its roster (step 10)"}, // VEIN-068
 			"RDS minor upgrades":                {"DatabaseEngineVersion=17.<n>"},                                                       // VEIN-070
 			"The pinned server image":           {"`ServerImageId`"},                                                                    // VEIN-070
-			"The release, by hand":              {"`build-release.sh arm64`"},                                                           // VEIN-069 not built
+			"The release, from CI":              {"`vein-release`", "`v*` tag", "`build-release.sh arm64`"},                             // VEIN-069
 			"Alerts proved to arrive":           {"`PendingConfirmation`", "drills the alarm"},                                          // VEIN-071
 			"Termination protection": { // VEIN-070
 				"`aws cloudformation update-termination-protection --region ap-southeast-7 --enable-termination-protection --stack-name vein-pilot`",
@@ -473,7 +473,7 @@ func TestAC60TheGoLiveRunbookPutsTheHumanStepsInOrder(t *testing.T) {
 		for n, wants := range map[int][]string{
 			1: {"aws account get-region-opt-status --region us-east-1 --region-name ap-southeast-7"},
 			2: {"--enable-termination-protection --stack-name vein-pilot", "--query 'Stacks[0].EnableTerminationProtection'", "`ServerImageId`"},
-			4: {"build-release.sh arm64", "no `-dirty`", "`VEIN_PG_BIN` stays unset"},
+			4: {"`vein-release` artifact", "build-release.sh arm64", "no `-dirty`", "`VEIN_PG_BIN` stays unset"},
 			8: {"sudo systemctl start vein-backup", "the first dump does not wait for 02:30"},
 			9: {
 				"--enable-termination-protection --stack-name vein-pilot-monitor",

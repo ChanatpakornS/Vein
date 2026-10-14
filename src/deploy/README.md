@@ -128,11 +128,63 @@ version, into `dist/vein-<version>-linux-<arch>.tar.gz`, with its SHA-256
 beside it. The archive holds `bin/vein-api`, `web/` (the export), `deploy/`
 (these scripts, the units and the templates, and of `aws/` the Bangkok
 stack's three files, not the monitor's) and `VERSION`.
+CI builds both architectures for every commit on `main` and every `v*`
+tag that passes, as the artifact `vein-release`, kept 90 days (CI, below).
 It writes the checksum with `sha256sum`, or `shasum -a 256` where that is
 missing, as on stock macOS; both write the line `sha256sum -c` reads. The
 files in the archive are readable by all and the programs executable,
 whatever the checkout's modes or the umask, and a failed build leaves
 nothing in `dist/`.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every push to any branch and of every
+`v*` tag, in one job, `check`, on `ubuntu-24.04`, the checks a contributor
+runs by hand:
+
+1. PostgreSQL 17 from `src/server/compose.yaml` (`docker compose up -d --wait`),
+   on port 55432 with the roles and `vein_test` database that
+   `internal/testdb` expects, and PostgreSQL 17's client programs from the
+   PostgreSQL project's apt repository, for the tests of the scripts here;
+2. `gofmt -l`, `go vet ./...` and `go test -race -count=1 ./...`, with
+   `VEIN_PG_BIN=/usr/lib/postgresql/17/bin` and
+   `VEIN_TEST_REQUIRE_PG_TOOLS=1`, so a test that needs `psql` or `pg_dump`
+   fails rather than skips, written as `go test -json` to
+   `test-results/go.json`, with the output of every failed test and every
+   build error printed; then the tests of `install.sh` again, as root
+   (`sudo`), since they skip unless root: there a skip fails the run;
+3. `pnpm install --frozen-lockfile`, then `format:check`, `lint`,
+   `typecheck`, `check:api`, `test:json` and `build`;
+4. Playwright on the build (`pnpm test:e2e`), with Chromium installed by
+   `playwright install --with-deps`;
+5. `.claude/scripts/ac_coverage.py --check` over every ticket whose front
+   matter says `status: done`: an AC of a done ticket without a passing
+   test, unless the ticket defers it, fails the run, and so does finding
+   no done ticket.
+
+Each run, but a cancelled one, keeps `test-results/` and
+`src/web/test-results/` as the artifact `test-results` for 14 days.
+
+Go comes from the `toolchain` line of `src/server/go.mod`, and Node is 22,
+as the `engines` of `src/web/package.json` asks; pnpm is its
+`packageManager`'s, through corepack, enabled before the Go tests, since
+the release's tests run `build-release.sh`. A newer push to a branch
+cancels the branch's older run, but not on `main`: there every run
+finishes, since each one that passes is a release.
+
+A second job, `release`, builds the release (Release) for both
+architectures for every commit on `main` and every `v*` tag that passes
+`check`. Pushing a tag such as `v1.0.0` gives the release of that version.
+
+The error-text guard (`TestEveryErrorCodeHasATextInBothLanguages`) stays a
+Go test that reads `src/web/src/i18n`; CI checks out the whole repository,
+so it runs there too (Plan 6, D2).
+
+The workflow reads the repository only (`permissions: contents: read`,
+`persist-credentials: false`) and holds no secret. Each action is pinned
+to a full commit SHA, with its version in a comment. To update one, look
+the new tag's commit up (`git ls-remote --tags
+https://github.com/actions/checkout`) and change both.
 
 ## Install
 
@@ -259,8 +311,8 @@ stub `aws` on `PATH`; no test reaches AWS.
 
 **Checks to run by hand.** `cfn-lint`, `shellcheck` and the AWS CLI are
 not installed where these files were written, so nothing has linted the
-template against AWS's own schema yet. Until CI does (VEIN-069), run them
-on a machine that has them; each must exit 0:
+template against AWS's own schema yet. CI (VEIN-069) does not run them
+either, so run them on a machine that has them; each must exit 0:
 
 ```sh
 cfn-lint --regions ap-southeast-7 -- src/deploy/aws/pilot.json
@@ -434,8 +486,8 @@ These are parameters, not yet the user's decisions:
 operator's machine with the repository and the AWS CLI v2, not on the
 server, so the release does not carry them (Release).
 
-**Checks to run by hand.** As for the Bangkok stack, until CI does
-(VEIN-069), run these on a machine that has the tools; each must exit 0:
+**Checks to run by hand.** As for the Bangkok stack, CI (VEIN-069) does
+not run these, so run them on a machine that has the tools; each must exit 0:
 
 ```sh
 cfn-lint --regions us-east-1 -- src/deploy/aws/monitor.json
@@ -529,7 +581,8 @@ and no one-time code: name the secret's ARN, never its value.
 ### Before go live
 
 The provider is **Decided**: AWS Asia Pacific (Thailand), `ap-southeast-7`,
-Bangkok (open question 1, the user's answer of 2026-10-10). The other
+Bangkok (open question 1, the user's answer of 2026-10-10). CI's two
+(open questions 6 and 7) the user approved on 2026-10-13. The other
 questions in `docs/raw/2026-10-10-plan-6-open-questions-defaults.md` are
 still open. Go-live waits until the user has answered each one, and the
 answers go at the top of the go-live record. The defaults below are
@@ -552,11 +605,11 @@ recommendations, not answers:
   Any PDPA or hospital rule on how long backups may hold a deleted
   person's data shortens it. Sets `DatabaseBackupDays`,
   `DumpRetentionDays` and `VEIN_BACKUP_KEEP`.
-- **CI** (open questions 6 and 7): recommended approving the four GitHub
-  Actions, pinned by commit SHA, and the PostgreSQL project's apt
-  repository. CI (VEIN-069) is not built yet, so go-live does not wait on
-  it: until it lands, the release is built by hand with `build-release.sh`
-  (step 4) and the checks are run by hand.
+- **CI** (open questions 6 and 7): approved by the user on 2026-10-13: the
+  four GitHub Actions, pinned by commit SHA, and the PostgreSQL project's
+  apt repository. CI (VEIN-069) runs every check on every push and builds
+  the release of each `v*` tag that passes them (CI, above), which step 4
+  installs.
 - **Let's Encrypt** (open question 8): recommended approving it. Go-live
   needs it: there is no interim plain-HTTP pilot (step 4).
 - **AWS services** (open question 9): recommended approving EC2, RDS, S3,
@@ -606,9 +659,11 @@ The earlier tickets left these to go-live. Each is settled here:
 - **The pinned server image** (VEIN-070). Decision: step 2 looks the image
   up once and records its `ServerImageId` in the go-live record; every
   later deploy passes the same one, and a new image is a planned rebuild.
-- **The release, by hand** (VEIN-069 not built). Decision: until CI lands,
-  the operator builds it with `build-release.sh arm64` from a clean
-  checkout of a tag, after running every check by hand (step 4).
+- **The release, from CI** (VEIN-069). Decision: the operator pushes a
+  `v*` tag and takes the `vein-release` artifact of that tag's CI run,
+  which has passed every check (step 4). Only where CI cannot run does the
+  operator build it by hand, with `build-release.sh arm64` from a clean
+  checkout of the tag after running every check.
 - **The roles, with the operator's own credentials** (VEIN-070). Decision:
   step 4 runs `sql/roles.sql` as `vein_admin` in Session Manager, with the
   password pasted at psql's prompt; the server's role cannot read it.
@@ -655,14 +710,18 @@ The earlier tickets left these to go-live. Each is settled here:
 3. **DNS (human).** At the domain's DNS host, add `*.<base domain>` as an A
    record to the `ServerAddress` output, with a TTL of 300. Check
    `dig +short <slug>.<base domain>` prints that address.
-4. **Server (human).** Build the release by hand until VEIN-069 lands: on
-   the operator's machine, from a clean checkout of a tag, run every check
-   (the plan's Task 9, step 4, and the hand checks of Hosting and
-   Monitoring), then `src/deploy/build-release.sh arm64` (the `t4g` server
-   is arm64). Check that the version in the archive's name has no
-   `-dirty`. The server has no SSH and its role cannot read the bucket, so
-   hand it the archive through a link that expires in 15 minutes. On the
-   operator's machine:
+4. **Server (human).** Take the release from CI: push a `v*` tag, wait for
+   its run to pass, and download its `vein-release` artifact into `dist/`.
+   It holds `vein-<version>-linux-arm64.tar.gz` (the `t4g` server is arm64)
+   and its checksum; check it in `dist/` with
+   `sha256sum -c vein-<version>-linux-arm64.tar.gz.sha256`. Run the hand
+   checks of Hosting and Monitoring, which CI does not. Where CI cannot
+   run, build it by hand instead: on the operator's machine, from a clean
+   checkout of the tag, run every check (the plan's Task 9, step 4), then
+   `src/deploy/build-release.sh arm64`. Check that the version in the
+   archive's name has no `-dirty`. The server has no SSH and its role
+   cannot read the bucket, so hand it the archive through a link that
+   expires in 15 minutes. On the operator's machine:
 
    ```sh
    aws s3 cp --region ap-southeast-7 dist/vein-<version>-linux-arm64.tar.gz s3://<DumpBucket>/releases/

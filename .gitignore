@@ -1,4 +1,6 @@
 __pycache__/
 /dist/
+# CI and ac_coverage runs write test results here.
+/test-results/
 # A filled-in copy of a template holds real settings.
 /src/deploy/*.env
