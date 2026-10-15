@@ -57,7 +57,7 @@ const states: { name: string; path: string; replies?: Api; act: (page: Page) => 
       path: '/admin/roles',
       act: async (page) => {
         await page.getByRole('button', { name: /^นำบทบาท/ }).click();
-        await page.getByRole('button', { name: 'ใช่' }).waitFor();
+        await page.getByRole('button', { name: 'ใช่', exact: true }).waitFor();
       },
     },
     {
@@ -65,8 +65,10 @@ const states: { name: string; path: string; replies?: Api; act: (page: Page) => 
       path: '/admin/settings',
       replies: lineConnected,
       act: async (page) => {
-        await page.getByRole('button', { name: 'ยกเลิกการเชื่อมต่อ LINE' }).click();
-        await page.getByRole('button', { name: 'ใช่ ยกเลิกการเชื่อมต่อ LINE' }).waitFor();
+        await page.getByRole('button', { name: 'ยกเลิกการเชื่อมต่อ LINE', exact: true }).click();
+        await page
+          .getByRole('button', { name: 'ใช่ ยกเลิกการเชื่อมต่อ LINE', exact: true })
+          .waitFor();
       },
     },
     {
@@ -74,9 +76,11 @@ const states: { name: string; path: string; replies?: Api; act: (page: Page) => 
       path: `/admin/rules?unit=${ward.id}`,
       replies: lockedRest,
       act: async (page) => {
-        await page.getByRole('button', { name: 'แก้ไข เวลาพักขั้นต่ำระหว่างเวร' }).click();
-        await page.getByRole('button', { name: 'ใช้ค่าจากระดับบน' }).click();
-        await page.getByRole('button', { name: 'ลบค่าและการล็อก' }).waitFor();
+        await page
+          .getByRole('button', { name: 'แก้ไข เวลาพักขั้นต่ำระหว่างเวร', exact: true })
+          .click();
+        await page.getByRole('button', { name: 'ใช้ค่าจากระดับบน', exact: true }).click();
+        await page.getByRole('button', { name: 'ลบค่าและการล็อก', exact: true }).waitFor();
       },
     },
     {
@@ -86,8 +90,8 @@ const states: { name: string; path: string; replies?: Api; act: (page: Page) => 
       act: async (page) => {
         // Spaces pass the browser's own check of a required field; the
         // form's catches them.
-        await page.getByRole('textbox', { name: 'เหตุผล' }).fill('   ');
-        await page.getByRole('button', { name: 'ประกาศแลกเวรนี้' }).click();
+        await page.getByRole('textbox', { name: 'เหตุผล', exact: true }).fill('   ');
+        await page.getByRole('button', { name: 'ประกาศแลกเวรนี้', exact: true }).click();
         await page.getByRole('alert').filter({ hasText: 'โปรดระบุเหตุผล' }).waitFor();
       },
     },
@@ -95,6 +99,10 @@ const states: { name: string; path: string; replies?: Api; act: (page: Page) => 
 
 for (const { name, path, replies, act } of states) {
   test(name, async ({ page }, info) => {
+    // A colour fading in under the pointer the last step left behind would
+    // picture a moment, not the state: no motion from the first paint, none
+    // left running in the shot, and the pointer away.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.clock.setFixedTime(new Date('2026-11-03T09:00:00+07:00'));
     await serveExport(page, { ...api, ...replies });
     await page.goto(path);
@@ -103,13 +111,11 @@ for (const { name, path, replies, act } of states) {
       await document.fonts.ready;
     });
     await act(page);
-    // A colour fading in under the pointer the last step left behind would
-    // picture a moment, not the state: no motion, and the pointer away.
-    await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.mouse.move(0, 0);
     await page.screenshot({
       path: `test-results/shots/${info.project.name}/${name}.png`,
       fullPage: true,
+      animations: 'disabled',
     });
   });
 }
