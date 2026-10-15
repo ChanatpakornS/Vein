@@ -590,6 +590,44 @@ describe('AC-43 the rule form checks what it sends', () => {
   });
 });
 
+describe('the question before clearing a value the unit locked', () => {
+  beforeEach(() => {
+    setLanguage('en');
+  });
+
+  // Yes closes the question as it starts the clear, so the change in
+  // flight while the question is open is a save sent from the same form.
+  it('holds Yes while a change is sent, and still takes No', async () => {
+    let answer: (r: Response) => void = () => undefined;
+    const seen = await openWard(() => ownLocked('duty', 600), {
+      [`PUT ${at('duty')}`]: () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Change Maximum continuous duty' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Use the value from above' }));
+    const yes = screen.getByRole('button', { name: 'Remove the value and the lock' });
+    expect(yes).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(writes(seen)).toHaveLength(1);
+    });
+    expect(yes).toBeDisabled();
+    await userEvent.click(yes);
+    expect(writes(seen).map((r) => r.method)).toEqual(['PUT']);
+    await userEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    expect(
+      screen.queryByRole('button', { name: 'Remove the value and the lock' }),
+    ).not.toBeInTheDocument();
+    answer(json(ownLocked('duty', 600)));
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: /^Change:/ })).not.toBeInTheDocument();
+    });
+    expect(writes(seen).map((r) => r.method)).toEqual(['PUT']);
+  });
+});
+
 // openWardThai opens the ward's rules in Thai and the form of the minimum
 // rest.
 async function openWardThai() {
