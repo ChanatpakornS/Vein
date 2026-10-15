@@ -22,11 +22,11 @@ import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { Field } from '@/components/ui/Field';
 import { UnitSelect } from '@/components/ui/UnitSelect';
 import { Button } from '@/components/ui/Button';
+import { Confirm } from '@/components/ui/Confirm';
 import { cardClass, cardTitleClass } from '@/components/ui/Card';
 import { checkClass, controlClass, labelClass } from '@/components/ui/controls';
 import { Notice } from '@/components/ui/Notice';
 import { TableCard, tableClass, tdClass, thClass } from '@/components/ui/TableCard';
-import { useFocusOnOpen } from '@/lib/useFocusOnOpen';
 
 // An Action is a change the screen makes, as far as showing only the latest
 // one's refusal needs it.
@@ -119,7 +119,11 @@ export function RolesScreen() {
                   <td className={tdClass}>{unitName.get(a.unitId)}</td>
                   <td className={tdClass}>
                     {confirming === a.id ? (
-                      <SelfConfirm
+                      <Confirm
+                        question={t('roles.confirmSelf')}
+                        yes={t('roles.yes')}
+                        no={t('roles.no')}
+                        size="tight"
                         onAnswer={(yes) => {
                           setConfirming(null);
                           if (yes) {
@@ -168,41 +172,6 @@ export function RolesScreen() {
         }}
       />
     </AdminPage>
-  );
-}
-
-// SelfConfirm asks whether the signed-in person means to remove their own
-// role, which may take away their access to this page. It takes focus when
-// it appears.
-function SelfConfirm(props: { onAnswer: (yes: boolean) => void }) {
-  const { t } = useTranslation();
-  const question = useFocusOnOpen<HTMLParagraphElement>();
-  return (
-    <div className="flex flex-col gap-2">
-      <p ref={question} tabIndex={-1}>
-        {t('roles.confirmSelf')}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Button
-          variant="danger"
-          size="tight"
-          onClick={() => {
-            props.onAnswer(true);
-          }}
-        >
-          {t('roles.yes')}
-        </Button>
-        <Button
-          variant="outline"
-          size="tight"
-          onClick={() => {
-            props.onAnswer(false);
-          }}
-        >
-          {t('roles.no')}
-        </Button>
-      </div>
-    </div>
   );
 }
 

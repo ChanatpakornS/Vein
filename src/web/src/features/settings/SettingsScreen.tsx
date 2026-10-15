@@ -11,6 +11,7 @@ import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { Field } from '@/components/ui/Field';
 import { Button, buttonClass } from '@/components/ui/Button';
 import { cardClass, cardTitleClass } from '@/components/ui/Card';
+import { Confirm } from '@/components/ui/Confirm';
 import { controlClass, labelClass } from '@/components/ui/controls';
 import { Notice } from '@/components/ui/Notice';
 import { useFocusOnOpen } from '@/lib/useFocusOnOpen';
@@ -192,7 +193,8 @@ const noChannel = { loginChannelId: '', loginChannelSecret: '', messagingAccessT
 // until the API takes them: on success the form is emptied and the
 // mutation reset at once. Before the admin sends a channel the section says
 // whether it keeps the staff's LINE links (the channel in use) or clears
-// them (any other).
+// them (any other). Disconnecting is asked about first, since it may clear
+// every staff member's LINE link.
 function LineSection(props: {
   settings: Settings;
   connect: ReturnType<typeof useConnectLine>;
@@ -247,7 +249,10 @@ function LineSection(props: {
               : t('settings.lineConnectedNoDate', { id: line.loginChannelId ?? '' })}
           </p>
           {confirming ? (
-            <DisconnectConfirm
+            <Confirm
+              question={t('settings.lineDisconnectConfirm')}
+              yes={t('settings.lineDisconnectYes')}
+              no={t('settings.lineDisconnectNo')}
               onAnswer={(yes) => {
                 setConfirming(false);
                 setFocusTo(yes ? 'heading' : 'button');
@@ -334,37 +339,5 @@ function LineSection(props: {
         </Button>
       </form>
     </section>
-  );
-}
-
-// DisconnectConfirm asks whether to disconnect LINE, saying that it may
-// clear every staff member's LINE link. It takes focus when it appears.
-function DisconnectConfirm(props: { onAnswer: (yes: boolean) => void }) {
-  const { t } = useTranslation();
-  const question = useFocusOnOpen<HTMLParagraphElement>();
-  return (
-    <div className="flex flex-col gap-2">
-      <p ref={question} tabIndex={-1}>
-        {t('settings.lineDisconnectConfirm')}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Button
-          variant="danger"
-          onClick={() => {
-            props.onAnswer(true);
-          }}
-        >
-          {t('settings.lineDisconnectYes')}
-        </Button>
-        <Button
-          variant="outline"
-          onClick={() => {
-            props.onAnswer(false);
-          }}
-        >
-          {t('settings.lineDisconnectNo')}
-        </Button>
-      </div>
-    </div>
   );
 }

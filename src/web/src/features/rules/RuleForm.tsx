@@ -7,6 +7,7 @@ import type { Rule, RuleChange, RuleSeverity } from '@/lib/api/types';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { FieldError } from '@/components/ui/FieldError';
 import { Button } from '@/components/ui/Button';
+import { Confirm } from '@/components/ui/Confirm';
 import { cardClass, cardTitleClass } from '@/components/ui/Card';
 import { checkClass, controlClass, labelClass } from '@/components/ui/controls';
 import { useFocusOnOpen } from '@/lib/useFocusOnOpen';
@@ -368,52 +369,23 @@ export function RuleForm(props: {
         </Button>
       </div>
       {confirming && (
-        <ClearConfirm
-          busy={busy}
-          onAnswer={(yes) => {
-            setConfirming(false);
-            document.getElementById(ids.inherit)?.focus();
-            if (yes) {
-              props.onClear();
-            }
-          }}
-        />
+        <div className="border-t border-border pt-3">
+          <Confirm
+            question={t('rules.form.clearLocked')}
+            yes={t('rules.form.clearYes')}
+            no={t('rules.form.clearNo')}
+            busy={busy}
+            onAnswer={(yes) => {
+              setConfirming(false);
+              document.getElementById(ids.inherit)?.focus();
+              if (yes) {
+                props.onClear();
+              }
+            }}
+          />
+        </div>
       )}
     </form>
-  );
-}
-
-// ClearConfirm asks whether to remove the unit's own value when it is
-// locked, since the lock goes with it and the units below can change the
-// rule again. It takes focus when it appears.
-function ClearConfirm(props: { busy: boolean; onAnswer: (yes: boolean) => void }) {
-  const { t } = useTranslation();
-  const question = useFocusOnOpen<HTMLParagraphElement>();
-  return (
-    <div className="flex flex-col gap-3 border-t border-border pt-3">
-      <p ref={question} tabIndex={-1}>
-        {t('rules.form.clearLocked')}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Button
-          variant="danger"
-          disabled={props.busy}
-          onClick={() => {
-            props.onAnswer(true);
-          }}
-        >
-          {t('rules.form.clearYes')}
-        </Button>
-        <Button
-          variant="outline"
-          onClick={() => {
-            props.onAnswer(false);
-          }}
-        >
-          {t('rules.form.clearNo')}
-        </Button>
-      </div>
-    </div>
   );
 }
 
