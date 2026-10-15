@@ -9,6 +9,7 @@ import { holdsAt } from '@/lib/api/permissions';
 import { usePostVacancy } from './api';
 import { veinLink } from '@/lib/api/veins';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
+import { FieldError } from '@/components/ui/FieldError';
 import { UnitSelect } from '@/components/ui/UnitSelect';
 import { Button } from '@/components/ui/Button';
 import { cardClass } from '@/components/ui/Card';
@@ -177,11 +178,7 @@ export function VacancyScreen() {
               ))}
             </select>
           </div>
-          {missing && (
-            <p id={ids.missing} role="alert" className="font-medium text-danger">
-              {t('vacancy.missing')}
-            </p>
-          )}
+          {missing && <FieldError id={ids.missing}>{t('vacancy.missing')}</FieldError>}
           <ErrorMessage error={post.error} ref={alert} />
           <Button type="submit" disabled={post.isPending} className="self-start">
             {t('vacancy.post')}

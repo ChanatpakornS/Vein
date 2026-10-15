@@ -5,6 +5,7 @@ import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Rule, RuleChange, RuleSeverity } from '@/lib/api/types';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
+import { FieldError } from '@/components/ui/FieldError';
 import { Button } from '@/components/ui/Button';
 import { cardClass, cardTitleClass } from '@/components/ui/Card';
 import { checkClass, controlClass, labelClass } from '@/components/ui/controls';
@@ -254,7 +255,9 @@ export function RuleForm(props: {
               />
             </div>
           </div>
-          <FieldError id={ids.limitError} text={errors.limit} />
+          {errors.limit !== undefined && (
+            <FieldError id={ids.limitError}>{errors.limit}</FieldError>
+          )}
         </fieldset>
       )}
       {inCount && (
@@ -276,7 +279,9 @@ export function RuleForm(props: {
               setCount(e.target.valueAsNumber);
             }}
           />
-          <FieldError id={ids.limitError} text={errors.limit} />
+          {errors.limit !== undefined && (
+            <FieldError id={ids.limitError}>{errors.limit}</FieldError>
+          )}
         </div>
       )}
       {rule.rule === 'type_quota' && (
@@ -375,18 +380,6 @@ export function RuleForm(props: {
         />
       )}
     </form>
-  );
-}
-
-// FieldError says what is wrong with a field, when anything is.
-function FieldError(props: { id: string; text: string | undefined }) {
-  if (props.text === undefined) {
-    return null;
-  }
-  return (
-    <p id={props.id} role="alert" className="font-medium text-danger">
-      {props.text}
-    </p>
   );
 }
 
@@ -500,8 +493,10 @@ function QuotaLines(props: {
                 {t('rules.form.removeLine', { n })}
               </Button>
             </div>
-            <FieldError id={`${base}-codes-${id}-error`} text={e.codes} />
-            <FieldError id={`${base}-max-${id}-error`} text={e.max} />
+            {e.codes !== undefined && (
+              <FieldError id={`${base}-codes-${id}-error`}>{e.codes}</FieldError>
+            )}
+            {e.max !== undefined && <FieldError id={`${base}-max-${id}-error`}>{e.max}</FieldError>}
           </div>
         );
       })}
@@ -518,7 +513,9 @@ function QuotaLines(props: {
       >
         {t('rules.form.addLine')}
       </Button>
-      <FieldError id={noLinesId} text={props.errors.noLines} />
+      {props.errors.noLines !== undefined && (
+        <FieldError id={noLinesId}>{props.errors.noLines}</FieldError>
+      )}
     </fieldset>
   );
 }

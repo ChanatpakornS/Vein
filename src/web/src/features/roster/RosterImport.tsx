@@ -15,6 +15,7 @@ import {
 } from './api';
 import { browser } from '@/lib/browser';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
+import { FieldError } from '@/components/ui/FieldError';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { labelClass } from '@/components/ui/controls';
@@ -119,11 +120,7 @@ export function RosterImport({
     <Card title={t('roster.importTitle')}>
       <p className="text-sm text-muted-foreground">{t('roster.importHint')}</p>
       <ErrorMessage error={template.error} />
-      {saveFailed && (
-        <p role="alert" className="font-medium text-danger">
-          {t('roster.templateNotSaved')}
-        </p>
-      )}
+      {saveFailed && <FieldError>{t('roster.templateNotSaved')}</FieldError>}
       <Button
         variant="outline"
         disabled={template.isPending}
@@ -175,17 +172,13 @@ export function RosterImport({
             }}
           />
           {tooLarge && (
-            <p id={tooLargeId} role="alert" className="font-medium text-danger">
+            <FieldError id={tooLargeId}>
               {t('roster.fileTooLarge', { mb: Math.floor(maxRosterFileBytes / 1_000_000) })}
-            </p>
+            </FieldError>
           )}
         </div>
         <ErrorMessage error={preview.error} scope="roster.errors" />
-        {staleError && (
-          <p role="alert" className="font-medium text-danger">
-            {t('roster.importStale')}
-          </p>
-        )}
+        {staleError && <FieldError>{t('roster.importStale')}</FieldError>}
         <Button
           type="submit"
           variant="outline"

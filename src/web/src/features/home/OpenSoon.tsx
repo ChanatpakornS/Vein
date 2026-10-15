@@ -8,6 +8,7 @@ import { requestable, useOpenShifts } from '@/lib/api/trades';
 import { dayLink } from '@/lib/api/veins';
 import { addDays, isTimeZone, todayAt } from '@/lib/i18n/format';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
+import { FieldError } from '@/components/ui/FieldError';
 import { Card, cardList } from '@/components/ui/Card';
 import { VeinRow } from '@/components/ui/VeinRow';
 
@@ -49,11 +50,7 @@ export function OpenSoon() {
         )
       }
     >
-      {badZone && (
-        <p role="alert" className="font-medium text-danger">
-          {t('roster.badZone', { zone: shownZone })}
-        </p>
-      )}
+      {badZone && <FieldError>{t('roster.badZone', { zone: shownZone })}</FieldError>}
       {loading && (
         <p role="status" className="text-muted-foreground">
           {t('app.loading')}

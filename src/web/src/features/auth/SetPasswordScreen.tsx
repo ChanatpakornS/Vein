@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { ApiError } from '@/lib/api/client';
 import { useSession, useSetPassword } from '@/lib/api/queries';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
+import { FieldError } from '@/components/ui/FieldError';
 import { Field } from '@/components/ui/Field';
 import { buttonClass } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -128,11 +129,7 @@ export function SetPasswordScreen() {
             invalid={mismatch}
             errorId={mismatchId}
           />
-          {mismatch && (
-            <p id={mismatchId} role="alert" className="font-medium text-danger">
-              {t('setPassword.mismatch')}
-            </p>
-          )}
+          {mismatch && <FieldError id={mismatchId}>{t('setPassword.mismatch')}</FieldError>}
           <ErrorMessage id={errorId} ref={alertRef} error={setPassword.error} />
           <button type="submit" className={buttonClass('primary', 'w-full')}>
             {t('setPassword.submit')}

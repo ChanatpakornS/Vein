@@ -17,6 +17,7 @@ import {
 import type { Listing, Trade } from '@/lib/api/types';
 import { formatInstant } from '@/lib/i18n/format';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
+import { FieldError } from '@/components/ui/FieldError';
 import { RuleReport, type Names } from '@/components/ui/RuleReport';
 import { buttonClass } from '@/components/ui/Button';
 import { useFocusOnError } from '@/lib/useFocusOnError';
@@ -261,11 +262,7 @@ function ReleaseForm({ trade, busy, actions }: { trade: Trade; busy: boolean; ac
         }}
         className={input}
       />
-      {missing && (
-        <p id={ids.missing} role="alert" className="font-medium text-danger">
-          {t('error.reason_required')}
-        </p>
-      )}
+      {missing && <FieldError id={ids.missing}>{t('error.reason_required')}</FieldError>}
       <button type="submit" disabled={busy} className={buttonClass('primary', 'self-start')}>
         {t('trade.release')}
       </button>

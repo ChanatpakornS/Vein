@@ -11,6 +11,7 @@ import { useCandidates, useReassign } from './api';
 import type { Report } from '@/lib/api/types';
 import { isID, useVein, veinLink } from '@/lib/api/veins';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
+import { FieldError } from '@/components/ui/FieldError';
 import { RuleReport, type Names } from '@/components/ui/RuleReport';
 import { ShiftBadge } from '@/components/ui/ShiftBadge';
 import { ShiftTimes } from '@/components/ui/ShiftTimes';
@@ -209,11 +210,7 @@ export function ReassignScreen() {
               </div>
             )}
           </fieldset>
-          {missing === 'person' && (
-            <p role="alert" className="font-medium text-danger">
-              {t('reassign.choosePerson')}
-            </p>
-          )}
+          {missing === 'person' && <FieldError>{t('reassign.choosePerson')}</FieldError>}
           <div className="flex flex-col gap-1">
             <label htmlFor={ids.reason} className={labelClass}>
               {t('reassign.reason')}
@@ -235,9 +232,7 @@ export function ReassignScreen() {
               className={controlClass}
             />
             {missing === 'reason' && (
-              <p id={ids.missing} role="alert" className="font-medium text-danger">
-                {t('error.reason_required')}
-              </p>
+              <FieldError id={ids.missing}>{t('error.reason_required')}</FieldError>
             )}
           </div>
           {needsOverride && !greyed && <Notice tone="warning">{t('reassign.override')}</Notice>}

@@ -6,6 +6,7 @@ import { xlsxType } from '@/lib/api/files';
 import { useRosterExport } from './api';
 import { browser } from '@/lib/browser';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
+import { FieldError } from '@/components/ui/FieldError';
 import { Button } from '@/components/ui/Button';
 
 // RosterExport downloads a published month of a unit as an Excel file, in
@@ -37,11 +38,7 @@ export function RosterExport({ unitId, month }: { unitId: string; month: string 
   return (
     <div className="flex flex-col gap-3">
       <ErrorMessage error={download.error} />
-      {saveFailed && (
-        <p role="alert" className="font-medium text-danger">
-          {t('roster.exportNotSaved')}
-        </p>
-      )}
+      {saveFailed && <FieldError>{t('roster.exportNotSaved')}</FieldError>}
       <Button
         variant="outline"
         disabled={download.isPending}

@@ -9,6 +9,7 @@ import { useOpenShifts } from '@/lib/api/trades';
 import { useMyShifts, type VeinTab, veinListParams } from '@/lib/api/veins';
 import { useUnitShifts } from './api';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
+import { FieldError } from '@/components/ui/FieldError';
 import { RuleReport } from '@/components/ui/RuleReport';
 import { VeinRow } from '@/components/ui/VeinRow';
 import { BackLink } from '@/components/ui/BackLink';
@@ -119,11 +120,7 @@ export function VeinListScreen() {
       </div>
       <div role="tabpanel" id={ids.panel} aria-labelledby={`${ids.tabs}-${tab}`}>
         {loading && <p>{t('app.loading')}</p>}
-        {badZone && (
-          <p role="alert" className="font-medium text-danger">
-            {t('roster.badZone', { zone })}
-          </p>
-        )}
+        {badZone && <FieldError>{t('roster.badZone', { zone })}</FieldError>}
         <ErrorMessage error={error} />
         {tab === 'open' && open.data && units.data && types.data && (
           <OpenRows
@@ -161,11 +158,7 @@ function VeinRows({
 }) {
   const { t } = useTranslation();
   if (!isTimeZone(veins.timeZone)) {
-    return (
-      <p role="alert" className="font-medium text-danger">
-        {t('roster.badZone', { zone: veins.timeZone })}
-      </p>
-    );
+    return <FieldError>{t('roster.badZone', { zone: veins.timeZone })}</FieldError>;
   }
   if (veins.shifts.length === 0) {
     return <p>{empty}</p>;
@@ -205,11 +198,7 @@ function OpenRows({
   const { t } = useTranslation();
   const tracks = useTracks();
   if (!isTimeZone(zone)) {
-    return (
-      <p role="alert" className="font-medium text-danger">
-        {t('roster.badZone', { zone })}
-      </p>
-    );
+    return <FieldError>{t('roster.badZone', { zone })}</FieldError>;
   }
   if (open.length === 0) {
     return <p>{t('veins.none.open')}</p>;

@@ -9,6 +9,7 @@ import { ApiError } from '@/lib/api/client';
 import { useOrg, useSession } from '@/lib/api/queries';
 import { rosterKeys, rosterUnits, usePublish, useRoster } from './api';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
+import { FieldError } from '@/components/ui/FieldError';
 import { RosterExport } from './RosterExport';
 import { NextDay } from '@/components/ui/NextDay';
 import { UnitSelect } from '@/components/ui/UnitSelect';
@@ -126,11 +127,7 @@ export function RosterScreen() {
           </Button>
         </nav>
       )}
-      {badZone && (
-        <p role="alert" className="font-medium text-danger">
-          {t('roster.badZone', { zone })}
-        </p>
-      )}
+      {badZone && <FieldError>{t('roster.badZone', { zone })}</FieldError>}
       {noUnit && <p className="text-muted-foreground">{t('roster.noUnit')}</p>}
       {loading && <p className="text-muted-foreground">{t('app.loading')}</p>}
       <ErrorMessage error={error} />
@@ -180,11 +177,7 @@ function RosterView({
   const lng = i18n.language;
   const zone = roster.timeZone;
   if (!isTimeZone(zone)) {
-    return (
-      <p role="alert" className="font-medium text-danger">
-        {t('roster.badZone', { zone })}
-      </p>
-    );
+    return <FieldError>{t('roster.badZone', { zone })}</FieldError>;
   }
   const typeOf = new Map(types.map((st) => [st.id, st]));
   const mine = roster.shifts.filter((s) => s.holderId === personId);
@@ -367,11 +360,7 @@ function PublishBar({
     <div className="flex flex-col gap-3">
       <p className="text-sm text-muted-foreground">{t('roster.publishHint')}</p>
       {staleError ? (
-        stale && (
-          <p role="alert" className="font-medium text-danger">
-            {t('roster.publishStale')}
-          </p>
-        )
+        stale && <FieldError>{t('roster.publishStale')}</FieldError>
       ) : (
         <ErrorMessage error={error} />
       )}

@@ -12,6 +12,7 @@ import { type Approve, type Reject, useApprove, useDecision, useReject } from '.
 import type { Decision, TradeRequest } from '@/lib/api/types';
 import { isID, veinLink } from '@/lib/api/veins';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
+import { FieldError } from '@/components/ui/FieldError';
 import { RuleReport, type Names } from '@/components/ui/RuleReport';
 import { ShiftBadge } from '@/components/ui/ShiftBadge';
 import { ShiftTimes } from '@/components/ui/ShiftTimes';
@@ -138,9 +139,7 @@ export function DecisionScreen() {
       <ErrorMessage error={error} ref={alert} {...(failed ? {} : { scope: 'trade.noReport' })} />
       {failed && <RuleReport report={failed} names={names} theirs />}
       {d && org.data && !isTimeZone(zone) && (
-        <p role="alert" className="font-medium text-danger">
-          {t('roster.badZone', { zone })}
-        </p>
+        <FieldError>{t('roster.badZone', { zone })}</FieldError>
       )}
       {d && isTimeZone(zone) && (
         <>
@@ -264,11 +263,7 @@ function RequestDecision({
               }}
               className={controlClass}
             />
-            {missing && (
-              <p id={ids.missing} role="alert" className="font-medium text-danger">
-                {t('error.reason_required')}
-              </p>
-            )}
+            {missing && <FieldError id={ids.missing}>{t('error.reason_required')}</FieldError>}
           </div>
           {cannotOverride && (
             <p id={ids.hint} className="text-sm">

@@ -6,6 +6,7 @@ import type { MyTrades as Trades, ShiftType, Unit, Vein } from '@/lib/api/types'
 import { useMyTrades } from './api';
 import { isTimeZone } from '@/lib/i18n/format';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
+import { FieldError } from '@/components/ui/FieldError';
 import { Card, cardList } from '@/components/ui/Card';
 import { VeinRow } from '@/components/ui/VeinRow';
 
@@ -36,11 +37,7 @@ export function MyTrades() {
   const requests = data?.requests ?? [];
   const state = (
     <>
-      {badZone && (
-        <p role="alert" className="font-medium text-danger">
-          {t('roster.badZone', { zone: data.timeZone })}
-        </p>
-      )}
+      {badZone && <FieldError>{t('roster.badZone', { zone: data.timeZone })}</FieldError>}
       {loading && (
         <p role="status" className="text-muted-foreground">
           {t('app.loading')}
