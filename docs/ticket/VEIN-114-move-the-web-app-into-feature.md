@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-15-refactor-hexagonal-and-feature-folders.md (Task 1)
 acs: []
 deferred: []
 depends_on: []
-status: qa
+status: feedback
 ---
 
 # VEIN-114 — Move the web app into feature folders
@@ -63,7 +63,39 @@ None — enabler for VEIN-115 and VEIN-131. A structure refactor: no AC changes 
 - **Tests changed only in imports:** 158 of 158 files identical with import lines removed; `en.json`, `th.json`, `schema.ts` byte-identical.
 - **Notes:** `lib/i18n/index.test.ts` imports `'./'` where it had `'.'`; plan B2's per-folder test count table is off by one for roster and lib (the code matches the file map); old paths remain only in the two skills (VEIN-131).
 
+### Round 2 — PASS
+
+- **Commands:** `pnpm format:check`, `lint`, `typecheck`, `check:api` exit 0; `pnpm test:json` 904 passed, 0 skipped; `pnpm build` 25 pages; `pnpm test:e2e` 46 passed; `pnpm shots` 52 shots at HEAD and on a build of `0938dcb`; `LAYOUT: OK`; `ac_coverage.py … --check` PASS (story 62 of 62; ticket 0 ACs); `go test -race -count=1 -cover ./...` 9,126 pass.
+- **Tests added:** commit `05bc83b`: `lib/api/files.qa.test.ts` (the saved JSON's indentation, name and Bangkok day) and `components/ui/FieldError.qa.test.tsx` (the exact markup the screens wrote by hand); both breaks, dropping `text-danger` and the two-space indentation, passed the whole suite before.
+
+| Check | Result |
+|---|---|
+| All 898 baseline Vitest titles pass; 6 new titles, none with an AC id; Playwright 46 = 46 | pass |
+| Per-AC table equal to the baseline, 62 of 62 (with the baseline and a live Go run) | pass |
+| Layout and shared files: `Confirm`, `FieldError`, `limits.ts`, `files.ts`, `veins.ts` carry no feature knowledge | pass |
+| Confirm keeps focus-on-open and both answers in roles, settings and rules (mutations caught) | pass |
+| FieldError: the old `<p>` restored in all 27 places equals `0938dcb`; every DOM state of the suite identical apart from TradePanel (`controlClass`), one RuleForm test (wrapper) and clock times; changing `role="alert"` fails 32 tests | pass |
+| Link builders: URLs byte-identical; a renamed parameter fails typecheck on every side; query keys, staleTime, gcTime and every invalidation identical for all 898 tests | pass |
+| Looks: all 48 other shots byte-identical; `rules-confirm` 4 rows shorter, `shift-detail-invalid` 2 rows taller (the border); built HTML and CSS identical | pass |
+| Shots spec: the screen list and per-screen loop unchanged; reduced motion only in state shots | pass |
+
+- **Notes:** Confirm's `busy` holding yes is pinned only by `Confirm.test.tsx` (no rules test checks it); `rosterLink` sits in a module named for shifts; home links to other screens by plain path where no query parameter is involved.
+
 ## Feedback
+
+### Round 2 — 2026-10-15
+
+- **Blocking:**
+  1. `lib/api/veins.ts:66`: `openLink` writes the tab value as a bare string, so renaming a `VeinTab` value breaks the digest link with every suite green (round 2's headline guarantee has a gap). Type it as `VeinTab` and add a journey: a `digest.daily` notice's link opens `VeinListScreen` with the "Open for me" tab selected. (review)
+- **Applied in round 3** (non-blocking; shared code, no behaviour change; review, QA):
+  - One `lib/routes.ts` for the routes and parameter maps features share (`veinLink`, `dayLink`, `openShiftsLink` renamed from `openLink`, `rosterLink`, `rosterParams`, `veinListParams`, `reassignLink`, `approvalsPath`), replacing the hand-written `/approvals` in `DecisionScreen.tsx:117` and `VacancyScreen.tsx:70`.
+  - `useTradeChange` in `lib/api/trades.ts` for the nine mutations that pass `tradeKeys.all` with `reloadedByTrade`.
+  - `components/ui/BadZone.tsx` for the 11 identical bad-time-zone alerts, with the key moved from `roster.badZone` to `app.badZone` in both languages (the Go tests that read the i18n files must pass).
+  - `TradePanel.tsx:149,151`: `cardClass` and `cardTitleClass` instead of copies (no look change).
+  - `veins.test.ts`: compare queries by name, and name the test for what it pins.
+  - Shots: reduced motion before `goto`, `animations: 'disabled'`, `exact: true` on short button names.
+  - A rules test that Yes is held while clearing (QA note).
+- **Follow-ups, outside this refactor** (behaviour changes, recorded for a later UI ticket): Settings' disconnect confirm does not hold Yes while another settings request is in flight (it did not before either); Roles does not return focus to the row's Remove button after No, and its Yes/No labels are bare; Reassign's "choose a person" error is not linked to its fieldset and a failed submit does not move focus. (review)
 
 ### Round 1 — 2026-10-15
 
