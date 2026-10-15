@@ -10,7 +10,8 @@ import { useOrg } from '@/lib/api/queries';
 import { reportOf } from '@/lib/api/trades';
 import { type Approve, type Reject, useApprove, useDecision, useReject } from './api';
 import type { Decision, TradeRequest } from '@/lib/api/types';
-import { isID, veinLink } from '@/lib/api/veins';
+import { isID } from '@/lib/api/veins';
+import { approvalsPath, veinLink } from '@/lib/routes';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { FieldError } from '@/components/ui/FieldError';
 import { RuleReport, type Names } from '@/components/ui/RuleReport';
@@ -114,7 +115,7 @@ export function DecisionScreen() {
     trackId: d?.shift.trackId ?? '',
   };
   return (
-    <Screen back={{ href: '/approvals', label: t('decision.back') }} title={t('decision.title')}>
+    <Screen back={{ href: approvalsPath, label: t('decision.back') }} title={t('decision.title')}>
       {missing ? (
         <p role="alert">{t('decision.notFound')}</p>
       ) : (

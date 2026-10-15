@@ -5,7 +5,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '@/lib/api/client';
 import { maxReason } from '@/lib/api/limits';
-import { reassignLink, reportOf } from '@/lib/api/trades';
+import { reportOf } from '@/lib/api/trades';
+import { reassignLink } from '@/lib/routes';
 import {
   useCancelListing,
   usePick,

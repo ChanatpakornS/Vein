@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useShiftTypes, useUnits } from '@/lib/api/reference';
 import { useOrg } from '@/lib/api/queries';
 import { requestable, useOpenShifts } from '@/lib/api/trades';
-import { dayLink } from '@/lib/api/veins';
+import { dayLink } from '@/lib/routes';
 import { addDays, isTimeZone, todayAt } from '@/lib/i18n/format';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { FieldError } from '@/components/ui/FieldError';

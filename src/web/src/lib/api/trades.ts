@@ -35,11 +35,6 @@ export function requestable(shifts: readonly OpenShift[] | undefined): OpenShift
   return (shifts ?? []).filter((o) => o.canRequest);
 }
 
-// reassignLink is the page where an approver reassigns shift id.
-export function reassignLink(id: string): string {
-  return `/shifts/reassign?${new URLSearchParams({ id }).toString()}`;
-}
-
 // reportOf is the report a refusal carries in its params, such as
 // trade_blocked's (AC-38, AC-41), or undefined when it carries none that
 // reads as one.

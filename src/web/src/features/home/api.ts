@@ -1,12 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { useChange } from '@/lib/api/mutations';
 import { api, unwrap, unwrapEmpty } from '@/lib/api/client';
-import { openLink, rosterLink, veinLink } from '@/lib/api/veins';
+import { approvalsPath, openShiftsLink, rosterLink, veinLink } from '@/lib/routes';
 import type { Notice } from '@/lib/api/types';
 import { noticeKeys, tradeKeys, tradeStaleMs } from '@/lib/api/keys';
-
-// approvalsPath is the approver's queue of trades (AC-33).
-export const approvalsPath = '/approvals';
 
 // useNotices is the person's newest notices, newest first, and how many of
 // all theirs are unread: the count may be more than the list shows.
@@ -27,7 +24,7 @@ export function useReadNotices() {
 
 // openPath is today's Open for me (AC-25), where a daily digest leads
 // (AC-49).
-export const openPath = openLink();
+export const openPath = openShiftsLink();
 
 // noticeLink is the page a notice leads to: for a daily digest, Open for
 // me; for a roster notice, the roster's unit and month; for a trade

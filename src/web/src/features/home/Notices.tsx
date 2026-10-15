@@ -3,9 +3,10 @@
 import Link from 'next/link';
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import { approvalsPath, noticeLink, openPath, useNotices, useReadNotices } from './api';
+import { noticeLink, openPath, useNotices, useReadNotices } from './api';
 import { useOrg, useSession } from '@/lib/api/queries';
 import { holds } from '@/lib/api/permissions';
+import { approvalsPath } from '@/lib/routes';
 import { formatInstant, formatMonth, isMonth, isTimeZone } from '@/lib/i18n/format';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { LineBanner } from './LineBanner';

@@ -1,4 +1,4 @@
-import { rosterParams } from '@/lib/api/veins';
+import { rosterParams } from '@/lib/routes';
 import { useQueryParams } from '@/lib/useQueryParams';
 
 // RosterParams are the roster screen's unit ID and month, YYYY-MM, as the

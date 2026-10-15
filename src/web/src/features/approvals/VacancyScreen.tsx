@@ -7,7 +7,7 @@ import { unitPath, useShiftTypes, useTracks, useUnits } from '@/lib/api/referenc
 import { useSession } from '@/lib/api/queries';
 import { holdsAt } from '@/lib/api/permissions';
 import { usePostVacancy } from './api';
-import { veinLink } from '@/lib/api/veins';
+import { approvalsPath, veinLink } from '@/lib/routes';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { FieldError } from '@/components/ui/FieldError';
 import { UnitSelect } from '@/components/ui/UnitSelect';
@@ -67,7 +67,7 @@ export function VacancyScreen() {
   const error = session.error ?? units.error ?? types.error ?? tracks.error;
   const loading = !error && (session.isPending || units.isPending || types.isPending);
   return (
-    <Screen back={{ href: '/approvals', label: t('vacancy.back') }} title={t('vacancy.title')}>
+    <Screen back={{ href: approvalsPath, label: t('vacancy.back') }} title={t('vacancy.title')}>
       <ErrorMessage error={error} />
       {loading && (
         <p role="status" className="text-muted-foreground">

@@ -1,10 +1,10 @@
 'use client';
 
 import { useTranslation } from 'react-i18next';
-import { approvalsPath } from './api';
 import { useSession } from '@/lib/api/queries';
 import { holds } from '@/lib/api/permissions';
 import { useApprovals } from '@/lib/api/trades';
+import { approvalsPath } from '@/lib/routes';
 import { MenuLink } from '@/components/ui/MenuLink';
 
 // ApprovalsLink leads an approver to their approvals queue, with how many
