@@ -20,10 +20,11 @@ import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { FieldError } from '@/components/ui/FieldError';
 import { RuleReport, type Names } from '@/components/ui/RuleReport';
 import { buttonClass } from '@/components/ui/Button';
+import { controlClass } from '@/components/ui/controls';
 import { useFocusOnError } from '@/lib/useFocusOnError';
 
-const button = buttonClass('outline', 'self-start');
-const input = 'min-h-11 rounded-control border border-input bg-surface px-3 py-2 text-base';
+// outlineButton is the look of the panel's actions besides releasing.
+const outlineButton = buttonClass('outline', 'self-start');
 
 // maxOnTop is the API's limit on a release's on-top amount (AC-26).
 const maxOnTop = 100_000;
@@ -187,7 +188,7 @@ export function TradePanel({
             <p>{t('trade.notListed')}</p>
           )}
           {mayReassign && new Date(tr.cutoffAt).getTime() <= openedAt && (
-            <Link href={reassignLink(shiftId)} className={button}>
+            <Link href={reassignLink(shiftId)} className={outlineButton}>
               {t('trade.reassign')}
             </Link>
           )}
@@ -242,7 +243,7 @@ function ReleaseForm({ trade, busy, actions }: { trade: Trade; busy: boolean; ac
             onChange={(e) => {
               setOnTop(e.target.value);
             }}
-            className={input}
+            className={controlClass}
           />
         </>
       )}
@@ -260,7 +261,7 @@ function ReleaseForm({ trade, busy, actions }: { trade: Trade; busy: boolean; ac
         onChange={(e) => {
           setReason(e.target.value);
         }}
-        className={input}
+        className={controlClass}
       />
       {missing && <FieldError id={ids.missing}>{t('error.reason_required')}</FieldError>}
       <button type="submit" disabled={busy} className={buttonClass('primary', 'self-start')}>
@@ -311,7 +312,7 @@ function ListingView({
                   <button
                     type="button"
                     disabled={busy || r.report?.outcome === 'block'}
-                    className={button}
+                    className={outlineButton}
                     onClick={() => {
                       actions.pick(l.id, r.id);
                     }}
@@ -327,7 +328,7 @@ function ListingView({
             <button
               type="button"
               disabled={busy}
-              className={button}
+              className={outlineButton}
               onClick={() => {
                 actions.cancel(l.id);
               }}
@@ -350,7 +351,7 @@ function ListingView({
               <button
                 type="button"
                 disabled={busy}
-                className={button}
+                className={outlineButton}
                 onClick={() => {
                   actions.withdraw(mine.id);
                 }}
@@ -366,7 +367,7 @@ function ListingView({
                   disabled={busy || (!trade.canRequest && !unexplained)}
                   aria-disabled={unexplained || undefined}
                   aria-describedby={unexplained ? hintId : undefined}
-                  className={button}
+                  className={outlineButton}
                   onClick={() => {
                     if (trade.canRequest) {
                       actions.ask(l.id);
