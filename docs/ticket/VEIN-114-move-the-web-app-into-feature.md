@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-15-refactor-hexagonal-and-feature-folders.md (Task 1)
 acs: []
 deferred: []
 depends_on: []
-status: qa
+status: feedback
 ---
 
 # VEIN-114 — Move the web app into feature folders
@@ -38,8 +38,38 @@ None — enabler for VEIN-115 and VEIN-131. A structure refactor: no AC changes 
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** `pnpm format:check`, `lint`, `typecheck`, `check:api` exit 0; `pnpm test:json` 898 passed, 0 skipped; `pnpm build` 25 pages; `pnpm test:e2e` 46 passed; a base build of `c436fb4` in a scratch worktree; `gofmt -l .` empty, `go vet ./...` exit 0, `go test -count=1 -json ./...` 9,126 pass, `-race -cover` all 25 packages ok; the three Go tests that read the i18n files pass; `ac_coverage.py … --check` PASS for the story (62 of 62) and the ticket.
+- **Tests added:** none (only import lines changed, so every behaviour keeps its proof).
+
+| Check | Result |
+|---|---|
+| Story AC table equal to the baseline, row for row (62 of 62; `Tests read: 10069` both) | pass |
+| Vitest titles and statuses equal (898 = 898; each of 64 files holds the same titles) | pass |
+| Playwright titles and statuses equal (46 = 46) | pass |
+| Go equal to the baseline (9,126; only random host slugs in 9 subtest names differ) | pass |
+
+- **Built output against `c436fb4`:** the same 121 HTML/RSC files, CSS and fonts byte-identical; HTML identical after normalising build and chunk ids except `/shifts` and `/shifts/detail`, which load one page chunk instead of two; JS string literals identical but one minified export name; five property names new where `adminKeys`/`tradeKeys` are now read across modules; 38 → 36 chunks, less code duplicated across chunks. Bundling only.
+- **Layout script** (`scratchpad/qa114/tools/layout-check.cjs`): no feature imports another; `components/ui`, `lib`, `test` import no feature or journey; no feature `index.ts`; no `../` imports in `src` or `app`; all 26 `app/` files thin and rendering their B1 screen. It caught 5 of 5 planted violations.
+- **Split modules:** each of 162 declarations of the old `src/api` modules exists exactly once where the plan puts it, byte-identical; all 292 named imports of the 69 old importers and all 2,058 imports of moved files resolve to the new home; no value-import cycles.
+- **Tests changed only in imports:** 158 of 158 files identical with import lines removed; `en.json`, `th.json`, `schema.ts` byte-identical.
+- **Notes:** `lib/i18n/index.test.ts` imports `'./'` where it had `'.'`; plan B2's per-folder test count table is off by one for roster and lib (the code matches the file map); old paths remain only in the two skills (VEIN-131).
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-15
+
+- **Blocking:** none. QA PASS; the review found no correctness risk.
+- **Applied in round 2** (non-blocking, but the product owner asked for features to use common components without coupling; review):
+  1. `home/api.ts:30,51`: `home` hand-builds `/shifts?tab=open` and `/roster?unit=…&month=…`, which belong to other features; renaming those query parameters would break notice links with every suite green. Add lib link builders (`rosterLink`, an open-tab vein link) beside `veinLink`/`dayLink` and use them.
+  2. 21 files import one module on two lines (`@/lib/api/types` in 17, `@/lib/api/reference` in 3, `./api` in `people/PersonData.tsx`): merge each pair. The only defect this move introduced.
+  3. `lib/api/keys.ts`: `adminKeys.setup`, `.roles`, `.assignments` have one consuming feature each; move them into `setup/api.ts` and `roles/api.ts` with the same key values.
+  4. The 500-character reason limit is copied in `DecisionScreen.tsx:27`, `ReassignScreen.tsx:25`, `TradePanel.tsx:28`, and the xlsx MIME type in three files: `lib/api/limits.ts` (`maxReason`) and an `xlsxType` in `lib/api/files.ts`.
+  5. `SelfConfirm` (`RolesScreen.tsx:177`), `DisconnectConfirm` (`SettingsScreen.tsx:342`), `ClearConfirm` (`RuleForm.tsx:396`): one `components/ui/Confirm.tsx`; this changes how two boxes look, so before and after screenshots.
+  6. `<p role="alert" className="font-medium text-danger">` appears 23 times across six features: promote `RuleForm`'s `FieldError` to `components/ui/FieldError.tsx`.
+  7. `lib/api/files.ts`: un-export the unused `exportZone`; one `savePersonalData(data)` for the two identical saves in `AccountScreen.tsx` and `PersonData.tsx`.
+  8. `HomeScreen.tsx:32`: use `holds(session, 'org.manage')`.
+  9. `lib/api/keys.ts`: rename `listed`/`changed` to `tradeStaleMs`/`reloadedByTrade` and make the array `readonly QueryKey[]`.
+  10. `TradePanel.tsx:23`: rename `button`/`input`; use `controlClass` for the input (screenshots: it changes an invalid or disabled field's look).
+  - QA: `lib/i18n/index.test.ts` back to `'.'`.
