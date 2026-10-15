@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-15-refactor-hexagonal-and-feature-folders.md (Task 1)
 acs: []
 deferred: []
 depends_on: []
-status: todo
+status: dev
 ---
 
 # VEIN-114 — Move the web app into feature folders
