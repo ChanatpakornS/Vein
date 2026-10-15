@@ -3,9 +3,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTracks } from '@/lib/api/reference';
-import type { ShiftType, Track } from '@/lib/api/types';
+import type { Roster, RosterPerson, Shift, ShiftType, Track } from '@/lib/api/types';
 import { useRemoveShift, useSaveShift } from './api';
-import type { Roster, RosterPerson, Shift } from '@/lib/api/types';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { Button, buttonClass } from '@/components/ui/Button';
 import { cardClass, cardTitleClass } from '@/components/ui/Card';

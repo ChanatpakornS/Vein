@@ -2,10 +2,8 @@
 
 import { useTranslation } from 'react-i18next';
 import { useShiftTypes, useUnits } from '@/lib/api/reference';
-import type { ShiftType, Unit } from '@/lib/api/types';
+import type { MyTrades as Trades, ShiftType, Unit, Vein } from '@/lib/api/types';
 import { useMyTrades } from './api';
-import type { MyTrades as Trades } from '@/lib/api/types';
-import type { Vein } from '@/lib/api/types';
 import { isTimeZone } from '@/lib/i18n/format';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { Card, cardList } from '@/components/ui/Card';

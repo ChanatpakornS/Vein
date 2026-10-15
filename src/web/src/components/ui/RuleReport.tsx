@@ -2,8 +2,7 @@
 
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import type { Track, Unit } from '@/lib/api/types';
-import type { Report, RuleResult } from '@/lib/api/types';
+import type { Report, RuleResult, Track, Unit } from '@/lib/api/types';
 
 // Names is what turns an eligibility check's values into words: the
 // organisation's units and tracks, and the track of the shift, whose ranks

@@ -1,4 +1,4 @@
-import { applyDefaultLanguage, applyStoredLanguage, i18n, setLanguage } from './';
+import { applyDefaultLanguage, applyStoredLanguage, i18n, setLanguage } from '.';
 
 // Storage that refuses every read and write, as LINE's in-app browser and
 // Safari do when the person blocks site data.

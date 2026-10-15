@@ -2,9 +2,8 @@
 
 import Link from 'next/link';
 import { useTranslation } from 'react-i18next';
-import type { ShiftType, Unit } from '@/lib/api/types';
+import type { ShiftType, Unit, Vein } from '@/lib/api/types';
 import { veinLink } from '@/lib/api/veins';
-import type { Vein } from '@/lib/api/types';
 import { formatDate } from '@/lib/i18n/format';
 import { ShiftBadge } from './ShiftBadge';
 import { ShiftTimes } from './ShiftTimes';

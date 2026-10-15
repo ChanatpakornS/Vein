@@ -1,8 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
-import type { PersonalData } from '@/lib/api/types';
-import type { PersonDetail } from '@/lib/api/types';
+import type { PersonalData, PersonDetail } from '@/lib/api/types';
 import { browser } from '@/lib/browser';
 import { setLanguage } from '@/lib/i18n';
 import { nursing, units, ward } from '@/test/admin';

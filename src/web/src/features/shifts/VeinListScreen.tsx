@@ -3,13 +3,11 @@
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShiftTypes, useTracks, useUnits } from '@/lib/api/reference';
-import type { ShiftType, Unit } from '@/lib/api/types';
+import type { OpenShift, ShiftType, Unit, Veins } from '@/lib/api/types';
 import { useOrg } from '@/lib/api/queries';
 import { useOpenShifts } from '@/lib/api/trades';
-import type { OpenShift } from '@/lib/api/types';
 import { useMyShifts, type VeinTab } from '@/lib/api/veins';
 import { useUnitShifts } from './api';
-import type { Veins } from '@/lib/api/types';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { RuleReport } from '@/components/ui/RuleReport';
 import { VeinRow } from '@/components/ui/VeinRow';

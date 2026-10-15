@@ -1,8 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Session } from '@/lib/api/client';
-import type { Notice } from '@/lib/api/types';
-import type { OpenShift, Report } from '@/lib/api/types';
+import type { Notice, OpenShift, Report } from '@/lib/api/types';
 import { Notices } from '@/features/home/Notices';
 import { setLanguage } from '@/lib/i18n';
 import en from '@/lib/i18n/en.json';

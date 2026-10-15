@@ -3,7 +3,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ShiftType } from '@/lib/api/types';
+import type { ImportedShift, Roster, RosterProblem, ShiftType } from '@/lib/api/types';
 import { ApiError } from '@/lib/api/client';
 import {
   maxRosterFileBytes,
@@ -12,7 +12,6 @@ import {
   usePreviewImport,
   useRosterTemplate,
 } from './api';
-import type { ImportedShift, Roster, RosterProblem } from '@/lib/api/types';
 import { browser } from '@/lib/browser';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { Button } from '@/components/ui/Button';

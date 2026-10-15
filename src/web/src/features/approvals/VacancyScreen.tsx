@@ -3,11 +3,10 @@
 import { useRouter } from 'next/navigation';
 import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useShiftTypes, useTracks, useUnits } from '@/lib/api/reference';
+import { unitPath, useShiftTypes, useTracks, useUnits } from '@/lib/api/reference';
 import { useSession } from '@/lib/api/queries';
 import { holdsAt } from '@/lib/api/permissions';
 import { usePostVacancy } from './api';
-import { unitPath } from '@/lib/api/reference';
 import { veinLink } from '@/lib/api/veins';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { UnitSelect } from '@/components/ui/UnitSelect';

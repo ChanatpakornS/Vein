@@ -1,8 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { Track } from '@/lib/api/types';
+import type { Approval, Decision, Report, Track, TradeRequest } from '@/lib/api/types';
 import type { Session } from '@/lib/api/client';
-import type { Approval, Decision, Report, TradeRequest } from '@/lib/api/types';
 import { setLanguage } from '@/lib/i18n';
 import { medicine, morning, nursing, root, units, ward } from '@/test/admin';
 import { apiError, json, type Reply } from '@/test/fetch';

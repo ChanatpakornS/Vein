@@ -1,7 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ShiftType } from '@/lib/api/types';
-import type { Roster, RosterPerson } from '@/lib/api/types';
+import type { Roster, RosterPerson, ShiftType } from '@/lib/api/types';
 import { setLanguage } from '@/lib/i18n';
 import en from '@/lib/i18n/en.json';
 import th from '@/lib/i18n/th.json';

@@ -1,7 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { Track } from '@/lib/api/types';
-import type { RuleSettings } from '@/lib/api/types';
+import type { RuleSettings, Track } from '@/lib/api/types';
 import { setLanguage } from '@/lib/i18n';
 import { medicine, nursing, root, units, ward } from '@/test/admin';
 import { apiError, json, type Reply } from '@/test/fetch';
