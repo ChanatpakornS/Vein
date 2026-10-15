@@ -21,6 +21,7 @@ import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { FieldError } from '@/components/ui/FieldError';
 import { RuleReport, type Names } from '@/components/ui/RuleReport';
 import { buttonClass } from '@/components/ui/Button';
+import { cardClass, cardTitleClass } from '@/components/ui/Card';
 import { controlClass } from '@/components/ui/controls';
 import { useFocusOnError } from '@/lib/useFocusOnError';
 
@@ -145,11 +146,8 @@ export function TradePanel({
   }
   const tr = trade.data;
   return (
-    <section
-      aria-labelledby={titleId}
-      className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4 shadow-card"
-    >
-      <h2 id={titleId} className="text-lg font-semibold">
+    <section aria-labelledby={titleId} className={cardClass}>
+      <h2 id={titleId} className={cardTitleClass}>
         {t('trade.title')}
       </h2>
       <ErrorMessage error={trade.error} />
