@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-15-refactor-hexagonal-and-feature-folders.md (Task 1)
 acs: []
 deferred: []
 depends_on: []
-status: feedback
+status: qa
 ---
 
 # VEIN-114 — Move the web app into feature folders
@@ -35,6 +35,13 @@ None — enabler for VEIN-115 and VEIN-131. A structure refactor: no AC changes 
 - **Checks:** `pnpm format:check`, `lint`, `typecheck`, `check:api` exit 0; `pnpm test:json` 898 passed, sorted titles and statuses identical to the baseline; `pnpm build` the same 25 static pages; `pnpm test:e2e` 46 passed, titles identical; `gofmt -l .` empty, `go vet ./...` exit 0, `go test -race -count=1 ./...` 9,126 passed, equal to the baseline per `gocmp.py`; `ac_coverage.py … --check` PASS, 62 of 62, every AC row equal to the baseline; no feature imports another, no `../` imports, `lib`/`ui`/`test` import no feature, no feature `index.ts`; moved tests changed only their imports; `git diff -M --stat`: 190 files, 132 renames, 14 added, 2 deleted, 42 modified.
 - **Plan deviations:** 190 files against the plan's 189 (the two README edits); the codemod's delete-and-write turned into `git mv` plus content so git records the moves; README layout text written by the developer.
 - **Not done:** the ESLint boundary rule (VEIN-115); stale `src/screens/` and `src/api/` paths in the `typescript-standards` and `frontend-design` skills (VEIN-131).
+
+### Round 2
+
+- **Commits:** `0938dcb` test(web): shots of the three confirm boxes and an invalid release reason; `906d615` refactor(web): one import per module; `487cca1` refactor(web): feature-owned query keys; clearer trade key names; `db56e24` refactor(web): shared reason limit, xlsx type and personal-data save; `882bbf9` refactor(web): link builders own the shift-list and roster queries; `4839626` refactor(web): one FieldError in components/ui; `b86b1af` refactor(web): one Confirm box in components/ui; `3eb8d65` refactor(web): TradePanel's fields use controlClass; `0b0565d` test(web): state shots without motion or hover (all prefixed `VEIN-114`)
+- **Checks:** `pnpm format:check`, `lint`, `typecheck`, `check:api` exit 0; `pnpm test:json` 902 passed (all 898 baseline titles pass; 4 new, without AC ids: the Confirm box, FieldError, the link builders, and a journey from a roster notice into the roster); `pnpm build` 25 pages, CSS byte-identical; `pnpm test:e2e` 46 passed, titles identical; layout check `LAYOUT: OK`; `ac_coverage.py … --check` PASS, every AC row equal to the baseline (no count changed).
+- **Feedback addressed:** `lib/api/veins.ts` has `veinListParams`, `openLink()`, `rosterParams`, `rosterLink()`, and the shifts and roster screens read their query through the same parameter maps (renaming one side no longer compiles); duplicate imports merged (21 plus 5 more found by a parser); `setupKey` and `roleKeys` moved into their features; `lib/api/limits.ts` `maxReason` and `xlsxType` replace six copies; `components/ui/Confirm.tsx` replaces three boxes; `components/ui/FieldError.tsx` replaces 23 paragraphs; `savePersonalData` and an unexported `exportZone`; `HomeScreen` uses `holds`; `tradeStaleMs` and `reloadedByTrade: readonly QueryKey[]`; `TradePanel` uses `outlineButton` and `controlClass`; `lib/i18n/index.test.ts` imports `'.'`.
+- **Look changes** (before and after shots at 360 and 1280 px, 26 screens): only `rules-confirm` (the question 8 px above the buttons instead of 12, like the other two boxes) and `shift-detail-invalid` (a reason of only spaces shows the 2 px danger border). Every other screen identical, apart from known anti-aliasing noise at 1280 on `shifts-mine` and `shifts-unit`. State shots run with reduced motion and the pointer moved away (`0b0565d`).
 
 ## QA
 
