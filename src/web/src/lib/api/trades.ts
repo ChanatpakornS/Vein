@@ -1,8 +1,8 @@
-import { useQuery } from '@tanstack/react-query';
+import { type QueryKey, useQuery } from '@tanstack/react-query';
 import { isDate } from '@/lib/i18n/format';
 import { api, ApiError, unwrap } from './client';
 import type { OpenShift, Report } from './types';
-import { reloadedByTrade, tradeKeys, tradeStaleMs } from './keys';
+import { noticeKeys, tradeKeys, tradeStaleMs, veinKeys } from './keys';
 import { useChange } from './mutations';
 
 // useApprovals is the approver's queue (AC-18, AC-33); enabled waits for
@@ -30,6 +30,10 @@ export function useOpenShifts(from: string, to: string, enabled = true) {
     staleTime: tradeStaleMs,
   });
 }
+
+// reloadedByTrade are the keys a trade's change reloads beside
+// tradeKeys.all. Only useTradeChange reads them, so no change bypasses it.
+const reloadedByTrade: readonly QueryKey[] = [veinKeys.all, noticeKeys.all];
 
 // useTradeChange runs a trade's change, such as a release, a request or an
 // approval, and then reloads every trade query, the listing views and the

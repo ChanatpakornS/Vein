@@ -1,5 +1,3 @@
-import type { QueryKey } from '@tanstack/react-query';
-
 // adminKeys are the query keys of the setup screens' data that more than
 // one screen reads (Plan 3); a key only one feature reads lives in its api.
 export const adminKeys = {
@@ -42,7 +40,3 @@ export const tradeKeys = {
   open: (from: string, to: string) => ['trades', 'open', from, to] as const,
   mine: ['trades', 'mine'] as const,
 };
-
-// reloadedByTrade are the keys a trade's change reloads beside
-// tradeKeys.all.
-export const reloadedByTrade: readonly QueryKey[] = [veinKeys.all, noticeKeys.all];

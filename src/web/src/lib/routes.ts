@@ -1,7 +1,12 @@
-// The app's routes that more than one feature links to, and the query
-// parameters their screens read: a screen reads its query through the same
-// parameter map its link builders write, so a rename that misses one side
-// does not compile. A route only its own feature links to stays there.
+// The app's routes that more than one feature links to. A route only its
+// own feature links to stays there.
+//
+// Two screens read their query through the parameter map their link
+// builders write, veinListParams and rosterParams, so a rename that misses
+// one side does not compile. veinLink and reassignLink do not: they write
+// id as a literal, their screens read it as one, and the server writes
+// veinLink's address into LINE messages too. Tests pin each side, but
+// nothing ties the sides together.
 
 // approvalsPath is the approver's queue of trades (AC-33).
 export const approvalsPath = '/approvals';
