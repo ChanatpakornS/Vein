@@ -11,7 +11,7 @@ import { holdsAt } from '@/lib/api/permissions';
 import { isID, useVein } from '@/lib/api/veins';
 import { dayLink } from '@/lib/routes';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
-import { FieldError } from '@/components/ui/FieldError';
+import { BadZone } from '@/components/ui/BadZone';
 import { ShiftBadge } from '@/components/ui/ShiftBadge';
 import { ShiftTimes } from '@/components/ui/ShiftTimes';
 import { TradePanel } from './TradePanel';
@@ -57,9 +57,7 @@ export function VeinDetailScreen() {
       </div>
       {missing ? <p role="alert">{t('vein.notFound')}</p> : <ErrorMessage error={error} />}
       {loading && <p className="text-muted-foreground">{t('app.loading')}</p>}
-      {v && !loading && !isTimeZone(zone) && (
-        <FieldError>{t('roster.badZone', { zone })}</FieldError>
-      )}
+      {v && !loading && !isTimeZone(zone) && <BadZone zone={zone} />}
       {v && !loading && isTimeZone(zone) && (
         <>
           <Card>

@@ -14,6 +14,7 @@ import { isID } from '@/lib/api/veins';
 import { approvalsPath, veinLink } from '@/lib/routes';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { FieldError } from '@/components/ui/FieldError';
+import { BadZone } from '@/components/ui/BadZone';
 import { RuleReport, type Names } from '@/components/ui/RuleReport';
 import { ShiftBadge } from '@/components/ui/ShiftBadge';
 import { ShiftTimes } from '@/components/ui/ShiftTimes';
@@ -139,9 +140,7 @@ export function DecisionScreen() {
       </p>
       <ErrorMessage error={error} ref={alert} {...(failed ? {} : { scope: 'trade.noReport' })} />
       {failed && <RuleReport report={failed} names={names} theirs />}
-      {d && org.data && !isTimeZone(zone) && (
-        <FieldError>{t('roster.badZone', { zone })}</FieldError>
-      )}
+      {d && org.data && !isTimeZone(zone) && <BadZone zone={zone} />}
       {d && isTimeZone(zone) && (
         <>
           <Card>

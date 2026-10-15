@@ -7,7 +7,7 @@ import { useOrg } from '@/lib/api/queries';
 import { useMyShifts } from '@/lib/api/veins';
 import { addDays, todayAt } from '@/lib/i18n/format';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
-import { FieldError } from '@/components/ui/FieldError';
+import { BadZone } from '@/components/ui/BadZone';
 import { Card, cardList } from '@/components/ui/Card';
 import { VeinRow } from '@/components/ui/VeinRow';
 
@@ -39,7 +39,7 @@ export function NextWeek() {
         </Link>
       }
     >
-      {badZone && <FieldError>{t('roster.badZone', { zone })}</FieldError>}
+      {badZone && <BadZone zone={zone} />}
       {loading && <p className="text-muted-foreground">{t('app.loading')}</p>}
       <ErrorMessage error={error} />
       {ready && list.length === 0 && (

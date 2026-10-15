@@ -10,6 +10,7 @@ import { useOrg, useSession } from '@/lib/api/queries';
 import { rosterKeys, rosterUnits, usePublish, useRoster } from './api';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { FieldError } from '@/components/ui/FieldError';
+import { BadZone } from '@/components/ui/BadZone';
 import { RosterExport } from './RosterExport';
 import { NextDay } from '@/components/ui/NextDay';
 import { UnitSelect } from '@/components/ui/UnitSelect';
@@ -127,7 +128,7 @@ export function RosterScreen() {
           </Button>
         </nav>
       )}
-      {badZone && <FieldError>{t('roster.badZone', { zone })}</FieldError>}
+      {badZone && <BadZone zone={zone} />}
       {noUnit && <p className="text-muted-foreground">{t('roster.noUnit')}</p>}
       {loading && <p className="text-muted-foreground">{t('app.loading')}</p>}
       <ErrorMessage error={error} />
@@ -177,7 +178,7 @@ function RosterView({
   const lng = i18n.language;
   const zone = roster.timeZone;
   if (!isTimeZone(zone)) {
-    return <FieldError>{t('roster.badZone', { zone })}</FieldError>;
+    return <BadZone zone={zone} />;
   }
   const typeOf = new Map(types.map((st) => [st.id, st]));
   const mine = roster.shifts.filter((s) => s.holderId === personId);

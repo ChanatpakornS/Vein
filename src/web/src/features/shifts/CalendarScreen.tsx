@@ -9,7 +9,7 @@ import { useMyShifts } from '@/lib/api/veins';
 import { dayLink } from '@/lib/routes';
 import type { Vein } from '@/lib/api/types';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
-import { FieldError } from '@/components/ui/FieldError';
+import { BadZone } from '@/components/ui/BadZone';
 import { ShiftBadge } from '@/components/ui/ShiftBadge';
 import { BackLink } from '@/components/ui/BackLink';
 import { buttonClass } from '@/components/ui/Button';
@@ -114,7 +114,7 @@ export function CalendarScreen() {
           </button>
         </nav>
       )}
-      {badZone && <FieldError>{t('roster.badZone', { zone })}</FieldError>}
+      {badZone && <BadZone zone={zone} />}
       {loading && <p className="text-muted-foreground">{t('app.loading')}</p>}
       <ErrorMessage error={error} />
       {month && shifts.data && types.data && (

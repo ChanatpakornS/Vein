@@ -1,6 +1,7 @@
 {
   "app": {
-    "loading": "Loading…"
+    "loading": "Loading…",
+    "badZone": "The hospital’s time zone, {{zone}}, cannot be read, so its roster cannot be shown."
   },
   "language": {
     "th": "ไทย",
@@ -600,7 +601,6 @@
     "grid": "The unit’s month",
     "person": "Person",
     "noUnit": "You are not a member of any unit yet, so there is no roster to show.",
-    "badZone": "The hospital’s time zone, {{zone}}, cannot be read, so its roster cannot be shown.",
     "caption": "Roster of {{unit}}, {{month}}",
     "cell": "{{name}}, {{date}}: {{codes}}",
     "cellEmpty": "{{name}}, {{date}}: no shift",
