@@ -10,70 +10,104 @@ import tseslint from 'typescript-eslint';
 // B5), built from the folders in src/features. A feature names
 // src/components/ui, src/lib and the test helpers, never another feature;
 // ui and the test helpers name no feature; lib names neither a feature nor
-// a component. A path that leaves its own folder is written '@/…': a '..'
-// anywhere in it is refused, so the rules below see every crossing.
+// a component. A path that leaves its own folder is written '@/…', and
+// every path in normal form: one with a '..' segment, an empty segment or
+// a '.' segment after the first is refused for that alone.
 //
-// A file names a module in an import or export statement, which
-// no-restricted-imports reads, and in three places it does not, which
-// no-restricted-syntax reads: a dynamic import(), as next/dynamic and
-// React.lazy take; an import type, typeof import('…'); and the Vitest
-// helpers that take a path, vi.mock, doMock, unmock, doUnmock,
-// importActual and importMock. Each refusal holds in every one of them, for
-// a path written as a string or as a template with no ${…}. A path built at
-// run time, from a variable or a template with a ${…} such as
-// import(`@/features/${name}/api`), cannot be checked. require() is refused
-// everywhere, by typescript-eslint's no-require-imports.
+// What is read, for a path written as a string or as a template with no
+// ${…}: no-restricted-imports reads import, import type, export … from and
+// import … = require('…'); no-restricted-syntax reads a dynamic import(),
+// as next/dynamic and React.lazy take, an import type such as
+// typeof import('…'), and the Vitest helpers that take a path, mock,
+// doMock, unmock, doUnmock, importActual and importMock, called on vi or on
+// vitest, its other global name. require() is refused everywhere, by
+// typescript-eslint's no-require-imports.
+//
+// What is not read: a path built at run time, from a variable or from a
+// template with a ${…} such as import(`@/features/${name}/api`);
+// import.meta.glob and import.meta.resolve; a helper called as vi['mock'],
+// or on vi or vitest under another name; and declare module '…'.
 const features = readdirSync(new URL('src/features', import.meta.url), { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .map((entry) => entry.name);
 
-// Each refusal is the paths it refuses twice over: group, as
-// no-restricted-imports matches them, and test, the same paths as a regular
-// expression for no-restricted-syntax. esquery ends a regular expression
-// at a '/', so test writes one as \x2f.
+// A feature's name goes into the regular expressions below as it is, so it
+// must read there as itself: lower-case letters, digits and '-', starting
+// with a letter. Any other name stops the config, and with it `pnpm lint`.
+const misnamed = features.filter((name) => !/^[a-z][a-z0-9-]*$/.test(name));
+if (misnamed.length > 0) {
+  throw new Error(
+    `src/features: rename ${misnamed.join(', ')}: a feature folder's name is lower-case letters, digits and '-', starting with a letter, so the folder boundaries can name it.`,
+  );
+}
+
+// Each refusal is one regular expression, regex, which both rules test a
+// path against with the flags i and u: no-restricted-imports compiles a
+// pattern's regex so (and trims the path first), and dynamicSelector
+// writes it so for esquery. No path matches two refusals, so each refused
+// path is one error: a path with a '..' segment is refused for that alone,
+// then a path not in normal form, and only a path in normal form with no
+// '..' is checked against the folders. A path's segments are what its '/'s
+// separate, each [^/]* in a regular expression. esquery ends a regular
+// expression at an unescaped '/' outside a character class, so every
+// other '/' is written \/.
+
+// dotDot is, from the start of a path, whole segments and then a '..' one.
+const dotDot = String.raw`(?:[^/]*\/)*\.\.(?:\/|$)`;
+// plainSegment is a '/' and a segment that is not empty, '.' or '..'.
+const plainSegment = String.raw`\/(?!\.\.?(?:\/|$))[^/]+`;
+
 const leavesFolder = {
-  group: ['..'],
-  test: String.raw`(?:^|\x2f)\.\.(?:\x2f|$)`,
+  regex: String.raw`^${dotDot}`,
   message: "Import from another folder as '@/…', so the folder boundaries can be checked.",
 };
+// notNormal refuses a path with no '..' segment and an empty segment ('//',
+// or a '/' at either end) or a '.' segment after the first: tsc, Vitest
+// and next build resolve '@/./features/x', '@//features/x', '@/features//x'
+// and '@/features/./x' as '@/features/x', and Vitest resolves
+// '/src/features/x' too. '.', './x' and './sub/x' are in normal form.
+const notNormal = {
+  regex: String.raw`^(?!${dotDot})(?:\/|(?:[^/]*\/)+(?:\/|\.\/|\.?$))`,
+  message:
+    "Write the path in normal form, with no '//', no '/' at either end and no '.' segment after the first, so the folder boundaries can be checked.",
+};
 const intoComponents = {
-  group: ['@/components/*'],
-  test: String.raw`^@\x2fcomponents\x2f.`,
+  regex: String.raw`^@\/components(?:${plainSegment})+$`,
   message: 'src/lib holds plumbing and imports no component.',
 };
 
 // intoFeatures refuses the paths into each of names, or nothing when names
-// is empty, as when src/features holds one folder: an empty group is a
-// schema error that stops all of `pnpm lint`.
+// is empty, as when src/features holds one folder: with no name its regex
+// would match paths such as '@/features/', which notNormal refuses, and
+// give them two errors.
 function intoFeatures(names, message) {
   if (names.length === 0) {
     return [];
   }
   return [
     {
-      group: names.map((name) => `@/features/${name}`),
-      test: String.raw`^@\x2ffeatures\x2f(?:${names.join('|')})(?:\x2f|$)`,
+      regex: String.raw`^@\/features\/(?:${names.join('|')})(?:${plainSegment})*$`,
       message,
     },
   ];
 }
 
-// namedElsewhere selects the nodes no-restricted-imports does not read whose
-// path matches the regular expression test. typescript-eslint 8 holds an
-// import type's path in source, a string; import() and the vi helpers take
-// a string or a template.
-function namedElsewhere(test) {
-  const re = `/${test}/`;
-  const vi = `CallExpression[callee.object.name='vi'][callee.property.name=/^(?:mock|doMock|unmock|doUnmock|importActual|importMock)$/]`;
-  const string = (node, path) => `${node}[${path}.value=${re}]`;
-  const template = (node, path) =>
-    `${node}[${path}.expressions.length=0][${path}.quasis.0.value.cooked=${re}]`;
+// dynamicSelector selects the nodes no-restricted-imports does not read
+// whose path matches regex. typescript-eslint 8 holds an import type's path
+// in source, a string; import() and the Vitest helpers take a string or a
+// template.
+function dynamicSelector(regex) {
+  const regexp = `/${regex}/iu`;
+  const viCall = `CallExpression[callee.object.name=/^(?:vi|vitest)$/][callee.property.name=/^(?:mock|doMock|unmock|doUnmock|importActual|importMock)$/]`;
+  const literalAt = (node, path) => `${node}[${path}.value=${regexp}]`;
+  const templateAt = (node, path) =>
+    `${node}[${path}.expressions.length=0][${path}.quasis.0.value.cooked=${regexp}]`;
   return [
-    string('ImportExpression', 'source'),
-    template('ImportExpression', 'source'),
-    string('TSImportType', 'source'),
-    string(vi, 'arguments.0'),
-    template(vi, 'arguments.0'),
+    literalAt('ImportExpression', 'source'),
+    templateAt('ImportExpression', 'source'),
+    literalAt('TSImportType', 'source'),
+    literalAt(viCall, 'arguments.0'),
+    templateAt(viCall, 'arguments.0'),
   ].join(', ');
 }
 
@@ -81,13 +115,10 @@ function namedElsewhere(test) {
 const boundary = (files, refusals) => ({
   files,
   rules: {
-    'no-restricted-imports': [
-      'error',
-      { patterns: refusals.map(({ group, message }) => ({ group, message })) },
-    ],
+    'no-restricted-imports': ['error', { patterns: refusals }],
     'no-restricted-syntax': [
       'error',
-      ...refusals.map(({ test, message }) => ({ selector: namedElsewhere(test), message })),
+      ...refusals.map(({ regex, message }) => ({ selector: dynamicSelector(regex), message })),
     ],
   },
 });
@@ -98,6 +129,7 @@ const boundaries = [
       [`src/features/${name}/**/*.{ts,tsx}`],
       [
         leavesFolder,
+        notNormal,
         ...intoFeatures(
           features.filter((other) => other !== name),
           'A feature never imports another feature: move what they share to src/lib or src/components/ui.',
@@ -109,6 +141,7 @@ const boundaries = [
     ['src/components/ui/**/*.{ts,tsx}', 'src/test/**/*.{ts,tsx}'],
     [
       leavesFolder,
+      notNormal,
       ...intoFeatures(
         features,
         'src/components/ui and src/test serve every feature and import none: move what they need from the feature to src/lib or src/components/ui.',
@@ -119,6 +152,7 @@ const boundaries = [
     ['src/lib/**/*.{ts,tsx}'],
     [
       leavesFolder,
+      notNormal,
       ...intoFeatures(
         features,
         'src/lib serves every feature and imports none: move what it needs from the feature to src/lib.',
@@ -152,5 +186,8 @@ export default defineConfig(
       parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
     },
   },
+  // Last: a later block that sets no-restricted-imports or
+  // no-restricted-syntax for these files replaces these options, or, with a
+  // severity alone, keeps them at its severity.
   ...boundaries,
 );
