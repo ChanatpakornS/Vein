@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { isDate } from '@/lib/i18n/format';
 import { api, unwrap } from '@/lib/api/client';
-import { reloadedByTrade, tradeKeys, veinKeys } from '@/lib/api/keys';
+import { tradeKeys, veinKeys } from '@/lib/api/keys';
 import { isID } from '@/lib/api/veins';
-import { useChange } from '@/lib/api/mutations';
+import { useTradeChange } from '@/lib/api/trades';
 
 // useUnitShifts is the shifts of the person's units on date, YYYY-MM-DD, in
 // published rosters (AC-20). They name staff, so the cache drops them as
@@ -32,48 +32,36 @@ export function useTrade(shiftId: string, enabled = true) {
 // useRelease lists the person's shift, with an on-top amount and a reason
 // (AC-26).
 export function useRelease() {
-  return useChange(
-    tradeKeys.all,
+  return useTradeChange(
     async ({ shiftId, ...body }: { shiftId: string; onTop?: number; reason?: string }) =>
       unwrap(await api.POST('/shifts/{id}/release', { params: { path: { id: shiftId } }, body })),
-    reloadedByTrade,
   );
 }
 
 // useCancelListing cancels the person's listing (AC-30).
 export function useCancelListing() {
-  return useChange(
-    tradeKeys.all,
-    async (listingId: string) =>
-      unwrap(await api.POST('/listings/{id}/cancel', { params: { path: { id: listingId } } })),
-    reloadedByTrade,
+  return useTradeChange(async (listingId: string) =>
+    unwrap(await api.POST('/listings/{id}/cancel', { params: { path: { id: listingId } } })),
   );
 }
 
 // useRequestListing requests a listing for the person (AC-28).
 export function useRequestListing() {
-  return useChange(
-    tradeKeys.all,
-    async (listingId: string) =>
-      unwrap(await api.POST('/listings/{id}/requests', { params: { path: { id: listingId } } })),
-    reloadedByTrade,
+  return useTradeChange(async (listingId: string) =>
+    unwrap(await api.POST('/listings/{id}/requests', { params: { path: { id: listingId } } })),
   );
 }
 
 // useWithdrawRequest withdraws the person's request (AC-28).
 export function useWithdrawRequest() {
-  return useChange(
-    tradeKeys.all,
-    async (requestId: string) =>
-      unwrap(await api.POST('/requests/{id}/withdraw', { params: { path: { id: requestId } } })),
-    reloadedByTrade,
+  return useTradeChange(async (requestId: string) =>
+    unwrap(await api.POST('/requests/{id}/withdraw', { params: { path: { id: requestId } } })),
   );
 }
 
 // usePick picks a request of the person's listing (AC-29).
 export function usePick() {
-  return useChange(
-    tradeKeys.all,
+  return useTradeChange(
     async ({ listingId, requestId }: { listingId: string; requestId: string }) =>
       unwrap(
         await api.POST('/listings/{id}/pick', {
@@ -81,6 +69,5 @@ export function usePick() {
           body: { requestId },
         }),
       ),
-    reloadedByTrade,
   );
 }

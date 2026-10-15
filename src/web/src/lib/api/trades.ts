@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { isDate } from '@/lib/i18n/format';
 import { api, ApiError, unwrap } from './client';
 import type { OpenShift, Report } from './types';
-import { tradeKeys, tradeStaleMs } from './keys';
+import { reloadedByTrade, tradeKeys, tradeStaleMs } from './keys';
+import { useChange } from './mutations';
 
 // useApprovals is the approver's queue (AC-18, AC-33); enabled waits for
 // the session to say they approve.
@@ -28,6 +29,14 @@ export function useOpenShifts(from: string, to: string, enabled = true) {
     gcTime: 0,
     staleTime: tradeStaleMs,
   });
+}
+
+// useTradeChange runs a trade's change, such as a release, a request or an
+// approval, and then reloads every trade query, the listing views and the
+// notices, whether the API made the change or refused it, so a refusal
+// such as already_decided shows the view as it now is (AC-52).
+export function useTradeChange<T, R>(call: (input: T) => Promise<R>) {
+  return useChange(tradeKeys.all, call, reloadedByTrade);
 }
 
 // requestable are the open shifts the person may request now.

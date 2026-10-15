@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
-import { useChange } from '@/lib/api/mutations';
 import { api, unwrap } from '@/lib/api/client';
 import { isID } from '@/lib/api/veins';
-import { reloadedByTrade, tradeKeys } from '@/lib/api/keys';
+import { tradeKeys } from '@/lib/api/keys';
+import { useTradeChange } from '@/lib/api/trades';
 
 // useDecision is a listing as its approver decides it, each request routed
 // to them rechecked (AC-36 to AC-39). Asking declines a request no longer
@@ -23,13 +23,8 @@ export type Approve = { listingId: string; requestId: string; override?: boolean
 
 // useApprove approves a request (AC-32, AC-36, AC-37).
 export function useApprove() {
-  return useChange(
-    tradeKeys.all,
-    async ({ listingId, ...body }: Approve) =>
-      unwrap(
-        await api.POST('/listings/{id}/approve', { params: { path: { id: listingId } }, body }),
-      ),
-    reloadedByTrade,
+  return useTradeChange(async ({ listingId, ...body }: Approve) =>
+    unwrap(await api.POST('/listings/{id}/approve', { params: { path: { id: listingId } }, body })),
   );
 }
 
@@ -38,13 +33,8 @@ export type Reject = { listingId: string; requestId: string; reason?: string };
 
 // useReject rejects a pending release's picked request (AC-39).
 export function useReject() {
-  return useChange(
-    tradeKeys.all,
-    async ({ listingId, ...body }: Reject) =>
-      unwrap(
-        await api.POST('/listings/{id}/reject', { params: { path: { id: listingId } }, body }),
-      ),
-    reloadedByTrade,
+  return useTradeChange(async ({ listingId, ...body }: Reject) =>
+    unwrap(await api.POST('/listings/{id}/reject', { params: { path: { id: listingId } }, body })),
   );
 }
 
@@ -54,11 +44,8 @@ export type NewVacancy = { unitId: string; date: string; shiftTypeId: string; mi
 
 // usePostVacancy posts an unassigned shift at a unit, listed open (AC-32).
 export function usePostVacancy() {
-  return useChange(
-    tradeKeys.all,
-    async ({ unitId, ...body }: NewVacancy) =>
-      unwrap(await api.POST('/units/{id}/vacancies', { params: { path: { id: unitId } }, body })),
-    reloadedByTrade,
+  return useTradeChange(async ({ unitId, ...body }: NewVacancy) =>
+    unwrap(await api.POST('/units/{id}/vacancies', { params: { path: { id: unitId } }, body })),
   );
 }
 
@@ -81,11 +68,8 @@ export type Reassign = { shiftId: string; personId: string; reason: string; over
 
 // useReassign reassigns a shift inside its cutoff (AC-40).
 export function useReassign() {
-  return useChange(
-    tradeKeys.all,
-    async ({ shiftId, ...body }: Reassign) =>
-      unwrap(await api.POST('/shifts/{id}/reassign', { params: { path: { id: shiftId } }, body })),
-    reloadedByTrade,
+  return useTradeChange(async ({ shiftId, ...body }: Reassign) =>
+    unwrap(await api.POST('/shifts/{id}/reassign', { params: { path: { id: shiftId } }, body })),
   );
 }
 
