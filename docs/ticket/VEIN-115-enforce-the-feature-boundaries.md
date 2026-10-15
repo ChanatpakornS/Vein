@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-15-refactor-hexagonal-and-feature-folders.md (Task 2)
 acs: []
 deferred: []
 depends_on: [VEIN-114]
-status: qa
+status: dev
 ---
 
 # VEIN-115 — Enforce the feature boundaries
@@ -50,6 +50,22 @@ None — enabler for VEIN-131. A structure refactor: no AC changes status; every
 
 ## QA
 
+### Round 2 — FAIL
+
+- **Commands:** Go as CI splits it, 9,099 + 27 = 9,126 pass, `gofmt`/`vet` clean, no Go file changed in `9298dfb..HEAD`; from `src/web` at `96c3d87`, `pnpm format:check`, `lint`, `typecheck`, `check:api` exit 0, `pnpm test:json` 1,026 pass, `pnpm build` 25 pages, `pnpm test:e2e` 46 pass; `ac_coverage.py` the CI way and for VEIN-115 PASS; every claimed form planted in a scratch copy (23,722 plants, 0 mismatches; new folders `zeta`, `shift`, `home/sub` 289, 0 mismatches); `LAYOUT: OK`; built `out/` identical to `948cdcf` (167 files, build id masked); 43 config weakenings against the two existing tests, 22 against the new one; after QA's commit, `vitest run` twice: 1,087 tests, 1,081 pass, the 6 new bug-report cases fail.
+- **Tests added:** commit `259c743`, `src/web/src/test/boundaries.forms.qa.test.ts` (61 tests, no AC ids): every feature folder (`.ts`, `.tsx`, test), `ui`, `src/test` and `lib` in every claimed form, each refusal exactly one error with its folder's message; allowed paths, `journeys` and `app` give no boundary message; `require()` refused by `no-require-imports`; path-like strings, `href`, a `t` key, `vi.fn`, `vi.spyOn` and `vi.mock` of a variable left alone; 6 failing cases `<file> may not name @/features/shifts/api by a path with a . or an empty segment, in any form`.
+
+| Check | Result |
+|---|---|
+| Seven web checks at `96c3d87`; 898 baseline titles pass; 37 new titles, no AC ids, none gone; `boundaries.qa.test.ts` unchanged, 52/52; Playwright 46 = 46 | pass |
+| Per-AC table equal to the baseline, 62 of 62 (`Tests read` 10197; 10258 with QA's test) | pass |
+| 16,737 planted refusals, each one error with the right message; 6,939 allowed lines with no boundary message; every `..` escape in every form; `lib` → `@/components/…` in every form; no false positive on the tree | pass |
+| `.` and empty path segments | **FAIL** |
+| One-feature folder lints without a schema error (by hand); `routes.ts`, `trades.ts` comment-only; `LAYOUT: OK`; boundary tests stable | pass |
+
+- **Blocking:** `@/./features/shifts/api`, `@//features/shifts/api`, `@/features//shifts/api`, `@/features/./shifts/api` (and `@/./components/…` from `lib`) get no refusal in any form, from any checked folder, while `tsc`, Vitest and `next build` resolve them to the real module (proved in a scratch copy: `HomeScreen.tsx` importing `shifts` and `approvals` so, with `eslint`, `tsc`, a Vitest test and `next build` all exit 0). Already open in round 1.
+- **Notes:** not claimed, missed: `vitest.mock`, `vitest.doMock`, `vitest.importActual` (`vitest` is a global alias of `vi`; `vitest.mock` hoists and mocks another feature with lint at exit 0), `vi['mock']`, `import.meta.glob`, `import.meta.resolve`, `declare module '@/features/…'`; `jest.mock` fails only through `no-unsafe-call`. Five weakenings that let a violation through (a feature dropped from the regex, no syntax rule in one feature block, the syntax rule off for a feature's `.ts` or `lib`'s `.tsx` files) and three message changes survived both earlier tests; the new test catches all eight. The README's "every place a file names a module" and the config's "see every crossing" overclaim; the README's `src/test` row does not list `boundaries.forms.qa.test.ts`. Runtime: `boundaries.test.ts` about 10 s alone, `boundaries.qa.test.ts` about 11 s, `boundaries.forms.qa.test.ts` about 26 s (suite wall time 102 → 107 s).
+
 ### Round 1 — PASS
 
 - **Commands:** Go, split as CI splits it: `gofmt -l .` empty, `go vet ./...` exit 0, `go test -race -count=1 -json ./... -skip '^TestAC60InstallSh'` 9,099 pass, the install tests as root 27 pass (9,126); `git diff --stat 9298dfb..HEAD -- src/server` empty. Web at `4f38ddd` and at `441aab4`: `pnpm format:check`, `lint`, `typecheck`, `check:api` exit 0; `pnpm test:json` 937 then 989 passed; `pnpm build` 25 pages (again from a clean `.next`); `pnpm test:e2e` 46 passed; `ac_coverage.py` the CI way (114 done tickets, four result files, `--check`) and for VEIN-115 PASS; `LAYOUT: OK`.
@@ -70,6 +86,19 @@ None — enabler for VEIN-131. A structure refactor: no AC changes status; every
 - **Notes:** `boundaries.test.ts` stayed green under six weakened configs (a feature's `.ts` files unchecked, the rule set to `warn`, `../` dropped from `ui`/`test` or `lib`); in the first two a real violation passed `pnpm lint`; QA's test catches all six. Not caught by the rule: dynamic `import()`, `typeof import('…')`, `vi.mock('@/features/x/…')`, `./../x`, a bare `..` and `@/features/home/../shifts/api`. The `ui`/`lib`/`test` refusal message reads "A feature never imports another feature". `boundaries.qa.test.ts` takes about 10.8 s alone and adds about 6 s to the suite.
 
 ## Feedback
+
+### Round 2 — 2026-10-15
+
+- **Blocking:**
+  1. A path with a `.` segment (other than a leading `./` or the bare `.`) or an empty segment crosses a boundary unrefused in every form: `@/./features/shifts/api`, `@//features/shifts/api`, `@/features//shifts/api`, `@/features/./shifts/api`, `@/./components/…` from `lib`. Refuse any such path in every checked folder and form, with exactly one error, so QA's six cases in `boundaries.forms.qa.test.ts` pass; `'.'` and `./x` stay allowed. (QA)
+- **Non-blocking, applied in round 3** (review, QA):
+  2. `eslint.config.mjs:34-43`: one regular expression per refusal for both rules (`no-restricted-imports` patterns take `regex`, compiled case-insensitively), with the `i` flag in the selectors, so `vi.mock('@/features/Shifts/api')` is refused as `import '@/features/Shifts/api'` is, and the `group`/`test` pair cannot drift.
+  3. `eslint.config.mjs:54`: fail the config load on a feature folder name the patterns cannot read (outside `^[a-z][a-z0-9-]*$`).
+  4. `vitest.mock`, `vitest.doMock`, `vitest.unmock`, `vitest.doUnmock`, `vitest.importActual`, `vitest.importMock`: refused as their `vi` forms (`vitest` is a global alias). (QA note)
+  5. `boundaries.test.ts:38-41`: assert `ruleId:severity` per form (`no-restricted-imports` for static forms, `no-restricted-syntax` for the others), fail on any message with `ruleId` null (parse error or "File ignored"), pin one message prefix per block; add negatives `./a..b` by `import()` and `server.mock('@/features/shifts/api')`.
+  6. Comments and README say exactly what is read and what is not: the config's "see every crossing" and the README's "every place a file names a module" go; `import.meta.glob`, `import.meta.resolve`, `vi['mock']`, `declare module` and templates with `${…}` are named as not read; the README's `routes.ts` row matches its header; the `src/test` row lists `boundaries.forms.qa.test.ts`; esquery ends a regular expression at an unescaped `/`; a note at `...boundaries` that a later block setting either rule replaces these options.
+  7. `eslint.config.mjs:65-70`: name the helper and its locals by role (`dynamicSelector`, `regexp`, `viCall`, `literalAt`).
+- **Not taken:** QA's `boundaries.qa.test.ts` resolving from `process.cwd()` (review 7): QA's file, unchanged this round; left for QA. Per-feature dynamic samples in `boundaries.test.ts` (review 4): `boundaries.forms.qa.test.ts` now covers every feature in every form.
 
 ### Round 1 — 2026-10-15
 
