@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-15-refactor-hexagonal-and-feature-folders.md (Task 2)
 acs: []
 deferred: []
 depends_on: [VEIN-114]
-status: qa
+status: feedback
 ---
 
 # VEIN-115 — Enforce the feature boundaries
@@ -40,8 +40,38 @@ None — enabler for VEIN-131. A structure refactor: no AC changes status; every
 
 ## QA
 
-Pending.
+### Round 1 — PASS
+
+- **Commands:** Go, split as CI splits it: `gofmt -l .` empty, `go vet ./...` exit 0, `go test -race -count=1 -json ./... -skip '^TestAC60InstallSh'` 9,099 pass, the install tests as root 27 pass (9,126); `git diff --stat 9298dfb..HEAD -- src/server` empty. Web at `4f38ddd` and at `441aab4`: `pnpm format:check`, `lint`, `typecheck`, `check:api` exit 0; `pnpm test:json` 937 then 989 passed; `pnpm build` 25 pages (again from a clean `.next`); `pnpm test:e2e` 46 passed; `ac_coverage.py` the CI way (114 done tickets, four result files, `--check`) and for VEIN-115 PASS; `LAYOUT: OK`.
+- **Tests added:** commit `441aab4`, `src/web/src/test/boundaries.qa.test.ts` (52 tests, no AC ids): every folder in `src/features`, read as the config reads it, with its `.ts`, `.tsx` and test file refusing every other feature (subpath, bare, `../`) and allowing itself, `lib`, `ui` and `@/test`; `ui`, `test` and `lib` refusing every feature and `../`, `lib` refusing `@/components/ui`; `import type`, `export *`, `export * as`, `export {…} from` refused; `journeys` and `app` allowed every feature; every refusal an error (severity 2), and a parse error fails the test.
+
+| Check | Result |
+|---|---|
+| Seven web checks at both commits | pass |
+| All 898 baseline Vitest titles pass; Playwright 46 = 46 | pass |
+| New titles since `9298dfb`: 16 (`boundaries.test.ts`) + 52 (QA), none with an AC id, none removed | pass |
+| Per-AC table equal to the baseline, 62 of 62 (`Tests read` 10108, 10160 with QA's test) | pass |
+| 393 of 393 violations planted in real files refused with one error and the right message; 103 of 103 allowed imports pass | pass |
+| New folders `zeta` and `shift` (a prefix of `shifts`) and a `home` subfolder covered without a config edit; `shift` and `shifts` do not catch each other | pass |
+| Removing the boundary blocks fails 7 of 16 of `boundaries.test.ts`; stable alone (6.5 s) and in two full runs | pass |
+| `reloadedByTrade` only in `lib/api/trades.ts`, unexported, same value, order and type; `routes.ts` diff comment-only | pass |
+| `LAYOUT: OK`; no cross-feature import in the tree, dynamic and `vi.mock` included | pass |
+
+- **Notes:** `boundaries.test.ts` stayed green under six weakened configs (a feature's `.ts` files unchecked, the rule set to `warn`, `../` dropped from `ui`/`test` or `lib`); in the first two a real violation passed `pnpm lint`; QA's test catches all six. Not caught by the rule: dynamic `import()`, `typeof import('…')`, `vi.mock('@/features/x/…')`, `./../x`, a bare `..` and `@/features/home/../shifts/api`. The `ui`/`lib`/`test` refusal message reads "A feature never imports another feature". `boundaries.qa.test.ts` takes about 10.8 s alone and adds about 6 s to the suite.
 
 ## Feedback
 
-None yet.
+### Round 1 — 2026-10-15
+
+- **Blocking:**
+  1. `eslint.config.mjs:9`: `no-restricted-imports` sees only static `import`, `export … from` and `import = require`, so dynamic `import('@/features/x/…')` (`next/dynamic`, `React.lazy`), `typeof import('…')` and `vi.mock('@/features/x/…')` pass `pnpm lint` while a feature depends on another, against the Goal and the config's "these patterns see every one of them". Refuse them with `no-restricted-syntax` selectors built from the same feature lists, for the same `../` escape too, and prove each in `boundaries.test.ts`. (review; QA note)
+- **Non-blocking, applied in round 2** (review, QA):
+  2. `boundaries.test.ts:14`: fail on a fatal parse message, so an allowed case cannot pass because ESLint could not lint the sample.
+  3. `boundaries.test.ts:6`: resolve the ESLint `cwd` from the test file (`fileURLToPath(new URL('../..', import.meta.url))`), as `vitest.config.mts` does, not `process.cwd()`.
+  4. `eslint.config.mjs:18`: `group: ['..']` instead of `['../*']`, so `..`, `../` and `./../x` (and `@/features/home/../shifts/api`) are refused too.
+  5. `eslint.config.mjs:22`: `noFeature` returns no pattern when no other feature exists (an empty `group` is a schema error that stops all of `pnpm lint`).
+  6. The `ui`/`lib`/`test` refusal says what holds for those folders, not "A feature never imports another feature".
+  7. `README.md:65`: say which folders the `@/…` rule checks (`features`, `components/ui`, `lib`, `src/test`), and that `src/journeys` and `app` may import any feature; list `boundaries.test.ts` and the fixtures in the `src/test` row and `BackLink` in the `components/ui` row.
+  8. `lib/routes.ts:1`: the routes that cross a feature boundary (several features link to them, or one links to a screen another serves), not "that more than one feature links to".
+  9. `lib/api/trades.ts:35`: "a trade hook that uses it cannot leave them out", not "no change bypasses it".
+- **Not taken:** deriving per-feature samples in `boundaries.test.ts` (review 3): QA's `boundaries.qa.test.ts` already reads every feature folder.
