@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
-import { Loading } from '../../../src/components/Loading';
-import { CalendarScreen } from '../../../src/screens/CalendarScreen';
+import { Loading } from '@/components/ui/Loading';
+import { CalendarScreen } from '@/features/shifts/CalendarScreen';
 
 // The calendar keeps its month in the query string, which a static export
 // knows only in the browser, so it renders inside a Suspense boundary,

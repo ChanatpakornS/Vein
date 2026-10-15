@@ -1,4 +1,4 @@
-import type { Listing, Report, Trade, TradeRequest } from '../api/trades';
+import type { Listing, Report, Trade, TradeRequest } from '@/lib/api/types';
 import { ann } from './roster';
 import { annMorning } from './veins';
 

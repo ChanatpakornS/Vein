@@ -1,14 +1,14 @@
-// Generates src/api/schema.ts, the app's types for the API, from the
+// Generates src/lib/api/schema.ts, the app's types for the API, from the
 // contract src/server/internal/httpapi/openapi.json (decision A6), formatted
 // as the repository's Prettier settings say. With --check it writes nothing
-// and exits 1 if src/api/schema.ts is not what it would write.
+// and exits 1 if src/lib/api/schema.ts is not what it would write.
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import openapiTS, { astToString } from 'openapi-typescript';
 import * as prettier from 'prettier';
 
 const contract = new URL('../../server/internal/httpapi/openapi.json', import.meta.url);
-const target = fileURLToPath(new URL('../src/api/schema.ts', import.meta.url));
+const target = fileURLToPath(new URL('../src/lib/api/schema.ts', import.meta.url));
 
 const ast = await openapiTS(contract);
 const header =
@@ -22,7 +22,7 @@ const source = await prettier.format(header + astToString(ast), {
 if (process.argv.includes('--check')) {
   const current = await readFile(target, 'utf8').catch(() => '');
   if (current !== source) {
-    console.error('src/api/schema.ts is out of date with openapi.json; run pnpm gen:api');
+    console.error('src/lib/api/schema.ts is out of date with openapi.json; run pnpm gen:api');
     process.exit(1);
   }
 } else {

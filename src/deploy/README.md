@@ -177,7 +177,7 @@ architectures for every commit on `main` and every `v*` tag that passes
 `check`. Pushing a tag such as `v1.0.0` gives the release of that version.
 
 The error-text guard (`TestEveryErrorCodeHasATextInBothLanguages`) stays a
-Go test that reads `src/web/src/i18n`; CI checks out the whole repository,
+Go test that reads `src/web/src/lib/i18n`; CI checks out the whole repository,
 so it runs there too (Plan 6, D2).
 
 The workflow reads the repository only (`permissions: contents: read`,

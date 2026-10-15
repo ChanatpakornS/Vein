@@ -1,4 +1,4 @@
-import type { Roster, Shift } from '../api/roster';
+import type { Roster, Shift } from '@/lib/api/types';
 import { morning, nursing, ward } from './admin';
 import { session } from './session';
 

@@ -1,4 +1,4 @@
-import { ShiftTypesScreen } from '../../../../src/screens/ShiftTypesScreen';
+import { ShiftTypesScreen } from '@/features/structure/ShiftTypesScreen';
 
 export default function ShiftTypesPage() {
   return <ShiftTypesScreen />;

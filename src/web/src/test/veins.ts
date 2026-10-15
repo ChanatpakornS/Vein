@@ -1,4 +1,4 @@
-import type { Vein, VeinDetail } from '../api/veins';
+import type { Vein, VeinDetail } from '@/lib/api/types';
 import { morning, nursing, ward } from './admin';
 import { ann, month, night } from './roster';
 

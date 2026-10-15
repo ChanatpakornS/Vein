@@ -8,7 +8,9 @@ import tseslint from 'typescript-eslint';
 // `next lint` is gone in Next 16, so ESLint runs directly: typescript-eslint's
 // strict type-checked rules, the rules of hooks, and Next's own rules.
 export default defineConfig(
-  { ignores: ['.next', 'out', 'coverage', 'test-results', 'next-env.d.ts', 'src/api/schema.ts'] },
+  {
+    ignores: ['.next', 'out', 'coverage', 'test-results', 'next-env.d.ts', 'src/lib/api/schema.ts'],
+  },
   {
     files: ['**/*.mjs'],
     extends: [js.configs.recommended],
