@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useChange } from '@/lib/api/mutations';
 import { api, unwrap } from '@/lib/api/client';
 import { isID } from '@/lib/api/veins';
-import { changed, tradeKeys } from '@/lib/api/keys';
+import { reloadedByTrade, tradeKeys } from '@/lib/api/keys';
 
 // useDecision is a listing as its approver decides it, each request routed
 // to them rechecked (AC-36 to AC-39). Asking declines a request no longer
@@ -29,7 +29,7 @@ export function useApprove() {
       unwrap(
         await api.POST('/listings/{id}/approve', { params: { path: { id: listingId } }, body }),
       ),
-    changed,
+    reloadedByTrade,
   );
 }
 
@@ -44,7 +44,7 @@ export function useReject() {
       unwrap(
         await api.POST('/listings/{id}/reject', { params: { path: { id: listingId } }, body }),
       ),
-    changed,
+    reloadedByTrade,
   );
 }
 
@@ -58,7 +58,7 @@ export function usePostVacancy() {
     tradeKeys.all,
     async ({ unitId, ...body }: NewVacancy) =>
       unwrap(await api.POST('/units/{id}/vacancies', { params: { path: { id: unitId } }, body })),
-    changed,
+    reloadedByTrade,
   );
 }
 
@@ -85,7 +85,7 @@ export function useReassign() {
     tradeKeys.all,
     async ({ shiftId, ...body }: Reassign) =>
       unwrap(await api.POST('/shifts/{id}/reassign', { params: { path: { id: shiftId } }, body })),
-    changed,
+    reloadedByTrade,
   );
 }
 

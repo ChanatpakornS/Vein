@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { isDate } from '@/lib/i18n/format';
 import { api, unwrap } from '@/lib/api/client';
-import { changed, tradeKeys, veinKeys } from '@/lib/api/keys';
+import { reloadedByTrade, tradeKeys, veinKeys } from '@/lib/api/keys';
 import { isID } from '@/lib/api/veins';
 import { useChange } from '@/lib/api/mutations';
 
@@ -36,7 +36,7 @@ export function useRelease() {
     tradeKeys.all,
     async ({ shiftId, ...body }: { shiftId: string; onTop?: number; reason?: string }) =>
       unwrap(await api.POST('/shifts/{id}/release', { params: { path: { id: shiftId } }, body })),
-    changed,
+    reloadedByTrade,
   );
 }
 
@@ -46,7 +46,7 @@ export function useCancelListing() {
     tradeKeys.all,
     async (listingId: string) =>
       unwrap(await api.POST('/listings/{id}/cancel', { params: { path: { id: listingId } } })),
-    changed,
+    reloadedByTrade,
   );
 }
 
@@ -56,7 +56,7 @@ export function useRequestListing() {
     tradeKeys.all,
     async (listingId: string) =>
       unwrap(await api.POST('/listings/{id}/requests', { params: { path: { id: listingId } } })),
-    changed,
+    reloadedByTrade,
   );
 }
 
@@ -66,7 +66,7 @@ export function useWithdrawRequest() {
     tradeKeys.all,
     async (requestId: string) =>
       unwrap(await api.POST('/requests/{id}/withdraw', { params: { path: { id: requestId } } })),
-    changed,
+    reloadedByTrade,
   );
 }
 
@@ -81,6 +81,6 @@ export function usePick() {
           body: { requestId },
         }),
       ),
-    changed,
+    reloadedByTrade,
   );
 }

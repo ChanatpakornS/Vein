@@ -7,7 +7,7 @@ import { type QueryKey, useMutation, useQueryClient } from '@tanstack/react-quer
 export function useChange<T, R>(
   key: QueryKey,
   call: (input: T) => Promise<R>,
-  also: QueryKey[] = [],
+  also: readonly QueryKey[] = [],
 ) {
   const client = useQueryClient();
   return useMutation({

@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { isDate } from '@/lib/i18n/format';
 import { api, ApiError, unwrap } from './client';
 import type { OpenShift, Report } from './types';
-import { listed, tradeKeys } from './keys';
+import { tradeKeys, tradeStaleMs } from './keys';
 
 // useApprovals is the approver's queue (AC-18, AC-33); enabled waits for
 // the session to say they approve.
@@ -11,7 +11,7 @@ export function useApprovals(enabled = true) {
     queryKey: tradeKeys.approvals,
     queryFn: async () => unwrap(await api.GET('/approvals')),
     enabled,
-    staleTime: listed,
+    staleTime: tradeStaleMs,
   });
 }
 
@@ -26,7 +26,7 @@ export function useOpenShifts(from: string, to: string, enabled = true) {
     queryFn: async () => unwrap(await api.GET('/open-shifts', { params: { query: { from, to } } })),
     enabled: enabled && isDate(from) && isDate(to),
     gcTime: 0,
-    staleTime: listed,
+    staleTime: tradeStaleMs,
   });
 }
 

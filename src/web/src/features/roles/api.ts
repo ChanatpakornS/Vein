@@ -5,6 +5,12 @@ import type { Permission, RoleRef } from '@/lib/api/types';
 import { adminKeys } from '@/lib/api/keys';
 import { useChange } from '@/lib/api/mutations';
 
+// roleKeys are the query keys of the roles and their assignments.
+const roleKeys = {
+  roles: ['roles'] as const,
+  assignments: ['role-assignments'] as const,
+};
+
 // permissions is the catalogue a custom role picks from (AC-06), in the
 // order the API lists it.
 export const permissions: Permission[] = [
@@ -60,7 +66,7 @@ export function roleOf(key: string): RoleRef {
 // useRoles is the built-in and custom roles.
 export function useRoles() {
   return useQuery({
-    queryKey: adminKeys.roles,
+    queryKey: roleKeys.roles,
     queryFn: async () => unwrap(await api.GET('/roles')),
   });
 }
@@ -70,10 +76,10 @@ export function useRoles() {
 // assignments are reloaded too, so one naming the new role finds its name.
 export function useAddRole() {
   return useChange(
-    adminKeys.roles,
+    roleKeys.roles,
     async (body: { name: string; permissions: Permission[] }) =>
       unwrap(await api.POST('/roles', { body })),
-    [adminKeys.assignments],
+    [roleKeys.assignments],
   );
 }
 
@@ -81,7 +87,7 @@ export function useAddRole() {
 // manages roles (AC-06).
 export function useAssignments() {
   return useQuery({
-    queryKey: adminKeys.assignments,
+    queryKey: roleKeys.assignments,
     queryFn: async () => unwrap(await api.GET('/role-assignments')),
   });
 }
@@ -93,7 +99,7 @@ export function useAssignments() {
 // mean the person was switched off.
 export function useAssign() {
   return useChange(
-    adminKeys.assignments,
+    roleKeys.assignments,
     async (body: { personId: string; unitId: string; role: RoleRef }) =>
       unwrap(await api.POST('/role-assignments', { body })),
     [keys.session, adminKeys.people],
@@ -104,7 +110,7 @@ export function useAssign() {
 // Like useAssign, it reloads the session.
 export function useUnassign() {
   return useChange(
-    adminKeys.assignments,
+    roleKeys.assignments,
     async (id: string) => {
       unwrapEmpty(await api.DELETE('/role-assignments/{id}', { params: { path: { id } } }));
     },

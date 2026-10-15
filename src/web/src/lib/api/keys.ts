@@ -1,12 +1,12 @@
-// adminKeys are the query keys of the setup screens' data (Plan 3).
+import type { QueryKey } from '@tanstack/react-query';
+
+// adminKeys are the query keys of the setup screens' data that more than
+// one screen reads (Plan 3); a key only one feature reads lives in its api.
 export const adminKeys = {
-  setup: ['setup'] as const,
   units: ['units'] as const,
   tracks: ['tracks'] as const,
   shiftTypes: ['shift-types'] as const,
   people: ['people'] as const,
-  roles: ['roles'] as const,
-  assignments: ['role-assignments'] as const,
   settings: ['settings'] as const,
 };
 
@@ -24,10 +24,11 @@ export const veinKeys = {
   detail: (id: string) => ['veins', 'detail', id] as const,
 };
 
-// listed is how long the dashboard's trade queries stay fresh: remounting
-// it or returning to its window does not rerun the rules over six weeks of
-// open shifts, and every trade action still reloads them at once.
-export const listed = 30_000;
+// tradeStaleMs is how long the dashboard's trade queries stay fresh:
+// remounting it or returning to its window does not rerun the rules over
+// six weeks of open shifts, and every trade action still reloads them at
+// once.
+export const tradeStaleMs = 30_000;
 
 // tradeKeys are the query keys of trading's data (Plan 8). Every change
 // reloads them all, with the listing views and the notices, so that a
@@ -42,5 +43,6 @@ export const tradeKeys = {
   mine: ['trades', 'mine'] as const,
 };
 
-// changed are the keys a trade's change reloads beside tradeKeys.all.
-export const changed = [veinKeys.all, noticeKeys.all];
+// reloadedByTrade are the keys a trade's change reloads beside
+// tradeKeys.all.
+export const reloadedByTrade: readonly QueryKey[] = [veinKeys.all, noticeKeys.all];

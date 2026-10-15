@@ -3,7 +3,7 @@ import { useChange } from '@/lib/api/mutations';
 import { api, unwrap, unwrapEmpty } from '@/lib/api/client';
 import { veinLink } from '@/lib/api/veins';
 import type { Notice } from '@/lib/api/types';
-import { listed, noticeKeys, tradeKeys } from '@/lib/api/keys';
+import { noticeKeys, tradeKeys, tradeStaleMs } from '@/lib/api/keys';
 
 // approvalsPath is the approver's queue of trades (AC-33).
 export const approvalsPath = '/approvals';
@@ -60,6 +60,6 @@ export function useMyTrades() {
     queryKey: tradeKeys.mine,
     queryFn: async () => unwrap(await api.GET('/my-trades')),
     gcTime: 0,
-    staleTime: listed,
+    staleTime: tradeStaleMs,
   });
 }

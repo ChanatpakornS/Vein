@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, unwrap } from '@/lib/api/client';
 import type { SetupStepName } from '@/lib/api/types';
-import { adminKeys } from '@/lib/api/keys';
+
+// setupKey is the query key of the setup checklist.
+const setupKey = ['setup'] as const;
 
 // stepPages are the screens of the setup checklist's steps (AC-07).
 export const stepPages: Record<SetupStepName, string> = {
@@ -17,7 +19,7 @@ export const stepPages: Record<SetupStepName, string> = {
 // useSetup is the setup checklist (AC-07).
 export function useSetup() {
   return useQuery({
-    queryKey: adminKeys.setup,
+    queryKey: setupKey,
     queryFn: async () => unwrap(await api.GET('/setup')),
   });
 }
@@ -31,8 +33,8 @@ export function useMarkStep() {
     mutationFn: async ({ step, done }: { step: SetupStepName; done: boolean }) =>
       unwrap(await api.PUT('/setup/steps/{step}', { params: { path: { step } }, body: { done } })),
     onSuccess: async (setup) => {
-      await client.cancelQueries({ queryKey: adminKeys.setup });
-      client.setQueryData(adminKeys.setup, setup);
+      await client.cancelQueries({ queryKey: setupKey });
+      client.setQueryData(setupKey, setup);
     },
   });
 }
