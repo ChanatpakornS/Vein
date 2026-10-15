@@ -1,6 +1,6 @@
-import { test } from '@playwright/test';
-import { serveExport } from '../e2e/export';
-import { api, date, decide, shift, ward } from './fixture';
+import { type Page, test } from '@playwright/test';
+import { type Api, serveExport } from '../e2e/export';
+import { api, date, decide, lineConnected, lockedRest, releasable, shift, ward } from './fixture';
 
 // Screenshots of each screen at a 360 px phone and a 1280 px desktop, in
 // Thai, against the mocked API, for reviewing a visual change: `pnpm shots`
@@ -40,6 +40,69 @@ for (const [name, path] of screens) {
     await page.evaluate(async () => {
       await document.fonts.ready;
     });
+    await page.screenshot({
+      path: `test-results/shots/${info.project.name}/${name}.png`,
+      fullPage: true,
+    });
+  });
+}
+
+// The states a screen reaches only by acting on it, each pictured once its
+// steps are done, against api with the state's own replies: the three boxes
+// that ask before a change, and a field sent invalid.
+const states: { name: string; path: string; replies?: Api; act: (page: Page) => Promise<void> }[] =
+  [
+    {
+      name: 'roles-confirm',
+      path: '/admin/roles',
+      act: async (page) => {
+        await page.getByRole('button', { name: /^นำบทบาท/ }).click();
+        await page.getByRole('button', { name: 'ใช่' }).waitFor();
+      },
+    },
+    {
+      name: 'settings-confirm',
+      path: '/admin/settings',
+      replies: lineConnected,
+      act: async (page) => {
+        await page.getByRole('button', { name: 'ยกเลิกการเชื่อมต่อ LINE' }).click();
+        await page.getByRole('button', { name: 'ใช่ ยกเลิกการเชื่อมต่อ LINE' }).waitFor();
+      },
+    },
+    {
+      name: 'rules-confirm',
+      path: `/admin/rules?unit=${ward.id}`,
+      replies: lockedRest,
+      act: async (page) => {
+        await page.getByRole('button', { name: 'แก้ไข เวลาพักขั้นต่ำระหว่างเวร' }).click();
+        await page.getByRole('button', { name: 'ใช้ค่าจากระดับบน' }).click();
+        await page.getByRole('button', { name: 'ลบค่าและการล็อก' }).waitFor();
+      },
+    },
+    {
+      name: 'shift-detail-invalid',
+      path: `/shifts/detail?id=${shift.id}`,
+      replies: releasable,
+      act: async (page) => {
+        // Spaces pass the browser's own check of a required field; the
+        // form's catches them.
+        await page.getByRole('textbox', { name: 'เหตุผล' }).fill('   ');
+        await page.getByRole('button', { name: 'ประกาศแลกเวรนี้' }).click();
+        await page.getByRole('alert').filter({ hasText: 'โปรดระบุเหตุผล' }).waitFor();
+      },
+    },
+  ];
+
+for (const { name, path, replies, act } of states) {
+  test(name, async ({ page }, info) => {
+    await page.clock.setFixedTime(new Date('2026-11-03T09:00:00+07:00'));
+    await serveExport(page, { ...api, ...replies });
+    await page.goto(path);
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    await act(page);
     await page.screenshot({
       path: `test-results/shots/${info.project.name}/${name}.png`,
       fullPage: true,
