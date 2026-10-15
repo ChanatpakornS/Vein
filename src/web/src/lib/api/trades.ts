@@ -32,7 +32,8 @@ export function useOpenShifts(from: string, to: string, enabled = true) {
 }
 
 // reloadedByTrade are the keys a trade's change reloads beside
-// tradeKeys.all. Only useTradeChange reads them, so no change bypasses it.
+// tradeKeys.all. Only useTradeChange reads them, so a trade hook that uses
+// it cannot leave them out.
 const reloadedByTrade: readonly QueryKey[] = [veinKeys.all, noticeKeys.all];
 
 // useTradeChange runs a trade's change, such as a release, a request or an

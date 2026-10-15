@@ -1,5 +1,6 @@
-// The app's routes that more than one feature links to. A route only its
-// own feature links to stays there.
+// The app's routes that cross a feature boundary: several features link to
+// them, or one feature links to a screen another feature serves. A route
+// only its own feature links to stays there.
 //
 // Two screens read their query through the parameter map their link
 // builders write, veinListParams and rosterParams, so a rename that misses
