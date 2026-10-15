@@ -48,8 +48,12 @@ export type VeinTab = 'mine' | 'open' | 'unit';
 // rename that misses one does not compile.
 export const veinListParams = ['date', 'tab'] as const;
 
-// VeinListQuery is a vein list's query, parameter by parameter, in order.
-type VeinListQuery = [(typeof veinListParams)[number], string][];
+// VeinListQuery is a vein list's query, parameter by parameter, in order:
+// the day, YYYY-MM-DD, and the tab, a VeinTab, so a link that writes a tab
+// the list does not know does not compile.
+type VeinListQuery = (
+  [(typeof veinListParams)[0], string] | [(typeof veinListParams)[1], VeinTab]
+)[];
 
 // dayLink is the vein list of date, YYYY-MM-DD, at tab, by default the
 // person's own shifts.
