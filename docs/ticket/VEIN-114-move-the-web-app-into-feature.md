@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-15-refactor-hexagonal-and-feature-folders.md (Task 1)
 acs: []
 deferred: []
 depends_on: []
-status: qa
+status: done
 ---
 
 # VEIN-114 — Move the web app into feature folders
@@ -90,7 +90,37 @@ None — enabler for VEIN-115 and VEIN-131. A structure refactor: no AC changes 
 
 - **Notes:** Confirm's `busy` holding yes is pinned only by `Confirm.test.tsx` (no rules test checks it); `rosterLink` sits in a module named for shifts; home links to other screens by plain path where no query parameter is involved.
 
+### Round 3 — PASS
+
+- **Commands:** `pnpm install --frozen-lockfile`, `format:check`, `lint`, `typecheck`, `check:api` exit 0; `pnpm test:json` 909 passed, 921 with QA's tests, none skipped; `pnpm build` 25 pages; `pnpm test:e2e` 46 passed; `pnpm shots` 52 passed (three runs at HEAD, one on a build of `423dcba` with HEAD's spec); `gofmt -l .` empty, `go vet ./...` exit 0; the three Go tests that read the i18n files pass; `go test -count=1 -json ./...` 9,126 passed, equal to the baseline once 14 random host names in subtest titles are masked; CI's two Go steps (`-race -cover` without the install tests, 9,099; the install tests as root, 27) exit 0; `ac_coverage.py` the CI way (113 done tickets), for the story, and for VEIN-114, all `--check` PASS.
+- **Tests added:** commit `2f22c71`: `features/shifts/api.qa.test.ts` (5) and `features/approvals/api.qa.test.ts` (4), one per trade hook, each run once accepted and once refused with `already_decided`, pinning the request and the reloads (trades, veins, notifications, in that order); `features/shifts/VeinListZone.qa.test.tsx` (3), the exact bad-zone alert in each vein-list tab in Thai and English. Before them, dropping the listing and notice reloads from eight of the nine hooks, or removing the Mine/unit or Open for me alert, left all 909 tests green. All 12 pass on `423dcba` too; none carries an AC id.
+
+| Check | Result |
+|---|---|
+| All 898 baseline Vitest titles pass; Playwright 46 = 46; 23 new titles since the baseline, none with an AC id | pass |
+| Per-AC table equal to the baseline, 62 of 62 (`Tests read` 10069 → 10092) | pass |
+| Go 9,126 equal to the baseline; i18n tests pass | pass |
+| Shared routes byte-identical to `423dcba`'s builders over 726 inputs (escaping, Thai, emoji, empty); 25 call sites unchanged but the two hand-written `/approvals` | pass |
+| Nine trade mutations: same call, keys and reloads; a trace of the 903 common tests shows identical query keys, invalidations and page states | pass |
+| `BadZone` matches the 11 old alerts one for one; `app.badZone` byte-equal to the old `roster.badZone` in both files, the rest of each file unchanged | pass |
+| TradePanel classes identical; 58 rendered states equal | pass |
+| Shots: all 52 base shots byte-identical to at least one HEAD run; built HTML identical with build ids masked, CSS and fonts byte-identical | pass |
+| Mutations: 7 one-sided `VeinTab` renames each fail typecheck, the journey or both; dropping or reordering any reload fails a test; RuleForm's Confirm without `busy` fails the new rules test | pass |
+| Layout rules (2 of 2 planted violations caught); `lib/routes.ts` imports nothing | pass |
+
+- **Notes:** the shots have small run-to-run noise after all (`shifts-mine`, `shifts-unit`, `people` at 1280 px: 12 to 21 pixels, colour off by at most 2), so each single run matched the base on 50 or 51 of 52; git records `lib/routes.test.ts` as added and `lib/api/veins.test.ts` as deleted, not a rename (history only); the README's `components/ui` row omits `BadZone`, `Confirm` and `FieldError`.
+
 ## Feedback
+
+### Round 3 — 2026-10-15
+
+- **Blocking:** none. QA PASS; the review confirmed round 2's blocking finding closed for the links the web app builds (a one-sided `VeinTab` or vein-list parameter rename fails typecheck and the digest journey).
+- **Decision (orchestrator, under the product owner's escalation rule):** done. The non-blocking findings below are behaviour-free and carried forward.
+- **Carried to VEIN-115** (review):
+  1. `lib/routes.ts:1`: the header claims every screen reads its query through the map its builders write, but `veinLink` and `reassignLink` write `id` as a literal their screens read as a literal (as the server does in LINE messages). Narrow the comment to `veinListParams` and `rosterParams` and say the `id` literal is pinned by tests on each side only.
+  2. `lib/api/keys.ts:48`: `reloadedByTrade` now has one reader, `useTradeChange`; move it into `lib/api/trades.ts` unexported so a feature cannot bypass the hook, and drop the then-unused `QueryKey` import from `keys.ts`.
+  3. `src/web/README.md:57`: the `components/ui` row should name `FieldError`, `BadZone` and `Confirm`.
+- **Follow-ups, outside this ticket** (review, not raised as findings): `components/ui/SessionGate.tsx:26` hand-writes `/sign-in?next=` and `Frame.tsx:21` names `/admin` and `/roster`, the kind of route `lib/routes.ts` now holds; the server writes `/shifts?tab=open` and `/shifts/detail?id=` into LINE messages (`internal/notify/text.go:126,132`) and no check ties them to the web routes. Recorded for VEIN-131's review of the layout.
 
 ### Round 2 — 2026-10-15
 
