@@ -6,7 +6,7 @@ import { useShiftTypes, useTracks, useUnits } from '@/lib/api/reference';
 import type { OpenShift, ShiftType, Unit, Veins } from '@/lib/api/types';
 import { useOrg } from '@/lib/api/queries';
 import { useOpenShifts } from '@/lib/api/trades';
-import { useMyShifts, type VeinTab } from '@/lib/api/veins';
+import { useMyShifts, type VeinTab, veinListParams } from '@/lib/api/veins';
 import { useUnitShifts } from './api';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { RuleReport } from '@/components/ui/RuleReport';
@@ -30,7 +30,7 @@ const tabs: readonly VeinTab[] = ['mine', 'open', 'unit'];
 export function VeinListScreen() {
   const { t, i18n } = useTranslation();
   const org = useOrg();
-  const [params, setParams] = useQueryParams(['date', 'tab']);
+  const [params, setParams] = useQueryParams(veinListParams);
   const zone = org.data?.timeZone ?? '';
   const date = isDate(params.date) ? params.date : org.data ? todayAt(new Date(), zone) : '';
   const tab: VeinTab = params.tab === 'unit' || params.tab === 'open' ? params.tab : 'mine';

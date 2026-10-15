@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useTranslation } from 'react-i18next';
+import { holds } from '@/lib/api/permissions';
 import { useOrg, useSession, useSignOut } from '@/lib/api/queries';
 import { AccountLinks } from './AccountLinks';
 import { ApprovalsLink } from './ApprovalsLink';
@@ -29,7 +30,7 @@ export function HomeScreen() {
   const org = useOrg();
   const session = useSession();
   const signOut = useSignOut();
-  const admin = session.data?.grants.some((g) => g.permissions.includes('org.manage'));
+  const admin = holds(session.data, 'org.manage');
   return (
     <div className="flex flex-col gap-5">
       <header className="flex flex-col gap-1">
