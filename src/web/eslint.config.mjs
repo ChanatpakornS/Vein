@@ -7,49 +7,125 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 // The folders' boundaries (docs/plans/2026-10-15-refactor-hexagonal-and-feature-folders.md,
-// B5). A feature imports src/components/ui, src/lib and the test helpers,
-// never another feature; ui and the test helpers import no feature; lib
-// imports neither a feature nor a component. Every import that leaves its
-// own folder is written '@/…', so these patterns see every one of them.
+// B5), built from the folders in src/features. A feature names
+// src/components/ui, src/lib and the test helpers, never another feature;
+// ui and the test helpers name no feature; lib names neither a feature nor
+// a component. A path that leaves its own folder is written '@/…': a '..'
+// anywhere in it is refused, so the rules below see every crossing.
+//
+// A file names a module in an import or export statement, which
+// no-restricted-imports reads, and in three places it does not, which
+// no-restricted-syntax reads: a dynamic import(), as next/dynamic and
+// React.lazy take; an import type, typeof import('…'); and the Vitest
+// helpers that take a path, vi.mock, doMock, unmock, doUnmock,
+// importActual and importMock. Each refusal holds in every one of them, for
+// a path written as a string or as a template with no ${…}. A path built at
+// run time, from a variable or a template with a ${…} such as
+// import(`@/features/${name}/api`), cannot be checked. require() is refused
+// everywhere, by typescript-eslint's no-require-imports.
 const features = readdirSync(new URL('src/features', import.meta.url), { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .map((entry) => entry.name);
-const viaAlias = {
-  group: ['../*'],
+
+// Each refusal is the paths it refuses twice over: group, as
+// no-restricted-imports matches them, and test, the same paths as a regular
+// expression for no-restricted-syntax. esquery ends a regular expression
+// at a '/', so test writes one as \x2f.
+const leavesFolder = {
+  group: ['..'],
+  test: String.raw`(?:^|\x2f)\.\.(?:\x2f|$)`,
   message: "Import from another folder as '@/…', so the folder boundaries can be checked.",
 };
-const noFeature = (except) => ({
-  group: features.filter((name) => name !== except).map((name) => `@/features/${name}`),
-  message:
-    'A feature never imports another feature: move what they share to src/lib or src/components/ui.',
-});
-const boundaries = [
-  ...features.map((name) => ({
-    files: [`src/features/${name}/**/*.{ts,tsx}`],
-    rules: { 'no-restricted-imports': ['error', { patterns: [viaAlias, noFeature(name)] }] },
-  })),
-  {
-    files: ['src/components/ui/**/*.{ts,tsx}', 'src/test/**/*.{ts,tsx}'],
-    rules: { 'no-restricted-imports': ['error', { patterns: [viaAlias, noFeature()] }] },
-  },
-  {
-    files: ['src/lib/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            viaAlias,
-            noFeature(),
-            {
-              group: ['@/components/*'],
-              message: 'src/lib holds plumbing and imports no component.',
-            },
-          ],
-        },
-      ],
+const intoComponents = {
+  group: ['@/components/*'],
+  test: String.raw`^@\x2fcomponents\x2f.`,
+  message: 'src/lib holds plumbing and imports no component.',
+};
+
+// intoFeatures refuses the paths into each of names, or nothing when names
+// is empty, as when src/features holds one folder: an empty group is a
+// schema error that stops all of `pnpm lint`.
+function intoFeatures(names, message) {
+  if (names.length === 0) {
+    return [];
+  }
+  return [
+    {
+      group: names.map((name) => `@/features/${name}`),
+      test: String.raw`^@\x2ffeatures\x2f(?:${names.join('|')})(?:\x2f|$)`,
+      message,
     },
+  ];
+}
+
+// namedElsewhere selects the nodes no-restricted-imports does not read whose
+// path matches the regular expression test. typescript-eslint 8 holds an
+// import type's path in source, a string; import() and the vi helpers take
+// a string or a template.
+function namedElsewhere(test) {
+  const re = `/${test}/`;
+  const vi = `CallExpression[callee.object.name='vi'][callee.property.name=/^(?:mock|doMock|unmock|doUnmock|importActual|importMock)$/]`;
+  const string = (node, path) => `${node}[${path}.value=${re}]`;
+  const template = (node, path) =>
+    `${node}[${path}.expressions.length=0][${path}.quasis.0.value.cooked=${re}]`;
+  return [
+    string('ImportExpression', 'source'),
+    template('ImportExpression', 'source'),
+    string('TSImportType', 'source'),
+    string(vi, 'arguments.0'),
+    template(vi, 'arguments.0'),
+  ].join(', ');
+}
+
+// boundary refuses, as errors, each of refusals in files.
+const boundary = (files, refusals) => ({
+  files,
+  rules: {
+    'no-restricted-imports': [
+      'error',
+      { patterns: refusals.map(({ group, message }) => ({ group, message })) },
+    ],
+    'no-restricted-syntax': [
+      'error',
+      ...refusals.map(({ test, message }) => ({ selector: namedElsewhere(test), message })),
+    ],
   },
+});
+
+const boundaries = [
+  ...features.map((name) =>
+    boundary(
+      [`src/features/${name}/**/*.{ts,tsx}`],
+      [
+        leavesFolder,
+        ...intoFeatures(
+          features.filter((other) => other !== name),
+          'A feature never imports another feature: move what they share to src/lib or src/components/ui.',
+        ),
+      ],
+    ),
+  ),
+  boundary(
+    ['src/components/ui/**/*.{ts,tsx}', 'src/test/**/*.{ts,tsx}'],
+    [
+      leavesFolder,
+      ...intoFeatures(
+        features,
+        'src/components/ui and src/test serve every feature and import none: move what they need from the feature to src/lib or src/components/ui.',
+      ),
+    ],
+  ),
+  boundary(
+    ['src/lib/**/*.{ts,tsx}'],
+    [
+      leavesFolder,
+      ...intoFeatures(
+        features,
+        'src/lib serves every feature and imports none: move what it needs from the feature to src/lib.',
+      ),
+      intoComponents,
+    ],
+  ),
 ];
 
 // `next lint` is gone in Next 16, so ESLint runs directly: typescript-eslint's
