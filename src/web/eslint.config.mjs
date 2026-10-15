@@ -27,32 +27,38 @@ const features = readdirSync(new URL('src/features', import.meta.url), { withFil
   .filter((entry) => entry.isDirectory())
   .map((entry) => entry.name);
 
-// Each refusal is the paths it refuses twice over: group, as
-// no-restricted-imports matches them, and test, the same paths as a regular
-// expression for no-restricted-syntax. esquery ends a regular expression
-// at a '/', so test writes one as \x2f.
+// Each refusal is the paths it refuses as one regular expression, test,
+// which no-restricted-imports and no-restricted-syntax both read. esquery
+// ends a regular expression at a '/', so test writes one as \x2f.
 const leavesFolder = {
-  group: ['..'],
   test: String.raw`(?:^|\x2f)\.\.(?:\x2f|$)`,
   message: "Import from another folder as '@/…', so the folder boundaries can be checked.",
 };
+// '@/./features/x', '@//features/x' and '@/features/./x' resolve to the
+// same module as '@/features/x': a '.' segment after the first and an empty
+// segment are refused, '.' and './x' stay allowed. The refusals that name a
+// folder skip such a path, through wellFormed, so it gets one error.
+const wellFormed = String.raw`(?!.*(?:\x2f\.(?:\x2f|$)|\x2f\x2f))`;
+const oddSegment = {
+  test: String.raw`\x2f\.(?:\x2f|$)|\x2f\x2f`,
+  message:
+    "Write the path without a '.' segment after the first or an empty segment, so the folder boundaries can be checked.",
+};
 const intoComponents = {
-  group: ['@/components/*'],
-  test: String.raw`^@\x2fcomponents\x2f.`,
+  test: String.raw`^${wellFormed}@\x2fcomponents\x2f.`,
   message: 'src/lib holds plumbing and imports no component.',
 };
 
 // intoFeatures refuses the paths into each of names, or nothing when names
-// is empty, as when src/features holds one folder: an empty group is a
-// schema error that stops all of `pnpm lint`.
+// is empty, as when src/features holds one folder: an empty alternation
+// would refuse '@/features/' itself.
 function intoFeatures(names, message) {
   if (names.length === 0) {
     return [];
   }
   return [
     {
-      group: names.map((name) => `@/features/${name}`),
-      test: String.raw`^@\x2ffeatures\x2f(?:${names.join('|')})(?:\x2f|$)`,
+      test: String.raw`^${wellFormed}@\x2ffeatures\x2f(?:${names.join('|')})(?:\x2f|$)`,
       message,
     },
   ];
@@ -83,7 +89,7 @@ const boundary = (files, refusals) => ({
   rules: {
     'no-restricted-imports': [
       'error',
-      { patterns: refusals.map(({ group, message }) => ({ group, message })) },
+      { patterns: refusals.map(({ test, message }) => ({ regex: test, message })) },
     ],
     'no-restricted-syntax': [
       'error',
@@ -98,6 +104,7 @@ const boundaries = [
       [`src/features/${name}/**/*.{ts,tsx}`],
       [
         leavesFolder,
+        oddSegment,
         ...intoFeatures(
           features.filter((other) => other !== name),
           'A feature never imports another feature: move what they share to src/lib or src/components/ui.',
@@ -109,6 +116,7 @@ const boundaries = [
     ['src/components/ui/**/*.{ts,tsx}', 'src/test/**/*.{ts,tsx}'],
     [
       leavesFolder,
+      oddSegment,
       ...intoFeatures(
         features,
         'src/components/ui and src/test serve every feature and import none: move what they need from the feature to src/lib or src/components/ui.',
@@ -119,6 +127,7 @@ const boundaries = [
     ['src/lib/**/*.{ts,tsx}'],
     [
       leavesFolder,
+      oddSegment,
       ...intoFeatures(
         features,
         'src/lib serves every feature and imports none: move what it needs from the feature to src/lib.',
