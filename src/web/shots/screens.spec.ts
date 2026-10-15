@@ -103,6 +103,10 @@ for (const { name, path, replies, act } of states) {
       await document.fonts.ready;
     });
     await act(page);
+    // A colour fading in under the pointer the last step left behind would
+    // picture a moment, not the state: no motion, and the pointer away.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.mouse.move(0, 0);
     await page.screenshot({
       path: `test-results/shots/${info.project.name}/${name}.png`,
       fullPage: true,
