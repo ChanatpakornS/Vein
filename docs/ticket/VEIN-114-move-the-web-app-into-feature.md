@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-15-refactor-hexagonal-and-feature-folders.md (Task 1)
 acs: []
 deferred: []
 depends_on: []
-status: dev
+status: qa
 ---
 
 # VEIN-114 — Move the web app into feature folders
@@ -28,7 +28,13 @@ None — enabler for VEIN-115 and VEIN-131. A structure refactor: no AC changes 
 
 ## Implementation
 
-Pending.
+### Round 1
+
+- **Commits:** `cd77c97` VEIN-114 refactor(web): move the app into feature folders
+- **Files:** 126 files moved with `git mv` from `src/{api,screens,components,i18n,browser*}` into `src/features/<13 features>/`, `src/components/ui/`, `src/lib/` and `src/journeys/`; the eight `src/api` modules split into twelve features' `api.ts` and `lib/api/{types,keys,mutations,reference,veins,trades,permissions,files}.ts`; imports rewritten to `@/` in 26 `app/` route files and 8 `src/test` helpers; `tsconfig.json`, `vitest.config.mts`, `eslint.config.mjs`, `scripts/api-types.mjs`; the i18n path in `internal/httpapi/texts_test.go` and `cmd/vein-api/vein112_qa_acceptance_test.go`; `src/web/README.md`, `src/deploy/README.md`.
+- **Checks:** `pnpm format:check`, `lint`, `typecheck`, `check:api` exit 0; `pnpm test:json` 898 passed, sorted titles and statuses identical to the baseline; `pnpm build` the same 25 static pages; `pnpm test:e2e` 46 passed, titles identical; `gofmt -l .` empty, `go vet ./...` exit 0, `go test -race -count=1 ./...` 9,126 passed, equal to the baseline per `gocmp.py`; `ac_coverage.py … --check` PASS, 62 of 62, every AC row equal to the baseline; no feature imports another, no `../` imports, `lib`/`ui`/`test` import no feature, no feature `index.ts`; moved tests changed only their imports; `git diff -M --stat`: 190 files, 132 renames, 14 added, 2 deleted, 42 modified.
+- **Plan deviations:** 190 files against the plan's 189 (the two README edits); the codemod's delete-and-write turned into `git mv` plus content so git records the moves; README layout text written by the developer.
+- **Not done:** the ESLint boundary rule (VEIN-115); stale `src/screens/` and `src/api/` paths in the `typescript-standards` and `frontend-design` skills (VEIN-131).
 
 ## QA
 
