@@ -123,3 +123,15 @@ Format defined in [`../index.md`](../index.md).
   the raw decision added to its Sources). The roadmap's Overview no longer
   calls the app a single-page app.
 - Index: `architecture.md`'s line names the static export.
+
+## 2026-10-15 — Structure refactor decided
+
+- Ingested: `docs/raw/2026-10-15-structure-refactor-decisions.md` (the
+  product owner's choice of strict ports and adapters for the server and
+  feature folders for the web app; the refactor plan approved as recommended;
+  escalation after three rounds left to the orchestrator).
+- Wrote the plan `docs/plans/2026-10-15-refactor-hexagonal-and-feature-folders.md`
+  and tickets VEIN-114–VEIN-131 (enablers under the M1 story, no ACs).
+- Changed wiki page: `architecture.md` (the target structure, marked in
+  progress; the raw decision added to its Sources).
+- Index: no change.
