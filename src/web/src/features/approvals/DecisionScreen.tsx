@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { unitPath, useShiftTypes, useTracks, useUnits } from '@/lib/api/reference';
 import { ApiError } from '@/lib/api/client';
+import { maxReason } from '@/lib/api/limits';
 import { useOrg } from '@/lib/api/queries';
 import { reportOf } from '@/lib/api/trades';
 import { type Approve, type Reject, useApprove, useDecision, useReject } from './api';
@@ -21,9 +22,6 @@ import { MenuLink } from '@/components/ui/MenuLink';
 import { Screen } from '@/components/ui/Screen';
 import { useFocusOnError } from '@/lib/useFocusOnError';
 import { formatDate, formatInstant, isTimeZone } from '@/lib/i18n/format';
-
-// maxReason is the API's limit on a decision's reason.
-const maxReason = 500;
 
 // Done is the decision that last went through, and whom it named.
 type Done = { kind: 'approved' | 'rejected'; name: string };

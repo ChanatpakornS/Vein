@@ -3,10 +3,9 @@
 import { useMutation } from '@tanstack/react-query';
 import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { dataFileName } from '@/lib/api/files';
+import { savePersonalData } from '@/lib/api/files';
 import { fetchPersonData, useErasePerson } from './api';
 import type { PersonDetail } from '@/lib/api/types';
-import { browser } from '@/lib/browser';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { Button } from '@/components/ui/Button';
 import { checkClass } from '@/components/ui/controls';
@@ -135,7 +134,7 @@ function useSavePersonData() {
     gcTime: 0,
     mutationFn: async (id: string) => {
       const data = await fetchPersonData(id);
-      browser.saveText(dataFileName(data), JSON.stringify(data, null, 2), 'application/json');
+      savePersonalData(data);
     },
   });
 }

@@ -5,6 +5,7 @@ import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ImportedShift, Roster, RosterProblem, ShiftType } from '@/lib/api/types';
 import { ApiError } from '@/lib/api/client';
+import { xlsxType } from '@/lib/api/files';
 import {
   maxRosterFileBytes,
   rosterKeys,
@@ -19,8 +20,6 @@ import { Card } from '@/components/ui/Card';
 import { labelClass } from '@/components/ui/controls';
 import { Notice } from '@/components/ui/Notice';
 import { formatDate } from '@/lib/i18n/format';
-
-const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 // RosterImport is a Roster Manager's way to fill a month from Excel
 // (AC-13): download the month's template, a row per member of the unit

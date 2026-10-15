@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShiftTypes, useTracks, useUnits } from '@/lib/api/reference';
 import { ApiError } from '@/lib/api/client';
+import { maxReason } from '@/lib/api/limits';
 import { reportOf } from '@/lib/api/trades';
 import { useCandidates, useReassign } from './api';
 import type { Report } from '@/lib/api/types';
@@ -20,9 +21,6 @@ import { Notice } from '@/components/ui/Notice';
 import { Screen } from '@/components/ui/Screen';
 import { useFocusOnError } from '@/lib/useFocusOnError';
 import { formatDate, isTimeZone } from '@/lib/i18n/format';
-
-// maxReason is the API's limit on a reassignment's reason.
-const maxReason = 500;
 
 // reach are the eligibility checks no override passes: a person of
 // another track, or one whose memberships do not reach the shift.

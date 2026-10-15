@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '@/lib/api/client';
+import { maxReason } from '@/lib/api/limits';
 import { reassignLink, reportOf } from '@/lib/api/trades';
 import {
   useCancelListing,
@@ -23,9 +24,8 @@ import { useFocusOnError } from '@/lib/useFocusOnError';
 const button = buttonClass('outline', 'self-start');
 const input = 'min-h-11 rounded-control border border-input bg-surface px-3 py-2 text-base';
 
-// maxOnTop and maxReason are the API's limits on a release (AC-26).
+// maxOnTop is the API's limit on a release's on-top amount (AC-26).
 const maxOnTop = 100_000;
-const maxReason = 500;
 
 // Done is the change that last went through, which the status line names.
 type Done = 'released' | 'cancelled' | 'picked' | 'requested' | 'withdrawn';

@@ -2,9 +2,8 @@
 
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { dataFileName } from '@/lib/api/files';
+import { savePersonalData } from '@/lib/api/files';
 import { fetchMyData, useDigest, useSetDigest } from './api';
-import { browser } from '@/lib/browser';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -124,11 +123,7 @@ export function AccountScreen() {
             // browser that blocks the download, is shown either way.
             fetchMyData()
               .then((data) => {
-                browser.saveText(
-                  dataFileName(data),
-                  JSON.stringify(data, null, 2),
-                  'application/json',
-                );
+                savePersonalData(data);
                 setDownload({ pending: false, error: null });
               })
               .catch((error: unknown) => {

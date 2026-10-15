@@ -2,12 +2,11 @@
 
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { xlsxType } from '@/lib/api/files';
 import { useRosterExport } from './api';
 import { browser } from '@/lib/browser';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { Button } from '@/components/ui/Button';
-
-const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 // RosterExport downloads a published month of a unit as an Excel file, in
 // the reader's language (AC-51): each shift with the person who holds it

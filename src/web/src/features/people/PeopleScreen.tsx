@@ -14,6 +14,7 @@ import {
 import { usePeople, useTracks, useUnits } from '@/lib/api/reference';
 import type { PersonDetail, Unit } from '@/lib/api/types';
 import { ApiError } from '@/lib/api/client';
+import { xlsxType } from '@/lib/api/files';
 import { AdminPage } from '@/components/ui/AdminPage';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { PersonData } from './PersonData';
@@ -204,7 +205,7 @@ function ImportForm() {
         <input
           id={fileId}
           type="file"
-          accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          accept={`.xlsx,${xlsxType}`}
           className="max-w-full"
           onChange={(e) => {
             setFile(e.target.files?.[0] ?? null);
