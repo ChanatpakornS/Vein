@@ -121,7 +121,7 @@ func TestAC47QA112TheStage2RunbookStatesWhatTheCodeDoes(t *testing.T) {
 		if !strings.Contains(string(src), `"notify: round"`) {
 			t.Error("the notifier logs no \"notify: round\" line")
 		}
-		for _, key := range []string{"sent", "unlinked", "noChannel", "failed"} {
+		for _, key := range []string{"sent", "unlinked", "no_channel", "failed"} {
 			has(t, "`"+key+"`")
 			if !strings.Contains(string(src), `"`+key+`", d.`) {
 				t.Errorf("the notifier's round line has no %q count", key)

@@ -127,7 +127,7 @@ func StartAnonymiser(ctx context.Context, pool *db.AppPool, interval time.Durati
 	due OrgLister, log *slog.Logger) (wait func()) {
 	ctx = logging.WithLogger(ctx, log)
 	if interval <= 0 {
-		logging.Error(ctx, "pdpa: anonymiser not started: its interval must be positive", nil, "interval", interval)
+		logging.Error(ctx, "pdpa: anonymiser not started: its interval must be positive", nil, logging.Interval(interval))
 		return func() {}
 	}
 	if due == nil {
@@ -141,7 +141,7 @@ func StartAnonymiser(ctx context.Context, pool *db.AppPool, interval time.Durati
 		for {
 			n, err := anonymiseOnce(ctx, pool, clock(), due)
 			if n > 0 {
-				logging.Info(ctx, "pdpa: anonymised people", "count", n)
+				logging.Info(ctx, "pdpa: anonymised people", logging.Count(n))
 			}
 			if err := failures(ctx, err); err != nil {
 				logging.Error(ctx, "pdpa: anonymise", err)

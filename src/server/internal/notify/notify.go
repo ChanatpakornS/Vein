@@ -205,7 +205,7 @@ func Start(ctx context.Context, pool *db.AppPool, interval time.Duration, clock 
 			d, err := roundOnce(ctx, pool, cfg, clock, due)
 			if d != (Pushed{}) {
 				logging.Info(ctx, "notify: round", "reminded", d.Reminded, "digests", d.Digests, "sent", d.Sent, "unlinked", d.Unlinked,
-					"noChannel", d.NoChannel, "failed", d.Failed, "retrying", d.Retrying)
+					"no_channel", d.NoChannel, "failed", d.Failed, "retrying", d.Retrying)
 			}
 			if err != nil && ctx.Err() == nil {
 				logging.Error(ctx, "notify: round", err)

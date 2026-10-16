@@ -64,7 +64,7 @@ func finishLineLink(c *call) (int, any, error) {
 	provider, own, err := c.lineProvider()
 	if err != nil {
 		logging.Error(c.ctx, "api: could not read the organisation's LINE channel", err,
-			"route", c.route.path, "person", c.principal.PersonID)
+			logging.Route(c.route.path), logging.Person(c.principal.PersonID))
 		return back(lineFailed)
 	}
 	if provider == nil {
@@ -74,7 +74,7 @@ func finishLineLink(c *call) (int, any, error) {
 	if errors.Is(err, line.ErrUnknownState) {
 		// The state is a credential until it expires; it is never logged.
 		logging.Warn(c.ctx, "api: LINE callback with an unknown or expired state",
-			"route", c.route.path, "person", c.principal.PersonID)
+			logging.Route(c.route.path), logging.Person(c.principal.PersonID))
 		return back(lineFailed)
 	}
 	if err != nil {
@@ -106,8 +106,8 @@ func back(to string) (int, any, error) { return http.StatusSeeOther, redirect{lo
 func (c *call) confirmLink(provider line.Provider, channelChanged string, req line.Request, code string) (int, any, error) {
 	userID, err := provider.UserID(c.ctx, code, c.lineRedirectURI())
 	if err != nil {
-		logging.Warn(c.ctx, "api: LINE did not confirm a link", "route", c.route.path, "person", req.PersonID,
-			"channelChanged", channelChanged, "err", err)
+		logging.Warn(c.ctx, "api: LINE did not confirm a link", logging.Route(c.route.path), logging.Person(req.PersonID),
+			"channel_changed", channelChanged, "err", err)
 		return back(lineFailed)
 	}
 	taken := false
@@ -179,7 +179,7 @@ func (c *call) lineRedirectURI() string {
 func (c *call) lineAvailable() bool {
 	provider, _, err := c.lineProvider()
 	if err != nil {
-		logging.Error(c.ctx, "api: could not read the organisation's LINE channel", err, "route", c.route.path)
+		logging.Error(c.ctx, "api: could not read the organisation's LINE channel", err, logging.Route(c.route.path))
 		return false
 	}
 	return provider != nil

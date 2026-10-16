@@ -209,7 +209,7 @@ func StartSweeper(ctx context.Context, pool *db.AppPool, interval time.Duration,
 		for {
 			n, err := sweepOnce(ctx, pool, clock(), due)
 			if n > 0 {
-				logging.Info(ctx, "trade: expired listings", "count", n)
+				logging.Info(ctx, "trade: expired listings", logging.Count(n))
 			}
 			if err != nil && ctx.Err() == nil {
 				logging.Error(ctx, "trade: sweep", err)

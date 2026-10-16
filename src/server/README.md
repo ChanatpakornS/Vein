@@ -78,7 +78,13 @@ default, `warn` or `error`) sets the least level logged.
 Server code logs only through `internal/logging`: `logging.Info(ctx, msg,
 kv...)`, `logging.Warn`, `logging.Debug`, and `logging.Error(ctx, msg, err,
 kv...)`, which puts the error under `err`; a test fails on any other log
-call. Every line of an API request carries `request_id`, new for each
+call. A message is a fixed string, `"component: what happened"`, with
+values in fields, never formatted into it. Fields many lines share go
+through the package's helpers, such as `logging.Route(path)`,
+`logging.Person(id)` and `logging.Count(n)`, so each is spelled and typed
+the same everywhere; a key one line alone uses is a plain string. Every key
+is snake_case, and a test fails on a message that is not a string literal
+or a key that is not snake_case. Every line of an API request carries `request_id`, new for each
 request and sent back in the `X-Request-ID` header (one the client sends is
 ignored); `org`; and once signed in `user`, the person's internal ID, and
 `correlation_id`, their session's ID, the same across the session's

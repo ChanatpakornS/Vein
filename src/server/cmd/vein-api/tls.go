@@ -156,7 +156,7 @@ func hostPolicy(domain string, timeout time.Duration, log *slog.Logger,
 			if !errors.Is(err, db.ErrNotFound) {
 				// Logged here because autocert turns the error into a bare
 				// handshake failure.
-				logging.Error(ctx, "vein-api: host policy lookup failed", err, "host", host)
+				logging.Error(ctx, "vein-api: host policy lookup failed", err, logging.Host(host))
 			}
 			return fmt.Errorf("no certificate for %q: %w", host, err)
 		}

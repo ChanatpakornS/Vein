@@ -548,7 +548,7 @@ func checkUnsafe(r *http.Request, rt *route) *apiError {
 func (s *server) fail(ctx context.Context, w http.ResponseWriter, r *http.Request, rt *route, err error) {
 	ae, known := toAPIError(err)
 	if !known || errors.Is(err, context.DeadlineExceeded) {
-		logging.Error(ctx, "api: internal error", err, "method", r.Method, "route", rt.path)
+		logging.Error(ctx, "api: internal error", err, logging.Method(r.Method), logging.Route(rt.path))
 	}
 	writeError(w, ae)
 }

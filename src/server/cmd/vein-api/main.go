@@ -337,7 +337,7 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 	if ready != nil {
 		ready(ln.Addr().String())
 	}
-	logging.Info(ctx, "vein-api: serving", "version", version, "addr", ln.Addr().String())
+	logging.Info(ctx, "vein-api: serving", "version", version, logging.Addr(ln.Addr().String()))
 	return serveOn(ctx, ln, httpapi.NewServer(deps), shutdownTimeout)
 }
 
