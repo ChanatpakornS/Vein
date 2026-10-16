@@ -38,6 +38,30 @@ go run ./cmd/vein-api
 From another terminal, `curl localhost:8080/healthz` answers
 `{"status":"ok"}`.
 
+### Settings in a YAML file
+
+Instead of exporting each setting, put them in `config.yaml` in the
+directory `vein-api` runs from (copy `config.example.yaml`), or in the
+file `VEIN_CONFIG` names. A key is a path of names joined by `:`, written
+flat or nested, and sets the variable named by the path in upper case
+with each `:`, `-` and `.` made `_`:
+
+```yaml
+vein:addr: ":8080"          # VEIN_ADDR
+vein:
+  base_domain: localhost    # VEIN_BASE_DOMAIN
+  notify:interval: 30s      # VEIN_NOTIFY_INTERVAL
+```
+
+`vein-api` also reads `.env` from the same directory, or the file
+`VEIN_ENV_FILE` names: `NAME=value` lines, as systemd's `EnvironmentFile`
+reads them. The environment overrides the env file, which overrides the
+YAML file; an empty value counts as unset and never hides a YAML value.
+A file `VEIN_CONFIG` or `VEIN_ENV_FILE` names must exist; a missing
+`config.yaml` or `.env` is skipped. Keep passwords and secrets in the env
+file or the environment, never in the YAML file, and both files out of
+git (`.gitignore` ignores them in `src/server/`).
+
 `vein-api` with no argument serves, `vein-api migrate` migrates, and
 `vein-api create-org` creates an organisation (see
 [Organisations and sign-in](#organisations-and-sign-in)), and
@@ -291,6 +315,7 @@ With Docker, `docker compose down -v` resets everything.
 | `internal/line` | LINE Login, the people's LINE links and the organisation's LINE channels, and the Messaging API that pushes messages (`Messenger`); `internal/line/linetest` stands in for LINE in tests |
 | `internal/notify` | The notification work no request does: the reminders before the cutoff, the daily digests, pushing the outbox's notices to LINE, and the loop that serve runs |
 | `internal/eligibility` | Who may book a shift (structural checks) |
+| `internal/config` | Reading settings from a YAML file and an env file under the environment (see [Settings in a YAML file](#settings-in-a-yaml-file)) |
 | `internal/testdb` | Test helpers: pools on the migrated test database, and error assertions |
 | `compose.yaml`, `dev/initdb` | Local PostgreSQL: the Docker service and the role script |
 

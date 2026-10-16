@@ -4,3 +4,6 @@ __pycache__/
 /test-results/
 # A filled-in copy of a template holds real settings.
 /src/deploy/*.env
+# vein-api's local settings (src/server/README.md, "Settings in a YAML file").
+/src/server/config.yaml
+/src/server/.env
