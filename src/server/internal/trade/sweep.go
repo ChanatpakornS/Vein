@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/logging"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
 )
@@ -196,6 +197,7 @@ type OrgLister func(ctx context.Context, now time.Time) ([]string, error)
 // it has.
 func StartSweeper(ctx context.Context, pool *db.AppPool, interval time.Duration, clock func() time.Time,
 	due OrgLister, log *slog.Logger) (wait func()) {
+	ctx = logging.WithLogger(ctx, log)
 	if due == nil {
 		due = func(ctx context.Context, now time.Time) ([]string, error) { return DueOrgs(ctx, pool, now) }
 	}
@@ -207,10 +209,10 @@ func StartSweeper(ctx context.Context, pool *db.AppPool, interval time.Duration,
 		for {
 			n, err := sweepOnce(ctx, pool, clock(), due)
 			if n > 0 {
-				log.InfoContext(ctx, "trade: expired listings", "count", n)
+				logging.Info(ctx, "trade: expired listings", logging.Count(n))
 			}
 			if err != nil && ctx.Err() == nil {
-				log.ErrorContext(ctx, "trade: sweep", "err", err)
+				logging.Error(ctx, "trade: sweep", err)
 			}
 			select {
 			case <-ctx.Done():

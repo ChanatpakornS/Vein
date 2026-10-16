@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 	"unicode/utf8"
 
@@ -79,6 +80,12 @@ type Principal struct {
 	StaffID     string
 	Name        string
 	PasswordSet bool
+}
+
+// LogValue logs a principal as its session's and person's internal IDs only,
+// never the person's staff ID or name.
+func (p Principal) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("session", p.SessionID), slog.String("person", p.PersonID))
 }
 
 // Invite gives person personID of the organisation tx is scoped to a new

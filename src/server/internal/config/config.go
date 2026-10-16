@@ -103,8 +103,9 @@ func EnvName(path string) string {
 
 // ParseYAML returns the settings a YAML document holds. The document must be
 // a mapping, or empty; nested mappings join their keys with ':'. Every value
-// must be a scalar, kept as written, so 30s stays "30s" and 0 stays "0"; a
-// null value is left unset. Two keys naming one setting are an error.
+// must be a scalar, kept as written, so 30s stays "30s" and 0 stays "0", or a
+// list of scalars, joined with ',' as an env file would write it; a null
+// value is left unset. Two keys naming one setting are an error.
 func ParseYAML(data []byte) (Values, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
@@ -140,6 +141,7 @@ func flatten(m *yaml.Node, prefix string, v Values, from map[string]string) erro
 		if val.Kind == yaml.AliasNode {
 			val = val.Alias
 		}
+		value := val.Value
 		switch val.Kind {
 		case yaml.MappingNode:
 			if err := flatten(val, path, v, from); err != nil {
@@ -147,8 +149,13 @@ func flatten(m *yaml.Node, prefix string, v Values, from map[string]string) erro
 			}
 			continue
 		case yaml.ScalarNode:
+		case yaml.SequenceNode:
+			var err error
+			if value, err = joinList(val, path); err != nil {
+				return err
+			}
 		default:
-			return fmt.Errorf("line %d: %s must be a single value, not a list", val.Line, path)
+			return fmt.Errorf("line %d: %s must be a value or a list of values", val.Line, path)
 		}
 		name := EnvName(path)
 		if prev, ok := from[name]; ok {
@@ -158,9 +165,29 @@ func flatten(m *yaml.Node, prefix string, v Values, from map[string]string) erro
 		if val.Tag == "!!null" {
 			continue
 		}
-		v[name] = val.Value
+		v[name] = value
 	}
 	return nil
+}
+
+// joinList returns list, the YAML list at path, as the comma-separated value
+// an env file would hold. Each item must be a non-empty single value without
+// a comma, so the value splits back into the same items.
+func joinList(list *yaml.Node, path string) (string, error) {
+	items := make([]string, 0, len(list.Content))
+	for _, it := range list.Content {
+		if it.Kind == yaml.AliasNode {
+			it = it.Alias
+		}
+		if it.Kind != yaml.ScalarNode || it.Tag == "!!null" || it.Value == "" {
+			return "", fmt.Errorf("line %d: each item of %s must be a single value", it.Line, path)
+		}
+		if strings.Contains(it.Value, ",") {
+			return "", fmt.Errorf("line %d: an item of %s must not hold a comma", it.Line, path)
+		}
+		items = append(items, it.Value)
+	}
+	return strings.Join(items, ","), nil
 }
 
 // ParseEnv returns the settings an env file holds: NAME=value lines, as

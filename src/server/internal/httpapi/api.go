@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"mime"
 	"net"
 	"net/http"
@@ -20,6 +19,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/line"
+	"github.com/ChanatpakornS/Vein/src/server/internal/logging"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 )
@@ -92,8 +92,17 @@ type server struct {
 	channelOf func(ctx context.Context, tx pgx.Tx) (line.Channel, error)
 }
 
-// ServeHTTP answers r with the route its method and path match.
-func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
+// ServeHTTP answers r with the route its method and path match. Each
+// request gets a new ID, sent back in the X-Request-ID header and carried
+// by every line logged for it; an ID the client sends is ignored, so a
+// client cannot fake or reuse one.
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	id := logging.NewRequestID()
+	w.Header().Set(logging.RequestIDHeader, id)
+	ctx := logging.Scope(r.Context())
+	logging.Set(ctx, logging.RequestIDKey, id)
+	s.mux.ServeHTTP(w, r.WithContext(ctx))
+}
 
 func newServer(d Deps, table []route) *server {
 	if d.Pool == nil || d.BaseDomain == "" {
@@ -214,6 +223,9 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
 		s.fail(ctx, w, r, rt, err)
 		return
 	}
+	if orgID != "" {
+		logging.Set(ctx, logging.OrgKey, orgID)
+	}
 	c := &call{ctx: ctx, w: w, r: r, srv: s, route: rt, orgID: orgID, host: host}
 	if rt.body != nil {
 		// Read the whole body before taking a database connection, so a
@@ -296,6 +308,8 @@ func (c *call) run() (int, any, error) {
 		switch {
 		case err == nil:
 			c.principal = p
+			// The session's row ID, never its token, traces the session.
+			logging.Set(c.ctx, logging.UserKey, p.PersonID, logging.CorrelationIDKey, p.SessionID)
 		case !errors.Is(err, auth.ErrNoSession):
 			return 0, nil, err
 		}
@@ -534,7 +548,7 @@ func checkUnsafe(r *http.Request, rt *route) *apiError {
 func (s *server) fail(ctx context.Context, w http.ResponseWriter, r *http.Request, rt *route, err error) {
 	ae, known := toAPIError(err)
 	if !known || errors.Is(err, context.DeadlineExceeded) {
-		slog.ErrorContext(ctx, "api: internal error", "method", r.Method, "route", rt.path, "err", err)
+		logging.Error(ctx, "api: internal error", err, logging.Method(r.Method), logging.Route(rt.path))
 	}
 	writeError(w, ae)
 }

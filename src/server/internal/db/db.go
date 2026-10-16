@@ -11,13 +11,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ChanatpakornS/Vein/src/server/internal/logging"
 )
 
 // ErrNotFound reports a row that does not exist or belongs to another organisation.
@@ -361,7 +362,7 @@ func keepIfNoSessionState(own func(*pgx.Conn) bool, timeout time.Duration) func(
 		dirty, err := hasSessionState(conn, timeout)
 		if err != nil {
 			// The hook has no context of its own.
-			slog.WarnContext(context.Background(), "db: could not check a released connection for session state, so the pool destroys it",
+			logging.Warn(context.Background(), "db: could not check a released connection for session state, so the pool destroys it",
 				"pid", conn.PgConn().PID(), "err", err)
 			return false
 		}

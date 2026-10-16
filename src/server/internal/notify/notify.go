@@ -18,6 +18,7 @@ import (
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/line"
+	"github.com/ChanatpakornS/Vein/src/server/internal/logging"
 	"github.com/ChanatpakornS/Vein/src/server/internal/trade"
 )
 
@@ -191,6 +192,7 @@ type OrgLister func(ctx context.Context, now time.Time) ([]string, error)
 // pool only after it has.
 func Start(ctx context.Context, pool *db.AppPool, interval time.Duration, clock func() time.Time, cfg Config,
 	due OrgLister, log *slog.Logger) (wait func()) {
+	ctx = logging.WithLogger(ctx, log)
 	if due == nil {
 		due = func(ctx context.Context, now time.Time) ([]string, error) { return DueOrgs(ctx, pool, now) }
 	}
@@ -202,11 +204,11 @@ func Start(ctx context.Context, pool *db.AppPool, interval time.Duration, clock 
 		for {
 			d, err := roundOnce(ctx, pool, cfg, clock, due)
 			if d != (Pushed{}) {
-				log.InfoContext(ctx, "notify: round", "reminded", d.Reminded, "digests", d.Digests, "sent", d.Sent, "unlinked", d.Unlinked,
-					"noChannel", d.NoChannel, "failed", d.Failed, "retrying", d.Retrying)
+				logging.Info(ctx, "notify: round", "reminded", d.Reminded, "digests", d.Digests, "sent", d.Sent, "unlinked", d.Unlinked,
+					"no_channel", d.NoChannel, "failed", d.Failed, "retrying", d.Retrying)
 			}
 			if err != nil && ctx.Err() == nil {
-				log.ErrorContext(ctx, "notify: round", "err", err)
+				logging.Error(ctx, "notify: round", err)
 			}
 			select {
 			case <-ctx.Done():

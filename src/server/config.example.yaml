@@ -8,6 +8,11 @@ vein:
   addr: ":8080"                 # VEIN_ADDR
   base_domain: localhost        # VEIN_BASE_DOMAIN
   log_format: text              # VEIN_LOG_FORMAT: text or json
+  log_level: info               # VEIN_LOG_LEVEL: debug, info, warn or error
+  # Keys always logged as [REDACTED], on top of the built-in denylist
+  # (password, token, cookie, phone, email, ...), which they cannot remove.
+  # log_redact_keys:            # VEIN_LOG_REDACT_KEYS: phone,national_id
+  #   - national_id
   # web_dev_url: http://localhost:3000   # VEIN_WEB_DEV_URL
   # notify:interval: 30s                 # VEIN_NOTIFY_INTERVAL
   # sweep:interval: 1m                   # VEIN_SWEEP_INTERVAL

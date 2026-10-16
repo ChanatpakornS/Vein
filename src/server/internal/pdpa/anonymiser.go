@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/logging"
 )
 
 // Every is how often the server looks for people to anonymise: a person
@@ -65,10 +66,12 @@ var errUnfinished = errors.New("did not finish in time after shutdown")
 // rolled back with an error that is not ctx's.
 func anonymiseOrg(ctx context.Context, pool *db.AppPool, orgID string, now time.Time) (n int, err error) {
 	defer recovered("anonymise organisation "+orgID, &n, &err)
+	// Read now: the AfterFunc can still be running once this returns.
+	finish := finishFor
 	wctx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	defer cancel(nil)
 	stop := context.AfterFunc(ctx, func() {
-		t := time.NewTimer(finishFor)
+		t := time.NewTimer(finish)
 		defer t.Stop()
 		select {
 		case <-t.C:
@@ -122,8 +125,9 @@ type OrgLister func(ctx context.Context, now time.Time) ([]string, error)
 // returns a function that returns at once.
 func StartAnonymiser(ctx context.Context, pool *db.AppPool, interval time.Duration, clock func() time.Time,
 	due OrgLister, log *slog.Logger) (wait func()) {
+	ctx = logging.WithLogger(ctx, log)
 	if interval <= 0 {
-		log.ErrorContext(ctx, "pdpa: anonymiser not started: its interval must be positive", "interval", interval)
+		logging.Error(ctx, "pdpa: anonymiser not started: its interval must be positive", nil, logging.Interval(interval))
 		return func() {}
 	}
 	if due == nil {
@@ -137,10 +141,10 @@ func StartAnonymiser(ctx context.Context, pool *db.AppPool, interval time.Durati
 		for {
 			n, err := anonymiseOnce(ctx, pool, clock(), due)
 			if n > 0 {
-				log.InfoContext(ctx, "pdpa: anonymised people", "count", n)
+				logging.Info(ctx, "pdpa: anonymised people", logging.Count(n))
 			}
 			if err := failures(ctx, err); err != nil {
-				log.ErrorContext(ctx, "pdpa: anonymise", "err", err)
+				logging.Error(ctx, "pdpa: anonymise", err)
 			}
 			select {
 			case <-ctx.Done():

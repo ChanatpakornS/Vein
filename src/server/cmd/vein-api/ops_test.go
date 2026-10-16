@@ -54,6 +54,32 @@ func TestTheLogFormatIsTextOrJSON(t *testing.T) {
 	}
 }
 
+func TestTheLogLevelAndRedactKeysAreSettings(t *testing.T) {
+	var out bytes.Buffer
+	logger, err := newLogger(envOf(map[string]string{
+		"VEIN_LOG_LEVEL":       "warn",
+		"VEIN_LOG_REDACT_KEYS": "national_id, ward",
+	}), &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger.Info("hidden")
+	logger.Warn("shown", "national_id", "1234", "ward", "icu", "password", "pw")
+	got := out.String()
+	if strings.Contains(got, "hidden") || !strings.Contains(got, "shown") {
+		t.Errorf("VEIN_LOG_LEVEL=warn logs %q, want only the WARN line", got)
+	}
+	for _, leaked := range []string{"1234", "icu", "pw"} {
+		if strings.Contains(got, leaked) {
+			t.Errorf("logs %q hold the redacted value %q", got, leaked)
+		}
+	}
+	if _, err := newLogger(envOf(map[string]string{"VEIN_LOG_LEVEL": "verbose"}), &bytes.Buffer{}); err == nil ||
+		!strings.Contains(err.Error(), "VEIN_LOG_LEVEL") {
+		t.Errorf("VEIN_LOG_LEVEL=verbose: err = %v, want it refused", err)
+	}
+}
+
 // In JSON mode, the error main exits on is one JSON object at level ERROR,
 // like every other line, and does not show the database URL or password.
 func TestAFailedServeInJSONModeLogsItsFatalErrorAsOneJSONObject(t *testing.T) {

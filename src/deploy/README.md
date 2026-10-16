@@ -952,7 +952,7 @@ answers.
    this step, the Org Admin uses Disconnect LINE in Settings and confirms
    with Yes, disconnect LINE. That clears every staff member's LINE link,
    unless the channel disconnected is the server's own, and from then on
-   every notice of the organisation stays in the app, counted `noChannel`.
+   every notice of the organisation stays in the app, counted `no_channel`.
 3. **One test push (human, the operator and the Org Admin).** Only once
    step 1's decision is recorded and step 2 is done. Pushing is
    server-wide: once `VEIN_LINE_PUSH=on`, every notice of every
@@ -1038,7 +1038,7 @@ answers.
      is written only for a round that did something, and it adds up every
      organisation's notices: `reminded`, `digests`, `sent`, `unlinked`
      (the person has not linked LINE; the notice stays in the app),
-     `noChannel` (the organisation has not connected LINE), `failed` and
+     `no_channel` (the organisation has not connected LINE), `failed` and
      `retrying`. A `notify: round` line with `err` is a failure to read
      in the journal. Notices more than a day old are never sent: in the
      first round after pushing comes on, each of those waiting in an

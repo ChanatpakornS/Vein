@@ -289,11 +289,11 @@ func TestAC08AFailedExchangeLogsWhetherTheChannelChanged(t *testing.T) {
 			var got []string
 			for _, r := range logRecords(t, logs) {
 				if r["msg"] == "api: LINE did not confirm a link" {
-					got = append(got, fmt.Sprint(r["channelChanged"]))
+					got = append(got, fmt.Sprint(r["channel_changed"]))
 				}
 			}
 			if want := strconv.FormatBool(changed); len(got) != 1 || got[0] != want {
-				t.Errorf("channelChanged logged %v, want [%s]", got, want)
+				t.Errorf("channel_changed logged %v, want [%s]", got, want)
 			}
 		})
 	}

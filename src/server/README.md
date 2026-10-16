@@ -72,7 +72,31 @@ line with `VEIN_LOG_FORMAT=json`; serving logs its version and address
 when it starts. The error a command exits 1 on is, with
 `VEIN_LOG_FORMAT=json`, one JSON object at level `ERROR` with the error
 in `err`; with text logs, and for an invalid `VEIN_LOG_FORMAT`, it is a
-plain `vein-api: <error>` line. Serving never migrates. It connects through
+plain `vein-api: <error>` line. `VEIN_LOG_LEVEL` (`debug`, `info`, the
+default, `warn` or `error`) sets the least level logged.
+
+Server code logs only through `internal/logging`: `logging.Info(ctx, msg,
+kv...)`, `logging.Warn`, `logging.Debug`, and `logging.Error(ctx, msg, err,
+kv...)`, which puts the error under `err`; a test fails on any other log
+call. A message is a fixed string, `"component: what happened"`, with
+values in fields, never formatted into it. Fields many lines share go
+through the package's helpers, such as `logging.Route(path)`,
+`logging.Person(id)` and `logging.Count(n)`, so each is spelled and typed
+the same everywhere; a key one line alone uses is a plain string. Every key
+is snake_case, and a test fails on a message that is not a string literal
+or a key that is not snake_case. Every line of an API request carries `request_id`, new for each
+request and sent back in the `X-Request-ID` header (one the client sends is
+ignored); `org`; and once signed in `user`, the person's internal ID, and
+`correlation_id`, their session's ID, the same across the session's
+requests. Logs never hold secrets or personal data: wrap a secret in
+`logging.Secret(v)`, logged as `[REDACTED]`, and personal data, such as a
+staff ID, name, phone, email or LINE user ID, in `logging.PII(v)`, logged
+as `[omitted]`; trace a person by their internal ID. As a safety net, any
+field whose key is on `logging.DefaultRedactKeys` or `VEIN_LOG_REDACT_KEYS`
+(comma-separated, or a YAML list) is logged as `[REDACTED]`, at any depth,
+matching keys ignoring case, `_` and `-`.
+
+Serving never migrates. It connects through
 `db.OpenApp`, which refuses a role that row-level security does not
 restrict: a superuser, a role with `BYPASSRLS`, the owner of any table
 with row-level security, forced or not, or a role that is a member of one

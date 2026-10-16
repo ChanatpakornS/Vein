@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log/slog"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -18,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/ChanatpakornS/Vein/src/server/internal/logging"
 )
 
 // webApp serves the app's static export, the files `pnpm build` writes to
@@ -270,7 +271,7 @@ func (a *webApp) serveFile(w http.ResponseWriter, r *http.Request, name string) 
 	if !ok {
 		b, err := io.ReadAll(f)
 		if err != nil {
-			slog.ErrorContext(r.Context(), "web: read the app's file", "name", name, "err", err)
+			logging.Error(r.Context(), "web: read the app's file", err, "name", name)
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return fileServed
 		}
@@ -294,7 +295,7 @@ func (a *webApp) fileError(w http.ResponseWriter, r *http.Request, name string, 
 	if !errors.Is(err, fs.ErrPermission) {
 		return fileMissing
 	}
-	slog.ErrorContext(r.Context(), "web: the app's file cannot be read", "name", name, "err", err)
+	logging.Error(r.Context(), "web: the app's file cannot be read", err, "name", name)
 	http.Error(w, "unavailable", http.StatusServiceUnavailable)
 	return fileServed
 }
@@ -312,7 +313,7 @@ func NewWebDevProxy(target *url.URL) http.Handler {
 			pr.Out.Host = pr.In.Host // the organisation is in the host (A1)
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			slog.WarnContext(r.Context(), "web: the app's dev server did not answer", "target", target.String(), "err", err)
+			logging.Warn(r.Context(), "web: the app's dev server did not answer", "target", target.String(), "err", err)
 			http.Error(w, "the app's dev server at "+target.String()+" did not answer; run pnpm dev in src/web",
 				http.StatusBadGateway)
 		},
