@@ -4,9 +4,10 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/ChanatpakornS/Vein/src/server/internal/logging"
 )
 
 // Pinger reports whether a dependency, such as the database, is reachable.
@@ -32,7 +33,7 @@ func healthz(db Pinger) http.HandlerFunc {
 		defer cancel()
 		if err := db.Ping(ctx); err != nil {
 			// The cause goes to the log only; the body stays generic.
-			slog.ErrorContext(r.Context(), "healthz: ping database", "err", err)
+			logging.Error(r.Context(), "healthz: ping database", err)
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
 			return
 		}

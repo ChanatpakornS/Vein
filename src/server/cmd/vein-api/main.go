@@ -49,7 +49,8 @@
 // object per line. The error vein-api exits 1 on is, with
 // VEIN_LOG_FORMAT=json, one JSON object at level ERROR with the error in
 // "err"; otherwise, and for an invalid VEIN_LOG_FORMAT, a plain
-// "vein-api: <error>" line.
+// "vein-api: <error>" line. VEIN_LOG_LEVEL sets the least level logged, and
+// VEIN_LOG_REDACT_KEYS adds keys to the denylist (see package logging).
 //
 // On SIGINT or SIGTERM the server stops accepting connections and waits up
 // to 10 seconds for requests in flight. A second signal ends it at once.
@@ -77,6 +78,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/httpapi"
 	"github.com/ChanatpakornS/Vein/src/server/internal/line"
+	"github.com/ChanatpakornS/Vein/src/server/internal/logging"
 	"github.com/ChanatpakornS/Vein/src/server/internal/notify"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/pdpa"
@@ -115,7 +117,7 @@ func main() {
 		// stderr cannot be written, the exit status still reports the
 		// failure.
 		if jsonLogs(getenv) {
-			logger.Error("vein-api: exiting", "err", err.Error())
+			logging.Error(context.Background(), "vein-api: exiting", err)
 		} else {
 			_, _ = fmt.Fprintln(os.Stderr, "vein-api:", err)
 		}
@@ -335,7 +337,7 @@ func serve(ctx context.Context, getenv func(string) string, listen listenFunc, r
 	if ready != nil {
 		ready(ln.Addr().String())
 	}
-	slog.InfoContext(ctx, "vein-api: serving", "version", version, "addr", ln.Addr().String())
+	logging.Info(ctx, "vein-api: serving", "version", version, "addr", ln.Addr().String())
 	return serveOn(ctx, ln, httpapi.NewServer(deps), shutdownTimeout)
 }
 
@@ -351,7 +353,7 @@ func serveTLS(ctx context.Context, s *tlsSettings, deps httpapi.Deps, listen lis
 	})
 	m := s.manager(policy)
 	if s.email == "" {
-		slog.WarnContext(ctx, "vein-api: VEIN_ACME_EMAIL is empty; the certificate authority has no contact to warn about expiring certificates")
+		logging.Warn(ctx, "vein-api: VEIN_ACME_EMAIL is empty; the certificate authority has no contact to warn about expiring certificates")
 	}
 	httpsLn, err := listen(ctx, "tcp", s.httpsAddr)
 	if err != nil {
@@ -366,7 +368,7 @@ func serveTLS(ctx context.Context, s *tlsSettings, deps httpapi.Deps, listen lis
 	if ready != nil {
 		ready(httpsLn.Addr().String())
 	}
-	slog.InfoContext(ctx, "vein-api: serving", "version", version,
+	logging.Info(ctx, "vein-api: serving", "version", version,
 		"https", httpsLn.Addr().String(), "http", httpLn.Addr().String())
 	return serveTLSOn(ctx, httpLn, httpsLn, m.HTTPHandler(httpsRedirect(policy)), httpapi.NewServer(deps), tlsConfig(m), shutdownTimeout)
 }

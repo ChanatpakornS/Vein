@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"errors"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/audit"
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/line"
+	"github.com/ChanatpakornS/Vein/src/server/internal/logging"
 )
 
 // The answers the LINE callback sends the browser back to the app with.
@@ -63,8 +63,8 @@ func finishLineLink(c *call) (int, any, error) {
 	q := c.r.URL.Query()
 	provider, own, err := c.lineProvider()
 	if err != nil {
-		slog.ErrorContext(c.ctx, "api: could not read the organisation's LINE channel",
-			"route", c.route.path, "person", c.principal.PersonID, "err", err)
+		logging.Error(c.ctx, "api: could not read the organisation's LINE channel", err,
+			"route", c.route.path, "person", c.principal.PersonID)
 		return back(lineFailed)
 	}
 	if provider == nil {
@@ -73,7 +73,7 @@ func finishLineLink(c *call) (int, any, error) {
 	req, err := line.Claim(c.ctx, c.tx, c.principal.SessionID, q.Get("state"), c.now)
 	if errors.Is(err, line.ErrUnknownState) {
 		// The state is a credential until it expires; it is never logged.
-		slog.WarnContext(c.ctx, "api: LINE callback with an unknown or expired state",
+		logging.Warn(c.ctx, "api: LINE callback with an unknown or expired state",
 			"route", c.route.path, "person", c.principal.PersonID)
 		return back(lineFailed)
 	}
@@ -106,7 +106,7 @@ func back(to string) (int, any, error) { return http.StatusSeeOther, redirect{lo
 func (c *call) confirmLink(provider line.Provider, channelChanged string, req line.Request, code string) (int, any, error) {
 	userID, err := provider.UserID(c.ctx, code, c.lineRedirectURI())
 	if err != nil {
-		slog.WarnContext(c.ctx, "api: LINE did not confirm a link", "route", c.route.path, "person", req.PersonID,
+		logging.Warn(c.ctx, "api: LINE did not confirm a link", "route", c.route.path, "person", req.PersonID,
 			"channelChanged", channelChanged, "err", err)
 		return back(lineFailed)
 	}
@@ -179,7 +179,7 @@ func (c *call) lineRedirectURI() string {
 func (c *call) lineAvailable() bool {
 	provider, _, err := c.lineProvider()
 	if err != nil {
-		slog.ErrorContext(c.ctx, "api: could not read the organisation's LINE channel", "route", c.route.path, "err", err)
+		logging.Error(c.ctx, "api: could not read the organisation's LINE channel", err, "route", c.route.path)
 		return false
 	}
 	return provider != nil

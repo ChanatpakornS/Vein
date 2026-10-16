@@ -58,6 +58,21 @@ func TestParseYAML(t *testing.T) {
 			want: config.Values{"C": "x"},
 		},
 		{
+			name: "list joined with commas",
+			doc:  "vein:\n  log_redact_keys:\n    - phone\n    - line_user_id\n",
+			want: config.Values{"VEIN_LOG_REDACT_KEYS": "phone,line_user_id"},
+		},
+		{
+			name: "flow list",
+			doc:  "vein:log_redact_keys: [phone, national_id]\n",
+			want: config.Values{"VEIN_LOG_REDACT_KEYS": "phone,national_id"},
+		},
+		{
+			name: "empty list",
+			doc:  "a: []\n",
+			want: config.Values{"A": ""},
+		},
+		{
 			name: "empty document",
 			doc:  "# nothing yet\n",
 			want: config.Values{},
@@ -82,7 +97,10 @@ func TestParseYAMLRefuses(t *testing.T) {
 	}{
 		{"two keys name one setting", "foo:bar: 1\nfoo:\n  bar: 2\n", "foo:bar and foo:bar both set FOO_BAR"},
 		{"dash and underscore collide", "a-b: 1\na_b: 2\n", "a-b and a_b both set A_B"},
-		{"list value", "a:\n  - 1\n  - 2\n", "a must be a single value"},
+		{"list of lists", "a:\n  - [1, 2]\n", "each item of a must be a single value"},
+		{"list with a mapping", "a:\n  - b: 1\n", "each item of a must be a single value"},
+		{"list with a null item", "a:\n  - ~\n", "each item of a must be a single value"},
+		{"list item with a comma", "a:\n  - \"x,y\"\n", "an item of a must not hold a comma"},
 		{"top level list", "- a\n", "must be a mapping"},
 		{"invalid yaml", "a: [\n", "yaml"},
 	}
@@ -191,7 +209,7 @@ func TestLoadMissingFiles(t *testing.T) {
 
 func TestLoadNamesTheBadFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	write(t, path, "a:\n  - 1\n")
+	write(t, path, "a:\n  - [1]\n")
 	_, err := config.Load(path, true, "", false)
 	if err == nil || !strings.Contains(err.Error(), path) {
 		t.Fatalf("Load error = %v, want one naming %s", err, path)

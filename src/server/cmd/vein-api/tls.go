@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/logging"
 )
 
 // defaultHTTPSAddr and defaultHTTPAddr are where serve listens with HTTPS on
@@ -149,13 +150,13 @@ func hostPolicy(domain string, timeout time.Duration, log *slog.Logger,
 		if !ok || slug == "" || strings.Contains(slug, ".") {
 			return fmt.Errorf("no certificate for %q: not an organisation's address", host)
 		}
-		ctx, cancel := context.WithTimeout(ctx, timeout)
+		ctx, cancel := context.WithTimeout(logging.WithLogger(ctx, log), timeout)
 		defer cancel()
 		if err := exists(ctx, slug); err != nil {
 			if !errors.Is(err, db.ErrNotFound) {
 				// Logged here because autocert turns the error into a bare
 				// handshake failure.
-				log.ErrorContext(ctx, "vein-api: host policy lookup failed", "host", host, "err", err)
+				logging.Error(ctx, "vein-api: host policy lookup failed", err, "host", host)
 			}
 			return fmt.Errorf("no certificate for %q: %w", host, err)
 		}
