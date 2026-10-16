@@ -1,8 +1,8 @@
 import type { Metadata } from 'next';
 import localFont from 'next/font/local';
 import type { ReactNode } from 'react';
-import { Frame } from '../src/components/Frame';
-import { Providers } from '../src/components/Providers';
+import { Frame } from '@/components/ui/Frame';
+import { Providers } from '@/lib/Providers';
 import './globals.css';
 
 export const metadata: Metadata = { title: 'Vein' };

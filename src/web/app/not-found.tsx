@@ -1,4 +1,4 @@
-import { NotFoundScreen } from '../src/screens/NotFoundScreen';
+import { NotFoundScreen } from '@/components/ui/NotFoundScreen';
 
 export default function NotFound() {
   return <NotFoundScreen />;

@@ -1,4 +1,4 @@
-import type { ShiftType, Track, Unit } from '../api/admin';
+import type { ShiftType, Track, Unit } from '@/lib/api/types';
 
 // A small organisation for the setup screens' tests: the hospital, its
 // medicine department and a ward under it, one nursing track and a

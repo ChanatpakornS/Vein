@@ -1,4 +1,4 @@
-import type { Session } from '../api/client';
+import type { Session } from '@/lib/api/client';
 import { json, mockFetch, type Reply } from './fetch';
 
 // session is a signed-in person with a password and no LINE link, at a

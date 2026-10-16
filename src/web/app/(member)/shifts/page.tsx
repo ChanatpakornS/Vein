@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
-import { Loading } from '../../../src/components/Loading';
-import { VeinListScreen } from '../../../src/screens/VeinListScreen';
+import { Loading } from '@/components/ui/Loading';
+import { VeinListScreen } from '@/features/shifts/VeinListScreen';
 
 // The vein list keeps its day and tab in the query string, which a static
 // export knows only in the browser, so it renders inside a Suspense

@@ -1,5 +1,4 @@
-import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { overflow, serveExport, type Api } from './export';
 
 // QA acceptance checks for VEIN-063. AC-12: every staff screen is usable on

@@ -1,5 +1,5 @@
 import { Suspense } from 'react';
-import { LinkLineScreen } from '../../../src/screens/LinkLineScreen';
+import { LinkLineScreen } from '@/features/account/LinkLineScreen';
 
 // LinkLineScreen reads ?result=, which a static export knows only in the
 // browser, so it renders inside a Suspense boundary.

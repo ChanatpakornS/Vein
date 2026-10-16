@@ -341,6 +341,50 @@ api[`GET /api/v1/listings/${listing.id}/decision`] = {
   ],
 };
 export const decide = `/approvals/decide?listing=${listing.id}`;
+
+// The states a screenshot acts its way to (screens.spec.ts) answer these
+// besides api: LINE connected, so it can be disconnected; the ward's own
+// locked minimum rest, so clearing it asks first; and the person's shift
+// not yet offered, with a reason required, so the form can be sent without
+// one.
+export const lineConnected: Api = {
+  'GET /api/v1/settings': {
+    tradeCutoffHours: 48,
+    defaultLanguage: 'th',
+    line: {
+      connected: true,
+      loginChannelId: '2001234567',
+      connectedAt: '2026-10-01T09:00:00+07:00',
+    },
+  },
+};
+const rules = defaultRules(ward.id);
+export const lockedRest: Api = {
+  'GET /api/v1/rules': {
+    ...rules,
+    rules: rules.rules.map((r) =>
+      r.rule === 'rest'
+        ? {
+            ...r,
+            limit: 600,
+            from: ward.id,
+            locked: true,
+            own: { severity: 'block', limit: 600, locked: true },
+          }
+        : r,
+    ),
+  },
+};
+export const releasable: Api = {
+  [`GET /api/v1/shifts/${shift.id}/trade`]: {
+    shiftId: shift.id,
+    cutoffAt: '2026-11-02T20:00:00+07:00',
+    toggles: { reasonRequired: true, onTop: true },
+    canRelease: true,
+    canRequest: false,
+    requests: [],
+  },
+};
 api['GET /api/v1/digest'] = { subscribed: true, sendAt: '07:30' };
 api['GET /api/v1/audit-events'] = {
   more: true,

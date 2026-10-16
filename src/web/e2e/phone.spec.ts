@@ -1,5 +1,4 @@
-import { expect, test } from '@playwright/test';
-import type { Locator, Page } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import { missedCalls, overflow, serveExport, type Api } from './export';
 
 // AC-12: the staff screens fit a 360 px phone in Thai, the longer of the

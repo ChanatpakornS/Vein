@@ -55,6 +55,18 @@ are unchanged.
 from it; errors are stable codes the app translates. Unmapped errors are
 logged, never shown.
 
+**Structure refactor (decided 2026-10-15, in progress).** The server is
+moving to strict ports and adapters: business logic and port interfaces in
+`core/<context>` (no pgx, `net/http` or excelize), all SQL in
+`adapter/postgres/<context>`, the JSON API in `adapter/httpapi`, LINE in
+`adapter/line`, `.xlsx` in `adapter/excel`, database plumbing in
+`platform/db`; one organisation transaction per request through the
+`tenant.UnitOfWork` port, which wraps `db.InOrg`, so the tenancy rules are
+unchanged. The web app is moving to feature folders
+(`src/features/<feature>`, shared `components/ui` and `lib`, no feature
+importing another). Tickets VEIN-114 to VEIN-131; until VEIN-131 lands, the
+paths above describe the target, not the tree.
+
 **Status.** A0–A6 were open after the delivery workflow session; the Plan 2
 answers were adopted under the M1 gate waiver on 2026-10-04 and can be
 overridden by the product owner.
@@ -64,3 +76,4 @@ overridden by the product owner.
 - [2026-10-03-delivery-workflow-session.md](../raw/2026-10-03-delivery-workflow-session.md)
 - [2026-10-04-plan-2-architecture-decisions.md](../raw/2026-10-04-plan-2-architecture-decisions.md)
 - [2026-10-08-frontend-nextjs-decision.md](../raw/2026-10-08-frontend-nextjs-decision.md)
+- [2026-10-15-structure-refactor-decisions.md](../raw/2026-10-15-structure-refactor-decisions.md)

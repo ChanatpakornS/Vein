@@ -1,4 +1,4 @@
-import type { RuleProfile, RuleSettings } from '../api/rules';
+import type { RuleProfile, RuleSettings } from '@/lib/api/types';
 import { nursing } from './admin';
 
 // defaultRules is the Nursing track's rules at unitId when nothing is set:

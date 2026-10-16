@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, vi } from 'vitest';
-import { setLanguage } from '../i18n';
+import { setLanguage } from '@/lib/i18n';
 import { resetNavigation } from './navigation';
 
 // Next's router exists only inside a Next app; tests use the stand-in.

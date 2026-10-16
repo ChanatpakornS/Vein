@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
-import { Loading } from '../../../src/components/Loading';
-import { AuditScreen } from '../../../src/screens/AuditScreen';
+import { Loading } from '@/components/ui/Loading';
+import { AuditScreen } from '@/features/audit/AuditScreen';
 
 // The audit log keeps its filter in the query string, which a static
 // export knows only in the browser, so it renders inside a Suspense

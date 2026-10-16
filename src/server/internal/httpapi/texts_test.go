@@ -11,7 +11,7 @@ import (
 )
 
 // The app shows every refusal in the reader's language, from error.<code>
-// in its text files (src/web/src/i18n). Every code the API's handlers and
+// in its text files (src/web/src/lib/i18n). Every code the API's handlers and
 // errors.go can answer with is there, in Thai and in English.
 func TestEveryErrorCodeHasATextInBothLanguages(t *testing.T) {
 	files, err := filepath.Glob("*.go")
@@ -41,7 +41,7 @@ func TestEveryErrorCodeHasATextInBothLanguages(t *testing.T) {
 	}
 	sort.Strings(sorted)
 	for _, lng := range []string{"th", "en"} {
-		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "web", "src", "i18n", lng+".json"))
+		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "web", "src", "lib", "i18n", lng+".json"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -130,7 +130,7 @@ func TestAC13EveryRosterProblemCodeHasATextInBothLanguages(t *testing.T) {
 	sort.Strings(sorted)
 
 	for _, lng := range []string{"th", "en"} {
-		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "web", "src", "i18n", lng+".json"))
+		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "web", "src", "lib", "i18n", lng+".json"))
 		if err != nil {
 			t.Fatal(err)
 		}

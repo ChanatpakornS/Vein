@@ -178,7 +178,7 @@ func TestAC47QA112TheStage2RunbookStatesWhatTheCodeDoes(t *testing.T) {
 // label.
 func TestAC49QA112TheStage2LabelsAreTheApps(t *testing.T) {
 	section := flat(runbookSection(t, qa112Heading))
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "web", "src", "i18n", "en.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "web", "src", "lib", "i18n", "en.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

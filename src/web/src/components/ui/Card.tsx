@@ -1,5 +1,4 @@
-import { useId } from 'react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useId } from 'react';
 
 // cardClass is a card's look, for an element that must stay itself, such
 // as a <form> whose heading tests and screen readers find inside it; give
