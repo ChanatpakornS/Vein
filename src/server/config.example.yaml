@@ -1,0 +1,14 @@
+# vein-api's settings for local development: copy to config.yaml (ignored by
+# git). Each key is a path joined by ':' and sets the variable named by the
+# path in upper case with ':', '-' and '.' made '_'; nested keys join the
+# same way. The environment and .env override these. No password or secret
+# goes here: put VEIN_DATABASE_URL's password in .env or the environment.
+# See README.md, "Settings in a YAML file".
+vein:
+  addr: ":8080"                 # VEIN_ADDR
+  base_domain: localhost        # VEIN_BASE_DOMAIN
+  log_format: text              # VEIN_LOG_FORMAT: text or json
+  # web_dev_url: http://localhost:3000   # VEIN_WEB_DEV_URL
+  # notify:interval: 30s                 # VEIN_NOTIFY_INTERVAL
+  # sweep:interval: 1m                   # VEIN_SWEEP_INTERVAL
+  # line:push: "off"                     # VEIN_LINE_PUSH: on or off

@@ -33,6 +33,14 @@
 //	                  first Org Admin, and print their one-time code; connects
 //	                  as the application role from VEIN_DATABASE_URL
 //
+// Every setting can also come from a YAML file, config.yaml in the working
+// directory or the file VEIN_CONFIG names, whose key vein:base_domain (or
+// vein: then base_domain: nested under it) sets VEIN_BASE_DOMAIN; and from an
+// env file of NAME=value lines, .env in the working directory or the file
+// VEIN_ENV_FILE names. The environment overrides the env file, which
+// overrides the YAML file. A file VEIN_CONFIG or VEIN_ENV_FILE names must
+// exist; a default one is skipped when it does not. See package config.
+//
 // Migrations never run on serve, because the application role cannot change
 // the schema. Serving refuses a role that row-level security does not
 // restrict, and a database that has not been migrated (see db.OpenApp).
@@ -48,6 +56,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -64,6 +73,7 @@ import (
 	"time"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
+	"github.com/ChanatpakornS/Vein/src/server/internal/config"
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/httpapi"
 	"github.com/ChanatpakornS/Vein/src/server/internal/line"
@@ -85,27 +95,55 @@ const defaultAddr = ":8080"
 const defaultDevAddr = "127.0.0.1:8080"
 
 func main() {
-	logger, err := newLogger(os.Getenv, os.Stderr)
+	getenv, err := loadConfig(os.Getenv)
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "vein-api:", err)
+		os.Exit(1)
+	}
+	logger, err := newLogger(getenv, os.Stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, "vein-api:", err)
 		os.Exit(1)
 	}
 	slog.SetDefault(logger)
 	ctx, stop := notifyContext()
-	err = run(ctx, os.Args[1:], os.Getenv)
+	err = run(ctx, os.Args[1:], getenv)
 	stop()
 	if err != nil {
 		// With VEIN_LOG_FORMAT=json, through the logger, so the failure is
 		// one JSON object like every other line; as text, a plain line. If
 		// stderr cannot be written, the exit status still reports the
 		// failure.
-		if jsonLogs(os.Getenv) {
+		if jsonLogs(getenv) {
 			logger.Error("vein-api: exiting", "err", err.Error())
 		} else {
 			_, _ = fmt.Fprintln(os.Stderr, "vein-api:", err)
 		}
 		os.Exit(1)
 	}
+}
+
+// defaultConfigFile and defaultEnvFile are the files loadConfig reads, in
+// the working directory, when VEIN_CONFIG or VEIN_ENV_FILE is unset.
+const (
+	defaultConfigFile = "config.yaml"
+	defaultEnvFile    = ".env"
+)
+
+// loadConfig returns a function that reads a setting from env, then from the
+// env file VEIN_ENV_FILE names, then from the YAML file VEIN_CONFIG names (see
+// package config). A file named in env must exist; when one is unset, the
+// default file is read if it exists.
+func loadConfig(env func(string) string) (func(string) string, error) {
+	yamlPath, envPath := env("VEIN_CONFIG"), env("VEIN_ENV_FILE")
+	v, err := config.Load(
+		cmp.Or(yamlPath, defaultConfigFile), yamlPath != "",
+		cmp.Or(envPath, defaultEnvFile), envPath != "",
+	)
+	if err != nil {
+		return nil, err
+	}
+	return v.Getenv(env), nil
 }
 
 // notifyContext returns a context that ends at the first SIGINT or SIGTERM,
