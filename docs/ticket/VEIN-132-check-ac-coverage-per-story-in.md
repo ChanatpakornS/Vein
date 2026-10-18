@@ -45,6 +45,14 @@ None — enabler for VEIN-133 to VEIN-139.
 - **Feedback addressed:** values lose quotes, `\r` and `# comment`, and a done ticket naming no story file fails the step with `::error::<id> is done but its story … is no file in docs/stories`; front matter opens only at line 1; a read failure is reported as such; VEIN-069 checks the call shape and that each named story exists; the call-site comment on `status` and on `done` → `all`.
 - **Not done:** `ac_coverage.py` does not strip a `# comment` from a front-matter value, so a commented `story:` line now fails loudly there (exit 2) instead of silently; outside `src/`.
 
+### Round 3 (part 1)
+
+- **Commits:** `d70d2d5` VEIN-132 fix: test that every done ticket's story has a coverage line in CI
+- **Files:** `src/server/cmd/vein-api/vein132_story_lines_test.go` (new)
+- **Checks:** gofmt clean, vet exit 0, `go test -race -count=1 ./...` exit 0; `TestVEIN132EveryDoneTicketsStoryHasACoverageLine` fails naming VEIN-132 when it is marked done with no data-safety line (checked and reverted).
+- **Not done:** the data-safety `coverage done` line. Adding it fails two QA subtests and one developer subtest that run the real step in scratch repositories holding a done data-safety ticket with a failing AC, or no data-safety ticket, and expect exit 0: the behaviour the round 2 feedback removes.
+- **Orchestrator decision:** QA updates its own two fixtures to the new rule (every story with a done ticket has a passing line), then the developer adds the line and fixes its own fixture; one QA and review pass closes the round.
+
 ## QA
 
 ### Round 2 — PASS
