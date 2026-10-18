@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-15-refactor-hexagonal-and-feature-folders.md (Task 2)
 acs: []
 deferred: []
 depends_on: [VEIN-114]
-status: qa
+status: done
 ---
 
 # VEIN-115 — Enforce the feature boundaries
@@ -78,6 +78,20 @@ None — enabler for VEIN-131. A structure refactor: no AC changes status; every
 
 ## QA
 
+### Round 5 — PASS
+
+- **Commands:** `pnpm format:check`, `lint`, `typecheck`, `check:api`, `build` exit 0; `pnpm test:json` 1,437/1,437, then 1,578/1,578 with QA's file (all 898 baseline titles pass); `pnpm test:e2e` 46; Go 9,175 + install.sh 27 pass, gofmt/vet clean; `ac_coverage.py` the CI way PASS 62 of 62, rows identical to round 4; for VEIN-115 PASS (0 ACs).
+- **Tests added:** commit `0afbf93`, `src/web/src/test/boundaries.require.qa.test.ts` (141 tests, no AC ids); its require and parser-scope cases fail on the round 4 config.
+
+| Check | Result |
+|---|---|
+| `require()` refused in every kind in every checked folder, one error each | pass |
+| Parser blocks only in the checked folders; config outside them identical to `9298dfb` | pass |
+| Earlier QA files and `boundaries.test.ts` | pass |
+| 898 baseline titles; Playwright 46 = 46; per-AC table 62/62 | pass |
+
+- **Blocking:** none.
+
 ### Round 4 — FAIL
 
 - **Commands:** Go 9,175 + install.sh 27 pass, gofmt/vet clean; `pnpm format:check`, `lint`, `typecheck`, `check:api`, `build` exit 0; `pnpm test:json` 1,437 tests, 1,432 pass, the 5 failing are QA's bug report (all 898 baseline titles and every earlier round's title pass); `pnpm test:e2e` 46; `ac_coverage.py` the CI way PASS 62 of 62, rows identical to round 3.
@@ -143,6 +157,15 @@ None — enabler for VEIN-131. A structure refactor: no AC changes status; every
 - **Notes:** `boundaries.test.ts` stayed green under six weakened configs (a feature's `.ts` files unchecked, the rule set to `warn`, `../` dropped from `ui`/`test` or `lib`); in the first two a real violation passed `pnpm lint`; QA's test catches all six. Not caught by the rule: dynamic `import()`, `typeof import('…')`, `vi.mock('@/features/x/…')`, `./../x`, a bare `..` and `@/features/home/../shifts/api`. The `ui`/`lib`/`test` refusal message reads "A feature never imports another feature". `boundaries.qa.test.ts` takes about 10.8 s alone and adds about 6 s to the suite.
 
 ## Feedback
+
+### Round 5 — 2026-10-18
+
+- **Blocking:** none.
+- **Non-blocking, carried forward as follow-ups for the small-change lane (Plan 6), per the round 4 decision:**
+  - README and config "not read" list: `module.require`, `createRequire(...)`, a `require` held in a variable, `globalThis.require` (run-time loads webpack cannot follow).
+  - README names three of the five boundary test files; add `boundaries.extensions.qa.test.ts`, `boundaries.kinds.qa.test.ts` and `boundaries.require.qa.test.ts`, or say `boundaries*.test.ts`.
+  - `import a = require('@/features/…')` gives two errors in `.ts`/`.mts`/`.cts`; reword the "one error per refusal" comment.
+  - `readdirSync('src/features')` throws a bare ENOENT if the folder is missing; rethrow with a message like the feature-name guard's.
 
 ### Round 4 — 2026-10-18
 
