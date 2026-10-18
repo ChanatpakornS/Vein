@@ -85,6 +85,20 @@ func vein132Repo(t *testing.T, tickets []vein132Ticket, goPasses []string) strin
 	return root
 }
 
+// withCoverageLine returns script with "line || status=1" before its exit,
+// unless the step already has that line (the real data-safety line).
+func withCoverageLine(t *testing.T, script, line string) string {
+	t.Helper()
+	if strings.Contains(script, "\n"+line+" || status=1\n") {
+		return script
+	}
+	s := strings.Replace(script, "exit \"$status\"\n", line+" || status=1\nexit \"$status\"\n", 1)
+	if s == script {
+		t.Fatal("VEIN-132/the step does not end with exit \"$status\"")
+	}
+	return s
+}
+
 // runCoverageStep runs the step's script with bash in root, as GitHub
 // Actions does (bash -e, from the repository root), and returns its exit
 // code and combined output.
@@ -123,8 +137,10 @@ func TestVEIN132QATheCoverageStepChecksEachStoryOnItsOwnTickets(t *testing.T) {
 		{"VEIN-133", vein132SafeStory, "done", "AC-63"},
 	}
 
+	// Round 2 feedback: every story with a done ticket has its own line, so
+	// data safety's done tickets pass their own check here.
 	t.Run("a done ticket of another story does not break M1's check", func(t *testing.T) {
-		code, out := runCoverageStep(t, vein132Repo(t, tickets, []string{"TestAC01Works"}), script)
+		code, out := runCoverageStep(t, vein132Repo(t, tickets, []string{"TestAC01Works", "TestAC63Kept"}), script)
 		if code != 0 {
 			t.Fatalf("VEIN-132/exit %d, want 0; output:\n%s", code, out)
 		}
@@ -137,6 +153,20 @@ func TestVEIN132QATheCoverageStepChecksEachStoryOnItsOwnTickets(t *testing.T) {
 		}
 		if !strings.Contains(out, "Check: PASS") {
 			t.Errorf("VEIN-132/no Check: PASS:\n%s", out)
+		}
+	})
+
+	// Needs the data-safety line in ci.yml (round 2 feedback).
+	t.Run("a done data-safety ticket with a failing AC fails the step", func(t *testing.T) {
+		code, out := runCoverageStep(t, vein132Repo(t, tickets, []string{"TestAC01Works"}), script)
+		if code != 1 {
+			t.Fatalf("VEIN-132/exit %d, want 1; output:\n%s", code, out)
+		}
+		if !strings.Contains(out, "Scope: tickets VEIN-001 (1 ACs)") || !strings.Contains(out, "Check: PASS") {
+			t.Errorf("VEIN-132/M1 was not still checked and passing on its own:\n%s", out)
+		}
+		if !strings.Contains(out, "Check: FAIL (VEIN-133 AC-63 missing)") {
+			t.Errorf("VEIN-132/no FAIL naming VEIN-133 AC-63:\n%s", out)
 		}
 	})
 
@@ -168,11 +198,7 @@ func TestVEIN132QATheCoverageStepChecksEachStoryOnItsOwnTickets(t *testing.T) {
 	// story's result counts, whichever order they fail in.
 	added := func(t *testing.T, line string) string {
 		t.Helper()
-		s := strings.Replace(script, "exit \"$status\"\n", line+" || status=1\nexit \"$status\"\n", 1)
-		if s == script {
-			t.Fatal("VEIN-132/the step does not end with exit \"$status\"")
-		}
-		return s
+		return withCoverageLine(t, script, line)
 	}
 
 	t.Run("a story's done line checks only its own done tickets", func(t *testing.T) {
@@ -262,8 +288,11 @@ func TestVEIN132QARound2NoDoneTicketIsDroppedSilently(t *testing.T) {
 		})
 	}
 
+	// Data safety has a passing done ticket, so the step passes whether or
+	// not ci.yml has its line yet.
 	t.Run("front matter-like text in a todo ticket's body is ignored", func(t *testing.T) {
-		root := vein132Repo(t, m1Done, []string{"TestAC01Works"})
+		both := append([]vein132Ticket{{"VEIN-134", vein132SafeStory, "done", "AC-63"}}, m1Done...)
+		root := vein132Repo(t, both, []string{"TestAC01Works", "TestAC63Kept"})
 		put(t, root, "VEIN-150-odd.md", "---\nid: VEIN-150\nstory: "+vein132M1Story+"\nacs: [AC-02]\nstatus: todo\n---\n\n"+
 			"---\nid: VEIN-150\nstory: docs/stories/gone.md\nstatus: done\n---\n")
 		code, out := runCoverageStep(t, root, script)
@@ -275,8 +304,7 @@ func TestVEIN132QARound2NoDoneTicketIsDroppedSilently(t *testing.T) {
 		}
 	})
 
-	withSafety := strings.Replace(script, "exit \"$status\"\n",
-		"coverage done "+vein132SafeStory+" || status=1\nexit \"$status\"\n", 1)
+	withSafety := withCoverageLine(t, script, "coverage done "+vein132SafeStory)
 
 	t.Run("a done ticket's odd values reach its own story's line", func(t *testing.T) {
 		root := vein132Repo(t, m1Done, []string{"TestAC01Works", "TestAC63Kept"})
