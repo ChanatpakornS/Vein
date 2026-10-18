@@ -124,19 +124,39 @@ jobs:
           # a ticket of another story. "done" checks the story's done
           # tickets, while later plans of it have no tests yet; "all" checks
           # every AC of a story whose plans are all done. A ticket's front
-          # matter, between its first two --- lines, names its story and
-          # says whether it is done.
+          # matter, from its line-1 --- to the next ---, names its story
+          # and says whether it is done; a value may be quoted, end in \r
+          # or carry a # comment.
+          finished=$(awk 'function value(v, q, e) {
+                v = $0; sub(/^[^:]*:[[:space:]]*/, "", v); q = substr(v, 1, 1)
+                if (q == "\"" || q == "\047") { v = substr(v, 2); e = index(v, q); return e ? substr(v, 1, e - 1) : v }
+                sub(/[[:space:]]+#.*$/, "", v); sub(/[[:space:]]+$/, "", v); return v
+              }
+              { sub(/\r$/, "") }
+              FNR == 1 { fm = 0; id = ""; story = ""; done = 0 }
+              FNR == 1 && /^---[[:space:]]*$/ { fm = 1; next }
+              fm == 1 && /^---[[:space:]]*$/ { fm = 2; if (done) print (id == "" ? FILENAME : id) "\t" story; next }
+              fm == 1 && /^id:/ { id = value() }
+              fm == 1 && /^story:/ { story = value() }
+              fm == 1 && /^status:/ { done = (value() == "done") }' docs/ticket/VEIN-*.md) ||
+            { echo "::error::cannot read the tickets in docs/ticket"; exit 1; }
+          status=0
+          # A done ticket of no story file would have its ACs checked by no
+          # line below.
+          while IFS=$'\t' read -r id story; do
+            [ -n "$id" ] || continue
+            case $story in docs/stories/*.md) [ -f "$story" ] && continue ;; esac
+            echo "::error::$id is done but its story ${story:-(none)} is no file in docs/stories"
+            status=1
+          done <<< "$finished"
           coverage() {
-            local scope=$1 story=$2 ids
+            local scope=$1 story=$2 id of
             set --
             if [ "$scope" = done ]; then
-              ids=$(awk -v story="$story" 'FNR == 1 { fm = 0; id = ""; mine = 0; finished = 0 }
-                /^---[[:space:]]*$/ { if (++fm == 2 && mine && finished) print id; next }
-                fm == 1 && $1 == "id:" { id = $2 }
-                fm == 1 && $1 == "story:" { mine = ($2 == story) }
-                fm == 1 && /^status:[[:space:]]*done[[:space:]]*$/ { finished = 1 }' docs/ticket/VEIN-*.md)
-              if [ -z "$ids" ]; then echo "::error::no done ticket of $story found in docs/ticket"; return 1; fi
-              for id in $ids; do set -- "$@" --ticket "$id"; done
+              while IFS=$'\t' read -r id of; do
+                if [ "$of" = "$story" ]; then set -- "$@" --ticket "$id"; fi
+              done <<< "$finished"
+              if [ $# -eq 0 ]; then echo "::error::no done ticket of $story found in docs/ticket"; return 1; fi
             fi
             python3 .claude/scripts/ac_coverage.py --story "$story" \
               --results "$PWD/test-results/go.json" \
@@ -145,7 +165,10 @@ jobs:
               --results "$PWD/src/web/test-results/playwright.json" \
               --check "$@"
           }
-          status=0
+          # One line per story; status gathers every line's result, so one
+          # story's failure is not hidden by a later one passing. A story
+          # checks "done" while it has plans to come; its plan's last ticket
+          # switches it to "all" (VEIN-139 does so for data safety).
           coverage done docs/stories/2026-10-03-vein-m1-design.md || status=1
           exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

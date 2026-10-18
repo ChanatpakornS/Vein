@@ -162,7 +162,9 @@ runs by hand:
    matter says `status: done`, where an AC of a done ticket without a
    passing test, unless the ticket defers it, fails the run, and so does
    finding no done ticket; once every plan of it is done, over the whole
-   story, where any AC that does not pass fails the run.
+   story, where any AC that does not pass fails the run. A done ticket
+   whose `story:` is no file in `docs/stories/` fails the run too, and so
+   does failing to read the tickets.
 
 Each run, but a cancelled one, keeps `test-results/` and
 `src/web/test-results/` as the artifact `test-results` for 14 days.

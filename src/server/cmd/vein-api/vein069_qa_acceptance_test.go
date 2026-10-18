@@ -138,7 +138,6 @@ func TestVEIN069QATheCheckJobRunsEveryContributorCheck(t *testing.T) {
 		"pnpm build",
 		"pnpm test:e2e",
 		`ac_coverage.py --story "$story"`,
-		"coverage done docs/stories/2026-10-03-vein-m1-design.md || status=1",
 		"--check",
 		"src/web/test-results/vitest.json",
 		"src/web/test-results/playwright.json",
@@ -147,6 +146,22 @@ func TestVEIN069QATheCheckJobRunsEveryContributorCheck(t *testing.T) {
 		if !strings.Contains(check, want) {
 			t.Errorf("VEIN-069/the check job does not run %q", want)
 		}
+	}
+	// Each story's coverage line has one shape, names a story that exists,
+	// and M1 is among them.
+	lines := regexp.MustCompile(`(?m)^\s*coverage (done|all) (docs/stories/[^\s/]+\.md) \|\| status=1$`).FindAllStringSubmatch(check, -1)
+	m1 := false
+	for _, m := range lines {
+		if _, err := os.Stat("../../../../" + m[2]); err != nil {
+			t.Errorf("VEIN-069/the AC coverage step checks %s, which does not exist", m[2])
+		}
+		m1 = m1 || m[2] == "docs/stories/2026-10-03-vein-m1-design.md"
+	}
+	if !m1 {
+		t.Error("VEIN-069/the AC coverage step has no coverage (done|all) line for M1's story")
+	}
+	if n := strings.Count(check, "\n          coverage "); n != len(lines) {
+		t.Errorf("VEIN-069/%d coverage calls, %d of the shape coverage (done|all) docs/stories/<file>.md || status=1", n, len(lines))
 	}
 	// No step swallows a failure, and a step's shell, if set, is bash.
 	for _, s := range []string{"continue-on-error", "|| true", "set +e"} {
