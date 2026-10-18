@@ -396,26 +396,35 @@ rules; where the code departs from one, the rule names the exception.
    the default grants: its migration runs
    `REVOKE UPDATE, DELETE ON <table> FROM vein_app`, and `BEFORE` triggers
    refuse `UPDATE`, `DELETE` and `TRUNCATE` from every role, the schema
-   owner's included. The guard's `appendOnlyTables` lists such tables and
+   owner's included. One change of `audit_events` gets past them, for PDPA
+   erasure (AC-65, migration 0025): the free-text reason in an event an
+   erased person made becomes `(erased)`, and nothing else of the event
+   changes; `vein_app` makes it only through `erase_audit_reasons`
+   (rule 6). The guard's `appendOnlyTables` lists such tables and
    requires, for each, an enabled `BEFORE UPDATE OR DELETE` row trigger and
    an enabled `BEFORE TRUNCATE` trigger, with no `WHEN` condition or column
    list.
 6. No function is `SECURITY DEFINER` unless it is reviewed into the
    guard's `reviewedDefiners`, because such a function runs as its owner,
    whom row-level security does not restrict. A reviewed one is
-   `LANGUAGE sql STABLE`, sets `search_path = pg_catalog, pg_temp` and no
+   `LANGUAGE sql STABLE`, or `VOLATILE` if it is reviewed to write (`writes`
+   in its entry), sets `search_path = pg_catalog, pg_temp` and no
    other setting, names every table with its schema, is owned by the owner
    of `orgs`, is executable by `vein_app` alone (`REVOKE ALL … FROM PUBLIC`,
    then `GRANT EXECUTE … TO vein_app`), and returns no more than its
    purpose needs, and not a set; the guard pins its body and all of these.
-   There are four: `org_by_slug` (migration 0006), which finds the
+   There are five: `org_by_slug` (migration 0006), which finds the
    organisation for a subdomain before anyone signs in and returns only its
    ID; `orgs_with_due_listings` (migration 0020), which finds the
    organisations the cutoff sweep must visit and returns only their IDs, as
    an array; `orgs_with_notice_work` (migration 0021), which finds the
    organisations the notifier must visit, as `orgs_with_due_listings`
-   does; and `orgs_with_lapsed_people` (migration 0022), which finds the
-   organisations with someone the anonymiser must erase, as they do. Every view has `security_invoker`; otherwise it reads tables as its
+   does; `orgs_with_lapsed_people` (migration 0022), which finds the
+   organisations with someone the anonymiser must erase, as they do; and
+   `erase_audit_reasons` (migration 0025), the one that writes, which marks
+   the free-text reasons in the audit events of an erased person of the
+   organisation the transaction is scoped to as `(erased)`, and returns
+   only how many. Every view has `security_invoker`; otherwise it reads tables as its
    owner. A trigger
    function names each table it reads, and `public.current_org_id()`, with
    their schema, so that nothing earlier in the session's `search_path`,

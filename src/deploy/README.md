@@ -1125,14 +1125,16 @@ answers.
      is assigned; ask an Org Admin.
    - **What Erase does.** Vein deletes their password and one-time codes,
      sessions, LINE link, digest subscription, role assignments and
-     notices; clears the reasons on the listings they made; replaces
-     each reason they wrote deciding a trade, approving or rejecting it,
-     with "(erased)"; and anonymises their name, to "(erased)", and their
-     staff ID, to `erased-` and their Vein ID. A reason a trade request
-     was closed with, such as why it was declined, stays on that request
-     as written: Erase does not change it. Vein records `person.erased`,
-     and the audit log keeps the names it holds. An erased person cannot
-     be reactivated, and an erasure cannot be undone.
+     notices; replaces every reason they wrote with "(erased)" (AC-65):
+     on the listings they made, on the trade requests they rejected, in
+     the trades they decided, approving, rejecting or reassigning, and in
+     the audit events they made; and anonymises their name, to
+     "(erased)", and their staff ID, to `erased-` and their Vein ID. A
+     reason Vein closed a request with, such as `shift_changed`, is a
+     code, not their words, and stays. Vein records `person.erased`, and
+     the audit log keeps its events, their kinds and times, and the names
+     it holds. An erased person cannot be reactivated, and an erasure
+     cannot be undone.
    - **The anonymiser.** Vein also erases by itself the staff
      deactivated a year ago or more: when vein-api starts and then every
      `VEIN_ANONYMISE_INTERVAL` (default 1h; `0` turns it off). It takes a

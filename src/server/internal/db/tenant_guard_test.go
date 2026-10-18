@@ -405,6 +405,20 @@ func TestAC58TenantGuardFindsEachLeak(t *testing.T) {
 				REVOKE ALL ON FUNCTION {s}(text) FROM PUBLIC;
 				GRANT EXECUTE ON FUNCTION {s}(text) TO {app};`,
 			definers: reviewedWith("public.{s}(text)", definer{source: " SELECT 1 ", returns: "integer"})},
+		{name: "AC-65/flags erase_audit_reasons, the definer reviewed to write, made STABLE",
+			setup:    "ALTER FUNCTION erase_audit_reasons(uuid) STABLE",
+			leakFrom: "erase_audit_reasons(uuid)"},
+		{name: "AC-65/flags a definer reviewed to read made VOLATILE, so it could write",
+			setup: `CREATE FUNCTION {s}(p text) RETURNS integer LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT 1 $$;
+				REVOKE ALL ON FUNCTION {s}(text) FROM PUBLIC;
+				GRANT EXECUTE ON FUNCTION {s}(text) TO {app};`,
+			definers: reviewedWith("public.{s}(text)", definer{source: " SELECT 1 ", returns: "integer"}),
+			leakFrom: "{s}(text)"},
+		{name: "AC-65/passes a definer reviewed to write that is VOLATILE",
+			setup: `CREATE FUNCTION {s}(p text) RETURNS integer LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT 1 $$;
+				REVOKE ALL ON FUNCTION {s}(text) FROM PUBLIC;
+				GRANT EXECUTE ON FUNCTION {s}(text) TO {app};`,
+			definers: reviewedWith("public.{s}(text)", definer{source: " SELECT 1 ", returns: "integer", writes: true})},
 
 		// AC-50: the audit log stays append-only.
 		{name: "AC-50/flags UPDATE on audit_events for the app role",

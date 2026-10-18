@@ -228,7 +228,8 @@ func TestAC61ErasingAPersonKeepsOnlyTheAuditLogsNames(t *testing.T) {
 				t.Errorf("%s has %d rows", table, n)
 			}
 		}
-		if n := f.count(t, "SELECT count(*) FROM listings WHERE listed_by = $1 AND reason IS NOT NULL"); n != 0 {
+		// AC-65: her reason reads (erased), rather than going.
+		if n := f.count(t, "SELECT count(*) FROM listings WHERE listed_by = $1 AND reason <> '"+pdpa.ErasedReason+"'"); n != 0 {
 			t.Errorf("%d listings keep her reason", n)
 		}
 	})

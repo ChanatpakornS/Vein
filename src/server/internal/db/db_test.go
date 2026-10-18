@@ -118,13 +118,17 @@ var reviewedKeys = map[string]bool{
 type definer struct {
 	source  string // the body, exactly as pg_proc.prosrc holds it
 	returns string // the result type, as format_type writes it
+	// writes is a function reviewed to change rows, which PostgreSQL lets
+	// only a VOLATILE function do; every other one is STABLE.
+	writes bool
 }
 
 // reviewedDefiners are the SECURITY DEFINER functions a review has found to
 // show no more than their purpose needs, keyed schema.name(argument types).
 // Such a function runs as its owner, whom row-level security does not
 // restrict, so the guard pins every part of it: its body and result type,
-// which may not be a set; LANGUAGE sql and STABLE; search_path set to
+// which may not be a set; LANGUAGE sql and STABLE, or VOLATILE for the
+// one reviewed to write (definer.writes); search_path set to
 // exactly pg_catalog, pg_temp, and no other setting, so only its
 // schema-qualified names reach tables; the owner of public.orgs as its
 // owner; and EXECUTE granted to the app role alone. Changing a body means
@@ -163,6 +167,18 @@ var reviewedDefiners = map[string]definer{
 		source: " SELECT coalesce(array_agg(DISTINCT p.org_id), '{}') FROM public.persons p WHERE NOT p.active AND " +
 			"p.erased_at IS NULL AND p.deactivated_at <= p_before ",
 		returns: "uuid[]"},
+	// erase_audit_reasons: marks the free-text reasons in the audit events
+	// an erased person made as "(erased)", in the organisation the
+	// transaction is scoped to, and returns how many; the one definer that
+	// writes, and audit_events_append_only lets it change nothing else
+	// (migration 0025, AC-65).
+	"public.erase_audit_reasons(uuid)": {
+		source: " WITH e AS (UPDATE public.audit_events a SET after = jsonb_set(a.after, '{reason}', '\"(erased)\"') WHERE " +
+			"a.org_id = public.current_org_id() AND a.actor_person_id = p_person AND a.action IN ('listing.released', " +
+			"'listing.approved', 'listing.rejected', 'shift.reassigned') AND a.after ->> 'reason' <> '(erased)' AND EXISTS " +
+			"(SELECT 1 FROM public.persons p WHERE p.org_id = a.org_id AND p.id = p_person AND p.erased_at IS NOT NULL) " +
+			"RETURNING 1) SELECT count(*)::integer FROM e ",
+		returns: "integer", writes: true},
 }
 
 // appendOnlyTables are the tenant tables whose rows are never changed or
@@ -626,8 +642,12 @@ func definerLeaks(t *testing.T, q catalog, appRole string, reviewed map[string]d
 		if d.returns != want.returns || d.returnsSet {
 			diffs = append(diffs, fmt.Sprintf("returns %s (set: %v), reviewed %s", d.returns, d.returnsSet, want.returns))
 		}
-		if d.language != "sql" || d.volatility != "s" {
-			diffs = append(diffs, fmt.Sprintf("language %s, volatility %s; want sql, STABLE", d.language, d.volatility))
+		volatility, volatile := "s", "STABLE"
+		if want.writes {
+			volatility, volatile = "v", "VOLATILE"
+		}
+		if d.language != "sql" || d.volatility != volatility {
+			diffs = append(diffs, fmt.Sprintf("language %s, volatility %s; want sql, %s", d.language, d.volatility, volatile))
 		}
 		if len(d.config) != 1 || d.config[0] != pinnedSearchPath {
 			diffs = append(diffs, fmt.Sprintf("settings %q; want exactly %q", d.config, pinnedSearchPath))

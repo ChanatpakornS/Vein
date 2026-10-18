@@ -3,7 +3,9 @@
 // about them; Erase deletes what is theirs alone and anonymises their row,
 // keeping the names the audit log copied in; and AnonymiseLapsed erases the
 // staff deactivated a year ago. The audit log itself is kept for the life
-// of the contract and never changed (migration 0008).
+// of the contract and never changed (migration 0008), but for the
+// free-text reasons an erased person wrote, which read ErasedReason
+// (migration 0025, AC-65).
 package pdpa
 
 import (
@@ -23,8 +25,10 @@ import (
 // own word for it.
 const ErasedName = "(erased)"
 
-// ErasedReason replaces the reasons an erased person wrote as a decider: a
-// reassignment or an override must keep one (trade_decisions_reason_required).
+// ErasedReason replaces every free-text reason an erased person wrote
+// (AC-65): on their listings, on the requests they rejected, in their
+// trade decisions, where a reassignment or an override must keep one
+// (trade_decisions_reason_required), and in the audit events they made.
 const ErasedReason = "(erased)"
 
 // Lapse is how long after their deactivation Vein anonymises a person.
@@ -292,13 +296,16 @@ func collect[T any](ctx context.Context, tx pgx.Tx, query, personID string, scan
 // Erase erases person personID's data on behalf of actor (AC-61), and
 // reports whether it did: a person erased before is left as they are. It
 // deletes their password and codes, sessions, LINE link and link requests,
-// digest subscription, role assignments and notices; clears the reasons
-// they wrote on their listings, and replaces those they wrote deciding a
-// trade with ErasedReason; and anonymises their row, whose name
+// digest subscription, role assignments and notices; replaces every
+// free-text reason they wrote with ErasedReason (AC-65): their listings',
+// the decline reasons of the requests they rejected, their trade
+// decisions', and those in the audit events they made (erase_audit_reasons,
+// migration 0025); and anonymises their row, whose name
 // becomes ErasedName and whose staff ID becomes erased- and their ID's hex,
 // so the rosters, trades and decisions that name them keep their shape. The
-// names the audit log copied in stay, as AC-61 allows, and a person.erased
-// event records the erasure. An active person returns ErrStillActive; one
+// names the audit log copied in stay, as AC-61 allows, as do its events,
+// their kinds and times, and a person.erased event records the erasure. An
+// active person returns ErrStillActive; one
 // who is not the organisation's, an error wrapping db.ErrNotFound. Their row
 // and the organisation (org.LockOrg) are locked until tx ends.
 func Erase(ctx context.Context, tx pgx.Tx, actor audit.Actor, personID string) (bool, error) {
@@ -346,15 +353,30 @@ func Erase(ctx context.Context, tx pgx.Tx, actor audit.Actor, personID string) (
 		"DELETE FROM digest_subscriptions WHERE person_id = $1",
 		"DELETE FROM role_assignments WHERE person_id = $1",
 		"DELETE FROM notifications WHERE person_id = $1",
-		"UPDATE listings SET reason = NULL WHERE listed_by = $1 AND reason IS NOT NULL",
 	} {
 		if _, err := tx.Exec(ctx, q, personID); err != nil {
 			return false, fmt.Errorf("erase person data: %w", err)
 		}
 	}
-	if _, err := tx.Exec(ctx, "UPDATE trade_decisions SET reason = $2 WHERE decided_by = $1 AND reason IS NOT NULL",
-		personID, ErasedReason); err != nil {
-		return false, fmt.Errorf("erase person data: %w", err)
+	// Every free-text reason they wrote reads ErasedReason (AC-65). A
+	// request's reason is free text only when an approver rejected it; a
+	// declined one's is a code Vein wrote.
+	for _, q := range []string{
+		"UPDATE listings SET reason = $2 WHERE listed_by = $1 AND reason IS NOT NULL",
+		`UPDATE trade_requests q SET reason = $2
+		 WHERE q.state = 'rejected' AND q.reason IS NOT NULL AND EXISTS (
+		     SELECT 1 FROM trade_decisions d
+		     WHERE d.org_id = q.org_id AND d.request_id = q.id AND d.outcome = 'rejected' AND d.decided_by = $1)`,
+		"UPDATE trade_decisions SET reason = $2 WHERE decided_by = $1 AND reason IS NOT NULL",
+	} {
+		if _, err := tx.Exec(ctx, q, personID, ErasedReason); err != nil {
+			return false, fmt.Errorf("erase person data: %w", err)
+		}
+	}
+	// The server may not update the audit log; erase_audit_reasons makes
+	// this one change, to a person erased above (migration 0025).
+	if _, err := tx.Exec(ctx, "SELECT erase_audit_reasons($1)", personID); err != nil {
+		return false, fmt.Errorf("erase person data: audit reasons: %w", err)
 	}
 	if err := audit.Record(ctx, tx, actor, audit.Event{Action: "person.erased", TargetType: "person", TargetID: personID,
 		TargetLabel: name, ScopeUnitID: home}); err != nil {

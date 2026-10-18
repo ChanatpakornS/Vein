@@ -47,12 +47,14 @@ the checklist.
 - A table that holds no organisation's data goes in the guard's
   `nonTenantTables`, and its migration runs `REVOKE ALL ON <table> FROM vein_app`.
 - An append-only table revokes `UPDATE, DELETE` from `vein_app`, refuses
-  both in a trigger, and goes in the guard's `appendOnlyTables`.
+  both in a trigger, and goes in the guard's `appendOnlyTables`. The one
+  change `audit_events` takes is an erasure's (migration 0025, AC-65).
 
 ## Functions and triggers
 
 - No `SECURITY DEFINER` function unless it is reviewed into the guard's
-  `reviewedDefiners`: `LANGUAGE sql STABLE`,
+  `reviewedDefiners`: `LANGUAGE sql STABLE`, or `VOLATILE` only for one
+  reviewed to write (`writes` in its entry),
   `SET search_path = pg_catalog, pg_temp`, every table named with its
   schema, `REVOKE ALL … FROM PUBLIC` and `GRANT EXECUTE … TO vein_app`, and
   returning no more than its purpose needs. The guard pins its body.
