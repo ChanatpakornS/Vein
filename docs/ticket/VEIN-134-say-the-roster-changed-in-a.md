@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 3)
 acs: [AC-64]
 deferred: [AC-64]
 depends_on: [VEIN-133]
-status: dev
+status: qa
 ---
 
 # VEIN-134 — Say the roster changed in a cancellation notice
@@ -29,6 +29,18 @@ When a roster change or removal cancels a listing, each person's `trade.cancelle
 - Full steps and verified code: the plan, Task 3.
 
 ## Implementation
+
+### Round 1 — 2026-10-18 (developer)
+
+**Commit:** `a96f98c` VEIN-134 feat(notice): say the roster changed when a change cancels a listing. Base `b551067`.
+
+A roster change or removal that cancels a listing now sends each person a `trade.cancelled` notice carrying the shift as it was (date, code, label, unit). The API shows it as `rosterChange`; the LINE text says the roster changed. A removed shift's LINE message has no link; a changed shift's still links to it.
+
+**Files:** migration `0024_roster_change_notices.sql` (pin matches the plan), `migration_pins_test.go`, `notice/notice.go`, `notice/roster_change_test.go`, `trade/release.go`, `notify/text.go`, `notify/push.go`, `notify/roster_change_test.go`, `notify/text_internal_test.go`, `httpapi/notices.go`, `httpapi/openapi.json`, `httpapi/roster_change_notice_test.go`, `src/web/src/lib/api/schema.ts`.
+
+**Checks:** red first (build failures as planned), then `go test -run TestAC64` 18 of 18 pass; `gofmt`, `go vet`, `go test -race ./...`, `pnpm check:api`, `typecheck`, `format:check` all exit 0.
+
+**ACs:** AC-64 server side. The app's words are VEIN-135. No plan deviations.
 
 ## QA
 
