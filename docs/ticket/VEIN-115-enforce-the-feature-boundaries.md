@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-15-refactor-hexagonal-and-feature-folders.md (Task 2)
 acs: []
 deferred: []
 depends_on: [VEIN-114]
-status: dev
+status: qa
 ---
 
 # VEIN-115 — Enforce the feature boundaries
@@ -66,6 +66,15 @@ None — enabler for VEIN-131. A structure refactor: no AC changes status; every
 - **Plan deviations:** every `boundary()` block uses `**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}`; two parser blocks so `.cts` (typescript-eslint parser without type information) and `.jsx` (espree with JSX) parse.
 - **Feedback addressed:** the round 3 blocker; `globalThis.vi.mock` listed as not read; README says all eight kinds are checked.
 - **Not done:** `.cts`/`.jsx` get only the boundary rules, and `.js`/`.cjs` keep ESLint's default rule set (out of scope).
+
+### Round 5 (bounded)
+
+- **Commits:** `5685f2a` VEIN-115 fix: refuse require() in every kind of file in the checked folders, and parse .cts and .jsx only there
+- **Files:** `src/web/eslint.config.mjs`, `src/web/README.md`; QA's test files unchanged.
+- **Checks:** `pnpm format:check`, `lint`, `typecheck`, `check:api` exit 0; `pnpm test:json` 1,437 of 1,437 (QA's 5 require cases included); `pnpm build` 25 pages; `pnpm test:e2e` 46; `.cts`/`.jsx` outside the checked folders are no longer linted. No Go file changed.
+- **Plan deviations:** a `require` boundary selector would give `.ts` files a second error where `boundaries.forms.qa.test.ts` pins exactly one (`no-require-imports`), and `boundaries.extensions.qa.test.ts` needs identical boundary options for every kind; so each `boundary()` block turns on `@typescript-eslint/no-require-imports` instead, refusing every `require()` in the checked folders whatever it names.
+- **Feedback addressed:** all three round 4 items: `require()` refused in every kind, comment and README corrected; one `checkedFolders` list scopes the parser blocks; the parser-block comment.
+- **Not done:** none.
 
 ## QA
 
