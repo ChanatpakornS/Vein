@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 1)
 acs: []
 deferred: []
 depends_on: []
-status: qa
+status: dev
 ---
 
 # VEIN-132 — Check AC coverage per story in CI
@@ -38,4 +38,24 @@ None — enabler for VEIN-133 to VEIN-139.
 
 ## QA
 
+### Round 1 — PASS
+
+- **Commands:** gofmt clean, `go vet` exit 0; `go test -race -count=1 -cover -json ./...` with install.sh as root, 9,209 pass, 0 fail, 0 skip; `pnpm test:json` 1,578 pass, `build`, `test:e2e` 46; `ac_coverage.py --story docs/stories/2026-10-18-data-safety.md --run --ticket VEIN-132 --check` exit 0.
+- **The CI step run as bash** (old and new `run:` blocks, real tickets and four real result files): today's repository, both exit 0 with byte-identical M1 output (62 pass); VEIN-132 set done, old step exit 2, new exit 0; a `done` and an `all` line for data safety behave as designed; no done ticket of a story, exit 1 with the error; M1 failing is not hidden by a later story passing.
+- **Tests added:** commit `058b18e`, `TestVEIN132QATheCoverageStepChecksEachStoryOnItsOwnTickets` (6 subtests, runs the real step in a temporary root); its first subtest fails with exit 2 on the old step.
+
+| AC | Tests | Result |
+|---|---|---|
+| — (enabler) | `TestVEIN132QATheCoverageStepChecksEachStoryOnItsOwnTickets/*`, `TestVEIN069QATheCheckJobRunsEveryContributorCheck` | pass |
+
 ## Feedback
+
+### Round 1 — 2026-10-18
+
+- **Blocking (code-improver, correctness and error handling):**
+  1. A done ticket whose `story:` or `status:` value is quoted, has a trailing `\r` or comment, or names no known story file is dropped silently, so its ACs go unchecked while CI stays green. Normalise the values, and fail naming the ticket when a done ticket's story matches no file in `docs/stories/`.
+  2. Front matter must start on line 1; a body `---` must never open it.
+  3. If reading the tickets fails, say so, rather than reporting "no done ticket".
+  4. `vein069_qa_acceptance_test.go` pins the exact M1 call text; assert the `coverage (done|all) docs/stories/<file>.md || status=1` shape and that the named story exists.
+- **Non-blocking:** say at the call site that a finished story's line is switched from `done` to `all` by its plan's last ticket (VEIN-139 does this for data safety), and why `status` accumulates. Not taken: dropping `all`, which VEIN-139 uses and QA proved.
+
