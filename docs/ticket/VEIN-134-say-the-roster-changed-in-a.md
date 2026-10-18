@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 3)
 acs: [AC-64]
 deferred: [AC-64]
 depends_on: [VEIN-133]
-status: qa
+status: done
 ---
 
 # VEIN-134 — Say the roster changed in a cancellation notice
@@ -59,3 +59,17 @@ AC-64 is partial for the story as planned: this ticket covers the API's `rosterC
 **Optional:** back-to-draft cancellations (`trade.BackToDraft`) also produce the notice but no AC-64 test covers that path; a changed (not removed) shift's LINE wording is checked through `messageText`, not the push path.
 
 ## Feedback
+
+### Round 1 — 2026-10-18
+
+Reviewed: production files in `b551067..HEAD` (code-improver) and QA round 1 (PASS).
+
+**Blocking:** none.
+
+**Non-blocking (for the story review):**
+1. `release.go` `closeListing` doc comment wraps unevenly (formatting only).
+2. Back-to-draft cancellations also say "the roster changed", as the ticket requires, but no AC-64 test covers that path (QA noted the same).
+3. A changed shift's LINE wording is checked through `messageText` only, not the push path (QA).
+
+Result: done in round 1. AC-64 partial (server side); the app's words are VEIN-135.
+
