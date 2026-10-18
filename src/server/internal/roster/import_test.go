@@ -118,6 +118,21 @@ func TestAC16PlanImportNeverOverwritesATradedShift(t *testing.T) {
 	})
 }
 
+// AC-63: a shift a trade decision records changing hands is protected
+// even when its holder is back with its rostered holder, as migration 0023
+// refuses to delete it.
+func TestAC63PlanImportKeepsAShiftThatChangedHands(t *testing.T) {
+	back := storedShift(t, "s1", "ann", "morning", 1, 8)
+	back.RosteredHolderID, back.ChangedHands = "ann", true
+	if !back.Protected() {
+		t.Errorf("AC-63: Protected = false, want true")
+	}
+	got := roster.PlanImport([]roster.Shift{back}, nil, nil, nil)
+	if want := (roster.Import{Protected: []roster.Shift{back}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("AC-63: PlanImport = %+v,\nwant %+v", got, want)
+	}
+}
+
 // AC-13: a row or a cell of the file with a problem is left out, not read
 // as empty, so the shifts it covers stay as they are.
 func TestAC13PlanImportLeavesTheShiftsOfAProblemRowOrCellAlone(t *testing.T) {

@@ -37,9 +37,10 @@ type Hold struct {
 }
 
 // Protected reports whether an import must leave s as it is: a shift a
-// trade or reassignment gave to someone else, or one with no holder
-// (AC-16).
-func (s Shift) Protected() bool { return s.Traded || s.HolderID == "" }
+// trade or reassignment gave to someone else, one an approved trade or a
+// reassignment decision records, which migration 0023 refuses to delete
+// (AC-63), or one with no holder (AC-16).
+func (s Shift) Protected() bool { return s.Traded || s.ChangedHands || s.HolderID == "" }
 
 // slotKey is what sameSlot compares: the date, the type and the holder the
 // roster gave the shift to, with IDs in lower case, as UUIDs compare in any

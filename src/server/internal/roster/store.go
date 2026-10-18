@@ -42,6 +42,10 @@ type Shift struct {
 	StartsAt, EndsAt time.Time
 	// Traded reports that a trade or reassignment changed the holder.
 	Traded bool
+	// ChangedHands reports that an approved trade or a reassignment
+	// decision records the shift, so migration 0023 refuses to delete it
+	// even after its holder changed again. Only Shifts reads it.
+	ChangedHands bool
 }
 
 // NewShift is a shift to write: Add gives it to HolderID, as the roster
@@ -225,12 +229,24 @@ func collectShifts(rows pgx.Rows, err error) ([]Shift, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Shift, error) { return scanShift(row) })
 }
 
-// Shifts returns roster rosterID's shifts by date, then start, then ID.
+// Shifts returns roster rosterID's shifts by date, then start, then ID,
+// with ChangedHands read.
 func Shifts(ctx context.Context, tx pgx.Tx, rosterID string) ([]Shift, error) {
 	if err := db.CheckID(rosterID); err != nil {
 		return nil, fmt.Errorf("list shifts: roster: %w", err)
 	}
-	shifts, err := collectShifts(tx.Query(ctx, "SELECT "+shiftColumns+" FROM shifts WHERE roster_id = $1 ORDER BY shift_date, starts_at, id", rosterID))
+	rows, err := tx.Query(ctx, "SELECT "+shiftColumns+`, EXISTS (SELECT 1 FROM trade_decisions d
+		WHERE d.org_id = shifts.org_id AND d.shift_id = shifts.id AND d.outcome IN ('approved', 'reassigned'))
+		FROM shifts WHERE roster_id = $1 ORDER BY shift_date, starts_at, id`, rosterID)
+	if err != nil {
+		return nil, fmt.Errorf("list shifts: %w", err)
+	}
+	shifts, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Shift, error) {
+		var s Shift
+		err := row.Scan(&s.ID, &s.RosterID, &s.UnitID, &s.Date, &s.TypeID, &s.TrackID, &s.MinRankID, &s.HolderID,
+			&s.RosteredHolderID, &s.StartsAt, &s.EndsAt, &s.Traded, &s.ChangedHands)
+		return s, err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list shifts: %w", err)
 	}

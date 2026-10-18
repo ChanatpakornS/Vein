@@ -141,3 +141,34 @@ func TestAC63AShiftThatNeverChangedHandsIsRemoved(t *testing.T) {
 		})
 	}
 }
+
+// AC-63 through an import: a shift that changed hands and whose holder the
+// manager later changed back (so it no longer shows as traded) is a
+// conflict the preview lists, and the apply keeps it with its record.
+func TestAC63AnImportListsAShiftThatChangedHandsAsAConflict(t *testing.T) {
+	tr := setUpTrading(t)
+	l, cat := tr.listed(t, tr.annC, tr.annShift.ID, tr.catC)
+	tr.approver.mustDo(http.MethodPost, "/api/v1/listings/"+l.ID+"/approve",
+		map[string]string{"requestId": cat.ID}, http.StatusOK)
+	tr.manager.mustDo(http.MethodPut, "/api/v1/shifts/"+tr.annShift.ID,
+		map[string]string{"date": tr.annShift.Date, "shiftTypeId": tr.morning.ID, "holderId": tr.ann.ID}, http.StatusOK)
+	before := tr.record(t, tr.annShift.ID)
+	file := rosterFile(t, tr.month.Days(), rosterLine{"N0001", nil}, rosterLine{"N0002", map[int]string{12: "ช"}})
+	preview := tr.importRoster(t, tr.manager, file, false, tr.getRoster(t, tr.nobody).Revision)
+	t.Run("AC-63/the preview lists the shift as a conflict, not a removal", func(t *testing.T) {
+		if preview.RemovedCount != 0 || preview.ConflictCount != 1 || preview.Conflicts[0].ID != tr.annShift.ID {
+			t.Errorf("preview = %+v", preview)
+		}
+	})
+	got := tr.importRoster(t, tr.manager, file, true, preview.Revision)
+	t.Run("AC-63/the apply keeps the shift, its decision and the trade counts", func(t *testing.T) {
+		if !got.Applied || got.RemovedCount != 0 || got.ConflictCount != 1 {
+			t.Errorf("result = %+v", got)
+		}
+		after := tr.record(t, tr.annShift.ID)
+		after.events = before.events // the import itself is audited
+		if after != before || !after.shiftThere || after.decisions != 1 {
+			t.Errorf("after = %+v, want %+v", after, before)
+		}
+	})
+}
