@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 4)
 acs: [AC-64]
 deferred: []
 depends_on: [VEIN-134]
-status: qa
+status: done
 ---
 
 # VEIN-135 — Show the roster change in the app's notices
@@ -56,3 +56,17 @@ No tests added: the developer's 3 tests in `RosterChangeNotice.test.tsx` prove t
 **Notes:** React escapes the unit and label text; a `rosterChange` with an invalid date falls back to "A listing was cancelled."
 
 ## Feedback
+
+### Round 1 — 2026-10-18
+
+Reviewed: `92e6b0d` (code-improver) and QA round 1 (PASS).
+
+**Blocking:** none.
+
+**Non-blocking (for the story review):**
+1. `Notices.tsx` text choice is now a four-level nested ternary (readability only).
+2. Thai `notices.rosterChanged` has no space between "เวร" and `{{label}}`, so a Latin label reads "เวรMorning". A Thai speaker should confirm the wording.
+3. The test's link lookups use `getAllByRole(...)[0]`; finding the link by its description would be tighter.
+
+Result: done in round 1. AC-64 pass.
+
