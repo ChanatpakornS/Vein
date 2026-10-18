@@ -44,4 +44,18 @@ A roster change or removal that cancels a listing now sends each person a `trade
 
 ## QA
 
+### Round 1 — 2026-10-18 (qa-tester): PASS
+
+AC-64 is partial for the story as planned: this ticket covers the API's `rosterChange` and the LINE text; the app's words are VEIN-135.
+
+**Tests added** (`47e7ef6`): `TestAC64Migration0024Cases` (26 SQL cases from the sql-tester, in `internal/db/testdata/migration0024_*.sql`), `TestAC64QAReImportThatRemovesAListedShiftSaysTheRosterChanged`, `TestAC64QARosterChangedStaysInItsOrganisation`.
+
+**Suites:** `go vet` and `go test -race -count=1 ./...` exit 0, 0 skips (with PG17 libpq on `LD_LIBRARY_PATH`); `pnpm check:api`, `typecheck` exit 0; vitest 1578 of 1578 pass.
+
+**Coverage check:** `ac_coverage.py --story docs/stories/2026-10-18-data-safety.md --ticket VEIN-134 --check` → Check: PASS; AC-64 53 tests pass.
+
+**Blocking:** none. **Regressions:** none.
+
+**Optional:** back-to-draft cancellations (`trade.BackToDraft`) also produce the notice but no AC-64 test covers that path; a changed (not removed) shift's LINE wording is checked through `messageText`, not the push path.
+
 ## Feedback
