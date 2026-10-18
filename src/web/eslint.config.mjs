@@ -20,8 +20,12 @@ import tseslint from 'typescript-eslint';
 // as next/dynamic and React.lazy take, an import type such as
 // typeof import('…'), and the Vitest helpers that take a path, mock,
 // doMock, unmock, doUnmock, importActual and importMock, called on vi or on
-// vitest, its other global name. require() is refused everywhere, by
-// typescript-eslint's no-require-imports.
+// vitest, its other global name. require() is refused, whatever it names,
+// by typescript-eslint's no-require-imports: in .ts, .tsx and .mts files
+// everywhere, and in every kind of file in the checked folders, where
+// boundary turns it on. It is not a boundary rule: in a .ts file it already
+// refuses a require(), so a boundary selector there would give it a second
+// error.
 //
 // What is not read: a path built at run time, from a variable or from a
 // template with a ${…} such as import(`@/features/${name}/api`);
@@ -113,14 +117,23 @@ function dynamicSelector(regex) {
 }
 
 // moduleFiles are the kinds of module file Vite, tsc and Node load, each
-// bound by the boundaries in a checked folder. ESLint lints .js, .mjs and
-// .cjs by default, and the blocks below add .cts and .jsx.
+// bound by the boundaries in a checked folder.
 const moduleFiles = '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}';
 
-// boundary refuses, as errors, each of refusals in files.
-const boundary = (files, refusals) => ({
-  files,
+// The folders the boundaries bind: each feature's, the shared ones and
+// lib's; checkedFolders lists them all once.
+const featureFolder = (name) => `src/features/${name}`;
+const sharedFolders = ['src/components/ui', 'src/test'];
+const libFolder = 'src/lib';
+const checkedFolders = [...features.map(featureFolder), ...sharedFolders, libFolder];
+
+// boundary refuses, as errors, each of refusals in the module files of
+// folders, and any require().
+const boundary = (folders, refusals) => ({
+  files: folders.map((folder) => `${folder}/${moduleFiles}`),
+  plugins: { '@typescript-eslint': tseslint.plugin },
   rules: {
+    '@typescript-eslint/no-require-imports': 'error',
     'no-restricted-imports': ['error', { patterns: refusals }],
     'no-restricted-syntax': [
       'error',
@@ -132,7 +145,7 @@ const boundary = (files, refusals) => ({
 const boundaries = [
   ...features.map((name) =>
     boundary(
-      [`src/features/${name}/${moduleFiles}`],
+      [featureFolder(name)],
       [
         leavesFolder,
         notNormal,
@@ -143,19 +156,16 @@ const boundaries = [
       ],
     ),
   ),
+  boundary(sharedFolders, [
+    leavesFolder,
+    notNormal,
+    ...intoFeatures(
+      features,
+      'src/components/ui and src/test serve every feature and import none: move what they need from the feature to src/lib or src/components/ui.',
+    ),
+  ]),
   boundary(
-    [`src/components/ui/${moduleFiles}`, `src/test/${moduleFiles}`],
-    [
-      leavesFolder,
-      notNormal,
-      ...intoFeatures(
-        features,
-        'src/components/ui and src/test serve every feature and import none: move what they need from the feature to src/lib or src/components/ui.',
-      ),
-    ],
-  ),
-  boundary(
-    [`src/lib/${moduleFiles}`],
+    [libFolder],
     [
       leavesFolder,
       notNormal,
@@ -192,14 +202,17 @@ export default defineConfig(
       parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
     },
   },
-  // ESLint lints .cts and .jsx only when a block names them; these parse
-  // them, so the boundaries can read them.
+  // ESLint lints .cts and .jsx only when a block names them: the boundary
+  // blocks below name them in the checked folders, and these two blocks,
+  // for those folders only, parse them. .cts gets the typescript-eslint
+  // parser without type information, on purpose: tsconfig.json does not
+  // include .cts files, so the project service could not type them.
   {
-    files: ['**/*.cts'],
+    files: checkedFolders.map((folder) => `${folder}/**/*.cts`),
     languageOptions: { parser: tseslint.parser },
   },
   {
-    files: ['**/*.jsx'],
+    files: checkedFolders.map((folder) => `${folder}/**/*.jsx`),
     languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
   },
   // Last: a later block that sets no-restricted-imports or
