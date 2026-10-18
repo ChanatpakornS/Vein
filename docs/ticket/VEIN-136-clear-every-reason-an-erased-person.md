@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 5)
 acs: [AC-65]
 deferred: []
 depends_on: [VEIN-134]
-status: todo
+status: dev
 ---
 
 # VEIN-136 — Clear every reason an erased person wrote
