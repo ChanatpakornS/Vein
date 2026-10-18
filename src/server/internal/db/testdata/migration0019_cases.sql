@@ -444,13 +444,13 @@ INSERT INTO results (r)
 SELECT pg_temp.eq('F1 control: shift 7a05 has 1 listing, 1 request, 1 decision, a notice naming it', 'vein_app', '#0a01',
   $q$SELECT (SELECT count(*) FROM listings WHERE shift_id = #7a05)::text || ',' || (SELECT count(*) FROM trade_requests WHERE listing_id = #8a05)::text
      || ',' || (SELECT count(*) FROM trade_decisions WHERE shift_id = #7a05)::text || ',' || (SELECT count(*) FROM notifications WHERE id = #ea05 AND shift_id = #7a05)::text$q$, '1,1,1,1')
-UNION ALL SELECT pg_temp.eq('F1 deleting shift 7a05 (pending listing, picked request, reassignment) removes them all', 'vein_app', '#0a01',
+UNION ALL SELECT pg_temp.eq('F1 deleting shift 7a05 (pending listing, picked request), its reassignment da05 deleted first since 0023 keeps a traded shift, removes them all', 'vein_app', '#0a01',
   $q$SELECT (SELECT count(*) FROM listings WHERE shift_id = #7a05)::text || ',' || (SELECT count(*) FROM trade_requests WHERE listing_id = #8a05)::text
      || ',' || (SELECT count(*) FROM trade_decisions WHERE shift_id = #7a05)::text || ',' || (SELECT count(*) FROM notifications WHERE id = #ea05 AND shift_id = #7a05)::text$q$, '0,0,0,0',
-  ARRAY[$q$DELETE FROM shifts WHERE org_id = #0a01 AND id = #7a05$q$])
+  ARRAY[$q$DELETE FROM trade_decisions WHERE org_id = #0a01 AND id = #da05$q$, $q$DELETE FROM shifts WHERE org_id = #0a01 AND id = #7a05$q$])
 UNION ALL SELECT pg_temp.eq('F1 the notice 7a05 had stays: same org, person and kind, shift_id NULL', 'vein_app', '#0a01',
   $q$SELECT count(*)::text FROM notifications WHERE org_id = #0a01 AND id = #ea05 AND person_id = #4a01 AND kind = 'trade.cancelled' AND shift_id IS NULL$q$, '1',
-  ARRAY[$q$DELETE FROM shifts WHERE org_id = #0a01 AND id = #7a05$q$])
+  ARRAY[$q$DELETE FROM trade_decisions WHERE org_id = #0a01 AND id = #da05$q$, $q$DELETE FROM shifts WHERE org_id = #0a01 AND id = #7a05$q$])
 UNION ALL SELECT pg_temp.eq('F2 deleting shift 7a01 removes listings 8a01 and 8a03, request 9a02, decision da01 and nulls notice ea01', 'vein_app', '#0a01',
   $q$SELECT (SELECT count(*) FROM listings WHERE shift_id = #7a01)::text || ',' || (SELECT count(*) FROM trade_requests WHERE id IN (#9a01, #9a02))::text
      || ',' || (SELECT count(*) FROM trade_decisions WHERE id = #da01)::text || ',' || (SELECT count(*) FROM notifications WHERE id = #ea01 AND shift_id IS NULL)::text$q$, '0,0,0,1',

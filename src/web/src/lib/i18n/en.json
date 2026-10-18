@@ -350,6 +350,7 @@
     "shift_type_wrong_track": "This shift type is not of the person’s track.",
     "shift_type_not_here": "This shift type does not apply at this unit.",
     "shift_overlap": "This shift overlaps another shift of the same person.",
+    "shift_traded": "This shift changed hands through a trade or a reassignment, so it stays on the roster with its record.",
     "name_required": "Please enter a name.",
     "name_invalid": "The name has a character that cannot be used.",
     "import_invalid": "The list has {{count}} problems, so nothing was imported.",

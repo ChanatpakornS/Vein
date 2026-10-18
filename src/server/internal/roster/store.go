@@ -70,6 +70,10 @@ var (
 	// ErrHolderChanged reports a shift handed from a holder it no longer
 	// has: another change came first.
 	ErrHolderChanged = errors.New("the shift's holder has changed since it was read")
+	// ErrTraded reports a shift that changed hands through an approved
+	// trade or an emergency reassignment, which is never removed, so that
+	// its decisions and its month's trade-quota count stay (AC-63).
+	ErrTraded = errors.New("the shift changed hands through a trade or a reassignment")
 )
 
 // Dates are written with to_char, which, unlike ::text, does not follow
@@ -490,7 +494,9 @@ func overlapWithin(shifts []NewShift) error {
 }
 
 // Remove deletes the shifts ids name. One that is not the organisation's
-// returns an error wrapping db.ErrNotFound, and nothing is deleted.
+// returns an error wrapping db.ErrNotFound, and one that changed hands
+// through an approved trade or a reassignment ErrTraded (migration 0023);
+// either way nothing is deleted.
 func Remove(ctx context.Context, tx pgx.Tx, ids []string) error {
 	for _, id := range ids {
 		if err := db.CheckID(id); err != nil {
@@ -539,6 +545,8 @@ func writeError(err error) error {
 		return fmt.Errorf("roster: %w", db.ErrNotFound)
 	case db.ConstraintViolated(err, "rosters_org_id_fkey"), db.ConstraintViolated(err, "shifts_org_id_fkey"):
 		return fmt.Errorf("organisation: %w", db.ErrNotFound)
+	case db.ConstraintViolated(err, "shifts_traded"):
+		return ErrTraded
 	}
 	return err
 }

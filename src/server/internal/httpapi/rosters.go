@@ -401,7 +401,10 @@ func shiftUnchanged(before roster.Shift, s roster.NewShift) bool {
 }
 
 // removeShift deletes a shift (AC-14). It needs roster.manage at the
-// shift's unit.
+// shift's unit. A shift that changed hands through an approved trade or a
+// reassignment stays, with its decisions, and answers 409 shift_traded
+// (AC-63): the database refuses to delete it (migration 0023), and the
+// listing ShiftsChanged cancelled first rolls back with the rest.
 func removeShift(c *call) (int, any, error) {
 	// As in changeShift, refused before the lock.
 	if err := c.authorizeAnywhere(); err != nil {

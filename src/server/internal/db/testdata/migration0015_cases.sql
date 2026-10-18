@@ -280,7 +280,7 @@ SELECT pg_temp.ck('29 it is still rostered to Ann', $q$(SELECT holder_id IS NULL
 UPDATE shifts SET holder_id = 'a0150000-0000-4000-8000-000000000041' WHERE id = 'a0150000-0000-4000-8000-000000000071';
 
 SELECT '== F triggers';
-SELECT pg_temp.ck('30 no trigger of its own on rosters or shifts', $q$NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid IN ('rosters'::regclass, 'shifts'::regclass) AND NOT tgisinternal)$q$);
+SELECT pg_temp.ck('30 no trigger of its own on rosters or shifts but 0023''s shifts_keep_trades', $q$NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid IN ('rosters'::regclass, 'shifts'::regclass) AND NOT tgisinternal AND tgname <> 'shifts_keep_trades')$q$);
 SELECT pg_temp.ck('30 no exclusion constraint on rosters or shifts', $q$NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid IN ('rosters'::regclass, 'shifts'::regclass) AND contype='x')$q$);
 SELECT pg_temp.ex('30 publish the empty roster', $q$UPDATE rosters SET status = 'published', published_at = now() WHERE id = 'a0150000-0000-4000-8000-000000000062'$q$);
 SELECT pg_temp.info('30 (characterise) a published roster goes back to draft', $q$UPDATE rosters SET status = 'draft', published_at = NULL WHERE id = 'a0150000-0000-4000-8000-000000000062'$q$);

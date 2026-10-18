@@ -583,7 +583,7 @@ export interface paths {
     /** Change every field of a shift (AC-14): its date in its roster's month, its type, its holder and its minimum rank, the holder's rank when left out (AC-15). Needs roster.manage at the shift's unit (403 forbidden). Checked as addShift checks a new one: a missing or malformed holderId or shiftTypeId, or a malformed minRankId, answers 400 bad_request; a shift, holder or type that does not exist, 404 not_found; an inactive holder, 409 holder_inactive; one who is not a member of the unit, 422 not_member; a type of another track, 422 shift_type_wrong_track, or one that does not apply at the unit, 422 shift_type_not_here; a date outside the roster's month, 422 date_invalid; a minimum rank not of the type's track, 422 rank_not_in_track; and a shift that shares a moment with another of the holder's, in any roster, 409 shift_overlap (AC-13). A change that changes nothing neither counts a revision nor records an audit event. */
     put: operations['changeShift'];
     post?: never;
-    /** Remove a shift (AC-14); needs roster.manage at its unit */
+    /** Remove a shift (AC-14); needs roster.manage at its unit. A shift that changed hands through a trade or a reassignment stays (409 shift_traded, AC-63) */
     delete: operations['removeShift'];
     options?: never;
     head?: never;
@@ -3168,6 +3168,7 @@ export interface operations {
       401: components['responses']['Error'];
       403: components['responses']['Error'];
       404: components['responses']['Error'];
+      409: components['responses']['Error'];
     };
   };
   publishRoster: {

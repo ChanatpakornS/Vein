@@ -116,6 +116,7 @@ var refusals = []refusal{
 	{roster.ErrWrongTrack, &apiError{status: http.StatusUnprocessableEntity, code: "shift_type_wrong_track"}},
 	{roster.ErrTypeNotAtUnit, &apiError{status: http.StatusUnprocessableEntity, code: "shift_type_not_here"}},
 	{roster.ErrOverlap, &apiError{status: http.StatusConflict, code: "shift_overlap"}},
+	{roster.ErrTraded, &apiError{status: http.StatusConflict, code: "shift_traded"}},
 	{roster.ErrNoRoster, errNotFound},
 	{org.ErrInvalidCutoff, &apiError{status: http.StatusUnprocessableEntity, code: "cutoff_invalid",
 		params: map[string]any{"max": org.MaxTradeCutoffHours}}},

@@ -188,8 +188,11 @@ the import previews what it would add, remove and keep, the problems of the
 rows and cells it leaves out, whose shifts stay as they are, and the traded
 shifts and vacancies it never changes; applying it needs the preview's
 `revision` and `planFingerprint`, and answers 409 `roster_stale` when the
-roster or the plan has changed since. They edit single shifts and publish
-the Draft (`POST /api/v1/rosters/{id}/publish`). Each active member of the
+roster or the plan has changed since. A shift that changed hands through an
+approved trade or an emergency reassignment is never removed, by hand or by
+an import: the database keeps it with its decisions (migration 0023), and
+the API answers 409 `shift_traded` (AC-63). They edit single shifts and
+publish the Draft (`POST /api/v1/rosters/{id}/publish`). Each active member of the
 unit then gets an in-app notice (`GET /api/v1/notifications`, the unread
 first, then the newest, 50 at most, and the unread count;
 `POST /api/v1/notifications/read` marks up to 50 read). A person may opt

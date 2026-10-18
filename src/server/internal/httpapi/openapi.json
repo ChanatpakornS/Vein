@@ -735,13 +735,14 @@
         "operationId": "removeShift",
         "x-vein-access": "permitted",
         "x-vein-permission": "roster.manage",
-        "summary": "Remove a shift (AC-14); needs roster.manage at its unit",
+        "summary": "Remove a shift (AC-14); needs roster.manage at its unit. A shift that changed hands through a trade or a reassignment stays (409 shift_traded, AC-63)",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
         "responses": {
           "204": { "description": "Removed" },
           "401": { "$ref": "#/components/responses/Error" },
           "403": { "$ref": "#/components/responses/Error" },
-          "404": { "$ref": "#/components/responses/Error" }
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
         }
       }
     },
