@@ -684,6 +684,7 @@
     "none": "No notices yet.",
     "unread": "Unread:",
     "rosterPublished": "The roster of {{unit}} for {{month}} is published.",
+    "rosterChanged": "The roster changed, so the listing of {{label}} ({{code}}) on {{date}} in {{unit}} was cancelled.",
     "other": "A notice Vein cannot show yet.",
     "open": "Open the roster",
     "older": "{{count}} more unread notices will show once you mark these as read.",

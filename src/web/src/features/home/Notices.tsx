@@ -7,7 +7,14 @@ import { noticeLink, openPath, useNotices, useReadNotices } from './api';
 import { useOrg, useSession } from '@/lib/api/queries';
 import { holds } from '@/lib/api/permissions';
 import { approvalsPath } from '@/lib/routes';
-import { formatInstant, formatMonth, isMonth, isTimeZone } from '@/lib/i18n/format';
+import {
+  formatDate,
+  formatInstant,
+  formatMonth,
+  isDate,
+  isMonth,
+  isTimeZone,
+} from '@/lib/i18n/format';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { LineBanner } from './LineBanner';
 import { Button } from '@/components/ui/Button';
@@ -17,7 +24,10 @@ import { Card } from '@/components/ui/Card';
 // marked as such, each leading to what it is about: a published roster of one of
 // their units (AC-14), the shift a trade notice is about, in its own
 // words (AC-27 to AC-40, AC-54), or for an approver, the approvals queue
-// where a trade waits for them (AC-33). Each link is described by its
+// where a trade waits for them (AC-33). A listing that a Roster Manager's
+// change or removal of its shift cancelled says the roster changed, and
+// names the shift's date and shift type as they were (AC-64), since a
+// removed shift is gone. Each link is described by its
 // notice's words, so a screen reader can tell them apart. A person without LINE linked is prompted to link it
 // (AC-10); LINE carries the same notices (AC-47). A reminder before a cutoff
 // leads to its shift; a daily digest says how many new open shifts it names
@@ -89,18 +99,25 @@ export function Notices() {
                   <span className={n.read ? '' : 'font-medium'}>
                     {!n.read && <span className="sr-only">{t('notices.unread')} </span>}
                     <span id={textId}>
-                      {n.roster && isMonth(n.roster.month)
-                        ? t('notices.rosterPublished', {
-                            unit: n.roster.unitName,
-                            month: formatMonth(n.roster.month, lng),
+                      {n.rosterChange && isDate(n.rosterChange.date)
+                        ? t('notices.rosterChanged', {
+                            label: n.rosterChange.label,
+                            code: n.rosterChange.code,
+                            date: formatDate(n.rosterChange.date, lng),
+                            unit: n.rosterChange.unitName,
                           })
-                        : n.kind !== 'roster.published' && !uncounted
-                          ? // A kind newer than this app reads as one it cannot show yet.
-                            t(`notices.kinds.${n.kind}`, {
-                              defaultValue: t('notices.other'),
-                              count: n.count ?? 0,
+                        : n.roster && isMonth(n.roster.month)
+                          ? t('notices.rosterPublished', {
+                              unit: n.roster.unitName,
+                              month: formatMonth(n.roster.month, lng),
                             })
-                          : t('notices.other')}
+                          : n.kind !== 'roster.published' && !uncounted
+                            ? // A kind newer than this app reads as one it cannot show yet.
+                              t(`notices.kinds.${n.kind}`, {
+                                defaultValue: t('notices.other'),
+                                count: n.count ?? 0,
+                              })
+                            : t('notices.other')}
                     </span>
                   </span>
                   {isTimeZone(zone) && (
