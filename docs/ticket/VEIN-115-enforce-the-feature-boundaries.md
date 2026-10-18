@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-15-refactor-hexagonal-and-feature-folders.md (Task 2)
 acs: []
 deferred: []
 depends_on: [VEIN-114]
-status: qa
+status: dev
 ---
 
 # VEIN-115 — Enforce the feature boundaries
@@ -69,6 +69,20 @@ None — enabler for VEIN-131. A structure refactor: no AC changes status; every
 
 ## QA
 
+### Round 4 — FAIL
+
+- **Commands:** Go 9,175 + install.sh 27 pass, gofmt/vet clean; `pnpm format:check`, `lint`, `typecheck`, `check:api`, `build` exit 0; `pnpm test:json` 1,437 tests, 1,432 pass, the 5 failing are QA's bug report (all 898 baseline titles and every earlier round's title pass); `pnpm test:e2e` 46; `ac_coverage.py` the CI way PASS 62 of 62, rows identical to round 3.
+- **Tests added:** commit `b360f8f`, `src/web/src/test/boundaries.kinds.qa.test.ts` (247 tests, no AC ids), 5 failing.
+
+| Check | Result |
+|---|---|
+| Every folder, `.cts .js .jsx .mjs .cjs`, every form, one error each; `..` and non-normal paths; allowed imports | pass |
+| Parser blocks change no other file's linting (computed config of 242 real files identical) | pass |
+| `require()` of another feature refused in every kind | **FAIL** |
+
+- **Blocking:** `no-require-imports` applies only to `.ts`, `.tsx`, `.mts`; in `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs` a `require('@/features/shifts/api')` passes lint, tsc and `next build` (proved with a `.cjs` bundled into home's chunk). README and config claim "refused everywhere".
+- **Notes:** `.cts`/`.jsx` files outside the checked folders are now linted with no rules.
+
 ### Round 3 — FAIL
 
 - **Commands:** Go as CI runs it (PG 17 client tools copied from the compose container), 9,111 + install.sh 5 pass, gofmt/vet clean; `pnpm format:check`, `lint`, `typecheck`, `check:api`, `build` exit 0; `pnpm test:json` 1,160 pass before QA's file (all 898 baseline titles); `pnpm test:e2e` 46 pass; `ac_coverage.py` the CI way PASS 62 of 62, every row equal to the baseline except AC-60 (a baseline-worktree `pnpm install` artifact, not a regression).
@@ -120,6 +134,12 @@ None — enabler for VEIN-131. A structure refactor: no AC changes status; every
 - **Notes:** `boundaries.test.ts` stayed green under six weakened configs (a feature's `.ts` files unchecked, the rule set to `warn`, `../` dropped from `ui`/`test` or `lib`); in the first two a real violation passed `pnpm lint`; QA's test catches all six. Not caught by the rule: dynamic `import()`, `typeof import('…')`, `vi.mock('@/features/x/…')`, `./../x`, a bare `..` and `@/features/home/../shifts/api`. The `ui`/`lib`/`test` refusal message reads "A feature never imports another feature". `boundaries.qa.test.ts` takes about 10.8 s alone and adds about 6 s to the suite.
 
 ## Feedback
+
+### Round 4 — 2026-10-18
+
+- **Blocking:** QA round 4 and code-improver finding 1: `require()` of another feature passes in `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`; refuse it in the boundary blocks (a `require` selector beside the `vi` ones) and correct the "refused everywhere" claim. Code-improver finding 2: scope the `.cts` and `.jsx` parser blocks to the checked folders.
+- **Non-blocking:** code-improver finding 3: the parser blocks' comment should say the boundary blocks make ESLint lint those kinds and that `.cts` has no type information.
+- **Decision (orchestrator, under the refactor's escalation rule):** a bounded round 5 fixes exactly these three items. Anything a later round finds beyond them is recorded as a follow-up for the small-change lane, and the ticket closes.
 
 ### Round 3 — 2026-10-18
 
