@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 2)
 acs: [AC-63]
 deferred: []
 depends_on: [VEIN-132]
-status: todo
+status: dev
 ---
 
 # VEIN-133 — Refuse removing a shift that changed hands

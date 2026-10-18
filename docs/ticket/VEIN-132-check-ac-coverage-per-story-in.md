@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 1)
 acs: []
 deferred: []
 depends_on: []
-status: qa
+status: done
 ---
 
 # VEIN-132 — Check AC coverage per story in CI
@@ -63,6 +63,12 @@ None — enabler for VEIN-133 to VEIN-139.
 
 ## QA
 
+### Round 3 — PASS
+
+- **Commands:** gofmt clean, vet exit 0; `go test -race -count=1 -cover -json ./...` (install.sh as root) 9,227 pass, 0 fail, 0 skip; `pnpm test:json` 1,578, `build`, `test:e2e` 46; `ac_coverage.py` for VEIN-132 exit 0. The real step on the repository: M1 62/62 PASS, exit 1 only on "no done ticket of data safety" (expected while VEIN-132 is in QA); with VEIN-132 done in a scratch copy, exit 0, M1 byte-identical, data safety PASS; with VEIN-132 done and the line removed, the guard test fails naming VEIN-132.
+- **Tests added:** none this round (fixtures in `e26180d`).
+- **Notes:** the guard's Go front-matter reader and the step's awk can drift (Go accepts an indented `---`); CI on the branch is red until VEIN-132 is marked done.
+
 ### Round 2 — PASS
 
 - **Commands:** gofmt clean, vet exit 0; `go test -race -count=1 -cover -json ./...` (install.sh as root) 9,223 pass, 0 fail, 0 skip; `pnpm test:json` 1,578, `build`, `test:e2e` 46; `ac_coverage.py` for VEIN-132 exit 0; the real step on the repository byte-identical to the old step (M1 62/62); with VEIN-132 done, old step exit 2, new exit 0.
@@ -81,6 +87,11 @@ None — enabler for VEIN-133 to VEIN-139.
 | — (enabler) | `TestVEIN132QATheCoverageStepChecksEachStoryOnItsOwnTickets/*`, `TestVEIN069QATheCheckJobRunsEveryContributorCheck` | pass |
 
 ## Feedback
+
+### Round 3 — 2026-10-18
+
+- **Blocking:** none.
+- **Non-blocking, for the story review:** hoist the comment regexp in `vein132_story_lines_test.go`; allow trailing space after `status=1` in the guard's regexp; the guard and the step parse front matter separately and could drift.
 
 ### Round 2 — 2026-10-18
 
