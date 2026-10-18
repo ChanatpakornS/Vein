@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 1)
 acs: []
 deferred: []
 depends_on: []
-status: qa
+status: dev
 ---
 
 # VEIN-132 — Check AC coverage per story in CI
@@ -47,6 +47,13 @@ None — enabler for VEIN-133 to VEIN-139.
 
 ## QA
 
+### Round 2 — PASS
+
+- **Commands:** gofmt clean, vet exit 0; `go test -race -count=1 -cover -json ./...` (install.sh as root) 9,223 pass, 0 fail, 0 skip; `pnpm test:json` 1,578, `build`, `test:e2e` 46; `ac_coverage.py` for VEIN-132 exit 0; the real step on the repository byte-identical to the old step (M1 62/62); with VEIN-132 done, old step exit 2, new exit 0.
+- **Probes** under mawk and GNU awk: done ticket of a missing, absent, empty or non-literal story path → exit 1 with the error; quoted, CRLF and commented values reach their story's line; a body `---` or a line 1 that is not `---` is ignored; unreadable tickets → "cannot read the tickets"; the VEIN-069 shape check fails on every mutation tried.
+- **Tests added:** commit `96d2895`, `TestVEIN132QARound2NoDoneTicketIsDroppedSilently` (7 subtests).
+- **Notes:** front matter never closed, or a UTF-8 BOM, is still skipped silently; until a data-safety coverage line exists, CI checks no done data-safety ticket.
+
 ### Round 1 — PASS
 
 - **Commands:** gofmt clean, `go vet` exit 0; `go test -race -count=1 -cover -json ./...` with install.sh as root, 9,209 pass, 0 fail, 0 skip; `pnpm test:json` 1,578 pass, `build`, `test:e2e` 46; `ac_coverage.py --story docs/stories/2026-10-18-data-safety.md --run --ticket VEIN-132 --check` exit 0.
@@ -58,6 +65,11 @@ None — enabler for VEIN-133 to VEIN-139.
 | — (enabler) | `TestVEIN132QATheCoverageStepChecksEachStoryOnItsOwnTickets/*`, `TestVEIN069QATheCheckJobRunsEveryContributorCheck` | pass |
 
 ## Feedback
+
+### Round 2 — 2026-10-18
+
+- **Blocking (code-improver finding 1, QA note 2):** a done ticket of a story with no coverage line in `ci.yml` is checked by nothing, so VEIN-133 to VEIN-138 would land unchecked until VEIN-139. Fix: add `coverage done docs/stories/2026-10-18-data-safety.md || status=1` now (VEIN-139 switches it to `all`), and a Go test over the real repository that fails when a done ticket's story has no coverage line in `ci.yml`. While this ticket is in QA the new line has no done ticket yet and fails the step; that clears when the ticket is marked done.
+- **Non-blocking, not taken:** front matter never closed or opened after a BOM (one template writes every ticket; low cost).
 
 ### Round 1 — 2026-10-18
 
