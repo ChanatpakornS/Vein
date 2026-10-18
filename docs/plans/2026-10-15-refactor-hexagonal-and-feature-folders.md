@@ -75,6 +75,37 @@ clone of `d286317` with PostgreSQL 16 on `127.0.0.1:55432`, Go 1.25.14 and
 Node 22.22.0; "Proof of no change" lists what passed. Tasks 6 to 18 follow
 Task 5's verified recipe and are marked unverified.
 
+## Status
+
+On 2026-10-18 the [slim refactor story](../stories/2026-10-18-slim-refactor.md)
+kept part of this plan and dropped the rest; its
+[plan](2026-10-18-improvements-plan-5-slim-refactor.md) carries the kept
+tickets on. The layout as it stands is the one `src/server/README.md`'s
+Layout table gives, which `internal/architecture` holds to the code (AC-83).
+The sections below are the design approved on 2026-10-15; only the parts
+the table keeps were built, in the form Plan 5 gives.
+
+| Ticket | Title | Status | Reason |
+|---|---|---|---|
+| VEIN-114 | Move the web app into feature folders | done | — |
+| VEIN-115 | Enforce the feature boundaries | kept | finished under this plan |
+| VEIN-116 | Add the platform layer, the unit of work and the architecture test | kept | Plan 5, Task 1 |
+| VEIN-117 | Move names and datefmt to core | dropped | small, pure and stable; core imports them where they are |
+| VEIN-118 | Split org and move eligibility to core | dropped | org rarely changes and trading reaches it through ports; eligibility is already pure |
+| VEIN-119 | Split track and shift types | dropped | small and stable; trading reaches them through ports |
+| VEIN-120 | Split people | dropped | stable; trading reaches it through a port |
+| VEIN-121 | Split RBAC | dropped | stable; trading reaches it through a port |
+| VEIN-122 | Split audit and notices | dropped | stable; trading reaches them through ports |
+| VEIN-123 | Split rosters | dropped | stable since M1; trading reaches it through a port |
+| VEIN-124 | Split the rule engine | dropped | trading uses its checker through a port; its rules already live in one place |
+| VEIN-125 | Split sign-in and LINE | dropped | stable; the one piece the HTTP adapter needs, `line.ReadChannel`, lands in Plan 5, Task 3 |
+| VEIN-126 | Split trading | kept | Plan 5, Tasks 2 and 4 |
+| VEIN-127 | Split the notifier and PDPA | dropped | stable; the notifier reaches trading through two entry points of its adapter |
+| VEIN-128 | Split the spreadsheets into core and adapter/excel | dropped | stable; the HTTP adapter imports them where they are |
+| VEIN-129 | Move the HTTP adapter onto the services | kept | Plan 5, Task 3 |
+| VEIN-130 | Make cmd/vein-api the composition root and close the legacy list | dropped | what the kept parts need of it lands in Plan 5, Tasks 3 and 4; no list is left to close |
+| VEIN-131 | Update the docs | kept | Plan 5, Task 5 |
+
 ## Decisions
 
 The recommended answers to the open questions, which the design assumes; the design gate confirms or changes them.

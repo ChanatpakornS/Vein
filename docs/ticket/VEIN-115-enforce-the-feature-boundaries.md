@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-15-refactor-hexagonal-and-feature-folders.md (Task 2)
 acs: []
 deferred: []
 depends_on: [VEIN-114]
-status: qa
+status: feedback
 ---
 
 # VEIN-115 — Enforce the feature boundaries
@@ -60,6 +60,21 @@ None — enabler for VEIN-131. A structure refactor: no AC changes status; every
 
 ## QA
 
+### Round 3 — FAIL
+
+- **Commands:** Go as CI runs it (PG 17 client tools copied from the compose container), 9,111 + install.sh 5 pass, gofmt/vet clean; `pnpm format:check`, `lint`, `typecheck`, `check:api`, `build` exit 0; `pnpm test:json` 1,160 pass before QA's file (all 898 baseline titles); `pnpm test:e2e` 46 pass; `ac_coverage.py` the CI way PASS 62 of 62, every row equal to the baseline except AC-60 (a baseline-worktree `pnpm install` artifact, not a regression).
+- **Tests added:** commit `851e866`, `src/web/src/test/boundaries.extensions.qa.test.ts` (30 tests, no AC ids), 26 failing.
+
+| Check | Result |
+|---|---|
+| Round-2 blocker: `.` and empty segments in every form, one error each | pass |
+| `boundaries.test.ts` 126, `boundaries.qa.test.ts` 52, `boundaries.forms.qa.test.ts` 61 | pass |
+| Seven web checks, 898 baseline titles, Playwright 46 = 46, AC table 62/62 | pass |
+| Every module file kind in a checked folder is bound by the boundaries | **FAIL** |
+
+- **Blocking:** every block `boundary()` builds covers only `**/*.{ts,tsx}`. `.mts`, `.js`, `.mjs`, `.cjs` are linted without the boundary rules, and `.cts`, `.jsx` are not linted at all. A `src/features/home/cross.mts` re-exporting `@/features/shifts/api`, loaded by a test, passes lint, tsc and Vitest.
+- **Notes:** `globalThis.vi.mock('@/features/…')` is not read and not in the config's not-read list.
+
 ### Round 2 — FAIL
 
 - **Commands:** Go as CI splits it, 9,099 + 27 = 9,126 pass, `gofmt`/`vet` clean, no Go file changed in `9298dfb..HEAD`; from `src/web` at `96c3d87`, `pnpm format:check`, `lint`, `typecheck`, `check:api` exit 0, `pnpm test:json` 1,026 pass, `pnpm build` 25 pages, `pnpm test:e2e` 46 pass; `ac_coverage.py` the CI way and for VEIN-115 PASS; every claimed form planted in a scratch copy (23,722 plants, 0 mismatches; new folders `zeta`, `shift`, `home/sub` 289, 0 mismatches); `LAYOUT: OK`; built `out/` identical to `948cdcf` (167 files, build id masked); 43 config weakenings against the two existing tests, 22 against the new one; after QA's commit, `vitest run` twice: 1,087 tests, 1,081 pass, the 6 new bug-report cases fail.
@@ -96,6 +111,12 @@ None — enabler for VEIN-131. A structure refactor: no AC changes status; every
 - **Notes:** `boundaries.test.ts` stayed green under six weakened configs (a feature's `.ts` files unchecked, the rule set to `warn`, `../` dropped from `ui`/`test` or `lib`); in the first two a real violation passed `pnpm lint`; QA's test catches all six. Not caught by the rule: dynamic `import()`, `typeof import('…')`, `vi.mock('@/features/x/…')`, `./../x`, a bare `..` and `@/features/home/../shifts/api`. The `ui`/`lib`/`test` refusal message reads "A feature never imports another feature". `boundaries.qa.test.ts` takes about 10.8 s alone and adds about 6 s to the suite.
 
 ## Feedback
+
+### Round 3 — 2026-10-18
+
+- **Blocking:** QA round 3: the boundary blocks cover only `.ts` and `.tsx`; extend them to every module file kind (`ts, tsx, mts, cts, js, jsx, mjs, cjs`) and make ESLint lint the kinds it skips.
+- **Non-blocking:** list `globalThis.vi.mock` in the config's and README's not-read lists.
+- **Decision (orchestrator, under the refactor's escalation rule in `docs/raw/2026-10-15-structure-refactor-decisions.md`):** round 3 is the last round, and one blocking finding remains. It is narrow and mechanical, so a bounded round 4 fixes only the file kinds and the not-read note, with no other change. `code-improver` is not run on this round, because the round's only blocking item is QA's.
 
 ### Round 2 — 2026-10-15
 

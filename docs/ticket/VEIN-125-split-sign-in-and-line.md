@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-15-refactor-hexagonal-and-feature-folders.md (Task 12)
 acs: []
 deferred: []
 depends_on: [VEIN-124]
-status: todo
+status: dropped
 ---
 
 # VEIN-125 — Split sign-in and LINE
@@ -35,3 +35,7 @@ Pending.
 ## Feedback
 
 None yet.
+
+## Dropped — 2026-10-18
+
+Dropped by the [slim refactor story](../stories/2026-10-18-slim-refactor.md), approved at the design gate on 2026-10-18: stable; the one piece the HTTP adapter needs, `line.ReadChannel`, lands in Plan 5, Task 3.

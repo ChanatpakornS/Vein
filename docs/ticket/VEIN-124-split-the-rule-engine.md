@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-15-refactor-hexagonal-and-feature-folders.md (Task 11)
 acs: []
 deferred: []
 depends_on: [VEIN-123]
-status: todo
+status: dropped
 ---
 
 # VEIN-124 — Split the rule engine
@@ -35,3 +35,7 @@ Pending.
 ## Feedback
 
 None yet.
+
+## Dropped — 2026-10-18
+
+Dropped by the [slim refactor story](../stories/2026-10-18-slim-refactor.md), approved at the design gate on 2026-10-18: trading uses its checker through a port; its rules already live in one place.

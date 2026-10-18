@@ -52,12 +52,12 @@ owner's request and the defaults chosen for it are in
 
 | # | Plan | Story | Covers | Status |
 |---|---|---|---|---|
-| 1 | Data safety | [data safety](../stories/2026-10-18-data-safety.md) | AC-63–AC-67 | Design |
-| 2 | Security hardening | [security hardening](../stories/2026-10-18-security-hardening.md) | AC-68–AC-71 | Design |
-| 3 | Hospital scale | [hospital scale](../stories/2026-10-18-hospital-scale.md) | AC-72–AC-75 | Design |
-| 4 | Test suite upkeep | [test suite upkeep](../stories/2026-10-18-test-suite-upkeep.md) | AC-76–AC-78 | Design |
-| 5 | Slim refactor | [slim refactor](../stories/2026-10-18-slim-refactor.md) | AC-79–AC-83 | Design |
-| 6 | Small-change lane | [small-change lane](../stories/2026-10-18-small-change-lane.md) | AC-84–AC-86 | Design |
+| 1 | Data safety | [data safety](../stories/2026-10-18-data-safety.md) | AC-63–AC-67 | In progress ([plan](2026-10-18-improvements-plan-1-data-safety.md), VEIN-132–VEIN-139) |
+| 2 | Security hardening | [security hardening](../stories/2026-10-18-security-hardening.md) | AC-68–AC-71 | Approved |
+| 3 | Hospital scale | [hospital scale](../stories/2026-10-18-hospital-scale.md) | AC-72–AC-75 | Approved |
+| 4 | Test suite upkeep | [test suite upkeep](../stories/2026-10-18-test-suite-upkeep.md) | AC-76–AC-78 | Approved |
+| 5 | Slim refactor | [slim refactor](../stories/2026-10-18-slim-refactor.md) | AC-79–AC-83 | Approved |
+| 6 | Small-change lane | [small-change lane](../stories/2026-10-18-small-change-lane.md) | AC-84–AC-86 | Approved |
 
 Plan files are `docs/plans/2026-10-18-improvements-plan-<N>-<topic>.md`.
 
@@ -69,7 +69,7 @@ Plan files are `docs/plans/2026-10-18-improvements-plan-<N>-<topic>.md`.
   stories own AC-63 to AC-86. Test names carry these ids as M1's do.
 - Each plan's last ticket adds its story to CI's AC coverage step, so a
   regression in any story fails CI.
-- Plans 1 to 4 are designed against `main` at `bd1329d`. Plan 5 is re-checked
-  against the code when Plans 1 to 4 are done, before its first ticket.
+- Plans 1 to 4 are designed against `main` at `bd1329d`. Plans 5 and 6 are re-checked
+  against the code when the plans before them are done, before their first ticket.
 - One branch carries every plan of this roadmap; tickets never run in
   parallel.
