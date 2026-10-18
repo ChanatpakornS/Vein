@@ -14,6 +14,9 @@ import (
 func TestVEIN132TheCoverageStepReadsEveryDoneTicket(t *testing.T) {
 	script := coverageStepScript(t)
 	m1Done := vein132Ticket{"VEIN-001", vein132M1Story, "done", "AC-01"}
+	// Every story with a done ticket has its own line in the step, so a
+	// case that wants exit 0 needs data safety's done ticket passing too.
+	safeDone := vein132Ticket{"VEIN-133", vein132SafeStory, "done", "AC-63"}
 	put := func(t *testing.T, root, name, content string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(root, "docs/ticket", name), []byte(content), 0o644); err != nil {
@@ -24,6 +27,7 @@ func TestVEIN132TheCoverageStepReadsEveryDoneTicket(t *testing.T) {
 		name     string
 		ticket   string // a further ticket file, VEIN-150-odd.md
 		goPasses []string
+		safeDone bool // add a done data-safety ticket whose AC passes
 		code     int
 		want     []string
 		notWant  []string
@@ -58,15 +62,24 @@ func TestVEIN132TheCoverageStepReadsEveryDoneTicket(t *testing.T) {
 			name: "a --- in the body does not open front matter",
 			ticket: "# VEIN-150\n\n---\nid: VEIN-150\nstory: " + vein132M1Story + "\nacs: [AC-02]\n" +
 				"deferred: []\nstatus: done\n---\n",
-			goPasses: []string{"TestAC01Works"},
+			goPasses: []string{"TestAC01Works", "TestAC63Kept"},
+			safeDone: true,
 			code:     0,
-			want:     []string{"Scope: tickets VEIN-001 (1 ACs)", "Check: PASS"},
-			notWant:  []string{"VEIN-150 AC-02"},
+			want: []string{
+				"Scope: tickets VEIN-001 (1 ACs)",
+				"Scope: tickets VEIN-133 (1 ACs)",
+				"Check: PASS",
+			},
+			notWant: []string{"VEIN-150 AC-02", "Check: FAIL"},
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			root := vein132Repo(t, []vein132Ticket{m1Done}, tc.goPasses)
+			tickets := []vein132Ticket{m1Done}
+			if tc.safeDone {
+				tickets = append(tickets, safeDone)
+			}
+			root := vein132Repo(t, tickets, tc.goPasses)
 			put(t, root, "VEIN-150-odd.md", tc.ticket)
 			code, out := runCoverageStep(t, root, script)
 			if code != tc.code {
