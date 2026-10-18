@@ -19,6 +19,10 @@ type noticeBody struct {
 	// ShiftID is the shift a trade notice is about; absent once the shift
 	// is removed (AC-17).
 	ShiftID string `json:"shiftId,omitempty"`
+	// RosterChange is, for a listing cancelled because a Roster Manager
+	// changed or removed its shift, the shift as it was (AC-64); absent
+	// for every other notice.
+	RosterChange *noticeShiftBody `json:"rosterChange,omitempty"`
 	// Count is how many listings a digest names (AC-49); absent for other
 	// kinds.
 	Count int `json:"count,omitempty"`
@@ -31,6 +35,15 @@ type noticeRosterBody struct {
 	UnitID   string `json:"unitId"`
 	UnitName string `json:"unitName"`
 	Month    string `json:"month"`
+}
+
+// noticeShiftBody is a shift as a notice kept it: its local date,
+// YYYY-MM-DD, its shift type's code and label, and its unit's name.
+type noticeShiftBody struct {
+	Date     string `json:"date"`
+	Code     string `json:"code"`
+	Label    string `json:"label"`
+	UnitName string `json:"unitName"`
 }
 
 // noticesBody is notice.MaxListed of the caller's notices, unread first,
@@ -64,6 +77,9 @@ func listNotices(c *call) (int, any, error) {
 			// deleted while a roster names them (rosters_unit_fk).
 			u, _ := tree.Unit(n.UnitID)
 			nb.Roster = &noticeRosterBody{ID: n.RosterID, UnitID: n.UnitID, UnitName: u.Name, Month: n.Month}
+		}
+		if c := n.RosterChange; c != nil {
+			nb.RosterChange = &noticeShiftBody{Date: c.Date, Code: c.Code, Label: c.Label, UnitName: c.Unit}
 		}
 		b.Notices = append(b.Notices, nb)
 	}

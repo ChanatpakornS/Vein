@@ -44,3 +44,26 @@ func TestAC47EveryKindLINECarriesHasWords(t *testing.T) {
 		}
 	})
 }
+
+// AC-64: a listing a roster change cancelled names the shift as it was,
+// its date and shift type, and says the roster changed; a removed shift's
+// message has no link, a changed one's leads to it.
+func TestAC64ARosterChangeSaysSo(t *testing.T) {
+	was := &notice.Shift{Date: "2026-11-12", Code: "ช", Label: "Morning", Unit: "Ward 5A"}
+	for _, c := range []struct {
+		name, lang, shiftID, want string
+	}{
+		{"a removed shift, in Thai", "th", "", "ตารางเวรมีการเปลี่ยนแปลง จึงยกเลิกการประกาศเวร ช 12 พ.ย. 2569 Ward 5A (Morning)"},
+		{"a removed shift, in English", "en", "", "The roster changed, so the listing of ช 12 Nov 2026 Ward 5A (Morning) was cancelled."},
+		{"a changed shift leads to it", "en", "s1",
+			"The roster changed, so the listing of ช 12 Nov 2026 Ward 5A (Morning) was cancelled.\nhttps://h.vein.test/shifts/detail?id=s1"},
+	} {
+		t.Run("AC-64/"+c.name, func(t *testing.T) {
+			text, ok := messageText(notice.KindTradeCancelled, c.lang, about{ShiftID: c.shiftID, RosterChange: was},
+				"https://h.vein.test")
+			if !ok || text != c.want {
+				t.Errorf("text = %q, %v; want %q", text, ok, c.want)
+			}
+		})
+	}
+}

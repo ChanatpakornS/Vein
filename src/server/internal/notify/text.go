@@ -15,6 +15,9 @@ type about struct {
 	ShiftID string
 	// Shift names the shift: its code, date and unit, as Label gives it.
 	Shift string
+	// RosterChange is the shift as it was when a Roster Manager's change
+	// or removal of it cancelled its listing (AC-64); nil otherwise.
+	RosterChange *notice.Shift
 	// UnitID, UnitName and Month, YYYY-MM, are a roster notice's.
 	UnitID, UnitName, Month string
 	// Reason is why the reader's request was rejected; empty for anyone
@@ -78,6 +81,13 @@ var (
 	digestWords = map[string]string{"th": "เวรว่างใหม่ที่คุณรับได้ %d เวร", "en": "%d new open shifts you can book"}
 	moreWords   = map[string]string{"th": "และอีก %d เวร", "en": "and %d more"}
 	shiftGone   = map[string]string{"th": "เวรที่ถูกลบแล้ว", "en": "a removed shift"}
+	// rosterChangedWords are a cancellation's words when the roster
+	// changed (AC-64): %[1]s is the shift as it was, as label names it,
+	// and %[2]s its shift type's label.
+	rosterChangedWords = map[string]string{
+		"th": "ตารางเวรมีการเปลี่ยนแปลง จึงยกเลิกการประกาศเวร %[1]s (%[2]s)",
+		"en": "The roster changed, so the listing of %[1]s (%[2]s) was cancelled.",
+	}
 )
 
 // messageText returns the message of a notice of kind k about a, in lang, th or
@@ -100,6 +110,15 @@ func messageText(k notice.Kind, lang string, a about, appURL string) (string, bo
 	w, ok := words[lang][k]
 	if !ok {
 		return "", false
+	}
+	if k == notice.KindTradeCancelled && a.RosterChange != nil {
+		c := a.RosterChange
+		text := fmt.Sprintf(rosterChangedWords[lang], label(shiftParts{Code: c.Code, Date: c.Date, Unit: c.Unit}, lang), c.Label)
+		if a.ShiftID == "" {
+			// The shift was removed: there is no vein detail to lead to.
+			return text, true
+		}
+		return text + "\n" + veinLink(appURL, a.ShiftID), true
 	}
 	if a.ShiftID == "" {
 		// The shift was removed (AC-17); the message still says what happened.

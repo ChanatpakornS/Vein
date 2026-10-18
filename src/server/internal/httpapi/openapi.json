@@ -2003,6 +2003,17 @@
             }
           },
           "shiftId": { "type": "string", "format": "uuid", "description": "The shift a trade notice is about; absent once the shift is removed" },
+          "rosterChange": {
+            "type": "object",
+            "description": "For a trade.cancelled notice whose listing a Roster Manager's change or removal of the shift cancelled, the shift as it was (AC-64); absent for every other notice",
+            "required": ["date", "code", "label", "unitName"],
+            "properties": {
+              "date": { "type": "string", "format": "date" },
+              "code": { "type": "string" },
+              "label": { "type": "string" },
+              "unitName": { "type": "string" }
+            }
+          },
           "count": { "type": "integer", "minimum": 1, "description": "How many listings a digest names (AC-49); absent for other kinds" }
         }
       },

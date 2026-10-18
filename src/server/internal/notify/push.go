@@ -313,6 +313,7 @@ func messages(ctx context.Context, tx pgx.Tx, ids []string, lang, appURL string)
 	jobs := make([]job, 0, len(read))
 	for _, r := range read {
 		r.a.Shift = label(r.shift, lang)
+		r.a.RosterChange = notice.RosterChangeOf(r.kind, r.payload)
 		if r.kind == notice.KindDigest {
 			if r.a.Digest, r.a.Total, err = digestShifts(ctx, tx, r.payload, lang); err != nil {
 				return nil, err

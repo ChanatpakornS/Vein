@@ -1796,6 +1796,14 @@ export interface components {
        * @description The shift a trade notice is about; absent once the shift is removed
        */
       shiftId?: string;
+      /** @description For a trade.cancelled notice whose listing a Roster Manager's change or removal of the shift cancelled, the shift as it was (AC-64); absent for every other notice */
+      rosterChange?: {
+        /** Format: date */
+        date: string;
+        code: string;
+        label: string;
+        unitName: string;
+      };
       /** @description How many listings a digest names (AC-49); absent for other kinds */
       count?: number;
     };

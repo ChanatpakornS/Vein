@@ -294,8 +294,9 @@ func Cancel(ctx context.Context, tx pgx.Tx, holderID, listingID string, now time
 
 // closeListing moves listing l, of shift s, to the state event e leads
 // to, cancelled or expired; declines its live requests with declineReason;
-// tells everyone involved but the actor and leftOut; and records listing.<state> as
-// actor did it, with declineReason. A listing no longer active, or no
+// tells everyone involved but the actor and leftOut, that the roster
+// changed when declineReason is DeclinedShiftChanged (AC-64); and records
+// listing.<state> as actor did it, with declineReason. A listing no longer active, or no
 // longer in the state l was read in, returns ErrAlreadyDecided and changes
 // nothing, so a caller that read l without lock cannot undo what another
 // action did since (AC-52). Requests are declined only with a reason: an
@@ -339,7 +340,15 @@ func closeListing(ctx context.Context, tx pgx.Tx, actor audit.Actor, l Listing, 
 	for _, id := range leftOut {
 		involved = without(involved, id)
 	}
-	if _, err := notice.About(ctx, tx, kind, s.ID, involved); err != nil {
+	if kind == notice.KindTradeCancelled && declineReason == DeclinedShiftChanged {
+		// A Roster Manager changed or removed the shift (AC-17): the
+		// notice says the roster changed and keeps the shift as it is now,
+		// before the change, or the removal, that follows (AC-64).
+		_, err = notice.RosterChanged(ctx, tx, s.ID, involved)
+	} else {
+		_, err = notice.About(ctx, tx, kind, s.ID, involved)
+	}
+	if err != nil {
 		return Listing{}, err
 	}
 	err = record(ctx, tx, actor, "listing."+string(to), s, map[string]string{"listingId": l.ID, "state": string(before)},

@@ -123,11 +123,25 @@ type Notice struct {
 	// ShiftID is the shift a notice about a trade is about; empty once the
 	// shift is deleted.
 	ShiftID string
+	// RosterChange is, for a listing that a Roster Manager's change or
+	// removal of its shift cancelled, the shift as it was then (AC-64);
+	// nil for every other notice.
+	RosterChange *Shift
 	// Count is how many listings a digest names; 0 for other kinds.
 	Count     int
 	CreatedAt time.Time
 	// ReadAt is when the person read the notice; zero while it is unread.
 	ReadAt time.Time
+}
+
+// Shift is a shift as a notice keeps it, for when the shift has changed or
+// is gone: its date, YYYY-MM-DD, its shift type's code and label, and its
+// unit's name.
+type Shift struct {
+	Date  string `json:"date"`
+	Code  string `json:"code"`
+	Label string `json:"label"`
+	Unit  string `json:"unit"`
 }
 
 // MaxListed is the most notices List returns, and the most MarkRead's
@@ -179,6 +193,72 @@ func About(ctx context.Context, tx pgx.Tx, kind Kind, shiftID string, personIDs 
 		return 0, fmt.Errorf("notify %s: %w", kind, err)
 	}
 	return int(tag.RowsAffected()), nil
+}
+
+// CauseRosterChanged is the cause a trade.cancelled notice's payload names
+// when a Roster Manager's change or removal of the shift cancelled the
+// listing (migration 0024).
+const CauseRosterChanged = "roster_changed"
+
+// RosterChanged tells each active person of personIDs, once, that the
+// listing of shift shiftID was cancelled because a Roster Manager changed
+// or removed the shift (AC-64), and returns how many it told. The notice
+// is a trade.cancelled one that keeps the shift as it is now, since the
+// change that follows, or the removal, would otherwise leave it naming a
+// different shift, or none. A shift or person that is not the
+// organisation's tells no one; an ID that is not a UUID returns an error
+// wrapping db.ErrNotFound.
+func RosterChanged(ctx context.Context, tx pgx.Tx, shiftID string, personIDs []string) (int, error) {
+	if err := db.CheckID(shiftID); err != nil {
+		return 0, fmt.Errorf("notify roster changed: %w", err)
+	}
+	for _, id := range personIDs {
+		if err := db.CheckID(id); err != nil {
+			return 0, fmt.Errorf("notify roster changed: person: %w", err)
+		}
+	}
+	if len(personIDs) == 0 {
+		return 0, nil
+	}
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO notifications (person_id, kind, shift_id, payload, push_state)
+		SELECT p.id, $2, s.id,
+		       jsonb_build_object('cause', $5::text, 'date', s.shift_date::text, 'code', t.code, 'label', t.label,
+		                          'unit', u.name),
+		       $4
+		FROM persons p
+		JOIN shifts s ON s.org_id = p.org_id AND s.id = $1
+		JOIN shift_types t ON t.org_id = s.org_id AND t.id = s.shift_type_id
+		JOIN units u ON u.org_id = s.org_id AND u.id = s.unit_id
+		WHERE p.id = ANY ($3::uuid[]) AND p.active`,
+		shiftID, string(KindTradeCancelled), personIDs, pushState(KindTradeCancelled), CauseRosterChanged)
+	if err != nil {
+		return 0, fmt.Errorf("notify roster changed: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+// rosterChangePayload is a trade.cancelled notice's payload (migration
+// 0024).
+type rosterChangePayload struct {
+	Cause string `json:"cause"`
+	Shift
+}
+
+// RosterChangeOf returns the shift a trade.cancelled notice's payload
+// keeps, or nil for a notice of another kind, or with no payload. A
+// payload that does not read as a roster change, which only a hand-written
+// row can have (migration 0024), also returns nil, so that the notice
+// reads as a plain cancellation rather than hide every other notice.
+func RosterChangeOf(kind Kind, payload []byte) *Shift {
+	if kind != KindTradeCancelled || len(payload) == 0 {
+		return nil
+	}
+	var p rosterChangePayload
+	if json.Unmarshal(payload, &p) != nil || p.Cause != CauseRosterChanged {
+		return nil
+	}
+	return &p.Shift
 }
 
 // MaxDigested is the most listings one digest names; Digest counts the
@@ -270,7 +350,7 @@ func List(ctx context.Context, tx pgx.Tx, personID string) (list []Notice, unrea
 	rows, err := tx.Query(ctx, `
 		SELECT n.id::text, n.kind, coalesce(n.roster_id::text, ''), coalesce(r.unit_id::text, ''),
 		       coalesce(to_char(r.month, 'YYYY-MM'), ''), coalesce(n.shift_id::text, ''),
-		       coalesce((n.payload->>'total')::int, 0), n.created_at, n.read_at
+		       coalesce((n.payload->>'total')::int, 0), n.payload, n.created_at, n.read_at
 		FROM notifications n
 		LEFT JOIN rosters r ON r.org_id = n.org_id AND r.id = n.roster_id
 		WHERE n.person_id = $1
@@ -281,12 +361,17 @@ func List(ctx context.Context, tx pgx.Tx, personID string) (list []Notice, unrea
 	}
 	list, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Notice, error) {
 		var n Notice
+		var payload []byte
 		var read *time.Time
-		err := row.Scan(&n.ID, &n.Kind, &n.RosterID, &n.UnitID, &n.Month, &n.ShiftID, &n.Count, &n.CreatedAt, &read)
+		if err := row.Scan(&n.ID, &n.Kind, &n.RosterID, &n.UnitID, &n.Month, &n.ShiftID, &n.Count, &payload,
+			&n.CreatedAt, &read); err != nil {
+			return n, err
+		}
 		if read != nil {
 			n.ReadAt = *read
 		}
-		return n, err
+		n.RosterChange = RosterChangeOf(n.Kind, payload)
+		return n, nil
 	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("list notices: %w", err)
