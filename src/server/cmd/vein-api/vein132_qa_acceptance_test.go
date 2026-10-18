@@ -208,3 +208,101 @@ func TestVEIN132QATheCoverageStepChecksEachStoryOnItsOwnTickets(t *testing.T) {
 		}
 	})
 }
+
+// VEIN-132 round 2: no done ticket goes unchecked without a word. A ticket
+// that cannot be read stops the step, a done ticket whose story is not
+// literally a docs/stories file fails naming it, a body that looks like
+// front matter is ignored, and a done ticket's quoted, \r-ended and
+// commented values reach its own story's line.
+func TestVEIN132QARound2NoDoneTicketIsDroppedSilently(t *testing.T) {
+	script := coverageStepScript(t)
+	m1Done := []vein132Ticket{{"VEIN-001", vein132M1Story, "done", "AC-01"}}
+	put := func(t *testing.T, root, name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, "docs/ticket", name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("one unreadable ticket among readable ones stops the step", func(t *testing.T) {
+		root := vein132Repo(t, m1Done, []string{"TestAC01Works"})
+		if err := os.Symlink(filepath.Join(root, "nowhere.md"), filepath.Join(root, "docs/ticket/VEIN-150-lost.md")); err != nil {
+			t.Fatal(err)
+		}
+		code, out := runCoverageStep(t, root, script)
+		if code != 1 {
+			t.Fatalf("VEIN-132/exit %d, want 1; output:\n%s", code, out)
+		}
+		if !strings.Contains(out, "::error::cannot read the tickets in docs/ticket") {
+			t.Errorf("VEIN-132/no read error:\n%s", out)
+		}
+		if strings.Contains(out, "Check: PASS") {
+			t.Errorf("VEIN-132/coverage was checked without every ticket:\n%s", out)
+		}
+	})
+
+	for _, story := range []string{"./" + vein132SafeStory, "docs/plans/scratch.md", "docs/stories"} {
+		t.Run("a done ticket of story "+story+" fails naming the ticket", func(t *testing.T) {
+			root := vein132Repo(t, m1Done, []string{"TestAC01Works"})
+			if err := os.MkdirAll(filepath.Join(root, "docs/plans"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			put(t, root, "../plans/scratch.md", "# plan\n")
+			put(t, root, "VEIN-150-odd.md", "---\nid: VEIN-150\nstory: "+story+"\nacs: []\ndeferred: []\nstatus: done\n---\n")
+			code, out := runCoverageStep(t, root, script)
+			if code != 1 {
+				t.Fatalf("VEIN-132/exit %d, want 1; output:\n%s", code, out)
+			}
+			if !strings.Contains(out, "::error::VEIN-150 is done but its story "+story+" is no file in docs/stories") {
+				t.Errorf("VEIN-132/no error naming VEIN-150:\n%s", out)
+			}
+			if !strings.Contains(out, "Scope: tickets VEIN-001 (1 ACs)") || !strings.Contains(out, "Check: PASS") {
+				t.Errorf("VEIN-132/M1 was not still checked on its own:\n%s", out)
+			}
+		})
+	}
+
+	t.Run("front matter-like text in a todo ticket's body is ignored", func(t *testing.T) {
+		root := vein132Repo(t, m1Done, []string{"TestAC01Works"})
+		put(t, root, "VEIN-150-odd.md", "---\nid: VEIN-150\nstory: "+vein132M1Story+"\nacs: [AC-02]\nstatus: todo\n---\n\n"+
+			"---\nid: VEIN-150\nstory: docs/stories/gone.md\nstatus: done\n---\n")
+		code, out := runCoverageStep(t, root, script)
+		if code != 0 {
+			t.Fatalf("VEIN-132/exit %d, want 0; output:\n%s", code, out)
+		}
+		if strings.Contains(out, "VEIN-150") {
+			t.Errorf("VEIN-132/the todo ticket's body was read as front matter:\n%s", out)
+		}
+	})
+
+	withSafety := strings.Replace(script, "exit \"$status\"\n",
+		"coverage done "+vein132SafeStory+" || status=1\nexit \"$status\"\n", 1)
+
+	t.Run("a done ticket's odd values reach its own story's line", func(t *testing.T) {
+		root := vein132Repo(t, m1Done, []string{"TestAC01Works", "TestAC63Kept"})
+		put(t, root, "VEIN-133-odd.md", "---\r\nid: 'VEIN-133'\r\nstory: \""+vein132SafeStory+"\"\r\n"+
+			"acs: [AC-63]\r\ndeferred: []\r\nstatus: done # finished\r\n---\r\n")
+		code, out := runCoverageStep(t, root, withSafety)
+		if code != 0 {
+			t.Fatalf("VEIN-132/exit %d, want 0; output:\n%s", code, out)
+		}
+		if !strings.Contains(out, "Scope: tickets VEIN-001 (1 ACs)") || !strings.Contains(out, "Scope: tickets VEIN-133 (1 ACs)") {
+			t.Errorf("VEIN-132/each story was not checked on its own done ticket:\n%s", out)
+		}
+	})
+
+	// ac_coverage.py keeps a "# comment" in a value (the ticket's Not
+	// done), so such a ticket must fail the step, never pass unchecked.
+	t.Run("a done ticket's commented id fails the step, not silently", func(t *testing.T) {
+		root := vein132Repo(t, m1Done, []string{"TestAC01Works", "TestAC63Kept"})
+		put(t, root, "VEIN-133-odd.md", "---\nid: VEIN-133 # data safety\nstory: "+vein132SafeStory+"\n"+
+			"acs: [AC-63]\ndeferred: []\nstatus: done\n---\n")
+		code, out := runCoverageStep(t, root, withSafety)
+		if code != 1 {
+			t.Fatalf("VEIN-132/exit %d, want 1; output:\n%s", code, out)
+		}
+		if !strings.Contains(out, "VEIN-133") {
+			t.Errorf("VEIN-132/the failure does not name VEIN-133:\n%s", out)
+		}
+	})
+}
