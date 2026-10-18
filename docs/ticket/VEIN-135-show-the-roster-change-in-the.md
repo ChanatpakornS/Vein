@@ -43,4 +43,16 @@ The home screen's notices say the roster changed when a roster change cancels a 
 
 ## QA
 
+### Round 1 — 2026-10-18 (qa-tester): PASS
+
+No tests added: the developer's 3 tests in `RosterChangeNotice.test.tsx` prove the English and Thai wording, the Buddhist-era year, the missing link for a removed shift, the kept link for a changed one, and the unchanged wording for a holder's own cancellation.
+
+**Suites:** web lint, typecheck, format:check, check:api exit 0; vitest 1581 of 1581 pass; `go vet` and `go test -race -count=1 ./...` exit 0, 0 skips.
+
+**Coverage check:** `ac_coverage.py --story docs/stories/2026-10-18-data-safety.md --ticket VEIN-135 --check` → Check: PASS. AC-64 56 tests pass. `Summary: pass 1 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0`.
+
+**Blocking:** none. **Regressions:** none.
+
+**Notes:** React escapes the unit and label text; a `rosterChange` with an invalid date falls back to "A listing was cancelled."
+
 ## Feedback
