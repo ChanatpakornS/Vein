@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 3)
 acs: [AC-64]
 deferred: [AC-64]
 depends_on: [VEIN-133]
-status: todo
+status: dev
 ---
 
 # VEIN-134 — Say the roster changed in a cancellation notice
