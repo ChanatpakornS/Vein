@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 5)
 acs: [AC-65]
 deferred: []
 depends_on: [VEIN-134]
-status: dev
+status: qa
 ---
 
 # VEIN-136 — Clear every reason an erased person wrote
@@ -29,6 +29,18 @@ After an erasure, every free-text reason the person wrote reads "(erased)": list
 - Full steps and verified code: the plan, Task 5.
 
 ## Implementation
+
+### Round 1 — 2026-10-18 (developer)
+
+**Commit:** `124f665` VEIN-136 feat(pdpa): turn every reason an erased person wrote into (erased). Base `4eddad4`.
+
+After an erasure every reason the person wrote reads "(erased)": listings, rejected requests they decided, trade decisions, and the reasons in the audit log (released, rejected, approved, reassigned). The audit log still refuses every other change.
+
+**Files:** migration `0025_erase_audit_reasons.sql` (lets `audit_events_append_only` pass one narrow change; adds `erase_audit_reasons(uuid)`, `VOLATILE SECURITY DEFINER`; pin matches the plan), `migration_pins_test.go`, `db_test.go` (definer `writes` entry), `tenant_guard_test.go` (3 AC-65 cases), `pdpa/pdpa.go`, `pdpa/pdpa_test.go` (AC-61 now expects "(erased)"), `pdpa/erase_reasons_test.go`, `httpapi/erase_reasons_test.go`, `src/server/README.md`, `src/deploy/README.md`, `.claude/skills/sql-standards/SKILL.md` (named by the plan).
+
+**Checks:** red first for the expected reasons; `gofmt`, `go vet`, `go test -race -count=1 ./...` exit 0.
+
+**ACs:** AC-65; AC-61 still passes. **Deviations:** the READMEs' and skill file's hunks were applied by hand because their context had drifted; wording matches the plan. People erased before this change are not cleaned up, as decided.
 
 ## QA
 
