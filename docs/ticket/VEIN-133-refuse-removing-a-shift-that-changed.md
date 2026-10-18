@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 2)
 acs: [AC-63]
 deferred: []
 depends_on: [VEIN-132]
-status: qa
+status: done
 ---
 
 # VEIN-133 — Refuse removing a shift that changed hands
@@ -73,6 +73,19 @@ Removing a shift that changed hands through an approved trade or a reassignment 
 - **Note:** the preview gives no warning before that refusal.
 
 ## Feedback
+
+### Round 2 — 2026-10-18
+
+Reviewed: `5dfc66f` (code-improver) and QA round 2 (PASS).
+
+**Blocking:** none.
+
+**Non-blocking (for the story review):**
+1. `roster.Shifts` repeats the 12-column scan that `scanShift` does; a shared scan helper would keep them in step.
+2. A shift kept because it changed hands shows `"traded": false` in the import conflicts list. Setting it from `Traded || ChangedHands` would change what the field means in the API, so it is left for the small-change lane.
+3. The comment on the `ChangedHands` read names migration 0023; it could name the rule instead.
+
+Result: done in round 2. AC-63 pass.
 
 ### Round 1 — 2026-10-18
 
