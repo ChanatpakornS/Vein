@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 2)
 acs: [AC-63]
 deferred: []
 depends_on: [VEIN-132]
-status: qa
+status: dev
 ---
 
 # VEIN-133 — Refuse removing a shift that changed hands
@@ -40,4 +40,24 @@ Removing a shift that changed hands through an approved trade or a reassignment 
 
 ## QA
 
+### Round 1 — PASS
+
+- **Commands:** `go vet` exit 0; `go test -race -count=1 -cover -json ./...` 9,276 pass, 0 skip, 0 fail; `pnpm format:check`, `lint`, `typecheck`, `check:api` exit 0, `pnpm test` 1,578 pass; `ac_coverage.py --story docs/stories/2026-10-18-data-safety.md --run --ticket VEIN-133 --check` exit 0.
+- **Tests added:** commit `22b24e2`: `internal/db/testdata/migration0023_cases.sql` (29 cases, the sql-tester's list plus A11 another organisation and C1b a holder change that cleared `traded_at`), `internal/db/migration0023_qa_acceptance_test.go`, `internal/httpapi/traded_shift_import_qa_acceptance_test.go` (3 import tests).
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-63 | `TestAC63Migration0023Cases/AC-63/0023 case 1–29` | pass |
+| AC-63 | `TestAC63AShiftTakenInATradeIsNotRemoved/*`, `TestAC63AReassignedShiftIsNotRemoved`, `TestAC63AShiftThatNeverChangedHandsIsRemoved/*` | pass |
+| AC-63 | `TestAC63AnImportDroppingATradedShiftWhoseHolderChangedIsRefused/*`, `…AReassignedShiftWhoseHolderChanged…/*`, `TestAC63AnImportKeepsAShiftStillMarkedTraded/*` | pass |
+
+- **Import probe:** a traded shift whose holder a manager later changed (so `traded_at` is cleared) is previewed as a plain removal; the apply answers 409 `shift_traded` and nothing changes (revision, shifts, decision, trade counts, audit and notification counts), so `trade.ShiftsChanged`'s effects roll back. A shift still marked traded is listed as a conflict and kept.
+- **Note:** the preview gives no warning before that refusal.
+
 ## Feedback
+
+### Round 1 — 2026-10-18
+
+- **Blocking (code-improver finding 1, QA's note):** the import's `Protected()` uses `traded_at`, the trigger uses `trade_decisions`. A shift traded then re-held by a manager previews as a removal and the whole apply fails with 409 and no shift named. Make the shift read report whether an approved or reassigned decision exists, so `Protected()` agrees with migration 0023 and the preview lists the shift as a conflict; keep `ErrTraded` → 409 `shift_traded` as the backstop and say so in `importRoster`'s OpenAPI 409.
+- **Resolved by QA:** code-improver finding 2 (rollback of `ShiftsChanged` on a refusal, and the import's 409) is proven by QA's import tests.
+
