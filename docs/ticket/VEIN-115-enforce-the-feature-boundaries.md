@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-15-refactor-hexagonal-and-feature-folders.md (Task 2)
 acs: []
 deferred: []
 depends_on: [VEIN-114]
-status: dev
+status: qa
 ---
 
 # VEIN-115 — Enforce the feature boundaries
@@ -57,6 +57,15 @@ None — enabler for VEIN-131. A structure refactor: no AC changes status; every
 - **Plan deviations:** refusals are mutually exclusive, in order: a `..` path is refused for that alone, then a path not in normal form, and only a normal path is checked against the folders (before, `@/features/shifts/../home/api` drew two errors), so `@/features/shifts/./api`, `@/features/shifts/` and `@/components/ui/./Loading` now get the normal-form message; a leading or trailing `/` counts as an empty segment (Vitest resolves `/src/features/…`); new message "Write the path in normal form, with no '//', no '/' at either end and no '.' segment after the first, so the folder boundaries can be checked."; `group` is gone (the schema takes `group` or `regex`, not both), and on every normal path with no `..` the old groups and the new regexes agree exactly (1.1 M generated paths); the regexes write `\/`, which esquery 1.7.0 accepts; identifier matching (`vi`/`vitest`, helper names) stays case-sensitive, only paths take `i`.
 - **Feedback addressed:** (1) a `notNormal` refusal in every block and both rules, one error each, in all 19 forms. (2) `{ regex, message }` passed straight to `patterns`; `dynamicSelector` builds `/${regex}/iu`, the source and flags `no-restricted-imports` compiles; `vi.mock('@/features/Shifts/api')` refused. (3) a feature folder name outside `^[a-z][a-z0-9-]*$` throws at config load (by hand: `Bad_Name`, `9lives` exit 2; `zeta-2` lints). (4) `viCall` matches `vi` or `vitest`. (5) each case asserts `<ruleId>:<severity> <refusal>`, a null `ruleId` fails, each refused case pins its message prefix, negatives `./a..b` and `server.mock` added. (6) "see every crossing" and "every place a file names a module" gone; config and README list what is read and what is not (`import.meta.glob`, `import.meta.resolve`, `vi['mock']`, a renamed `vi`, `declare module`, `${…}` templates, each checked to give no boundary message); the `routes.ts` row matches its header; the `src/test` row lists `boundaries.forms.qa.test.ts`; the esquery note; at `...boundaries`, a later block setting either rule with options replaces these (a severity alone keeps them). (7) `dynamicSelector`, `regexp`, `viCall`, `literalAt`, `templateAt`.
 - **Not done:** no automated test for the folder-name guard (the config reads the real `src/features` at load; checked by hand); a query suffix on a bare feature path (`vi.mock('@/features/shifts?x')`) is not refused (`tsc` cannot resolve it); `no-restricted-imports` trims a path before testing and the selectors do not (such paths do not resolve).
+
+### Round 4 (bounded)
+
+- **Commits:** `81c34a8` VEIN-115 fix: the folder boundaries bind every module file kind, and ESLint lints .cts and .jsx
+- **Files:** `src/web/eslint.config.mjs`, `src/web/README.md`; QA's test files unchanged.
+- **Checks:** QA's `boundaries.extensions.qa.test.ts` 26 failed before, 30 passed after; `pnpm format:check`, `lint`, `typecheck`, `check:api` exit 0; `pnpm test:json` 79 files, 1,190 passed; `pnpm build` 25 pages; `pnpm test:e2e` 46 passed; planted `.cts` and `.jsx` re-exports of another feature each gave one error (removed). No Go file changed.
+- **Plan deviations:** every `boundary()` block uses `**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}`; two parser blocks so `.cts` (typescript-eslint parser without type information) and `.jsx` (espree with JSX) parse.
+- **Feedback addressed:** the round 3 blocker; `globalThis.vi.mock` listed as not read; README says all eight kinds are checked.
+- **Not done:** `.cts`/`.jsx` get only the boundary rules, and `.js`/`.cjs` keep ESLint's default rule set (out of scope).
 
 ## QA
 
