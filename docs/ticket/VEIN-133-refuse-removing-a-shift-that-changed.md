@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 2)
 acs: [AC-63]
 deferred: []
 depends_on: [VEIN-132]
-status: dev
+status: qa
 ---
 
 # VEIN-133 — Refuse removing a shift that changed hands
@@ -38,7 +38,25 @@ Removing a shift that changed hands through an approved trade or a reassignment 
 - **Plan deviations:** none.
 - **Not done:** none.
 
+### Round 2
+
+- **QA tests updated to the new rule:** `4d89203` (by QA, per the round 1 feedback)
+- **Commits:** `5dfc66f` VEIN-133 fix: import lists a shift that changed hands as a conflict
+- **Files:** `internal/roster/store.go` (`Shift.ChangedHands`, filled by `roster.Shifts` from approved or reassigned decisions, the trigger's test), `internal/roster/import.go` (`Protected()`), `internal/roster/import_test.go`, `internal/httpapi/traded_shift_test.go`, `internal/httpapi/openapi.json` (`importRoster`: listed as a conflict; a decision between preview and apply answers 409 `roster_stale`; `shift_traded` only if read and trigger disagree), `src/web/src/lib/api/schema.ts` (generated)
+- **Checks:** new tests red before (removal previewed, apply 409), green after; gofmt clean, vet exit 0, `go test -race -count=1 ./...` exit 0; `pnpm format:check`, `lint`, `typecheck`, `check:api` exit 0, `pnpm test` 1,578.
+- **Plan deviations:** the design note's "an import that would delete a traded shift is refused whole" no longer holds: it is kept as a conflict.
+- **Not done:** follow-up: such a kept shift shows `"traded": false` in the conflicts list, so the web cannot say why it was kept.
+
 ## QA
+
+### Round 2 — PASS
+
+- **Commands:** `go vet` exit 0; `go test -race -count=1 -cover ./internal/httpapi/ ./internal/roster/` exit 0 with the fix; `ac_coverage.py` for VEIN-133 exit 0. (The developer's commit then ran the whole module and the web checks green.)
+- **Tests added:** commit `4d89203`: `TestAC63AnImportDroppingATradedShiftWhoseHolderChangedKeepsIt`, `TestAC63AnImportDroppingAReassignedShiftWhoseHolderChangedKeepsIt` (replacing the two `…IsRefused` tests), `TestAC63AnImportApplyAfterADecisionRecordedSincePreviewIsRefused` (409 `roster_stale`, nothing changed; `roster.Remove` returns `ErrTraded` as the backstop). All three fail without the fix.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-63 | the three above, `TestAC63AnImportKeepsAShiftStillMarkedTraded/*`, `TestAC63AnImportListsAShiftThatChangedHandsAsAConflict/*`, `TestAC63PlanImportKeepsAShiftThatChangedHands`, the round 1 removal tests | pass |
 
 ### Round 1 — PASS
 
