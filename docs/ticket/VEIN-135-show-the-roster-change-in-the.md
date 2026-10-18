@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 4)
 acs: [AC-64]
 deferred: []
 depends_on: [VEIN-134]
-status: todo
+status: dev
 ---
 
 # VEIN-135 — Show the roster change in the app's notices
