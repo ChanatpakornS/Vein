@@ -26,7 +26,8 @@ import tseslint from 'typescript-eslint';
 // What is not read: a path built at run time, from a variable or from a
 // template with a ${…} such as import(`@/features/${name}/api`);
 // import.meta.glob and import.meta.resolve; a helper called as vi['mock'],
-// or on vi or vitest under another name; and declare module '…'.
+// as globalThis.vi.mock, or on vi or vitest under another name; and
+// declare module '…'.
 const features = readdirSync(new URL('src/features', import.meta.url), { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .map((entry) => entry.name);
@@ -111,6 +112,11 @@ function dynamicSelector(regex) {
   ].join(', ');
 }
 
+// moduleFiles are the kinds of module file Vite, tsc and Node load, each
+// bound by the boundaries in a checked folder. ESLint lints .js, .mjs and
+// .cjs by default, and the blocks below add .cts and .jsx.
+const moduleFiles = '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}';
+
 // boundary refuses, as errors, each of refusals in files.
 const boundary = (files, refusals) => ({
   files,
@@ -126,7 +132,7 @@ const boundary = (files, refusals) => ({
 const boundaries = [
   ...features.map((name) =>
     boundary(
-      [`src/features/${name}/**/*.{ts,tsx}`],
+      [`src/features/${name}/${moduleFiles}`],
       [
         leavesFolder,
         notNormal,
@@ -138,7 +144,7 @@ const boundaries = [
     ),
   ),
   boundary(
-    ['src/components/ui/**/*.{ts,tsx}', 'src/test/**/*.{ts,tsx}'],
+    [`src/components/ui/${moduleFiles}`, `src/test/${moduleFiles}`],
     [
       leavesFolder,
       notNormal,
@@ -149,7 +155,7 @@ const boundaries = [
     ],
   ),
   boundary(
-    ['src/lib/**/*.{ts,tsx}'],
+    [`src/lib/${moduleFiles}`],
     [
       leavesFolder,
       notNormal,
@@ -185,6 +191,16 @@ export default defineConfig(
       globals: globals.browser,
       parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
     },
+  },
+  // ESLint lints .cts and .jsx only when a block names them; these parse
+  // them, so the boundaries can read them.
+  {
+    files: ['**/*.cts'],
+    languageOptions: { parser: tseslint.parser },
+  },
+  {
+    files: ['**/*.jsx'],
+    languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
   },
   // Last: a later block that sets no-restricted-imports or
   // no-restricted-syntax for these files replaces these options, or, with a
