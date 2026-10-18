@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 1)
 acs: []
 deferred: []
 depends_on: []
-status: dev
+status: qa
 ---
 
 # VEIN-132 — Check AC coverage per story in CI
@@ -35,6 +35,15 @@ None — enabler for VEIN-133 to VEIN-139.
 - **Checks:** `TestVEIN069…` red before the `ci.yml` change (missing `ac_coverage.py --story "$story"` and `coverage done … || status=1`), green after; gofmt clean, `go vet` exit 0; `go test -race -count=1 ./...` on PostgreSQL 17 exit 0; `ci.yml` parses as YAML; the new ticket selection picks M1's same 115 done tickets, and a done VEIN-132 only for the data-safety story; `ac_coverage.py` accepts M1's 115 ids.
 - **Plan deviations:** none; the three Task 1 diffs applied as written.
 - **Not done:** none. The GitHub Actions run itself is unverified, as the plan says.
+
+### Round 2
+
+- **Commits:** `fbe864f` VEIN-132 fix: read every done ticket's front matter and fail loudly on one of no story
+- **Files:** `.github/workflows/ci.yml`, `src/deploy/README.md`, `src/server/cmd/vein-api/vein069_qa_acceptance_test.go`, `src/server/cmd/vein-api/vein132_coverage_step_test.go` (new)
+- **Checks:** `TestVEIN132TheCoverageStepReadsEveryDoneTicket` (5 subtests) fails on the round 1 step for each expected reason, passes after; QA's 6 subtests and `TestVEIN069*` pass; mutating `ci.yml` with a missing story and a malformed call fails the VEIN-069 shape check; the real step on the repository selects the same 115 M1 tickets; gofmt clean, vet exit 0; `go test -race -count=1 ./...` exit 0.
+- **Plan deviations:** tickets are read once at the top of the step into `finished` (id and story of each done ticket); POSIX awk only.
+- **Feedback addressed:** values lose quotes, `\r` and `# comment`, and a done ticket naming no story file fails the step with `::error::<id> is done but its story … is no file in docs/stories`; front matter opens only at line 1; a read failure is reported as such; VEIN-069 checks the call shape and that each named story exists; the call-site comment on `status` and on `done` → `all`.
+- **Not done:** `ac_coverage.py` does not strip a `# comment` from a front-matter value, so a commented `story:` line now fails loudly there (exit 2) instead of silently; outside `src/`.
 
 ## QA
 
