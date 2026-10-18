@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 4)
 acs: [AC-64]
 deferred: []
 depends_on: [VEIN-134]
-status: dev
+status: qa
 ---
 
 # VEIN-135 — Show the roster change in the app's notices
@@ -28,6 +28,18 @@ The home screen shows a roster-change cancellation as, for example, "The roster 
 - Full steps and verified code: the plan, Task 4.
 
 ## Implementation
+
+### Round 1 — 2026-10-18 (developer)
+
+**Commit:** `92e6b0d` VEIN-135 feat(web): show that the roster changed in a cancellation notice. Base `8fe8c2c`.
+
+The home screen's notices say the roster changed when a roster change cancels a listing, in English and Thai, with the shift's date in the reader's calendar. A removed shift has no "Open the shift" link; a changed shift keeps it; a holder's own cancellation still reads "A listing was cancelled."
+
+**Files:** `src/web/src/features/home/Notices.tsx`, `RosterChangeNotice.test.tsx` (new, 3 tests), `src/web/src/lib/i18n/en.json`, `th.json`.
+
+**Checks:** the 3 tests failed first, then pass; `pnpm lint`, `typecheck`, `format:check`, `check:api` exit 0; `pnpm test` 1581 of 1581 pass. No Go change.
+
+**ACs:** AC-64 (app's words). No plan deviations.
 
 ## QA
 
