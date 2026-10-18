@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 1)
 acs: []
 deferred: []
 depends_on: []
-status: dev
+status: qa
 ---
 
 # VEIN-132 — Check AC coverage per story in CI
@@ -52,6 +52,14 @@ None — enabler for VEIN-133 to VEIN-139.
 - **Checks:** gofmt clean, vet exit 0, `go test -race -count=1 ./...` exit 0; `TestVEIN132EveryDoneTicketsStoryHasACoverageLine` fails naming VEIN-132 when it is marked done with no data-safety line (checked and reverted).
 - **Not done:** the data-safety `coverage done` line. Adding it fails two QA subtests and one developer subtest that run the real step in scratch repositories holding a done data-safety ticket with a failing AC, or no data-safety ticket, and expect exit 0: the behaviour the round 2 feedback removes.
 - **Orchestrator decision:** QA updates its own two fixtures to the new rule (every story with a done ticket has a passing line), then the developer adds the line and fixes its own fixture; one QA and review pass closes the round.
+
+### Round 3 (part 2)
+
+- **QA fixtures:** `e26180d` VEIN-132 test: QA fixtures follow round 2's rule, every done ticket's story is checked (by QA, per the orchestrator decision)
+- **Commits:** `3f087f2` VEIN-132 fix: check data safety's done tickets in CI
+- **Files:** `.github/workflows/ci.yml` (the data-safety `coverage done` line, with comments: VEIN-139 switches it to `all`; every story with a done ticket needs a line, held by a Go test), `src/server/cmd/vein-api/vein132_coverage_step_test.go` (its body-`---` fixture holds a passing done data-safety ticket)
+- **Checks:** gofmt clean, vet exit 0; `go test -race -count=1 ./cmd/vein-api` and `./...` exit 0, QA's "a done data-safety ticket with a failing AC fails the step" included.
+- **Not done:** none. The real step fails on the data-safety line until VEIN-132 is done, as the feedback expects.
 
 ## QA
 
