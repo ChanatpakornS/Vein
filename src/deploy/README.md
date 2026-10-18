@@ -157,10 +157,12 @@ runs by hand:
    `typecheck`, `check:api`, `test:json` and `build`;
 4. Playwright on the build (`pnpm test:e2e`), with Chromium installed by
    `playwright install --with-deps`;
-5. `.claude/scripts/ac_coverage.py --check` over every ticket whose front
-   matter says `status: done`: an AC of a done ticket without a passing
-   test, unless the ticket defers it, fails the run, and so does finding
-   no done ticket.
+5. `.claude/scripts/ac_coverage.py --check` for each story, on its own
+   tickets: while a story has plans to come, over its tickets whose front
+   matter says `status: done`, where an AC of a done ticket without a
+   passing test, unless the ticket defers it, fails the run, and so does
+   finding no done ticket; once every plan of it is done, over the whole
+   story, where any AC that does not pass fails the run.
 
 Each run, but a cancelled one, keeps `test-results/` and
 `src/web/test-results/` as the artifact `test-results` for 14 days.

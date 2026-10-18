@@ -1,7 +1,7 @@
 # Every push runs every check the delivery workflow runs by hand: the Go
 # suite with -race on PostgreSQL 17, the web checks, the build, Playwright on
-# the build, and the AC coverage of every done ticket. On main and on a v*
-# tag, a second job builds the release. See src/deploy/README.md, CI.
+# the build, and each story's AC coverage. On main and on a v* tag, a second
+# job builds the release. See src/deploy/README.md, CI.
 name: ci
 
 on:
@@ -116,25 +116,38 @@ jobs:
           pnpm exec playwright install --with-deps chromium
           pnpm test:e2e
 
-      - name: AC coverage of the done tickets
+      - name: AC coverage
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          # Only the done tickets: the story's later plans have no tests yet.
-          # A ticket is done where its front matter, between the first two
-          # --- lines, says so.
-          finished=$(awk 'FNR == 1 { fm = 0 } /^---[[:space:]]*$/ { fm++; next }
-            fm == 1 && /^status:[[:space:]]*done[[:space:]]*$/ { print FILENAME }' docs/ticket/VEIN-*.md |
-            sed -E 's|.*/(VEIN-[0-9]+)-.*|\1|')
-          if [ -z "$finished" ]; then echo "::error::no done ticket found in docs/ticket"; exit 1; fi
-          set --
-          for id in $finished; do set -- "$@" --ticket "$id"; done
-          python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md \
-            --results "$PWD/test-results/go.json" \
-            --results "$PWD/test-results/install-sh.json" \
-            --results "$PWD/src/web/test-results/vitest.json" \
-            --results "$PWD/src/web/test-results/playwright.json" \
-            --check "$@"
+          # Each story is checked on its own tickets: ac_coverage.py refuses
+          # a ticket of another story. "done" checks the story's done
+          # tickets, while later plans of it have no tests yet; "all" checks
+          # every AC of a story whose plans are all done. A ticket's front
+          # matter, between its first two --- lines, names its story and
+          # says whether it is done.
+          coverage() {
+            local scope=$1 story=$2 ids
+            set --
+            if [ "$scope" = done ]; then
+              ids=$(awk -v story="$story" 'FNR == 1 { fm = 0; id = ""; mine = 0; finished = 0 }
+                /^---[[:space:]]*$/ { if (++fm == 2 && mine && finished) print id; next }
+                fm == 1 && $1 == "id:" { id = $2 }
+                fm == 1 && $1 == "story:" { mine = ($2 == story) }
+                fm == 1 && /^status:[[:space:]]*done[[:space:]]*$/ { finished = 1 }' docs/ticket/VEIN-*.md)
+              if [ -z "$ids" ]; then echo "::error::no done ticket of $story found in docs/ticket"; return 1; fi
+              for id in $ids; do set -- "$@" --ticket "$id"; done
+            fi
+            python3 .claude/scripts/ac_coverage.py --story "$story" \
+              --results "$PWD/test-results/go.json" \
+              --results "$PWD/test-results/install-sh.json" \
+              --results "$PWD/src/web/test-results/vitest.json" \
+              --results "$PWD/src/web/test-results/playwright.json" \
+              --check "$@"
+          }
+          status=0
+          coverage done docs/stories/2026-10-03-vein-m1-design.md || status=1
+          exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
