@@ -273,13 +273,13 @@ func TestAC09ACallbackWithoutASessionGoesToTheFailurePage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := f.client(t)
 			if tc.cookie != "" {
-				c.cookies[sessionCookie] = &http.Cookie{Name: sessionCookie, Value: tc.cookie}
+				c.cookies[devSessionCookie] = &http.Cookie{Name: devSessionCookie, Value: tc.cookie}
 			}
 			resp := c.do(http.MethodGet, "/api/v1/line/callback?state=x&code=y", nil)
 			if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != lineFailed {
 				t.Fatalf("callback = %d to %q, want 303 to %q", resp.StatusCode, resp.Header.Get("Location"), lineFailed)
 			}
-			if _, kept := c.cookies[sessionCookie]; kept {
+			if _, kept := c.cookies[devSessionCookie]; kept {
 				t.Error("the session cookie was not cleared")
 			}
 		})

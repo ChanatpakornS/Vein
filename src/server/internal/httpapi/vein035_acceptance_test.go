@@ -463,7 +463,7 @@ func TestAC07ConcurrentMarksRecordAtMostOneEvent(t *testing.T) {
 				}
 				req.Host = o.host
 				req.Header.Set("Content-Type", "application/json")
-				req.AddCookie(&http.Cookie{Name: "vein_session", Value: tok})
+				req.AddCookie(&http.Cookie{Name: "vein_dev_session", Value: tok})
 				<-start
 				resp, err := http.DefaultClient.Do(req)
 				if err != nil {

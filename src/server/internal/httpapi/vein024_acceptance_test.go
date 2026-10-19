@@ -285,7 +285,7 @@ func (w lineWorld) comeBack(back *url.URL, tok string) (int, string, error) {
 	}
 	req.Host = back.Host
 	if tok != "" {
-		req.AddCookie(&http.Cookie{Name: "vein_session", Value: tok})
+		req.AddCookie(&http.Cookie{Name: "vein_dev_session", Value: tok})
 	}
 	resp, err := noFollow.Do(req)
 	if err != nil {

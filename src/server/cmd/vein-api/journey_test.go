@@ -66,7 +66,7 @@ func (b *browser) do(method, path string, body any) (*http.Response, []byte) {
 		b.t.Fatal(err)
 	}
 	for _, c := range resp.Cookies() {
-		if c.Name == "vein_session" {
+		if c.Name == "__Host-vein_session" {
 			if c.MaxAge < 0 {
 				b.cookie = nil
 			} else {
@@ -170,6 +170,11 @@ func TestAC09AnInvitedPersonSignsInToTheApp(t *testing.T) {
 		}
 		if b.cookie == nil || !b.cookie.Secure || !b.cookie.HttpOnly || b.cookie.Domain != "" {
 			t.Fatalf("cookie = %+v, want a host-only Secure HttpOnly session cookie", b.cookie)
+		}
+	})
+	t.Run("AC-70/off localhost, vein-api names the session cookie __Host-vein_session, on / and host-only", func(t *testing.T) {
+		if b.cookie == nil || b.cookie.Name != "__Host-vein_session" || b.cookie.Path != "/" || b.cookie.Domain != "" || !b.cookie.Secure {
+			t.Errorf("cookie = %+v, want __Host-vein_session, Secure, on / with no Domain", b.cookie)
 		}
 	})
 	t.Run("AC-09/until they set a password, member routes refuse them", func(t *testing.T) {

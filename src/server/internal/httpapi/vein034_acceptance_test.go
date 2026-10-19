@@ -207,7 +207,7 @@ func qa034Callback(o rbacOrg, token string, q url.Values) string {
 		o.t.Fatal(err)
 	}
 	req.Host = o.host
-	req.AddCookie(&http.Cookie{Name: "vein_session", Value: token})
+	req.AddCookie(&http.Cookie{Name: "vein_dev_session", Value: token})
 	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := c.Do(req)
 	if err != nil {

@@ -41,8 +41,27 @@ const defaultBodyTimeout = 10 * time.Second
 // uploaded workbook read, at once; a request waits for a turn.
 const maxPrepares = 4
 
-// sessionCookie is the name of the cookie that holds the session token.
-const sessionCookie = "vein_session"
+// The names of the cookie that holds the session token. Over HTTPS it is
+// __Host-vein_session, which a browser keeps only if it is Secure, has
+// Path=/ and no Domain, so it is bound to the organisation's exact host and
+// no sibling subdomain can set or read it (AC-70). Over plain HTTP, in
+// development, a browser refuses a __Host- cookie, so it is
+// vein_dev_session. The server reads only the name it sets, so a cookie
+// under M1's name, vein_session, is not honoured: each person signs in once
+// after the change.
+const (
+	hostSessionCookie = "__Host-vein_session"
+	devSessionCookie  = "vein_dev_session"
+)
+
+// sessionCookie returns the name of the cookie that holds the session
+// token: hostSessionCookie when cookies are Secure, else devSessionCookie.
+func (s *server) sessionCookie() string {
+	if s.SecureCookies {
+		return hostSessionCookie
+	}
+	return devSessionCookie
+}
 
 // Deps are what the server needs.
 type Deps struct {
@@ -277,7 +296,7 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
 		if prepares && rt.access != public {
 			// Preparing costs CPU and memory, so a caller with no session
 			// at all is refused first, as run would refuse them.
-			if _, err := r.Cookie(sessionCookie); err != nil {
+			if _, err := r.Cookie(s.sessionCookie()); err != nil {
 				writeError(w, errNoSession)
 				return
 			}
@@ -350,7 +369,7 @@ type redirect struct{ location string }
 
 // run checks the caller's access and runs the handler.
 func (c *call) run() (int, any, error) {
-	if ck, err := c.r.Cookie(sessionCookie); err == nil {
+	if ck, err := c.r.Cookie(c.srv.sessionCookie()); err == nil {
 		p, err := auth.Lookup(c.ctx, c.tx, ck.Value, c.now)
 		switch {
 		case err == nil:
@@ -389,7 +408,7 @@ func (c *call) run() (int, any, error) {
 			// up leaves the person no grants and ends their session. Look
 			// again, so they answer as signed out, not as forbidden: each
 			// statement sees every commit the one before it saw.
-			if ck, err := c.r.Cookie(sessionCookie); err == nil {
+			if ck, err := c.r.Cookie(c.srv.sessionCookie()); err == nil {
 				_, err := auth.Lookup(c.ctx, c.tx, ck.Value, c.now)
 				if errors.Is(err, auth.ErrNoSession) {
 					c.clearSession()
@@ -513,18 +532,22 @@ func (s *server) decode(w http.ResponseWriter, r *http.Request, v any, limit int
 }
 
 // setSession sets the session cookie for s when the response is written.
+// Domain stays empty, so the cookie is host-only, as the __Host- prefix
+// needs.
 func (c *call) setSession(s auth.Session) {
 	c.cookies = append(c.cookies, &http.Cookie{
-		Name: sessionCookie, Value: s.Token, Path: "/", Expires: s.ExpiresAt,
+		Name: c.srv.sessionCookie(), Value: s.Token, Path: "/", Expires: s.ExpiresAt,
 		MaxAge: int(s.ExpiresAt.Sub(c.now).Seconds()), HttpOnly: true, Secure: c.srv.SecureCookies,
 		SameSite: http.SameSiteLaxMode,
 	})
 }
 
-// clearSession clears the session cookie when the response is written.
+// clearSession clears the session cookie when the response is written,
+// with the attributes it was set with: a browser ignores a __Host- cookie,
+// even one that clears, without them.
 func (c *call) clearSession() {
 	c.cookies = append(c.cookies, &http.Cookie{
-		Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: c.srv.SecureCookies,
+		Name: c.srv.sessionCookie(), Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: c.srv.SecureCookies,
 		SameSite: http.SameSiteLaxMode,
 	})
 }

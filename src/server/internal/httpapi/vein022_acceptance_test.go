@@ -95,7 +95,7 @@ func qaDo(t *testing.T, url, method, host, path, body, token string) (*http.Resp
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if token != "" {
-		req.AddCookie(&http.Cookie{Name: "vein_session", Value: token})
+		req.AddCookie(&http.Cookie{Name: "vein_dev_session", Value: token})
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -126,7 +126,7 @@ func qaWant(t *testing.T, resp *http.Response, body string, status int, code str
 func qaToken(t *testing.T, resp *http.Response) string {
 	t.Helper()
 	for _, ck := range resp.Cookies() {
-		if ck.Name == "vein_session" && ck.Value != "" {
+		if ck.Name == "vein_dev_session" && ck.Value != "" {
 			return ck.Value
 		}
 	}
@@ -209,7 +209,7 @@ func TestAC09AndAC58SignInJourneyOverRealHTTP(t *testing.T) {
 		req, _ := http.NewRequest(http.MethodDelete, srv.URL+"/api/v1/session", nil)
 		req.Host = a.host
 		req.Header.Set("Origin", "https://"+b.host)
-		req.AddCookie(&http.Cookie{Name: "vein_session", Value: tok})
+		req.AddCookie(&http.Cookie{Name: "vein_dev_session", Value: tok})
 		r2, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)

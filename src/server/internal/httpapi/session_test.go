@@ -29,7 +29,7 @@ func TestAC09SignInOverTheAPI(t *testing.T) {
 		if s.Person.ID != p.ID || s.Person.Name != "Ann" || s.PasswordSet {
 			t.Errorf("session = %+v, want Ann with no password set", s)
 		}
-		ck := c.cookies[sessionCookie]
+		ck := c.cookies[devSessionCookie]
 		if ck == nil || !ck.HttpOnly || ck.SameSite != http.SameSiteLaxMode || ck.Path != "/" || ck.Domain != "" || ck.Secure {
 			t.Errorf("cookie = %+v, want a host-only HttpOnly SameSite=Lax cookie on / (not Secure: SecureCookies is off)", ck)
 		}
@@ -51,7 +51,7 @@ func TestAC09SignInOverTheAPI(t *testing.T) {
 			t.Errorf("after setting a password, session = %+v, want passwordSet", s)
 		}
 		c.mustDo(http.MethodDelete, "/api/v1/session", nil, http.StatusNoContent)
-		if _, ok := c.cookies[sessionCookie]; ok {
+		if _, ok := c.cookies[devSessionCookie]; ok {
 			t.Error("signing out left the cookie set")
 		}
 		expectError(t, c.do(http.MethodGet, "/api/v1/session", nil), http.StatusUnauthorized, "no_session")
@@ -272,7 +272,7 @@ func TestAC09SetPasswordOnAnEndedSessionAnswersNoSession(t *testing.T) {
 	t.Run("AC-09/the refusal is no_session and clears the cookie", func(t *testing.T) {
 		expectError(t, c.do(http.MethodPut, "/api/v1/test/password-after-sign-out", map[string]string{"password": testPassword}),
 			http.StatusUnauthorized, "no_session")
-		if _, ok := c.cookies[sessionCookie]; ok {
+		if _, ok := c.cookies[devSessionCookie]; ok {
 			t.Error("the cookie is still set")
 		}
 	})
@@ -289,7 +289,7 @@ func TestTheSessionCookieIsSecureWhenAsked(t *testing.T) {
 	p := f.addPerson(t, "N0001", "Ann", f.ward.ID)
 	c := f.client(t)
 	c.mustDo(http.MethodPost, "/api/v1/session/code", map[string]string{"staffId": p.StaffID, "code": f.invite(t, p.ID)}, http.StatusOK)
-	if ck := c.cookies[sessionCookie]; ck == nil || !ck.Secure {
+	if ck := c.cookies[hostSessionCookie]; ck == nil || !ck.Secure {
 		t.Errorf("cookie = %+v, want Secure", ck)
 	}
 }

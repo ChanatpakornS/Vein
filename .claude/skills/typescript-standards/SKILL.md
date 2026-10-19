@@ -60,7 +60,8 @@ app built as a static export, which vein-api serves on the API's origin.
   `pnpm gen:api`. Never edit `src/api/schema.ts` by hand; `pnpm check:api`
   fails when it is stale.
 - Keep local UI state in `useState`; derive the rest during render.
-- The session is the `vein_session` cookie, which JavaScript cannot read.
+- The session is the `__Host-vein_session` cookie (`vein_dev_session` over
+  plain HTTP), which JavaScript cannot read.
   Never store a token, code or password in `localStorage`,
   `sessionStorage`, a URL or a log.
 

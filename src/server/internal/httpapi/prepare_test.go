@@ -51,7 +51,7 @@ func TestAC05AnUploadIsPreparedOnlyWithASessionAndAFewAtATime(t *testing.T) {
 	t.Run("AC-05/a session cookie lets the upload be read", func(t *testing.T) {
 		prepares.Store(0)
 		c := f.client(t)
-		c.cookies[sessionCookie] = &http.Cookie{Name: sessionCookie, Value: "stale"}
+		c.cookies[devSessionCookie] = &http.Cookie{Name: devSessionCookie, Value: "stale"}
 		expectError(t, c.do(http.MethodPost, "/api/v1/prepared", body), http.StatusUnauthorized, "no_session")
 		if n := prepares.Load(); n != 1 {
 			t.Errorf("prepare ran %d times, want 1", n)
@@ -72,7 +72,7 @@ func TestAC05AnUploadIsPreparedOnlyWithASessionAndAFewAtATime(t *testing.T) {
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/prepared", strings.NewReader(`{"file":""}`))
 		req.Host = f.host
 		req.Header.Set("Content-Type", "application/json")
-		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: "stale"})
+		req.AddCookie(&http.Cookie{Name: devSessionCookie, Value: "stale"})
 		rec := httptest.NewRecorder()
 		done := make(chan struct{})
 		go func() { srv.ServeHTTP(rec, req); close(done) }()
@@ -91,9 +91,9 @@ func TestAC05AnUploadIsPreparedOnlyWithASessionAndAFewAtATime(t *testing.T) {
 			t.Fatal("prepare is not bounded")
 		}
 		c := f.client(t)
-		c.cookies[sessionCookie] = &http.Cookie{Name: sessionCookie, Value: "stale"}
+		c.cookies[devSessionCookie] = &http.Cookie{Name: devSessionCookie, Value: "stale"}
 		for range cap(srv.prepareSlots) + 1 {
-			c.cookies[sessionCookie] = &http.Cookie{Name: sessionCookie, Value: "stale"}
+			c.cookies[devSessionCookie] = &http.Cookie{Name: devSessionCookie, Value: "stale"}
 			expectError(t, c.do(http.MethodPost, "/api/v1/prepared", body), http.StatusUnauthorized, "no_session")
 		}
 		if n := len(srv.prepareSlots); n != 0 {

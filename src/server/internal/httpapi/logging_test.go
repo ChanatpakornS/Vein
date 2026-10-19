@@ -55,7 +55,7 @@ func TestRequestLinesCarryTheRequestAndSessionIDs(t *testing.T) {
 			t.Errorf("request %d: org, user = %q, %q; want %q, %q", i, got[logging.OrgKey], got[logging.UserKey], f.org.ID, p.ID)
 		}
 		corr, _ := got[logging.CorrelationIDKey].(string)
-		if !uuid.MatchString(corr) || corr == c.cookies[sessionCookie].Value {
+		if !uuid.MatchString(corr) || corr == c.cookies[devSessionCookie].Value {
 			t.Errorf("request %d: correlation_id = %q, want the session's row ID", i, got[logging.CorrelationIDKey])
 		}
 		for k, v := range got {
