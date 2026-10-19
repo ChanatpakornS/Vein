@@ -32,6 +32,21 @@ var (
 type Request struct {
 	PersonID    string
 	ConsentedAt time.Time
+	// Nonce is the nonce issued for the request, which LINE's ID token for
+	// the person's answer must carry (AC-69).
+	Nonce string
+}
+
+// Nonce returns the nonce Vein issues for the link request whose state is
+// state. LINE puts it in the ID token it issues for the person's answer,
+// and the callback refuses a token without it (AC-69), so a token LINE
+// issued for another request, or another person's, links no one. It is
+// derived from the state, which is random, works once, and only for the
+// session that consented, so the request stores nothing more; the state
+// and the nonce travel together in the consent screen's address.
+func Nonce(state string) string {
+	sum := sha256.Sum256([]byte("vein-line-nonce:" + state))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 // Begin records, in the organisation tx is scoped to, that person personID,
@@ -68,9 +83,11 @@ func Begin(ctx context.Context, tx pgx.Tx, personID, sessionID string, now time.
 }
 
 // Claim finds and deletes the request state names for session sessionID in
-// the organisation tx is scoped to, and returns it. A state that is
-// malformed, unknown, used, expired at now, or another session's returns
-// ErrUnknownState.
+// the organisation tx is scoped to, and returns it with its nonce. A state
+// that is malformed, unknown, used, expired at now, or another session's
+// returns ErrUnknownState. Once the claim commits, the request cannot be
+// claimed again, so a refused answer from LINE cannot be retried with
+// another.
 func Claim(ctx context.Context, tx pgx.Tx, sessionID, state string, now time.Time) (Request, error) {
 	if db.CheckID(sessionID) != nil || len(state) != base64.RawURLEncoding.EncodedLen(32) {
 		return Request{}, ErrUnknownState
@@ -88,6 +105,7 @@ func Claim(ctx context.Context, tx pgx.Tx, sessionID, state string, now time.Tim
 	if err != nil {
 		return Request{}, fmt.Errorf("claim LINE link request: %w", err)
 	}
+	r.Nonce = Nonce(state)
 	return r, nil
 }
 

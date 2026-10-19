@@ -20,14 +20,15 @@ import (
 )
 
 // fakeLINE stands in for LINE Login: its consent screen is a URL carrying
-// the state, and it confirms a code of the form "code-for-<user ID>".
+// the state and nonce, and it confirms a code of the form
+// "code-for-<user ID>", whatever the nonce; lineLoginServer checks it.
 type fakeLINE struct{}
 
-func (fakeLINE) AuthorizeURL(state, redirectURI string) string {
-	return "https://line.test/authorize?" + url.Values{"state": {state}, "redirect_uri": {redirectURI}}.Encode()
+func (fakeLINE) AuthorizeURL(state, nonce, redirectURI string) string {
+	return "https://line.test/authorize?" + url.Values{"state": {state}, "nonce": {nonce}, "redirect_uri": {redirectURI}}.Encode()
 }
 
-func (fakeLINE) UserID(_ context.Context, code, _ string) (string, error) {
+func (fakeLINE) UserID(_ context.Context, code, _, _ string) (string, error) {
 	if id, ok := strings.CutPrefix(code, "code-for-"); ok {
 		return id, nil
 	}
@@ -215,18 +216,18 @@ type recordingLINE struct {
 	uris []string
 }
 
-func (r *recordingLINE) AuthorizeURL(state, redirectURI string) string {
+func (r *recordingLINE) AuthorizeURL(state, nonce, redirectURI string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.uris = append(r.uris, redirectURI)
-	return r.fakeLINE.AuthorizeURL(state, redirectURI)
+	return r.fakeLINE.AuthorizeURL(state, nonce, redirectURI)
 }
 
-func (r *recordingLINE) UserID(ctx context.Context, code, redirectURI string) (string, error) {
+func (r *recordingLINE) UserID(ctx context.Context, code, redirectURI, nonce string) (string, error) {
 	r.mu.Lock()
 	r.uris = append(r.uris, redirectURI)
 	r.mu.Unlock()
-	return r.fakeLINE.UserID(ctx, code, redirectURI)
+	return r.fakeLINE.UserID(ctx, code, redirectURI, nonce)
 }
 
 // AC-09: the redirect URI is built from the host the organisation was
@@ -396,7 +397,8 @@ func newStalledLINE(t *testing.T) *stalledLINE {
 	})
 	mux.HandleFunc("POST /verify", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"sub":"` + lineUserID(1) + `","aud":"1660000000"}`))
+		_ = json.NewEncoder(w).Encode(map[string]any{"iss": line.Issuer, "sub": lineUserID(1), "aud": "1660000000",
+			"exp": time.Now().Add(time.Hour).Unix(), "nonce": r.PostFormValue("nonce")})
 	})
 	s.srv = httptest.NewServer(mux)
 	t.Cleanup(s.srv.Close)

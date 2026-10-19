@@ -49,16 +49,18 @@ func startLineLink(c *call) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	return http.StatusOK, authorizeBody{AuthorizeURL: provider.AuthorizeURL(state, c.lineRedirectURI())}, nil
+	return http.StatusOK, authorizeBody{AuthorizeURL: provider.AuthorizeURL(state, line.Nonce(state), c.lineRedirectURI())}, nil
 }
 
 // finishLineLink is where LINE sends the browser back. It claims the
 // session's request by its state and commits, so the state works once and
 // only for the session that consented; then, holding no transaction, has
-// LINE confirm the code; then links the person in a new transaction. A
-// failure between the two leaves the state used, which is safe. Every
-// outcome sends the browser back to the app's LINE page; a failure's cause
-// goes to the log, a failure to read the organisation's channel included.
+// LINE confirm the code, refusing an ID token not issued for this request
+// (AC-69); then links the person in a new transaction. A failure between
+// the two leaves the state used, which is safe: a refused answer cannot be
+// retried with another. Every outcome sends the browser back to the app's
+// LINE page; a failure's cause goes to the log, a failure to read the
+// organisation's channel included.
 func finishLineLink(c *call) (int, any, error) {
 	q := c.r.URL.Query()
 	provider, own, err := c.lineProvider()
@@ -100,11 +102,12 @@ func finishLineLink(c *call) (int, any, error) {
 func back(to string) (int, any, error) { return http.StatusSeeOther, redirect{location: to}, nil }
 
 // confirmLink has LINE turn code into the person's LINE user ID, with no
-// transaction held, then links them under the consent req records and
-// audits it in a transaction of its own. channelChanged, for the log, says
-// whether the organisation's channel changed since the person consented.
+// transaction held, checking the ID token against req's nonce, then links
+// them under the consent req records and audits it in a transaction of its
+// own. channelChanged, for the log, says whether the organisation's channel
+// changed since the person consented.
 func (c *call) confirmLink(provider line.Provider, channelChanged string, req line.Request, code string) (int, any, error) {
-	userID, err := provider.UserID(c.ctx, code, c.lineRedirectURI())
+	userID, err := provider.UserID(c.ctx, code, c.lineRedirectURI(), req.Nonce)
 	if err != nil {
 		logging.Warn(c.ctx, "api: LINE did not confirm a link", logging.Route(c.route.path), logging.Person(req.PersonID),
 			"channel_changed", channelChanged, "err", err)

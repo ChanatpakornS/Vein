@@ -80,11 +80,11 @@ func (c *qa034Calls) snapshot() (made, codes []string) {
 	return append([]string(nil), c.made...), append([]string(nil), c.codes...)
 }
 
-func (l qa034LINE) AuthorizeURL(state, redirectURI string) string {
+func (l qa034LINE) AuthorizeURL(state, _, redirectURI string) string {
 	return "https://line.test/authorize?" + url.Values{"client_id": {l.name}, "state": {state}, "redirect_uri": {redirectURI}}.Encode()
 }
 
-func (l qa034LINE) UserID(_ context.Context, code, _ string) (string, error) {
+func (l qa034LINE) UserID(_ context.Context, code, _, _ string) (string, error) {
 	l.log.add(&l.log.codes, l.name+":"+code)
 	if id, ok := strings.CutPrefix(code, "code-for-"); ok {
 		return id, nil

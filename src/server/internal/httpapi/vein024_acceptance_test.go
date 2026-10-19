@@ -49,15 +49,15 @@ type fakeLINEServer struct {
 	mu         sync.Mutex
 	n          int
 	codes      map[string]fakeCode // code → what it was issued for
-	tokens     map[string]string   // ID token → LINE user ID
+	tokens     map[string]fakeCode // ID token → the code's user and nonce
 	tokenCalls int
 	refuse     bool // the token endpoint refuses every code
 }
 
-type fakeCode struct{ user, redirectURI string }
+type fakeCode struct{ user, redirectURI, nonce string }
 
 func newFakeLINEServer(t *testing.T) *fakeLINEServer {
-	f := &fakeLINEServer{t: t, codes: map[string]fakeCode{}, tokens: map[string]string{}}
+	f := &fakeLINEServer{t: t, codes: map[string]fakeCode{}, tokens: map[string]fakeCode{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /authorize", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -77,7 +77,7 @@ func newFakeLINEServer(t *testing.T) *fakeLINEServer {
 			f.mu.Lock()
 			f.n++
 			code := fmt.Sprintf("code%04d", f.n)
-			f.codes[code] = fakeCode{user: user, redirectURI: q.Get("redirect_uri")}
+			f.codes[code] = fakeCode{user: user, redirectURI: q.Get("redirect_uri"), nonce: q.Get("nonce")}
 			f.mu.Unlock()
 			bq.Set("code", code)
 		}
@@ -99,13 +99,13 @@ func newFakeLINEServer(t *testing.T) *fakeLINEServer {
 		}
 		f.n++
 		tok := fmt.Sprintf("idtoken%04d", f.n)
-		f.tokens[tok] = c.user
+		f.tokens[tok] = c
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "at", "token_type": "Bearer", "expires_in": 2592000, "scope": "openid", "id_token": tok})
 	})
 	mux.HandleFunc("POST /verify", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		user, ok := f.tokens[r.PostFormValue("id_token")]
+		tok, ok := f.tokens[r.PostFormValue("id_token")]
 		f.mu.Unlock()
 		if !ok || r.PostFormValue("client_id") != qaChannelID {
 			w.WriteHeader(http.StatusBadRequest)
@@ -113,7 +113,8 @@ func newFakeLINEServer(t *testing.T) *fakeLINEServer {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"iss": "https://access.line.me", "sub": user, "aud": qaChannelID, "exp": 1, "iat": 0})
+		_ = json.NewEncoder(w).Encode(map[string]any{"iss": "https://access.line.me", "sub": tok.user, "aud": qaChannelID,
+			"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(), "nonce": tok.nonce})
 	})
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)

@@ -28,11 +28,11 @@ import (
 // session never calls it; it only has to be there.
 type qa056LINE struct{}
 
-func (qa056LINE) AuthorizeURL(state, redirectURI string) string {
+func (qa056LINE) AuthorizeURL(state, _, _ string) string {
 	return "https://line.qa/authorize?state=" + state
 }
 
-func (qa056LINE) UserID(context.Context, string, string) (string, error) {
+func (qa056LINE) UserID(context.Context, string, string, string) (string, error) {
 	return "", line.ErrExchange
 }
 

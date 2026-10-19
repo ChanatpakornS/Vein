@@ -47,8 +47,8 @@ type channelLINE struct {
 	channelID string
 }
 
-func (c channelLINE) AuthorizeURL(state, redirectURI string) string {
-	return fakeLINE{}.AuthorizeURL(state, redirectURI) + "&" + url.Values{"client_id": {c.channelID}}.Encode()
+func (c channelLINE) AuthorizeURL(state, nonce, redirectURI string) string {
+	return fakeLINE{}.AuthorizeURL(state, nonce, redirectURI) + "&" + url.Values{"client_id": {c.channelID}}.Encode()
 }
 
 var lineConnect = map[string]string{"loginChannelId": "1650000000", "loginChannelSecret": "0123456789abcdef0123456789abcdef",

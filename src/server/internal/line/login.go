@@ -14,16 +14,19 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Provider is LINE Login, or a stand-in for it in tests.
 type Provider interface {
 	// AuthorizeURL returns the address of LINE's consent screen, which sends
-	// the person back to redirectURI with a code and the given state.
-	AuthorizeURL(state, redirectURI string) string
+	// the person back to redirectURI with a code and the given state, and
+	// has LINE put nonce in the ID token it issues for the code.
+	AuthorizeURL(state, nonce, redirectURI string) string
 	// UserID exchanges the code LINE sent back to redirectURI for the LINE
-	// user ID of the person who consented.
-	UserID(ctx context.Context, code, redirectURI string) (string, error)
+	// user ID of the person who consented. It refuses an ID token that does
+	// not carry nonce, the one issued for this request (AC-69).
+	UserID(ctx context.Context, code, redirectURI, nonce string) (string, error)
 }
 
 // LINE Login v2.1 endpoints
@@ -33,6 +36,9 @@ const (
 	TokenEndpoint     = "https://api.line.me/oauth2/v2.1/token"
 	VerifyEndpoint    = "https://api.line.me/oauth2/v2.1/verify"
 )
+
+// Issuer is the issuer of every ID token LINE Login issues.
+const Issuer = "https://access.line.me"
 
 // ErrExchange reports that LINE did not turn a code into a user ID: the code
 // was wrong, used or old, or LINE could not be reached. Its text never
@@ -53,25 +59,37 @@ type LoginClient struct {
 	// timeout. A client given here must set its own Timeout: only ctx
 	// bounds a request otherwise.
 	HTTP *http.Client
+	// Now returns the current time, which an ID token must not have
+	// expired at; nil means time.Now.
+	Now func() time.Time
 }
 
 // AuthorizeURL returns LINE's consent screen for the channel, asking only
-// for the openid scope: Vein needs the user ID, nothing else.
-func (c *LoginClient) AuthorizeURL(state, redirectURI string) string {
+// for the openid scope: Vein needs the user ID, nothing else. LINE puts
+// nonce in the ID token it issues for the person's answer.
+func (c *LoginClient) AuthorizeURL(state, nonce, redirectURI string) string {
 	q := url.Values{
 		"response_type": {"code"},
 		"client_id":     {c.ChannelID},
 		"redirect_uri":  {redirectURI},
 		"state":         {state},
 		"scope":         {"openid"},
+		"nonce":         {nonce},
 	}
 	return or(c.AuthorizeEndpoint, AuthorizeEndpoint) + "?" + q.Encode()
 }
 
 // UserID exchanges code for an ID token at the token endpoint, has LINE
-// verify the token for the channel, and returns its subject, the user ID.
-// Every failure returns an error wrapping ErrExchange.
-func (c *LoginClient) UserID(ctx context.Context, code, redirectURI string) (string, error) {
+// verify the token for the channel and nonce, and returns its subject, the
+// user ID, once it has checked the claims LINE answers itself, as OpenID
+// Connect asks (AC-69): the issuer is LINE, the audience is the channel,
+// the token has not expired, and its nonce is nonce, so a token LINE issued
+// for another request is refused. Every failure returns an error wrapping
+// ErrExchange, which says which check failed and quotes no claim.
+func (c *LoginClient) UserID(ctx context.Context, code, redirectURI, nonce string) (string, error) {
+	if nonce == "" {
+		return "", fmt.Errorf("no nonce to check the ID token against: %w", ErrExchange)
+	}
 	var token struct {
 		IDToken string `json:"id_token"`
 	}
@@ -88,19 +106,39 @@ func (c *LoginClient) UserID(ctx context.Context, code, redirectURI string) (str
 		return "", fmt.Errorf("token: no ID token: %w", ErrExchange)
 	}
 	var claims struct {
-		Sub string `json:"sub"`
-		Aud string `json:"aud"`
+		Iss   string `json:"iss"`
+		Sub   string `json:"sub"`
+		Aud   string `json:"aud"`
+		Exp   int64  `json:"exp"`
+		Nonce string `json:"nonce"`
 	}
 	if err := c.post(ctx, or(c.VerifyEndpoint, VerifyEndpoint), url.Values{
 		"id_token":  {token.IDToken},
 		"client_id": {c.ChannelID},
+		"nonce":     {nonce},
 	}, &claims); err != nil {
 		return "", fmt.Errorf("verify: %w", err)
 	}
-	if claims.Aud != c.ChannelID || !userIDFormat.MatchString(claims.Sub) {
-		return "", fmt.Errorf("verify: the token is not for this channel, or has no user ID: %w", ErrExchange)
+	now := time.Now
+	if c.Now != nil {
+		now = c.Now
 	}
-	return claims.Sub, nil
+	var refused string
+	switch {
+	case claims.Iss != Issuer:
+		refused = "the ID token's issuer is not LINE"
+	case claims.Aud != c.ChannelID:
+		refused = "the ID token is for another channel"
+	case !now().Before(time.Unix(claims.Exp, 0)):
+		refused = "the ID token has expired"
+	case claims.Nonce != nonce:
+		refused = "the ID token's nonce is not this request's"
+	case !userIDFormat.MatchString(claims.Sub):
+		refused = "the ID token has no user ID"
+	default:
+		return claims.Sub, nil
+	}
+	return "", fmt.Errorf("verify: %s: %w", refused, ErrExchange)
 }
 
 // post sends form to endpoint and decodes a 200 response's JSON into v.
