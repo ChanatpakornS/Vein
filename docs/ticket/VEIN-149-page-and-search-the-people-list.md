@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 5)
 acs: [AC-73]
 deferred: [AC-73]
 depends_on: [VEIN-148]
-status: feedback
+status: qa
 ---
 
 # VEIN-149 — Page and search the People list
@@ -40,6 +40,18 @@ Commit `54ae6aa` VEIN-149 feat(people): page and search the People list. Base `f
 - Readers of `GET /people` updated as the plan prescribes, including QA files: `listing_journey_qa_acceptance_test.go`, `notify_journey_qa_test.go`, `roster_journey_qa_acceptance_test.go`, `trade_journey_qa_acceptance_test.go`, `pdpa_qa_acceptance_test.go`, `vein033_acceptance_test.go`, `People.qa.test.tsx`, `PersonData.acceptance.test.tsx`, `Roles.qa.test.tsx`. `e2e/phone.spec.ts` updated (type-checked and linted only; Playwright not run).
 - Red first; gofmt, go vet, `go test -race ./...`; web format:check, lint, typecheck, check:api, vitest (1,599) pass.
 - Deviation: `pages.go`'s `unitsAllowing` added by hand (context changed in VEIN-148 round 2). `people.List` stays (still used by reassignment and roster import).
+
+### Round 2 — 2026-10-19
+
+Commit `4c6245d` VEIN-149 fix: keep the role picker's find box and choice honest, refuse bad search text. Each new test failed on the round 1 code first.
+
+- Feedback 1: the Roles find box sits outside the assign form; Enter gives no role.
+- Feedback 2: the picker combines all loaded pages, keeps active people, and fetches on while none are active and a page follows (stops on error); API unchanged.
+- Feedback 3: the find box stays mounted while a search loads or fails.
+- Feedback 4: once a search is answered, a chosen person it no longer lists is cleared.
+- Feedback 5: while a new search loads, People keeps the old rows, marks the table `aria-busy`, and hides "Show more" and the no-match text (the Roles picker does the same).
+- Feedback 6: `q` is trimmed; a `q` or cursor staff ID with a NUL byte or invalid UTF-8 is a 400 (`isText`).
+- gofmt, go vet, `go test -race ./...`; web format:check, lint, typecheck, check:api, vitest (1,614) pass.
 
 ## QA
 
