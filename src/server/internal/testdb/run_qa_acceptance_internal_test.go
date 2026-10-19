@@ -93,7 +93,7 @@ func TestAC76QAConcurrentLiveRunsKeepTheirDatabasesAndRoles(t *testing.T) {
 	deadline := time.Now().Add(waitLimit)
 	for {
 		var held bool
-		if err := r.server.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory'
+		if err := r.server.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
 			AND classid::int8 = $1 AND objid::int8 = $2 AND objsubid = 2)`,
 			int64(uint32(runLock)), int64(uint32(runKey(id)))).Scan(&held); err != nil {
 			t.Fatal(err)
