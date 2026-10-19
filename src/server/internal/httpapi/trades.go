@@ -83,20 +83,27 @@ type requestBody struct {
 	Report    *reportBody        `json:"report,omitempty"`
 }
 
-// requestOf returns r as a body, its requester named, with report when it
-// is not nil.
-func (c *call) requestOf(r trade.Request, report *rules.Report, loc *time.Location) (requestBody, error) {
-	p, err := people.Get(c.ctx, c.tx, r.RequesterID)
-	if err != nil {
-		return requestBody{}, err
-	}
-	b := requestBody{ID: r.ID, ListingID: r.ListingID, Requester: holderBody{ID: p.ID, Name: p.Name}, State: r.State,
+// requestOf returns r as a body, named as its requester, who was read
+// with the others (AC-74), with report when it is not nil.
+func requestOf(r trade.Request, requester holderBody, report *rules.Report, loc *time.Location) requestBody {
+	b := requestBody{ID: r.ID, ListingID: r.ListingID, Requester: requester, State: r.State,
 		Reason: r.Reason, CreatedAt: r.CreatedAt.In(loc)}
 	if report != nil {
 		rb := reportOf(*report)
 		b.Report = &rb
 	}
-	return b, nil
+	return b
+}
+
+// me is the caller as a request's requester: their own requests need no
+// read to be named.
+func (c *call) me() holderBody {
+	return holderBody{ID: c.principal.PersonID, Name: c.principal.Name}
+}
+
+// reviewedOf returns x as a body, with its requester and its results.
+func reviewedOf(x trade.Reviewed, loc *time.Location) requestBody {
+	return requestOf(x.Request, holderBody{ID: x.Requester.ID, Name: x.Requester.Name}, &x.Report, loc)
 }
 
 // tradeBody is a shift as its trade panel shows it to the caller (AC-25,
@@ -347,11 +354,7 @@ func getTrade(c *call) (int, any, error) {
 			return 0, nil, err
 		}
 		for _, x := range reviewed {
-			rb, err := c.requestOf(x.Request, &x.Report, loc)
-			if err != nil {
-				return 0, nil, err
-			}
-			b.Requests = append(b.Requests, rb)
+			b.Requests = append(b.Requests, reviewedOf(x, loc))
 		}
 		// The review may have unpicked the listing.
 		if l, err = trade.Get(c.ctx, c.tx, l.ID); err != nil {
@@ -371,10 +374,7 @@ func getTrade(c *call) (int, any, error) {
 			pickedBy = r.RequesterID
 		}
 		if strings.EqualFold(r.RequesterID, c.principal.PersonID) && r.State.Live() {
-			rb, err := c.requestOf(r, nil, loc)
-			if err != nil {
-				return 0, nil, err
-			}
+			rb := requestOf(r, c.me(), nil, loc)
 			b.MyRequest = &rb
 		}
 	}
@@ -479,11 +479,7 @@ func requestListing(c *call) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	rb, err := c.requestOf(r, nil, loc)
-	if err != nil {
-		return 0, nil, err
-	}
-	return http.StatusCreated, madeRequestBody{Request: rb, Report: reportOf(report)}, nil
+	return http.StatusCreated, madeRequestBody{Request: requestOf(r, c.me(), nil, loc), Report: reportOf(report)}, nil
 }
 
 // withdrawRequest withdraws the caller's request (AC-28). A request the
@@ -504,11 +500,7 @@ func withdrawRequest(c *call) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	rb, err := c.requestOf(r, nil, loc)
-	if err != nil {
-		return 0, nil, err
-	}
-	return http.StatusOK, rb, nil
+	return http.StatusOK, requestOf(r, c.me(), nil, loc), nil
 }
 
 // pickBody names the request a holder picks (AC-29).

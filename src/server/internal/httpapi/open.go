@@ -112,11 +112,8 @@ func listMyTrades(c *call) (int, any, error) {
 			Requests: x.Requests})
 	}
 	for _, x := range mine.Requests {
-		rb, err := c.requestOf(x.Request, nil, loc)
-		if err != nil {
-			return 0, nil, err
-		}
-		b.Requests = append(b.Requests, myRequestBody{Request: rb, Shift: withListing(veinOf(x.Shift, loc), x.Listing)})
+		b.Requests = append(b.Requests, myRequestBody{Request: requestOf(x.Request, c.me(), nil, loc),
+			Shift: withListing(veinOf(x.Shift, loc), x.Listing)})
 	}
 	return http.StatusOK, b, nil
 }

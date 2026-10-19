@@ -354,11 +354,7 @@ func getDecision(c *call) (int, any, error) {
 		if l.Kind == trade.KindVacancy && !routed[strings.ToLower(x.Request.ID)] {
 			continue // routed to another approver, such as the caller's own request
 		}
-		rb, err := c.requestOf(x.Request, &x.Report, loc)
-		if err != nil {
-			return 0, nil, err
-		}
-		b.Requests = append(b.Requests, rb)
+		b.Requests = append(b.Requests, reviewedOf(x, loc))
 	}
 	return http.StatusOK, b, nil
 }

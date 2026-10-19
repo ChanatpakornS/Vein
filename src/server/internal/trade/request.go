@@ -60,10 +60,12 @@ const (
 	DeclinedHolderInactive = "holder_inactive"    // the shift's holder was deactivated (AC-54)
 )
 
-// Reviewed is a live request with the rules' results for it now (AC-29).
+// Reviewed is a live request with the rules' results for it now (AC-29),
+// and its requester, read with the others at once (AC-74).
 type Reviewed struct {
-	Request Request
-	Report  rules.Report
+	Request   Request
+	Requester people.Person
+	Report    rules.Report
 }
 
 // MakeRequest asks for listing listingID for requesterID at now (AC-28),
@@ -397,33 +399,43 @@ func Review(ctx context.Context, tx pgx.Tx, listingID string, now time.Time) ([]
 // shift s, at c's time (AC-53): a request whose requester is no longer
 // active, or no longer passes AC-22's checks, is declined with the reason,
 // and its requester told; a picked one so declined returns the listing to
-// OPEN (reopen). It returns the listing as it now is and the requests still live,
-// with their reports. Rule failures other than eligibility leave a request
-// live: the holder or approver sees them (AC-29, AC-38). After each
-// decline it resets c, since it wrote.
+// OPEN (reopen). It returns the listing as it now is and the requests
+// still live, with their requesters and reports. Rule failures other than
+// eligibility leave a request live: the holder or approver sees them
+// (AC-29, AC-38). It reads what every check needs at once
+// (checker.prepare, AC-74); after each decline it resets c, since it
+// wrote, and reads it again for the requests left.
 func recheck(ctx context.Context, tx pgx.Tx, c *checker, l Listing, s roster.Shift) (Listing, []Reviewed, error) {
 	requests, err := Requests(ctx, tx, l.ID)
 	if err != nil {
 		return Listing{}, nil, err
 	}
-	var out []Reviewed
+	var live []Request
 	for _, r := range requests {
-		if !r.State.Live() {
-			continue
+		if r.State.Live() {
+			live = append(live, r)
+		}
+	}
+	var out []Reviewed
+	for i, r := range live {
+		if err := c.prepare(ctx, s, requesterIDs(live[i:]), l.ID); err != nil {
+			return Listing{}, nil, err
+		}
+		requester, err := c.rules.Person(ctx, r.RequesterID)
+		if err != nil {
+			return Listing{}, nil, err
 		}
 		reason := ""
 		var report rules.Report
-		if _, err := active(ctx, tx, r.RequesterID); errors.Is(err, ErrInactive) {
+		if !requester.Active {
 			reason = DeclinedInactive
-		} else if err != nil {
-			return Listing{}, nil, err
 		} else if report, err = c.check(ctx, s, r.RequesterID, l.ID); err != nil {
 			return Listing{}, nil, err
 		} else if !eligible(report) {
 			reason = DeclinedNotEligible
 		}
 		if reason == "" {
-			out = append(out, Reviewed{Request: r, Report: report})
+			out = append(out, Reviewed{Request: r, Requester: requester, Report: report})
 			continue
 		}
 		declined, err := closeRequest(ctx, tx, r.ID, RequestDeclined, reason, c.now)
@@ -446,6 +458,15 @@ func recheck(ctx context.Context, tx pgx.Tx, c *checker, l Listing, s roster.Shi
 		c.reset()
 	}
 	return l, out, nil
+}
+
+// requesterIDs returns the requester of each of requests, in their order.
+func requesterIDs(requests []Request) []string {
+	ids := make([]string, 0, len(requests))
+	for _, r := range requests {
+		ids = append(ids, r.RequesterID)
+	}
+	return ids
 }
 
 // eligible reports whether report has no failing eligibility result: the
