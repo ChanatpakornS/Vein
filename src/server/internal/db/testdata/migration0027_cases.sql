@@ -202,11 +202,11 @@ INSERT INTO checks VALUES
 
 -- === M: the migration ===
 INSERT INTO checks VALUES
- (41, 'AC-66 M1 0026 and 0027 are each recorded once, 0027 last and not before 0026', '1,1,true,0027_digest_zone_warning',
+ (41, 'AC-66 M1 0026 and 0027 are each recorded once, 0027 not before 0026 and next after it', '1,1,true,0027_digest_zone_warning',
     (SELECT count(*) FILTER (WHERE version LIKE '0026%')::text || ',' || count(*) FILTER (WHERE version LIKE '0027%')::text
             || ',' || ((SELECT applied_at FROM schema_migrations WHERE version = '0026_check_time_zones')
                        <= (SELECT applied_at FROM schema_migrations WHERE version = '0027_digest_zone_warning'))::text
-            || ',' || max(version)
+            || ',' || (SELECT min(version) FROM schema_migrations WHERE version > '0026_check_time_zones')
        FROM schema_migrations)),
  (42, 'AC-66 M2 the 0026 trigger is enabled and still refuses an unknown zone', 'O,err:23514 orgs_time_zone_check on orgs',
     (SELECT tgenabled::text FROM pg_trigger WHERE tgrelid = 'public.orgs'::regclass AND tgname = 'orgs_time_zone_known')

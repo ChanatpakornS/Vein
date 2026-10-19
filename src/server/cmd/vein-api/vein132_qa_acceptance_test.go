@@ -156,9 +156,11 @@ func TestVEIN132QATheCoverageStepChecksEachStoryOnItsOwnTickets(t *testing.T) {
 		}
 	})
 
-	// Needs the data-safety line in ci.yml (round 2 feedback).
+	// The done form of the data-safety line is pinned here: VEIN-139 moved
+	// ci.yml's own line to "all", which other subtests cover.
 	t.Run("a done data-safety ticket with a failing AC fails the step", func(t *testing.T) {
-		code, out := runCoverageStep(t, vein132Repo(t, tickets, []string{"TestAC01Works"}), script)
+		done := withCoverageLine(t, script, "coverage done "+vein132SafeStory)
+		code, out := runCoverageStep(t, vein132Repo(t, tickets, []string{"TestAC01Works"}), done)
 		if code != 1 {
 			t.Fatalf("VEIN-132/exit %d, want 1; output:\n%s", code, out)
 		}
