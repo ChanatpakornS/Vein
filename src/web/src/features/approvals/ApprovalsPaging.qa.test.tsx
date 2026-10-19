@@ -115,6 +115,64 @@ describe('AC-72 QA a paged approvals queue reloaded after a decision', () => {
     expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
   });
 
+  it('AC-72 holds "Show more" while the queue reloads after a decision, then drops the decided row', async () => {
+    let decided = false;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    serve({
+      'GET /api/v1/session': () =>
+        json(
+          session({
+            person: paula,
+            grants: [{ unitId: ward.id, permissions: ['trade.approve'] }],
+            units: [ward.id],
+          }),
+        ),
+      'GET /api/v1/units': () => json(units),
+      'GET /api/v1/tracks': () => json([nursing]),
+      'GET /api/v1/shift-types': () => json([morning]),
+      'GET /api/v1/approvals': async (r) => {
+        const after = new URL(r.url).searchParams.get('after') ?? '';
+        if (!decided) {
+          return json({ timeZone: 'Asia/Bangkok', approvals: [released], next: 'cursor-1' });
+        }
+        await held;
+        return after === 'cursor-2'
+          ? json({ timeZone: 'Asia/Bangkok', approvals: [second] })
+          : json({ timeZone: 'Asia/Bangkok', approvals: [joined], next: 'cursor-2' });
+      },
+      [`POST /api/v1/listings/${listing.id}/approve`]: () => {
+        decided = true;
+        return json({
+          listing: { ...pending, state: 'approved' },
+          report: { outcome: 'pass', results: [] },
+        });
+      },
+    });
+    renderAt(
+      <>
+        <ApprovalsScreen />
+        <Decide />
+      </>,
+      '/approvals',
+    );
+    expect(await screen.findByRole('button', { name: 'Show more' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Decide' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Show more' })).toBeDisabled();
+    });
+    // A click while held does nothing: the reload is not cancelled.
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    release();
+    expect(await screen.findByText('Ward 5 · Vacancy · 3 requests')).toBeInTheDocument();
+    expect(screen.queryByText(`Ward 5 · ${ann.name} → Cat`)).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Show more' })).toBeEnabled();
+    });
+  });
+
   it('AC-72 shows "Show more" in Thai while a page follows', async () => {
     setLanguage('th');
     serve({
