@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-2-security-hardening.md (Task 4)
 acs: [AC-69]
 deferred: []
 depends_on: [VEIN-142]
-status: todo
+status: dev
 ---
 
 # VEIN-143 — Check the LINE ID token's nonce, issuer, audience and expiry
