@@ -44,4 +44,17 @@ status: qa
 
 ## QA
 
+### Round 1 — 2026-10-19 (qa-tester): FAIL
+
+**Blocking:**
+1. **AC-66** — `localtime` and `posixrules` are accepted by the database (`ok:1`) and by `create-org -time-zone`. They are files in the Debian zoneinfo directory that `pg_timezone_names` reads, not IANA zones. `localtime` means the database host's zone on one side and the API host's on the other, the same hazard the ticket refuses for `Local`. With only Go's embedded tzdata, `time.LoadLocation` fails for exactly these two of the 487 names. Failing tests: `TestAC66Migration0026Cases/AC-66/0026 case 37` and `case 38`, `TestAC66CreateOrgRefusesAZoneinfoFileThatIsNotAZone/*`.
+
+**Passing:** every other sql-tester case (41 in `TestAC66Migration0026Cases`, commit `7403e2f`), `TestAC66EveryZoneTheDatabaseAcceptsLoadsInTheServer` (487 zones), and the developer's AC-66 tests.
+
+**Suites:** `go vet` exit 0; `go test -race -count=1 ./...` exit 1, only the 4 new QA subtests above fail.
+
+**Coverage check:** `Check: FAIL (VEIN-137 AC-66 fail)`; AC-66 544 pass, 6 fail.
+
+**Optional:** the accepted set depends on the image's tzdata packaging. Debian 13 moved backward-compatible names (EST5EDT, US/Eastern, Asia/Saigon, Asia/Calcutta) to `tzdata-legacy`, so they are refused here though Go loads them; canonical names work.
+
 ## Feedback
