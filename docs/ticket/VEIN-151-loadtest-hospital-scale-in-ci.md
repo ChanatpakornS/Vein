@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 7)
 acs: [AC-75]
 deferred: []
 depends_on: [VEIN-146, VEIN-147, VEIN-148, VEIN-149, VEIN-150]
-status: dev
+status: qa
 ---
 
 # VEIN-151 — Load-test hospital scale in CI
@@ -44,6 +44,18 @@ Load measurements (median, statements/cap): Open for me 109–112 ms 21/30; dash
 Query plans at scale (throwaway EXPLAIN, not committed): Open for me listing query ~11.6 ms, follows shifts in reach; approvals candidates ~60 ms, of which ~43 ms is JIT from an overestimated plan, real work ~17 ms over org-wide pending listings; role-assignments sort is incremental on `role_assignments_unit`, 0.37 ms; people first page 0.64 ms, search unindexed ~4 ms.
 
 Not run: the GitHub Actions run and Playwright. Possible follow-up: the approvals query's JIT overhead.
+
+### Round 2 — 2026-10-19
+
+Commit `35eda4c` VEIN-151 fix: cap statements race-free over every request, keep load.json on failure.
+
+- Statement cap: the test server buffers each answer and sets `X-Load-Test-Statements` before writing it; the subtest keeps the highest count over warm-ups and samples and fails at 0 or above the cap.
+- ci.yml load step: test2json runs before the status exit; `-run` names exactly the two load tests, anchored; the PASS guard requires both.
+- Subtest names drop "(AC-59)", "(AC-72)", "(AC-73)"; QA's answers test inherits the names from `reads` with no edit to its file.
+- Go tests step skips exactly `^(TestAC60InstallSh|TestAC75LoadAtHospitalScale|TestAC75TheTimedReadsAnswerHospitalScaleData)$`.
+- Also: `byWard` stores the ward index; new pin test `TestVEIN151TheLoadStepRunsTheLoadTestsAndKeepsTheirResults` checks the skip pattern, VEIN_LOAD_TEST, the exact -run, the SKIP and PASS greps, no -race, and test2json before the exit (fails on the old ci.yml).
+- Checks: gofmt clean, go vet exit 0, CI Go step exit 0 (no TestAC75 in the race run), CI load step exit 0 (max statements 21/22/13/8/8/8; medians 99/144/83/9/11/7 ms), CI coverage step exit 0 (AC-75 13 pass). A deliberately failing cap (reverted) left a load.json naming the failing subtest and the coverage step reported Check: FAIL (fail: AC-75).
+- Still open (non-blocking): median versus maximum against the limit (story review), approvals JIT, one shared seed.
 
 ## QA
 
