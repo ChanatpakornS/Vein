@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 7)
 acs: [AC-75]
 deferred: []
 depends_on: [VEIN-146, VEIN-147, VEIN-148, VEIN-149, VEIN-150]
-status: qa
+status: dev
 ---
 
 # VEIN-151 — Load-test hospital scale in CI
@@ -59,6 +59,26 @@ Commit `35eda4c` VEIN-151 fix: cap statements race-free over every request, keep
 
 ## QA
 
+## QA — round 2 — 2026-10-19
+
+**Verdict: PASS.** No tests added; answers_test.go (b690328) passes unchanged.
+
+- gofmt clean; `go vet ./...` exit 0; CI Go step with the new `-skip`: exit 0, 10,542 pass, 0 fail, 0 skipped, no `TestAC75*` ran; both VEIN-151 pin tests pass. (QA ran as root, so the install.sh tests passed here rather than skipping; see round 2 feedback.)
+- CI load step: exit 0 in 2m48s, `load.json` written. Medians 99/132/78/8/9/6 ms; highest statements 21/22/13/8/8/8; slowest single sample 138 ms.
+- src/web checks all exit 0; Vitest 1,643 pass.
+- CI AC coverage step: exit 0, all 4 stories Check: PASS; hospital scale whole: AC-72 52, AC-73 99, AC-74 20, AC-75 13 pass.
+- Negative checks: `load.json` missing → exit 1; People cap set to 1 → load step exit 1, `load.json` still written naming the failing subtest, coverage `Check: FAIL (fail: AC-75)`; VEIN_LOAD_TEST unset → `::error::the load test skipped`, exit 1, `Check: FAIL (skipped: AC-75)`.
+- Load tests now credit only AC-75 (AC-72 53→52, AC-73 102→99 versus round 1).
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-75 | `TestAC75LoadAtHospitalScale` (6 subtests) | pass |
+| AC-75 | `TestAC75TheTimedReadsAnswerHospitalScaleData` (5 subtests) | pass |
+| AC-75 (CI fails on a passed limit) | negative checks; `TestVEIN151TheLoadStepRunsTheLoadTestsAndKeepsTheirResults` | pass |
+| whole story | CI coverage step, `coverage all` | pass |
+
+Blocking: none. Non-blocking: median of 9 versus every answer (story review). Not run: Playwright, the install.sh-as-root step (reused `install-sh.json`), the GitHub Actions run.
+
 ## QA — round 1 — 2026-10-19
 
 **Verdict: PASS.** Tests committed in b690328.
@@ -79,6 +99,18 @@ Commit `35eda4c` VEIN-151 fix: cap statements race-free over every request, keep
 Limit is `time.Second`, unpadded, failing at `median >= limit`. Not blocking: the median of 9 lets a single request over 1 s pass; the first cold approvals request took 0.89 s. Blocking findings: none. Regressions: none.
 
 ## Feedback
+
+### Round 2 — 2026-10-19
+
+code-improver on 35eda4c (read only; ran nothing). The statement cap, the buffered timing, the load step's ordering and the subtest names are correct.
+
+**Blocking**
+- ci.yml:78 and hospital_story_line_test.go:48: the anchored `-skip '^(TestAC60InstallSh|…)$'` matches only a test named exactly `TestAC60InstallSh`, so the five `TestAC60InstallSh*` tests (install_test.go:300-538, confirmed) now run, and skip, in the non-root Go step. `ac_coverage.py` takes the worse result, so AC-60 would read "skipped" on the next CI run while the pin test, asserting the same string, stays green. Fix: `TestAC60InstallSh.*` inside the anchors, and a pin that matches every `func TestAC60InstallSh\w*` in install_test.go against the step's `-skip` pattern.
+
+**Non-blocking**
+- hospital_story_line_test.go:52-62: the load-step pins are substring checks that a commented-out guard still passes; strip comment lines first and require `exit 1; fi` on the SKIP and PASS lines.
+- load_test.go: the recorder drops flush and streaming; none of the six reads streams, so timing is unchanged. If a timed read ever streams, time it without the recorder.
+- Carried: median versus maximum against the limit (story review); approvals JIT; one shared seed for both load tests; the pin test does not check guard order beyond test2json.
 
 ### Round 1 — 2026-10-19
 
