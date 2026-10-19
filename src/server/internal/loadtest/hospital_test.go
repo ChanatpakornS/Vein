@@ -195,7 +195,7 @@ func seed(t *testing.T, pool *db.AppPool) hospital {
 		if err != nil {
 			return err
 		}
-		byWard := map[string]*ward{}
+		byWard := map[string]int{} // a ward's index in wards
 		for i, p := range list {
 			person := people.Person{ID: ids[i], StaffID: p.StaffID, Name: p.Name, TrackID: p.TrackID, RankID: p.RankID,
 				Active: true, HomeUnitID: p.HomeUnitID}
@@ -205,11 +205,11 @@ func seed(t *testing.T, pool *db.AppPool) hospital {
 			}
 			w, ok := byWard[p.HomeUnitID]
 			if !ok {
+				w = len(wards)
 				wards = append(wards, ward{id: p.HomeUnitID})
-				w = &wards[len(wards)-1]
 				byWard[p.HomeUnitID] = w
 			}
-			w.members = append(w.members, person)
+			wards[w].members = append(wards[w].members, person)
 		}
 		return nil
 	})

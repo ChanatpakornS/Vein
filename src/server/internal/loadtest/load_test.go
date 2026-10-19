@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -51,23 +53,27 @@ type read struct {
 type person struct{ id, staffID string }
 
 var reads = []read{
-	{"Open for me for a month in the 50-person unit, with rule results (AC-59)",
+	{"Open for me for a month in the 50-person unit, with rule results",
 		"/api/v1/open-shifts?from=2026-11-01&to=2026-11-30", func(h hospital) person { return h.memberAt() }, 30},
 	{"the dashboard's open shifts: six weeks from today",
 		"/api/v1/open-shifts?from=2026-10-31&to=2026-12-11", func(h hospital) person { return h.memberAt() }, 30},
-	{"the first page of the approvals queue (AC-72)",
+	{"the first page of the approvals queue",
 		"/api/v1/approvals", func(h hospital) person { return h.approverAt() }, 20},
-	{"the first page of People (AC-73)",
+	{"the first page of People",
 		"/api/v1/people", func(h hospital) person { return h.adminAt() }, 15},
-	{"a search of People on the server (AC-73)",
+	{"a search of People on the server",
 		"/api/v1/people?q=" + url.QueryEscape("nurse 17-"), func(h hospital) person { return h.adminAt() }, 15},
-	{"the first page of the role assignments (AC-73)",
+	{"the first page of the role assignments",
 		"/api/v1/role-assignments", func(h hospital) person { return h.adminAt() }, 15},
 }
 
 func (h hospital) memberAt() person   { return person{h.member.ID, h.member.StaffID} }
 func (h hospital) approverAt() person { return person{h.approver.ID, h.approver.StaffID} }
 func (h hospital) adminAt() person    { return person{h.admin.ID, h.admin.StaffID} }
+
+// statementsHeader is the header in which the timed test's server reports
+// the statements a request ran.
+const statementsHeader = "X-Load-Test-Statements"
 
 // countKey is the context key under which a request carries its count of
 // statements.
@@ -106,11 +112,17 @@ func TestAC75LoadAtHospitalScale(t *testing.T) {
 	}
 	api := httpapi.NewServer(httpapi.Deps{Pool: pool, BaseDomain: "vein.test", Hasher: hasher,
 		Now: func() time.Time { return now }})
-	var last atomic.Int64 // the statements of the last request served
+	// Each answer is held until the handler returns, so its header carries
+	// every statement the request ran before the client sees any of it.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := &atomic.Int64{}
-		api.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), countKey{}, n)))
-		last.Store(n.Load())
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), countKey{}, n)))
+		maps.Copy(w.Header(), rec.Header())
+		w.Header().Set(statementsHeader, strconv.FormatInt(n.Load(), 10))
+		w.WriteHeader(rec.Code)
+		// A failed write is the client's to see: it fails its read.
+		_, _ = w.Write(rec.Body.Bytes())
 	}))
 	t.Cleanup(srv.Close)
 	b := browser{t: t, srv: srv, host: h.org.Slug + ".vein.test"}
@@ -123,23 +135,29 @@ func TestAC75LoadAtHospitalScale(t *testing.T) {
 			signedIn[p.id] = c
 		}
 		t.Run("AC-75/"+r.name, func(t *testing.T) {
+			// The most statements any request of the read ran, warm-ups
+			// included: a cold cache must not hide a read that grows.
+			var n int64
 			for range warmUps {
-				c.get(t, r.path)
+				_, s := c.get(t, r.path)
+				n = max(n, s)
 			}
 			times := make([]time.Duration, 0, samples)
 			for range samples {
-				times = append(times, c.get(t, r.path))
+				took, s := c.get(t, r.path)
+				times = append(times, took)
+				n = max(n, s)
 			}
 			slices.Sort(times)
-			median, n := times[samples/2], last.Load()
+			median := times[samples/2]
 			t.Logf("median %v (min %v, max %v), %d statements: %.1f× under the limit",
 				median.Round(time.Millisecond), times[0].Round(time.Millisecond), times[samples-1].Round(time.Millisecond),
 				n, float64(limit)/float64(median))
 			if median >= limit {
 				t.Errorf("median %v, want under %v", median, limit)
 			}
-			if n > r.maxStatements {
-				t.Errorf("%d statements, want at most %d", n, r.maxStatements)
+			if n == 0 || n > r.maxStatements {
+				t.Errorf("%d statements, want 1 to %d", n, r.maxStatements)
 			}
 		})
 	}
@@ -176,9 +194,9 @@ type browser struct {
 	cookies []*http.Cookie
 }
 
-// do sends a request and returns how long the answer took, failing the
-// test on any status but 200.
-func (b *browser) do(t *testing.T, method, path, body string) time.Duration {
+// do sends a request and returns how long the answer took and the answer's
+// headers, failing the test on any status but 200.
+func (b *browser) do(t *testing.T, method, path, body string) (time.Duration, http.Header) {
 	t.Helper()
 	req, err := http.NewRequest(method, b.srv.URL+path, strings.NewReader(body))
 	if err != nil {
@@ -209,13 +227,19 @@ func (b *browser) do(t *testing.T, method, path, body string) time.Duration {
 		b.cookies = slices.DeleteFunc(b.cookies, func(o *http.Cookie) bool { return o.Name == c.Name })
 		b.cookies = append(b.cookies, c)
 	}
-	return took
+	return took, resp.Header
 }
 
-// get times a GET of path.
-func (b *browser) get(t *testing.T, path string) time.Duration {
+// get times a GET of path and returns the statements it ran, as the timed
+// test's server reports them.
+func (b *browser) get(t *testing.T, path string) (time.Duration, int64) {
 	t.Helper()
-	return b.do(t, http.MethodGet, path, "")
+	took, h := b.do(t, http.MethodGet, path, "")
+	n, err := strconv.ParseInt(h.Get(statementsHeader), 10, 64)
+	if err != nil {
+		t.Fatalf("GET %s: statements header %q: %v", path, h.Get(statementsHeader), err)
+	}
+	return took, n
 }
 
 // signIn returns a browser of its own signed in as p, with a one-time code
