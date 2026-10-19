@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 6)
 acs: [AC-73]
 deferred: []
 depends_on: [VEIN-149]
-status: feedback
+status: qa
 ---
 
 # VEIN-150 — Page the role assignments
@@ -39,6 +39,16 @@ Commit `8f1a21f` VEIN-150 feat(roles): page the role assignments. Base `fee66d6`
 - Tests: `rbac/page_test.go`, `httpapi/assignments_pages_test.go`, AC-73 additions to `RolesScreen.test.tsx`.
 - QA files: `vein033_acceptance_test.go` and `Roles.qa.test.tsx` as the plan prescribes; `RolesFind.qa`, `RolesPicker.qa`, `RolesReadOn.qa` mocks wrapped as `{ assignments: [] }` (shape only, no assertion changed).
 - Red first; gofmt, go vet, `go test -race ./...`; web format:check, lint, typecheck, check:api, vitest (1,631) pass. Playwright not run.
+
+### Round 2 — 2026-10-19
+
+Commit `2c32b5d` VEIN-150 fix: disable Show more while a list reloads.
+
+- RolesScreen.tsx and PeopleScreen.tsx: "Show more" is `disabled={…isFetching}`, as ApprovalsScreen does. New tests hold a refetch open after a remove (Roles) and a switch-off (People) and check the button is disabled and no `after=` request goes out; both fail without the fix.
+- api.ts: `useAddRole` no longer reloads the assignments pages; `useUnassign` has a comment on why it does not reload people.
+- rbac/store.go: `AssignmentPage` doc comment names the nil UUID.
+- Checks: format:check, lint, typecheck exit 0; vitest 90 files, 1,640 pass; gofmt clean; go vet exit 0; `go test -race ./internal/rbac/...` ok.
+- Still open (non-blocking): remove-with-two-pages and failed Show more tests, extra page_test ordering cases, repeated grant check, sort cost (VEIN-151).
 
 ## QA
 
