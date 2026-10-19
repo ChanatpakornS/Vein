@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 6)
 acs: [AC-66]
 deferred: [AC-66]
 depends_on: [VEIN-136]
-status: qa
+status: done
 ---
 
 # VEIN-137 — Refuse a time zone that is not an IANA zone
@@ -84,6 +84,18 @@ AC-66 write side proven; the warning half is VEIN-138. `vein_test` was recreated
 **Optional:** the accepted set depends on the image's tzdata packaging. Debian 13 moved backward-compatible names (EST5EDT, US/Eastern, Asia/Saigon, Asia/Calcutta) to `tzdata-legacy`, so they are refused here though Go loads them; canonical names work.
 
 ## Feedback
+
+### Round 2 — 2026-10-19
+
+Reviewed: `c1eab48` and `d285713` (code-improver) and QA round 2 (PASS).
+
+**Blocking:** none. The reviewer traced every `roster.Location` caller (digest, rosters, vacancy, rules, create-org): a refused stored zone fails that org's work with `ErrInvalidZone` instead of silently using the host's zone, which is what AC-66 wants.
+
+**Non-blocking (for the story review):**
+1. 0026 was edited in place; that is safe because it has not reached `main` (still `bd1329d`).
+2. `roster_test.go` asserts the refusal of `Local`, `localtime` and `posixrules` but not of `""`.
+
+Result: done in round 2. AC-66 partial (write side); the warning is VEIN-138.
 
 ### Round 1 — 2026-10-19
 
