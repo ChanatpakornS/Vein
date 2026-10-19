@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   permissions,
@@ -191,9 +191,12 @@ const findDelayMs = 300;
 
 // AssignForm gives an active person a role at a unit. It finds the person
 // on the server, by name or staff ID as it is typed (AC-73), offering the
-// active people of the first page found. It needs the people list, which
-// needs people.manage: without it, or with no one to choose, it says so
-// instead.
+// active people of the pages read, and reads on past pages with no active
+// person while more follow. The find box stays outside the form, so Enter
+// in it gives no role, and stays while a search loads or fails. A chosen
+// person the search no longer lists is forgotten. It needs the people
+// list, which needs people.manage: without it, or with no one to choose,
+// it says so instead.
 function AssignForm(props: {
   roles: Role[];
   roleName: (r: RoleRef) => string;
@@ -210,11 +213,28 @@ function AssignForm(props: {
   const [unitId, setUnitId] = useState(props.units[0]?.id ?? '');
   const [role, setRole] = useState(props.roles[0] ? roleKey(props.roles[0].role) : '');
   const ids = { find: useId(), person: useId(), role: useId() };
-  const active = people.data?.pages[0]?.people.filter((p) => p.active);
+  // searching: the last search's people stand in while a new one loads.
+  const searching = people.isPlaceholderData;
+  const active = people.data?.pages.flatMap((p) => p.people).filter((p) => p.active);
+  // readOn: the pages read hold no active person, and another follows.
+  const readOn = !searching && !people.isError && active?.length === 0 && people.hasNextPage;
+  const { isFetchingNextPage, fetchNextPage } = people;
+  useEffect(() => {
+    if (readOn && !isFetchingNextPage) {
+      void fetchNextPage();
+    }
+  }, [readOn, isFetchingNextPage, fetchNextPage]);
+  // answered: active is all the search finds, as far as it is read.
+  const answered = active !== undefined && !searching && !readOn;
   // Nobody to choose at all, as against nobody the search finds.
-  const nobody = search === '' && !people.isPlaceholderData && active?.length === 0;
-  // A chosen person who has left the list is no choice.
-  const person = active?.some((p) => p.id === personId) ? personId : '';
+  const nobody = search === '' && answered && active.length === 0;
+  // A chosen person the search no longer lists is no choice, and is
+  // forgotten, so widening the search does not choose them again.
+  const listed = active?.some((p) => p.id === personId) ?? false;
+  if (personId !== '' && !listed && !searching) {
+    setPersonId('');
+  }
+  const person = listed ? personId : '';
   // choose keeps a new choice and forgets the outcome of the last one.
   const choose = (set: (value: string) => void) => (value: string) => {
     set(value);
@@ -226,7 +246,26 @@ function AssignForm(props: {
   return (
     <section className={cardClass}>
       <h2 className={cardTitleClass}>{t('roles.assign')}</h2>
-      {people.isPending && <p className="text-muted-foreground">{t('app.loading')}</p>}
+      {!forbidden && !nobody && (
+        <div className="flex flex-col gap-1">
+          <label htmlFor={ids.find} className={labelClass}>
+            {t('roles.findPerson')}
+          </label>
+          <input
+            id={ids.find}
+            type="search"
+            value={find}
+            className={controlClass}
+            onChange={(e) => {
+              setFind(e.target.value);
+            }}
+          />
+          {answered && active.length === 0 && (
+            <p className="text-sm text-muted-foreground">{t('roles.noMatch', { search })}</p>
+          )}
+        </div>
+      )}
+      {(people.isPending || readOn) && <p className="text-muted-foreground">{t('app.loading')}</p>}
       {forbidden ? (
         <Notice>{t('roles.cannotListPeople')}</Notice>
       ) : (
@@ -256,23 +295,6 @@ function AssignForm(props: {
             );
           }}
         >
-          <div className="flex flex-col gap-1">
-            <label htmlFor={ids.find} className={labelClass}>
-              {t('roles.findPerson')}
-            </label>
-            <input
-              id={ids.find}
-              type="search"
-              value={find}
-              className={controlClass}
-              onChange={(e) => {
-                setFind(e.target.value);
-              }}
-            />
-            {active.length === 0 && (
-              <p className="text-sm text-muted-foreground">{t('roles.noMatch', { search })}</p>
-            )}
-          </div>
           <div className="flex flex-col gap-1">
             <label htmlFor={ids.person} className={labelClass}>
               {t('roles.person')}

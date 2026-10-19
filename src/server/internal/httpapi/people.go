@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/audit"
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
@@ -169,7 +170,8 @@ type peopleBody struct {
 // listPeople returns a page of the people whose home unit the caller holds
 // people.manage at (AC-05, AC-73), by staff ID: ?limit= of them, 50 by
 // default, after ?after=, the cursor the page before gave, and only those
-// whose name or staff ID contains ?q=, in any case.
+// whose name or staff ID contains ?q=, trimmed, in any case. A search or
+// cursor Postgres cannot hold as text is refused.
 func listPeople(c *call) (int, any, error) {
 	if err := c.authorizeAnywhere(); err != nil {
 		return 0, nil, err
@@ -178,9 +180,13 @@ func listPeople(c *call) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
+	search := strings.TrimSpace(c.r.URL.Query().Get("q"))
+	if !isText(search) {
+		return 0, nil, errBadRequest
+	}
 	var after *people.Key
 	if key != nil {
-		if db.CheckID(key[1]) != nil {
+		if !isText(key[0]) || db.CheckID(key[1]) != nil {
 			return 0, nil, errBadRequest
 		}
 		after = &people.Key{StaffID: key[0], ID: key[1]}
@@ -189,7 +195,7 @@ func listPeople(c *call) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	list, more, err := people.Page(c.ctx, c.tx, people.PageQuery{HomeUnits: units, Search: c.r.URL.Query().Get("q"),
+	list, more, err := people.Page(c.ctx, c.tx, people.PageQuery{HomeUnits: units, Search: search,
 		After: after, Limit: limit})
 	if err != nil {
 		return 0, nil, err
@@ -203,6 +209,12 @@ func listPeople(c *call) (int, any, error) {
 		b.Next = pageCursor(last.StaffID, last.ID)
 	}
 	return http.StatusOK, b, nil
+}
+
+// isText reports whether s is text Postgres can hold: valid UTF-8 with no
+// NUL byte.
+func isText(s string) bool {
+	return utf8.ValidString(s) && strings.IndexByte(s, 0) < 0
 }
 
 type membershipBody struct {

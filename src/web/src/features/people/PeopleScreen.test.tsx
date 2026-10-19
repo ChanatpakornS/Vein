@@ -562,4 +562,59 @@ describe('AC-73 a paged, searched people list', () => {
     });
     expect(await screen.findByText('ไม่พบผู้ที่ชื่อหรือรหัสพนักงานมี “zz”')).toBeInTheDocument();
   });
+
+  it('AC-73 while a new search loads, the last rows stay, busy, with no Show more or no-match', async () => {
+    let release = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    staffed({
+      'GET /api/v1/people': async (r) => {
+        const q = new URL(r.url).searchParams.get('q');
+        if (q === null) return json({ people: [somchai], next: 'cursor-1' });
+        if (q === 'zz') return json({ people: [] });
+        await held;
+        return json({ people: [malee] });
+      },
+    });
+    renderAt(<PeopleScreen />, '/admin/people');
+    await screen.findByRole('cell', { name: 'N001' });
+    expect(screen.getByRole('button', { name: 'Show more' })).toBeInTheDocument();
+    expect(screen.getByRole('table')).not.toHaveAttribute('aria-busy', 'true');
+    const box = screen.getByRole('searchbox', { name: 'Find by name or staff ID' });
+    await userEvent.type(box, 'mal');
+    await userEvent.click(screen.getByRole('button', { name: 'Find' }));
+    expect(screen.getByRole('cell', { name: 'N001' })).toBeInTheDocument();
+    expect(screen.getByRole('table')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByRole('cell', { name: 'N002' })).toBeInTheDocument();
+    expect(screen.getByRole('table')).not.toHaveAttribute('aria-busy', 'true');
+  });
+
+  it('AC-73 does not say a new search found no one before it is answered', async () => {
+    let release = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    staffed({
+      'GET /api/v1/people': async (r) => {
+        const q = new URL(r.url).searchParams.get('q');
+        if (q === 'yy') await held;
+        return json({ people: q === null ? [somchai] : [] });
+      },
+    });
+    renderAt(<PeopleScreen />, '/admin/people');
+    await screen.findByRole('cell', { name: 'N001' });
+    const box = screen.getByRole('searchbox', { name: 'Find by name or staff ID' });
+    await userEvent.type(box, 'zz');
+    await userEvent.click(screen.getByRole('button', { name: 'Find' }));
+    await screen.findByText('No one’s name or staff ID contains “zz”.');
+    await userEvent.clear(box);
+    await userEvent.type(box, 'yy');
+    await userEvent.click(screen.getByRole('button', { name: 'Find' }));
+    expect(screen.queryByText(/contains “/)).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByText('No one’s name or staff ID contains “yy”.')).toBeInTheDocument();
+  });
 });

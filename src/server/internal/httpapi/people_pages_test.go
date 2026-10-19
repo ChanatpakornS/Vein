@@ -58,4 +58,18 @@ func TestAC73ThePeopleListIsPagedAndSearchedOverTheAPI(t *testing.T) {
 			expectError(t, s.admin.do(http.MethodGet, "/api/v1/people?"+q, nil), http.StatusBadRequest, "bad_request")
 		}
 	})
+	t.Run("AC-73/a search or cursor holding a NUL byte or invalid UTF-8 is refused", func(t *testing.T) {
+		for _, q := range []string{"q=a%00b", "q=%FF", "q=s%C3", "after=" + pageCursor("S\x000001", s.adminID)} {
+			expectError(t, s.admin.do(http.MethodGet, "/api/v1/people?"+q, nil), http.StatusBadRequest, "bad_request")
+		}
+	})
+	t.Run("AC-73/a search is trimmed of spaces around it", func(t *testing.T) {
+		if got, _ := page(s.admin, "q="+url.QueryEscape("  s000\t")); !slices.Equal(got, []string{"S0001"}) {
+			t.Errorf("?q=' s000' = %v, want [S0001]", got)
+		}
+		all, _ := page(s.admin, "")
+		if got, _ := page(s.admin, "q="+url.QueryEscape("   ")); !slices.Equal(got, all) {
+			t.Errorf("?q='   ' = %v, want everyone %v", got, all)
+		}
+	})
 }

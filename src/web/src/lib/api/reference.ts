@@ -42,7 +42,9 @@ export function withDepth(units: Unit[]): (Unit & { depth: number })[] {
 // staff ID, a page at a time (AC-05, AC-73): those whose name or staff ID
 // contains search, as the server finds them, or everyone for ''.
 // fetchNextPage reads the page after the last with the cursor it gave.
-// While a new search loads, the last one's people stay.
+// While a new search loads, the last one's people stay, as placeholder
+// data (isPlaceholderData): a screen says nothing of the new search, and
+// reads no next page, until it is answered.
 export function usePeople(search = '') {
   return useInfiniteQuery({
     queryKey: [...adminKeys.people, search] as const,

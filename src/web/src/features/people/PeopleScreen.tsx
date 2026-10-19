@@ -34,6 +34,8 @@ import { useFocusOnOpen } from '@/lib/useFocusOnOpen';
 // never switched back on. The API lists only the people the caller
 // manages, a page at a time, and searches them by name or staff ID
 // (AC-73): the screen shows the first page and adds the next on demand.
+// While a new search loads, the last one's rows stay, marked busy, and
+// nothing is said about the new search until it is answered.
 export function PeopleScreen() {
   const { t } = useTranslation();
   const nameOf = (p: PersonDetail) => (p.erased ? t('people.erasedName') : p.name);
@@ -44,6 +46,7 @@ export function PeopleScreen() {
   const setActive = useSetActive();
   const [open, setOpen] = useState<string | null>(null);
   const list = people.data?.pages.flatMap((p) => p.people);
+  const searching = people.isPlaceholderData;
   const opened = list?.find((p) => p.id === open);
   const unitName = new Map(units.data?.map((u) => [u.id, u.name]));
   const rankName = new Map(
@@ -63,7 +66,7 @@ export function PeopleScreen() {
       <SearchForm search={search} onSearch={setSearch} />
       {people.isPending && <p className="text-muted-foreground">{t('app.loading')}</p>}
       <ErrorMessage error={people.error ?? tracks.error ?? units.error ?? setActive.error} />
-      {list?.length === 0 && (
+      {list?.length === 0 && !searching && (
         <p className="text-muted-foreground">
           {search === '' ? t('people.empty') : t('people.noMatch', { search })}
         </p>
@@ -72,7 +75,7 @@ export function PeopleScreen() {
         <TableCard label={t('people.title')}>
           {/* relative keeps the screen-reader-only header inside the
               scrolling region, so it never widens the page. */}
-          <table className={`relative ${tableClass}`}>
+          <table className={`relative ${tableClass}`} aria-busy={searching}>
             <thead>
               <tr>
                 <th className={thClass}>{t('people.staffId')}</th>
@@ -133,7 +136,7 @@ export function PeopleScreen() {
           </table>
         </TableCard>
       )}
-      {people.hasNextPage && (
+      {people.hasNextPage && !searching && (
         <Button
           variant="outline"
           className="self-start"
