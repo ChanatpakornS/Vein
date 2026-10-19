@@ -148,7 +148,7 @@ and refuses to start on a bad one:
 | `VEIN_HTTPS_ADDR` | `:443` | Where HTTPS listens, with `VEIN_TLS_CACHE_DIR`. |
 | `VEIN_SWEEP_INTERVAL` | `1m` | How often the server expires the listings whose trade cutoff has come, in every organisation: a Go duration, such as `30s` or `1m`, or `0` to turn the sweep off. The sweep starts once the server listens. A failed sweep is logged and tried again at the next one. An organisation whose stored time zone the server cannot load is swept all the same, with a warning naming it and the zone (AC-66). |
 | `VEIN_NOTIFY_INTERVAL` | `30s` | How often the server does the notification work of every organisation with some: reminding whoever a trade waits on 12 hours before its cutoff, giving the daily digests whose time has come, and pushing the notices that wait for LINE. A Go duration, or `0` to turn the notifier off. It starts once the server listens; a failed round is logged and tried again at the next one. An organisation whose stored time zone the server cannot load gets no digest, and a warning naming it and the zone, once a UTC day (AC-66). |
-| `VEIN_ANONYMISE_INTERVAL` | `1h` | How often the server anonymises, in every organisation, the staff deactivated a year ago or more and not yet erased (AC-61), as an erasure does: a Go duration of at least `1s`, or `0` to turn the anonymiser off. It starts once the server listens; a failed round is logged and tried again at the next one, and an organisation where some people fail to erase keeps the others' erasures. A shutdown during a round lets the organisation in progress finish and commit, for up to ten seconds, and skips the rest. |
+| `VEIN_ANONYMISE_INTERVAL` | `1h` | How often the server anonymises, in every organisation, the staff deactivated a year ago or more and not yet erased (AC-61), as an erasure does: a Go duration of at least `1s`, or `0` to turn the anonymiser off. It starts once the server listens; a failed round is logged and tried again at the next one, and an organisation where some people fail to erase keeps the others' erasures. A shutdown during a round lets the organisation in progress finish and commit, for up to ten seconds, and skips the rest. Each round then deletes, in every organisation, the sessions and LINE link requests that expired more than a day ago (AC-67), and logs how many; `0` turns that off too. |
 | `VEIN_LINE_PUSH` | unset: off | `on` to push notices to people's linked LINE accounts through each organisation's LINE Official Account (its Messaging API channel access token, `PUT /api/v1/settings/line`); `off` or unset to push nothing, so every notice stays in the app and waits, and is never sent once it is more than a day old. Off unless set, so no test or development server sends LINE a message. |
 | `VEIN_ACME_EMAIL` | unset | The contact Let's Encrypt writes to about the certificates; serve logs a warning at startup when it is empty. |
 | `VEIN_ACME_DIRECTORY` | Let's Encrypt | The ACME directory, an `https` URL; `https://acme-staging-v02.api.letsencrypt.org/directory` for a trial run, whose certificates no browser trusts. |
@@ -332,7 +332,7 @@ With Docker, `docker compose down -v` resets everything.
 | `internal/org` | Organisations, the unit tree, trading boundaries, settings and the setup checklist |
 | `internal/track` | Profession tracks and rank ladders |
 | `internal/people` | Staff and unit memberships, and applying an import |
-| `internal/pdpa` | A person's data under PDPA (AC-61): exporting it, erasing it, and anonymising staff deactivated a year ago. A deactivated person cannot sign in, so until they are erased they get their export only through someone who manages people (`GET /api/v1/people/{id}/data`) |
+| `internal/pdpa` | A person's data under PDPA (AC-61): exporting it, erasing it, and anonymising staff deactivated a year ago; and deleting the sessions and LINE link requests that expired more than a day ago (AC-67). A deactivated person cannot sign in, so until they are erased they get their export only through someone who manages people (`GET /api/v1/people/{id}/data`) |
 | `internal/sheet` | Reading the first sheet of an `.xlsx` file within set bounds, which both imports share |
 | `internal/staffimport` | Reading an `.xlsx` staff list and matching its tracks, ranks and units |
 | `internal/roster` | Rosters and shifts: months, shift times in the organisation's time zone, the checks a shift passes, and what an import does |
@@ -417,14 +417,17 @@ rules; where the code departs from one, the rule names the exception.
    of `orgs`, is executable by `vein_app` alone (`REVOKE ALL … FROM PUBLIC`,
    then `GRANT EXECUTE … TO vein_app`), and returns no more than its
    purpose needs, and not a set; the guard pins its body and all of these.
-   There are five: `org_by_slug` (migration 0006), which finds the
+   There are six: `org_by_slug` (migration 0006), which finds the
    organisation for a subdomain before anyone signs in and returns only its
    ID; `orgs_with_due_listings` (migration 0020), which finds the
    organisations the cutoff sweep must visit and returns only their IDs, as
    an array; `orgs_with_notice_work` (migrations 0021 and 0027), which finds the
    organisations the notifier must visit, as `orgs_with_due_listings`
    does; `orgs_with_lapsed_people` (migration 0022), which finds the
-   organisations with someone the anonymiser must erase, as they do; and
+   organisations with someone the anonymiser must erase, as they do;
+   `orgs_with_expired_sign_ins` (migration 0028), which finds the
+   organisations with a session or a LINE link request the anonymiser's
+   round must delete, as they do; and
    `erase_audit_reasons` (migration 0025), the one that writes, which marks
    the free-text reasons in the audit events of an erased person of the
    organisation the transaction is scoped to as `(erased)`, and returns

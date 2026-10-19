@@ -2,7 +2,9 @@
 // Personal Data Protection Act (AC-61): Export gathers everything Vein holds
 // about them; Erase deletes what is theirs alone and anonymises their row,
 // keeping the names the audit log copied in; and AnonymiseLapsed erases the
-// staff deactivated a year ago. The audit log itself is kept for the life
+// staff deactivated a year ago. The same hourly round deletes the sessions
+// and LINE link requests that expired more than a day ago
+// (ClearExpiredSignIns, AC-67). The audit log itself is kept for the life
 // of the contract and never changed (migration 0008), but for the
 // free-text reasons an erased person wrote, which read ErasedReason
 // (migration 0025, AC-65).

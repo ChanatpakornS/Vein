@@ -182,6 +182,14 @@ var reviewedDefiners = map[string]definer{
 			"(SELECT 1 FROM public.persons p WHERE p.org_id = a.org_id AND p.id = p_person AND p.erased_at IS NOT NULL) " +
 			"RETURNING 1) SELECT count(*)::integer FROM e ",
 		returns: "integer", writes: true},
+	// orgs_with_expired_sign_ins: the organisations with a session or a
+	// LINE link request that expired before p_before, for the anonymiser's
+	// round to clear; only their IDs, in an array (migration 0028, AC-67).
+	"public.orgs_with_expired_sign_ins(timestamp with time zone)": {
+		source: " SELECT coalesce(array_agg(DISTINCT w.org_id), '{}') FROM (SELECT s.org_id FROM public.sessions s WHERE " +
+			"s.expires_at < p_before UNION ALL SELECT r.org_id FROM public.line_link_requests r WHERE r.expires_at < " +
+			"p_before) w ",
+		returns: "uuid[]"},
 }
 
 // appendOnlyTables are the tenant tables whose rows are never changed or

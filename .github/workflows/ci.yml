@@ -168,12 +168,11 @@ jobs:
           # One line per story; status gathers every line's result, so one
           # story's failure is not hidden by a later one passing. A story
           # checks "done" while it has plans to come; its plan's last ticket
-          # switches it to "all" (VEIN-139 does so for data safety).
+          # switches it to "all" (VEIN-139 did so for data safety).
           # Every story with a done ticket needs a line here, or its ACs go
           # unchecked; a Go test over the repository fails when one is missing.
           coverage done docs/stories/2026-10-03-vein-m1-design.md || status=1
-          # Data safety: VEIN-139 switches this line to "all".
-          coverage done docs/stories/2026-10-18-data-safety.md || status=1
+          coverage all docs/stories/2026-10-18-data-safety.md || status=1
           exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}

@@ -24,7 +24,9 @@
 //	                  notification work (reminders, digests, LINE pushes)
 //	                  every VEIN_NOTIFY_INTERVAL, pushing to LINE only with
 //	                  VEIN_LINE_PUSH=on; and it anonymises the staff
-//	                  deactivated a year ago every VEIN_ANONYMISE_INTERVAL
+//	                  deactivated a year ago, and deletes the sessions and
+//	                  LINE link requests that expired a day ago, every
+//	                  VEIN_ANONYMISE_INTERVAL
 //	vein-api migrate  apply the database migrations, connecting as the
 //	                  schema owner from VEIN_MIGRATE_URL
 //	vein-api version  print the build's version
@@ -251,8 +253,9 @@ func migrate(ctx context.Context, getenv func(string) string) error {
 // down within shutdownTimeout (see serveOn). It returns nil after a clean
 // shutdown. Once it listens, and until it returns, it expires listings at
 // their cutoff every sweepInterval, does the notification work every
-// notifyInterval, and anonymises the staff deactivated a year ago every
-// anonymiseInterval, unless one is 0.
+// notifyInterval, and anonymises the staff deactivated a year ago, and
+// deletes the sessions and LINE link requests that expired a day ago,
+// every anonymiseInterval, unless one is 0.
 //
 // serve opens its listener with listen, given ctx. If ready is not nil,
 // serve calls it with the address it listens on before it accepts
@@ -537,7 +540,8 @@ func notifyInterval(getenv func(string) string) (time.Duration, error) {
 }
 
 // anonymiseInterval returns how often serve anonymises the staff
-// deactivated a year ago (AC-61), from VEIN_ANONYMISE_INTERVAL: a Go
+// deactivated a year ago (AC-61), and deletes the expired sign-ins
+// (AC-67), from VEIN_ANONYMISE_INTERVAL: a Go
 // duration of at least a second, pdpa.Every when unset, and 0 to turn the
 // anonymiser off. It returns an error naming the variable if it is not a
 // duration, is negative, or is under a second, which would run the

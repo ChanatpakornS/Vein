@@ -14,8 +14,10 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/logging"
 )
 
-// Every is how often the server looks for people to anonymise: a person
-// is anonymised within an hour of the year after their deactivation.
+// Every is how often the server looks for people to anonymise and sign-ins
+// to clear: a person is anonymised within an hour of the year after their
+// deactivation, and a session or a LINE link request deleted within an hour
+// of the day after it expired.
 const Every = time.Hour
 
 // anonymiseLapsed erases an organisation's lapsed people in tx at now; a
@@ -111,16 +113,19 @@ func recovered[T any](what string, result *T, err *error) {
 	}
 }
 
-// OrgLister returns the organisations to anonymise in at now.
+// OrgLister returns the organisations to anonymise in, and to clear the
+// expired sign-ins of, at now.
 type OrgLister func(ctx context.Context, now time.Time) ([]string, error)
 
 // StartAnonymiser anonymises the lapsed people of the organisations due
-// lists at once and then every interval, with clock's time, until ctx ends
-// (AC-61). It logs how many it erased, if any, and its failures, a panic
-// among them with its stack, and carries on; once ctx ends it leaves out
-// only the errors of the shutdown itself. A nil due lists every
-// organisation LapsedOrgs finds. It returns a function that waits for it
-// to stop, so the caller closes pool only after it has. It refuses an
+// lists (AC-61), and then deletes their sessions and LINE link requests
+// that expired more than SignInGrace ago (AC-67), at once and then every
+// interval, with clock's time, until ctx ends. It logs how many people it
+// erased and how many sign-ins it deleted, each if any, and its failures,
+// a panic among them with its stack, and carries on; once ctx ends it
+// leaves out only the errors of the shutdown itself. A nil due lists every
+// organisation DueOrgs finds. It returns a function that waits for it to
+// stop, so the caller closes pool only after it has. It refuses an
 // interval that is not positive: it logs the error, runs no round, and
 // returns a function that returns at once.
 func StartAnonymiser(ctx context.Context, pool *db.AppPool, interval time.Duration, clock func() time.Time,
@@ -131,7 +136,7 @@ func StartAnonymiser(ctx context.Context, pool *db.AppPool, interval time.Durati
 		return func() {}
 	}
 	if due == nil {
-		due = func(ctx context.Context, now time.Time) ([]string, error) { return LapsedOrgs(ctx, pool, now) }
+		due = func(ctx context.Context, now time.Time) ([]string, error) { return DueOrgs(ctx, pool, now) }
 	}
 	done := make(chan struct{})
 	go func() {
@@ -139,12 +144,20 @@ func StartAnonymiser(ctx context.Context, pool *db.AppPool, interval time.Durati
 		tick := time.NewTicker(interval)
 		defer tick.Stop()
 		for {
-			n, err := anonymiseOnce(ctx, pool, clock(), due)
+			now := clock()
+			orgs, n, err := anonymiseOnce(ctx, pool, now, due)
 			if n > 0 {
 				logging.Info(ctx, "pdpa: anonymised people", logging.Count(n))
 			}
 			if err := failures(ctx, err); err != nil {
 				logging.Error(ctx, "pdpa: anonymise", err)
+			}
+			n, err = clearOnce(ctx, pool, now, orgs)
+			if n > 0 {
+				logging.Info(ctx, "pdpa: cleared expired sign-ins", logging.Count(n))
+			}
+			if err := failures(ctx, err); err != nil {
+				logging.Error(ctx, "pdpa: clear expired sign-ins", err)
 			}
 			select {
 			case <-ctx.Done():
@@ -177,15 +190,22 @@ func failures(ctx context.Context, err error) error {
 	return errors.Join(kept...)
 }
 
-// anonymiseOnce anonymises in the organisations due lists at now. It
-// returns a panic outside an organisation, in due, as an error with its
-// stack, since nothing above the anonymiser's goroutine would recover it
-// and the process would end.
-func anonymiseOnce(ctx context.Context, pool *db.AppPool, now time.Time, due OrgLister) (n int, err error) {
+// anonymiseOnce anonymises in the organisations due lists at now, and
+// returns them. It returns a panic outside an organisation, in due, as an
+// error with its stack, since nothing above the anonymiser's goroutine
+// would recover it and the process would end.
+func anonymiseOnce(ctx context.Context, pool *db.AppPool, now time.Time, due OrgLister) (orgs []string, n int, err error) {
 	defer recovered("anonymise round", &n, &err)
-	orgs, err := due(ctx, now)
-	if err != nil {
-		return 0, err
+	if orgs, err = due(ctx, now); err != nil {
+		return nil, 0, err
 	}
-	return AnonymiseOrgs(ctx, pool, now, orgs)
+	n, err = AnonymiseOrgs(ctx, pool, now, orgs)
+	return orgs, n, err
+}
+
+// clearOnce clears the expired sign-ins of orgs at now, as clearOrgs does.
+// It returns a panic as an error with its stack, as anonymiseOnce does.
+func clearOnce(ctx context.Context, pool *db.AppPool, now time.Time, orgs []string) (n int, err error) {
+	defer recovered("clear expired sign-ins round", &n, &err)
+	return clearOrgs(ctx, pool, now, orgs)
 }

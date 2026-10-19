@@ -67,7 +67,7 @@ func TestVEIN132TheCoverageStepReadsEveryDoneTicket(t *testing.T) {
 			code:     0,
 			want: []string{
 				"Scope: tickets VEIN-001 (1 ACs)",
-				"Scope: tickets VEIN-133 (1 ACs)",
+				"Scope: whole story", // data safety's line checks it whole (VEIN-139)
 				"Check: PASS",
 			},
 			notWant: []string{"VEIN-150 AC-02", "Check: FAIL"},

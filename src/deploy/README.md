@@ -1139,7 +1139,9 @@ answers.
      deactivated a year ago or more: when vein-api starts and then every
      `VEIN_ANONYMISE_INTERVAL` (default 1h; `0` turns it off). It takes a
      duration of at least `1s` with its unit; any other value stops
-     vein-api. Its erasures cannot be undone either. To pause it, set
+     vein-api. Its erasures cannot be undone either. Each run also
+     deletes the sessions and LINE link requests that expired more than a
+     day ago (AC-67), so pausing it keeps those too. To pause it, set
      `VEIN_ANONYMISE_INTERVAL=0` in `vein.env`, restart vein-api and
      check `systemctl is-active` as in step 3.
 
