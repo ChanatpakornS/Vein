@@ -10,6 +10,39 @@ the LINE nonce and `iss`/`exp` checks VEIN-024 deferred, the `__Host-`
 prefix VEIN-022 left out, the argument VEIN-011's `migrate` echoes; and
 the interim gate review's R5, lockout per person only.
 
+> **Re-check 2026-10-19** (system designer, against `0571391`, Plan 1 done:
+> VEIN-132 to VEIN-139). The design, its decisions D1–D12 and the five
+> tasks' scope are unchanged; the plan was moved onto Plan 1's code:
+> 1. **`create-org -time-zone`** (VEIN-137, default `org.DefaultTimeZone`,
+>    `Asia/Bangkok`): Task 1's `parseCreateOrg` reads it through
+>    `parseFlags` with that default, so the flag list in its errors ends
+>    "-track, -rank and -time-zone"; `TestAC71CreateOrgReadsItsFlagsInEveryForm`
+>    reads `--time-zone=Asia/Tokyo` and checks the defaults; the
+>    `createorg.go` hunk is rebased on VEIN-137's file, and Step 2's quoted
+>    output is the re-check's.
+> 2. **CI:** VEIN-132 already checks each story on its own tickets
+>    (`coverage done|all <story> || status=1`), so Task 5's `done_tickets`
+>    rewrite of the step is gone, and open question 6 is resolved. Task 1
+>    (new Step 5) adds `coverage done docs/stories/2026-10-18-security-hardening.md || status=1`,
+>    which `TestVEIN132EveryDoneTicketsStoryHasACoverageLine` needs once
+>    Task 1's ticket is done, and has the VEIN-132 scratch-repository tests
+>    keep only M1's and data safety's lines (`scratchStepScript`), since
+>    the new line fails five of their subtests. Task 5's Step 5 switches
+>    the line to `all`, pinned by `TestVEIN144…` as `TestVEIN139…` pins
+>    data safety's (the test names assume Tasks 1 to 5 are VEIN-140 to
+>    VEIN-144). `src/deploy/README.md` (CI, item 5) already describes both
+>    forms, so Task 5 no longer changes it.
+> 3. **`src/server/README.md`:** Task 3's settings rows are rebased on
+>    Plan 1's `VEIN_ANONYMISE_INTERVAL` row (context lines only).
+> 4. **Conventions, Read first, File structure, Verification:** the base
+>    commit, what `TestVEIN069…` and the VEIN-132 tests pin, the files above.
+>
+> Every other block applies unchanged. Plan 1 left `internal/line`,
+> `api.go`, `routes.go` and the cookie code alone; its migrations
+> 0023–0028 need nothing from this plan, which adds none; its hourly
+> deletion of expired `line_link_requests` (0028) needs nothing from the
+> nonce, which is derived, not stored.
+
 **Goal:** close M1's four small security gaps without changing how staff
 sign in day to day. After this plan:
 - once a client address has had 100 failed sign-ins (the setting
@@ -111,8 +144,9 @@ sign in day to day. After this plan:
   `createorg.go`.
 - `src/server/internal/logging` (`Warn`, the shared keys).
 - `src/deploy/README.md` (HTTPS), `src/deploy/vein.env.example`.
-- `.github/workflows/ci.yml` (the coverage step) and
-  `src/server/cmd/vein-api/vein069_qa_acceptance_test.go`, which pins
+- `.github/workflows/ci.yml` (the coverage step, its `coverage` function)
+  and `src/server/cmd/vein-api/vein069_qa_acceptance_test.go`,
+  `vein132_*_test.go` and `sign_ins_test.go` (`TestVEIN139…`), which pin
   parts of it.
 
 **Conventions:**
@@ -125,22 +159,28 @@ sign in day to day. After this plan:
   log line goes through `internal/logging`; none carries a staff ID, a
   password, a code, a token or a claim.
 - `TestVEIN069…` constrains `ci.yml`: the check job keeps the substrings
-  `ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md`,
-  `--check`, `test-results/go.json`, `src/web/test-results/vitest.json`
-  and `src/web/test-results/playwright.json`; `|| status=$?` appears
-  exactly once in the job (the Go step's), so the coverage step uses
-  `|| status=1`; no `|| true`, `set +e` or `continue-on-error`.
+  `ac_coverage.py --story "$story"`, `--check`, `test-results/go.json`,
+  `src/web/test-results/vitest.json` and
+  `src/web/test-results/playwright.json`; every call of the step's
+  `coverage` function has the shape
+  `coverage done|all docs/stories/<file>.md || status=1` and names a story
+  that exists, M1's among them; `|| status=$?` appears exactly once in the
+  job (the Go step's); no `|| true`, `set +e` or `continue-on-error`.
+  `TestVEIN132EveryDoneTicketsStoryHasACoverageLine` wants a line for every
+  story with a done ticket, and the other `TestVEIN132…` tests run the
+  step in a scratch repository.
 - New files are given in full; changed files as diffs that apply with
-  `git apply` from the repository root, task after task, on `1cdd2a3`
-  (`main` at `bd1329d` plus the six stories and Plan 6's document).
+  `git apply` from the repository root, task after task, on `0571391`
+  (Plan 1 done, VEIN-132 to VEIN-139). They were first written on
+  `1cdd2a3`; the re-check of 2026-10-19 moved them onto Plan 1's code.
 - Commit after every task; the subject starts with the ticket id.
 
 **Branch:** the roadmap's branch, which the session assigns. Never
 `main`.
 
-**Re-check before Task 1.** Plan 1 (data safety) lands first, on the same
-branch. Before Task 1, the system designer re-checks this plan against
-the code:
+**Re-check before Task 1** (done 2026-10-19; see the note at the top).
+Plan 1 (data safety) lands first, on the same branch. Before Task 1, the
+system designer re-checks this plan against the code:
 - **CI's coverage step must already pass M1's run only M1's tickets.**
   Today it passes every done ticket's id, and `ac_coverage.py` stops with
   exit 2 on a ticket of another story, so the first done ticket of Plan 1
@@ -153,7 +193,7 @@ the code:
   `ci.yml`. Where a hunk does not apply, apply it by hand: every hunk
   here is independent of Plan 1's.
 - In `ci.yml`, keep the form Plan 1 gave the step and add only this
-  story's line (Task 5, Step 5).
+  story's line (`done` in Task 1, Step 5; `all` in Task 5, Step 5).
 
 **Verification:** every code block was written and run in a throwaway
 copy of `1cdd2a3` (Go 1.25.14, PostgreSQL 17 from `compose.yaml`), then
@@ -185,12 +225,28 @@ replayed task by task in a second fresh copy from per-task patches:
   story `pass 4`, both `Check: PASS`; with AC-69's tests removed it exits
   1 (`Check: FAIL (missing: AC-69)`). Without the stand-ins, the old and
   new selections pick the same 114 M1 tickets.
+- **Re-check 2026-10-19, on a copy of `0571391`** (Go 1.25, PostgreSQL
+  17): every block of this document, applied in order, applies cleanly;
+  replayed task by task, each task's tests fail first (Step 2s; Task 1's
+  new Step 5 fails the five VEIN-132 subtests it quotes, Task 5's
+  `TestVEIN144…` fails until the line changes) and pass after its code,
+  with `gofmt -l .` empty and `go vet ./...` clean, on the packages above
+  (Task 1's `cmd/vein-api` whole, `TestAC60QA068…` included). After Task
+  5, `go test -race -count=1 ./...` passes, and `go test -json ./...`
+  gives 28 packages, 10,210 tests passed, none failed or skipped (the
+  PostgreSQL 17 client tools were there); 100 passing tests and subtests
+  name AC-68 to AC-71. With stand-in tickets VEIN-140 to VEIN-144,
+  `ac_coverage.py --story docs/stories/2026-10-18-security-hardening.md --check`
+  gives `pass 4`, `Check: PASS`. CI's step run as bash in the copy: the
+  `all` line passes the whole story; the `done` line with only VEIN-140
+  done passes (`Scope: tickets VEIN-140`); with none done it fails
+  (`::error::no done ticket of …`), as data safety's did between
+  VEIN-132's commit and its `done`.
 - **Unverified:** a real LINE Login (the stand-ins answer as LINE's
   documentation says, the nonce on the verify endpoint included); a real
   browser keeping, sending and clearing `__Host-vein_session` (the tests
   read `Set-Cookie` headers); a real reverse proxy in front of `vein-api`;
-  the GitHub Actions run itself; M1's coverage with real web results; the
-  re-check against Plan 1, which does not exist yet.
+  the GitHub Actions run itself; M1's coverage with real web results.
 
 ## Decisions
 
@@ -228,14 +284,16 @@ changes them (open questions 1 to 7).
 | `src/server/internal/httpapi/fixture_test.go` | 3 | a test client's `remote` address |
 | `src/server/internal/httpapi/signin_limit_test.go` | 3 | new: `TestAC68…` |
 | `src/server/cmd/vein-api/signin_limit_test.go` | 3 | new: `TestAC68TheSignInLimitComesFromTheSettings` |
-| `src/server/config.example.yaml`, `src/deploy/vein.env.example`, `src/deploy/README.md` | 3, 5 | the new settings (3); CI's item 5 (5) |
+| `src/server/config.example.yaml`, `src/deploy/vein.env.example`, `src/deploy/README.md` | 3 | the new settings |
 | `src/server/internal/line/login.go`, `store.go` | 4 | the nonce; the `iss`, `aud`, `exp`, `nonce` checks |
 | `src/server/internal/httpapi/line.go` | 4 | pass the nonce |
 | `src/server/internal/line/{login,nonce}_test.go`, `src/server/internal/httpapi/line_checks_test.go` | 4 | `TestAC69…` (`nonce_test.go`, `line_checks_test.go` new) |
 | `src/server/internal/httpapi/{line,settings,vein024_acceptance,vein034_acceptance,vein056_acceptance}_test.go` | 4 | stand-ins for LINE take and answer the nonce |
 | `src/server/internal/httpapi/session_cookie_test.go` | 5 | new: `TestAC70…` |
 | `src/server/internal/httpapi/{session,prepare,logging,line,vein022_acceptance,vein024_acceptance,vein034_acceptance,vein035_acceptance}_test.go`, `src/server/cmd/vein-api/journey_test.go` | 5 | the new cookie names |
-| `.github/workflows/ci.yml` | 5 | M1's own tickets; this story whole |
+| `.github/workflows/ci.yml` | 1, 5 | this story's `coverage done` line (1); switched to `coverage all` (5) |
+| `src/server/cmd/vein-api/{vein132_qa_acceptance,vein132_coverage_step}_test.go` | 1 | the scratch-repository runs keep only M1's and data safety's lines (`scratchStepScript`) |
+| `src/server/cmd/vein-api/security_story_line_test.go` | 5 | new: `TestVEIN144…`, the `all` line pinned |
 | `.claude/skills/typescript-standards/SKILL.md` | 5 | the cookie's name |
 | `src/server/README.md` | 1–5 | commands, layout and settings rows |
 
@@ -256,7 +314,9 @@ time (the roadmap's rule) and puts the smallest first.
 
 **Delivers:** AC-71 in full. **Files:** `src/server/cmd/vein-api/args.go`
 (new), `args_test.go` (new), `main.go`, `createorg.go`, the six tests
-that expected the old texts, `src/server/README.md`.
+that expected the old texts, `src/server/README.md`; this story's `done`
+line in `.github/workflows/ci.yml`, and the two VEIN-132 test files that
+run the step in a scratch repository.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -284,7 +344,7 @@ const secretURL = "postgres://vein:s3cret@db.example/vein"
 // command's name and the argument's position, counted from the first word
 // after vein-api, and never by its value, however it is written.
 func TestAC71ACommandErrorNamesThePositionNeverTheValue(t *testing.T) {
-	const createOrgFlags = "-name, -slug, -admin-staff-id, -admin-name, -track and -rank"
+	const createOrgFlags = "-name, -slug, -admin-staff-id, -admin-name, -track, -rank and -time-zone"
 	notACommand := "argument 1 is not a command; the commands are create-org, migrate and version, and no argument serves"
 	tests := []struct {
 		name string
@@ -332,8 +392,9 @@ func TestAC71ACommandErrorNamesThePositionNeverTheValue(t *testing.T) {
 // reads, so refusing by position changes nothing that worked.
 func TestAC71CreateOrgReadsItsFlagsInEveryForm(t *testing.T) {
 	got, err := parseCreateOrg([]string{"-name", "Wattana", "--slug=wattana", "-admin-staff-id=A1", "--admin-name", "Ann",
-		"-track", "First", "-track", "Nursing", "--"})
-	want := createOrgFlags{name: "Wattana", slug: "wattana", adminStaffID: "A1", adminName: "Ann", track: "Nursing", rank: "Administrator"}
+		"-track", "First", "-track", "Nursing", "--time-zone=Asia/Tokyo", "--"})
+	want := createOrgFlags{name: "Wattana", slug: "wattana", adminStaffID: "A1", adminName: "Ann", track: "Nursing", rank: "Administrator",
+		timeZone: "Asia/Tokyo"}
 	if err != nil || got != want {
 		t.Errorf("parseCreateOrg = %+v, %v; want %+v", got, err, want)
 	}
@@ -345,6 +406,8 @@ func TestAC71CreateOrgReadsItsFlagsInEveryForm(t *testing.T) {
 	if got, err := parseCreateOrg([]string{"-name", "-slug", "-slug", "s", "-admin-staff-id", "A1", "-admin-name", "Ann"}); err != nil ||
 		got.name != "-slug" || got.slug != "s" {
 		t.Errorf("a value that starts with a dash = %+v, %v; want it taken as the value, as package flag does", got, err)
+	} else if got.track != "Administration" || got.timeZone != "Asia/Bangkok" {
+		t.Errorf("the defaults = %q, %q; want Administration and Asia/Bangkok", got.track, got.timeZone)
 	}
 }
 
@@ -502,10 +565,10 @@ Expected: FAIL, the old texts (from the replay, shortened):
     --- FAIL: …/AC-71/a_word_after_migrate (0.00s)
         args_test.go:50: run = unexpected argument "s3cret" after migrate, want the error "migrate: argument 2 is unexpected; migrate takes no arguments"
     --- FAIL: …/AC-71/a_flag_with_no_value_after_it (0.00s)
-        args_test.go:50: run = create-org: unknown flag, a flag without its value, or an extra argument; the flags are -name, -slug, -admin-staff-id, -admin-name, -track and -rank, want the error "create-org: argument 4 is a flag with no value after it"
+        args_test.go:50: run = create-org: unknown flag, a flag without its value, or an extra argument; the flags are -name, -slug, -admin-staff-id, -admin-name, -track, -rank and -time-zone, want the error "create-org: argument 4 is a flag with no value after it"
 --- FAIL: TestAC71TheProcessPrintsNoValue (0.03s)
     --- FAIL: …/AC-71/a_URL_after_migrate,_with_text_logs (0.01s)
-        args_test.go:86: exit 1, stdout "", stderr "vein-api: unexpected argument (not shown) after migrate\n"; want exit 1 and the error by position
+        args_test.go:89: exit 1, stdout "", stderr "vein-api: unexpected argument (not shown) after migrate\n"; want exit 1 and the error by position
 --- FAIL: TestCreateOrgRefusesBeforeItCreatesAnything (0.46s)
 --- FAIL: TestRunRefusesUnknownCommandsAndExtraArguments (0.00s)
 ```
@@ -614,27 +677,29 @@ diff --git a/src/server/cmd/vein-api/createorg.go b/src/server/cmd/vein-api/crea
  	"fmt"
  	"io"
  	"strings"
-@@ -27,35 +26,27 @@ type createOrgFlags struct {
- 	name, slug, adminStaffID, adminName, track, rank string
+@@ -28,11 +27,6 @@ type createOrgFlags struct {
+ 	name, slug, adminStaffID, adminName, track, rank, timeZone string
  }
  
 -// errCreateOrgUsage is create-org's error for flags it cannot read. It names
 -// the flags, never what was typed, which may be a pasted secret.
 -var errCreateOrgUsage = errors.New("create-org: unknown flag, a flag without its value, or an extra argument; " +
--	"the flags are -name, -slug, -admin-staff-id, -admin-name, -track and -rank")
+-	"the flags are -name, -slug, -admin-staff-id, -admin-name, -track, -rank and -time-zone")
 -
  // errCreateOrgHelp is create-org's answer to -h or -help: its usage line.
  // It is an error, as every answer but a created organisation is, so it goes
  // to stderr with exit status 1 and stdout carries only a one-time code.
- var errCreateOrgHelp = errors.New("create-org: usage: vein-api create-org " +
- 	"-name N -slug S -admin-staff-id ID -admin-name A [-track T] [-rank R]")
+@@ -43,25 +37,23 @@ var errCreateOrgHelp = errors.New("create-org: usage: vein-api create-org " +
+ // an IANA zone, from the server or the database (AC-66).
+ var errCreateOrgTimeZone = errors.New("create-org: -time-zone must be an IANA time zone, such as Asia/Bangkok")
  
--// parseCreateOrg reads create-org's flags. Every flag but -track and -rank
--// is required. It returns errCreateOrgHelp for -h or -help.
+-// parseCreateOrg reads create-org's flags. Every flag but -track, -rank
+-// and -time-zone is required. It returns errCreateOrgHelp for -h or -help.
 +// parseCreateOrg reads create-org's flags, args, the words after
-+// "create-org", which is argument 1. Every flag but -track and -rank is
-+// required. It returns errCreateOrgHelp for -h or -help, and refuses a word
-+// it does not expect by its position, never quoting it (see parseFlags).
++// "create-org", which is argument 1. Every flag but -track, -rank and
++// -time-zone is required. It returns errCreateOrgHelp for -h or -help, and
++// refuses a word it does not expect by its position, never quoting it (see
++// parseFlags).
  func parseCreateOrg(args []string) (createOrgFlags, error) {
 -	var f createOrgFlags
 -	fs := flag.NewFlagSet("create-org", flag.ContinueOnError)
@@ -645,12 +710,14 @@ diff --git a/src/server/cmd/vein-api/createorg.go b/src/server/cmd/vein-api/crea
 -	fs.StringVar(&f.adminName, "admin-name", "", "the first Org Admin's name")
 -	fs.StringVar(&f.track, "track", "Administration", "the first Org Admin's track")
 -	fs.StringVar(&f.rank, "rank", "Administrator", "the first Org Admin's rank in that track")
+-	fs.StringVar(&f.timeZone, "time-zone", org.DefaultTimeZone, "the organisation's IANA time zone")
 -	err := fs.Parse(args)
 -	if errors.Is(err, flag.ErrHelp) {
-+	f := createOrgFlags{track: "Administration", rank: "Administrator"}
++	f := createOrgFlags{track: "Administration", rank: "Administrator", timeZone: org.DefaultTimeZone}
 +	err := parseFlags("create-org", args, 2, []stringFlag{
 +		{"name", &f.name}, {"slug", &f.slug}, {"admin-staff-id", &f.adminStaffID},
 +		{"admin-name", &f.adminName}, {"track", &f.track}, {"rank", &f.rank},
++		{"time-zone", &f.timeZone},
 +	})
 +	if errors.Is(err, errHelp) {
  		return createOrgFlags{}, errCreateOrgHelp
@@ -746,7 +813,113 @@ diff --git a/src/server/README.md b/src/server/README.md
  when it starts. The error a command exits 1 on is, with
 ````
 
-- [ ] **Step 5: Run them and see them pass**
+- [ ] **Step 5: Check this story's done tickets in CI**
+
+Once this ticket is done, `TestVEIN132EveryDoneTicketsStoryHasACoverageLine`
+(Plan 1, VEIN-132) wants a coverage line for this story in CI's
+`AC coverage` step, so this first ticket adds it in the `done` form, as
+VEIN-132 did for data safety; Task 5, the plan's last, switches it to
+`all`. Until the orchestrator marks this ticket done, the line fails the
+step with `::error::no done ticket of docs/stories/2026-10-18-security-hardening.md`,
+as data safety's did between VEIN-132's commit and its `done`.
+
+````diff
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -173,6 +173,7 @@ jobs:
+           # unchecked; a Go test over the repository fails when one is missing.
+           coverage done docs/stories/2026-10-03-vein-m1-design.md || status=1
+           coverage all docs/stories/2026-10-18-data-safety.md || status=1
++          coverage done docs/stories/2026-10-18-security-hardening.md || status=1
+           exit "$status"
+       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+         if: ${{ !cancelled() }}
+````
+
+The VEIN-132 tests run the real step in a scratch repository that holds
+only M1's and data safety's stories, so the new line fails them
+(`go test -count=1 -run VEIN132 ./cmd/vein-api/`, from the re-check):
+
+```
+--- FAIL: TestVEIN132TheCoverageStepReadsEveryDoneTicket/a_---_in_the_body_does_not_open_front_matter
+--- FAIL: TestVEIN132QATheCoverageStepChecksEachStoryOnItsOwnTickets/a_done_ticket_of_another_story_does_not_break_M1's_check
+--- FAIL: TestVEIN132QATheCoverageStepChecksEachStoryOnItsOwnTickets/a_story's_done_line_checks_only_its_own_done_tickets
+--- FAIL: TestVEIN132QARound2NoDoneTicketIsDroppedSilently/front_matter-like_text_in_a_todo_ticket's_body_is_ignored
+--- FAIL: TestVEIN132QARound2NoDoneTicketIsDroppedSilently/a_done_ticket's_odd_values_reach_its_own_story's_line
+```
+
+They run the step with only the lines of the stories they build; the
+guard, `TestVEIN132EveryDoneTicketsStoryHasACoverageLine`, keeps reading
+the whole step:
+
+````diff
+diff --git a/src/server/cmd/vein-api/vein132_coverage_step_test.go b/src/server/cmd/vein-api/vein132_coverage_step_test.go
+--- a/src/server/cmd/vein-api/vein132_coverage_step_test.go
++++ b/src/server/cmd/vein-api/vein132_coverage_step_test.go
+@@ -12,7 +12,7 @@ import (
+ // whose story is no file, never takes a body --- for front matter, and
+ // says when it cannot read the tickets.
+ func TestVEIN132TheCoverageStepReadsEveryDoneTicket(t *testing.T) {
+-	script := coverageStepScript(t)
++	script := scratchStepScript(t)
+ 	m1Done := vein132Ticket{"VEIN-001", vein132M1Story, "done", "AC-01"}
+ 	// Every story with a done ticket has its own line in the step, so a
+ 	// case that wants exit 0 needs data safety's done ticket passing too.
+diff --git a/src/server/cmd/vein-api/vein132_qa_acceptance_test.go b/src/server/cmd/vein-api/vein132_qa_acceptance_test.go
+--- a/src/server/cmd/vein-api/vein132_qa_acceptance_test.go
++++ b/src/server/cmd/vein-api/vein132_qa_acceptance_test.go
+@@ -4,6 +4,7 @@ import (
+ 	"os"
+ 	"os/exec"
+ 	"path/filepath"
++	"regexp"
+ 	"strings"
+ 	"testing"
+ )
+@@ -44,6 +45,21 @@ func coverageStepScript(t *testing.T) string {
+ 	return strings.Join(script, "\n") + "\n"
+ }
+ 
++// scratchStepScript returns the coverage step's script with only the
++// coverage lines of the two stories vein132Repo writes, M1 and data
++// safety: a later story's line would find no story file, or no done ticket
++// of its own, in the scratch repository and fail every run.
++func scratchStepScript(t *testing.T) string {
++	t.Helper()
++	line := regexp.MustCompile(`(?m)^coverage (?:done|all) (\S+) \|\| status=1\n`)
++	return line.ReplaceAllStringFunc(coverageStepScript(t), func(l string) string {
++		if story := line.FindStringSubmatch(l)[1]; story == vein132M1Story || story == vein132SafeStory {
++			return l
++		}
++		return ""
++	})
++}
++
+ type vein132Ticket struct{ id, story, status, acs string }
+ 
+ // vein132Repo builds a scratch repository root: the real ac_coverage.py,
+@@ -129,7 +145,7 @@ func runCoverageStep(t *testing.T, root, script string) (int, string) {
+ // tickets. M1 keeps today's check (its own done tickets), and a done
+ // ticket of another story no longer makes ac_coverage.py exit 2.
+ func TestVEIN132QATheCoverageStepChecksEachStoryOnItsOwnTickets(t *testing.T) {
+-	script := coverageStepScript(t)
++	script := scratchStepScript(t)
+ 	tickets := []vein132Ticket{
+ 		{"VEIN-001", vein132M1Story, "done", "AC-01"},
+ 		{"VEIN-002", vein132M1Story, "qa", "AC-02"},
+@@ -243,7 +259,7 @@ func TestVEIN132QATheCoverageStepChecksEachStoryOnItsOwnTickets(t *testing.T) {
+ // front matter is ignored, and a done ticket's quoted, \r-ended and
+ // commented values reach its own story's line.
+ func TestVEIN132QARound2NoDoneTicketIsDroppedSilently(t *testing.T) {
+-	script := coverageStepScript(t)
++	script := scratchStepScript(t)
+ 	m1Done := []vein132Ticket{{"VEIN-001", vein132M1Story, "done", "AC-01"}}
+ 	put := func(t *testing.T, root, name, content string) {
+ 		t.Helper()
+````
+
+- [ ] **Step 6: Run them and see them pass**
 
 Run: `gofmt -l .` (prints nothing), `go vet ./...`, then
 `go test -race -count=1 ./cmd/vein-api/`
@@ -754,10 +927,10 @@ Run: `gofmt -l .` (prints nothing), `go vet ./...`, then
 Expected: `ok`. (`TestAC60QA068…` needs the repository's `.git`; it is
 unrelated and passes in a clone.)
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 7: Commit**
 
 ```bash
-git add src/server/cmd/vein-api src/server/README.md
+git add src/server/cmd/vein-api src/server/README.md .github/workflows/ci.yml
 git commit -m "VEIN-NNN fix(cmd): refuse an unexpected argument by its position, never its value"
 ```
 
@@ -1999,7 +2172,7 @@ diff --git a/src/server/README.md b/src/server/README.md
 --- a/src/server/README.md
 +++ b/src/server/README.md
 @@ -154,6 +154,8 @@ and refuses to start on a bad one:
- | `VEIN_ANONYMISE_INTERVAL` | `1h` | How often the server anonymises, in every organisation, the staff deactivated a year ago or more and not yet erased (AC-61), as an erasure does: a Go duration of at least `1s`, or `0` to turn the anonymiser off. It starts once the server listens; a failed round is logged and tried again at the next one, and an organisation where some people fail to erase keeps the others' erasures. A shutdown during a round lets the organisation in progress finish and commit, for up to ten seconds, and skips the rest. |
+ | `VEIN_ANONYMISE_INTERVAL` | `1h` | How often the server anonymises, in every organisation, the staff deactivated a year ago or more and not yet erased (AC-61), as an erasure does: a Go duration of at least `1s`, or `0` to turn the anonymiser off. It starts once the server listens; a failed round is logged and tried again at the next one, and an organisation where some people fail to erase keeps the others' erasures. A shutdown during a round lets the organisation in progress finish and commit, for up to ten seconds, and skips the rest. Each round then deletes, in every organisation, the sessions and LINE link requests that expired more than a day ago (AC-67), and logs how many; `0` turns that off too. |
  | `VEIN_LINE_PUSH` | unset: off | `on` to push notices to people's linked LINE accounts through each organisation's LINE Official Account (its Messaging API channel access token, `PUT /api/v1/settings/line`); `off` or unset to push nothing, so every notice stays in the app and waits, and is never sent once it is more than a day old. Off unless set, so no test or development server sends LINE a message. |
  | `VEIN_ACME_EMAIL` | unset | The contact Let's Encrypt writes to about the certificates; serve logs a warning at startup when it is empty. |
 +| `VEIN_SIGNIN_ADDRESS_LIMIT`, `VEIN_SIGNIN_ADDRESS_WINDOW` | `100`, `15m` | Password spraying (AC-68): once a client address has had this many failed sign-ins, across any staff IDs, within the window, which starts at its first failure, every sign-in from it answers 429 `locked` until the window ends, whether or not the staff ID exists and before any is looked up. A whole number of at least 1, and a Go duration from `1m` to `24h`. A hospital may reach Vein from one NAT address, so keep the limit well above its staff's mistyped passwords in one window; the server logs a warning naming the address each time one reaches it. The counts are in memory: a restart clears them. Each person's own lock, 10 wrong secrets in a row for 15 minutes, works as before. |
@@ -2932,8 +3105,8 @@ git commit -m "VEIN-NNN fix(line): link only with an ID token issued for the lin
 roadmap's rule for a plan's last ticket). **Files:**
 `internal/httpapi/api.go`, `session_cookie_test.go` (new), the eight
 `httpapi` tests and `cmd/vein-api/journey_test.go` that name the cookie;
-`.github/workflows/ci.yml`; `src/deploy/README.md`;
-`src/server/README.md`; `.claude/skills/typescript-standards/SKILL.md`.
+`.github/workflows/ci.yml` and `cmd/vein-api/security_story_line_test.go`
+(new); `src/server/README.md`; `.claude/skills/typescript-standards/SKILL.md`.
 **Depends on:** Task 4; CI's whole-story check needs the tests of Tasks 1
 to 4.
 
@@ -3404,89 +3577,60 @@ diff --git a/src/server/README.md b/src/server/README.md
  | `VEIN_LINE_CHANNEL_ID`, `VEIN_LINE_CHANNEL_SECRET` | unset: LINE linking answers 503 `line_unavailable` | The LINE Login channel people link LINE through at an organisation that has not connected its own LINE Official Account in Settings (`PUT /api/v1/settings/line`); once it has, linking uses the organisation's channel. Set both or neither; register `https://<slug>.<base domain>/api/v1/line/callback` as each channel's callback URL. |
 ````
 
-- [ ] **Step 5: Check this story in CI**
+- [ ] **Step 5: Check this story whole in CI**
 
-M1's run keeps its line and gets only M1's done tickets; this story is
-checked whole, every AC proven, since every one has its tests once this
-task lands. **If Plan 1 already changed this step,** keep its form and add
-only the `2026-10-18-security-hardening.md` line in it; if the step
-already reads `--done` (Plan 6, open question 6), write the line in that
-form.
+Task 1 gave CI's `AC coverage` step this story's line in the `done` form;
+as the plan's last ticket, this one switches it to `all`, so every AC of
+the story must have a passing test (the roadmap's rule, as VEIN-139 did
+for data safety). `src/deploy/README.md` (CI, item 5) already describes
+both forms and needs no change. The pin, like VEIN-139's:
+
+`src/server/cmd/vein-api/security_story_line_test.go` (new):
+
+````go
+package main
+
+import (
+	"regexp"
+	"testing"
+)
+
+// VEIN-144: the security-hardening plan's last ticket checks its story
+// whole in CI: one "coverage all" line for it, and no "coverage done" line
+// left.
+func TestVEIN144TheCheckJobChecksTheWholeSecurityHardeningStory(t *testing.T) {
+	check := ciJob(t, readCIWorkflow(t), "check")
+	const story = `docs/stories/2026-10-18-security-hardening\.md`
+	if n := len(regexp.MustCompile(`(?m)^\s*coverage all `+story+` \|\| status=1$`).FindAllString(check, -1)); n != 1 {
+		t.Errorf("VEIN-144/%d coverage all lines for the security-hardening story, want 1", n)
+	}
+	if regexp.MustCompile(`(?m)^\s*coverage done ` + story).MatchString(check) {
+		t.Error("VEIN-144/the security-hardening story still has a coverage done line")
+	}
+}
+````
+
+It fails until the line changes
+(`go test -count=1 -run VEIN144 ./cmd/vein-api/`, from the re-check):
+
+```
+security_story_line_test.go:15: VEIN-144/0 coverage all lines for the security-hardening story, want 1
+security_story_line_test.go:18: VEIN-144/the security-hardening story still has a coverage done line
+```
 
 ````diff
 diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
 --- a/.github/workflows/ci.yml
 +++ b/.github/workflows/ci.yml
-@@ -116,25 +116,37 @@ jobs:
-           pnpm exec playwright install --with-deps chromium
-           pnpm test:e2e
- 
--      - name: AC coverage of the done tickets
-+      - name: AC coverage of the stories
-         if: ${{ !cancelled() }}
-         shell: bash
-         run: |
--          # Only the done tickets: the story's later plans have no tests yet.
--          # A ticket is done where its front matter, between the first two
--          # --- lines, says so.
--          finished=$(awk 'FNR == 1 { fm = 0 } /^---[[:space:]]*$/ { fm++; next }
--            fm == 1 && /^status:[[:space:]]*done[[:space:]]*$/ { print FILENAME }' docs/ticket/VEIN-*.md |
--            sed -E 's|.*/(VEIN-[0-9]+)-.*|\1|')
-+          # M1 against its own done tickets: its later plans had no tests
-+          # yet, and ac_coverage refuses a ticket of another story (exit 2).
-+          # A ticket is done, and the story's, where its front matter,
-+          # between the first two --- lines, says so.
-+          done_tickets() {
-+            awk -v story="$1" 'FNR == 1 { fm = 0; done = 0; mine = 0 }
-+              /^---[[:space:]]*$/ { fm++; if (fm == 2 && done && mine) print FILENAME; next }
-+              fm == 1 && /^status:[[:space:]]*done[[:space:]]*$/ { done = 1 }
-+              fm == 1 && /^story:/ { s = $0; sub(/^story:[[:space:]]*/, "", s); sub(/[[:space:]]*$/, "", s); if (s == story) mine = 1 }' \
-+              docs/ticket/VEIN-*.md | sed -E 's|.*/(VEIN-[0-9]+)-.*|\1|'
-+          }
-+          finished=$(done_tickets docs/stories/2026-10-03-vein-m1-design.md)
-           if [ -z "$finished" ]; then echo "::error::no done ticket found in docs/ticket"; exit 1; fi
-           set --
-           for id in $finished; do set -- "$@" --ticket "$id"; done
--          python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md \
--            --results "$PWD/test-results/go.json" \
--            --results "$PWD/test-results/install-sh.json" \
--            --results "$PWD/src/web/test-results/vitest.json" \
--            --results "$PWD/src/web/test-results/playwright.json" \
--            --check "$@"
-+          results=(
-+            --results "$PWD/test-results/go.json"
-+            --results "$PWD/test-results/install-sh.json"
-+            --results "$PWD/src/web/test-results/vitest.json"
-+            --results "$PWD/src/web/test-results/playwright.json"
-+          )
-+          # Every story runs; any failure fails the step. A finished story
-+          # is checked whole: every one of its ACs proven by a passing test.
-+          status=0
-+          python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md "${results[@]}" --check "$@" || status=1
-+          python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-18-security-hardening.md "${results[@]}" --check || status=1
-+          exit "$status"
+@@ -173,7 +173,7 @@ jobs:
+           # unchecked; a Go test over the repository fails when one is missing.
+           coverage done docs/stories/2026-10-03-vein-m1-design.md || status=1
+           coverage all docs/stories/2026-10-18-data-safety.md || status=1
+-          coverage done docs/stories/2026-10-18-security-hardening.md || status=1
++          coverage all docs/stories/2026-10-18-security-hardening.md || status=1
+           exit "$status"
        - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
          if: ${{ !cancelled() }}
-         with:
-diff --git a/src/deploy/README.md b/src/deploy/README.md
---- a/src/deploy/README.md
-+++ b/src/deploy/README.md
-@@ -165,10 +165,11 @@ runs by hand:
-    `typecheck`, `check:api`, `test:json` and `build`;
- 4. Playwright on the build (`pnpm test:e2e`), with Chromium installed by
-    `playwright install --with-deps`;
--5. `.claude/scripts/ac_coverage.py --check` over every ticket whose front
--   matter says `status: done`: an AC of a done ticket without a passing
--   test, unless the ticket defers it, fails the run, and so does finding
--   no done ticket.
-+5. `.claude/scripts/ac_coverage.py --check` for each story: M1 over its
-+   tickets whose front matter says `status: done`, where an AC of a done
-+   ticket without a passing test, unless the ticket defers it, fails the
-+   run, and so does finding no done ticket; the security-hardening story
-+   whole, where any of its ACs without a passing test fails the run.
- 
- Each run, but a cancelled one, keeps `test-results/` and
- `src/web/test-results/` as the artifact `test-results` for 14 days.
 ````
 
 - [ ] **Step 6: Run them and see them pass**
@@ -3508,7 +3652,7 @@ Expected: `ok` for every package; the report lists AC-68 to AC-71 as
 - [ ] **Step 7: Commit**
 
 ```bash
-git add src/server src/deploy .github/workflows/ci.yml .claude/skills/typescript-standards/SKILL.md
+git add src/server .github/workflows/ci.yml .claude/skills/typescript-standards/SKILL.md
 git commit -m "VEIN-NNN fix(server): name the session cookie __Host-vein_session; check the story in CI"
 ```
 
@@ -3562,7 +3706,11 @@ git commit -m "VEIN-NNN fix(server): name the session cookie __Host-vein_session
    operator needs it to act, and it lives as long as the other logs.
 5. **Counts in memory, per process?** **Recommended:** yes while Vein runs
    as one `vein-api` (D6); a restart forgets at most one window.
-6. **CI breaks at the first done ticket of any story but M1's.** The
+6. **Resolved by Plan 1 (VEIN-132), re-check 2026-10-19:** CI's step
+   now checks each story on its own tickets through its `coverage`
+   function; Task 1 adds this story's `done` line and Task 5 switches it
+   to `all`. The question as asked at the design gate:
+   **CI breaks at the first done ticket of any story but M1's.** The
    coverage step passes every done ticket's id to M1's run, and
    `ac_coverage.py` stops with exit 2 on another story's ticket, so
    Plan 1's first done ticket fails CI, before this plan starts.
