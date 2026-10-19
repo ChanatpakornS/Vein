@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-4-test-suite-upkeep.md (Task 2)
 acs: [AC-76]
 deferred: [AC-76]
 depends_on: [VEIN-152]
-status: dev
+status: qa
 ---
 
 # VEIN-153 — Name scratch databases for their run and drop what killed runs left
@@ -38,6 +38,18 @@ Commit `ece4a3d` VEIN-153 feat(testdb): name scratch databases for their run and
 - Deviation 2: `VACUUM ANALYZE` moved into the shared `seed` (via each app pool's owner recorded by `appPool`), so both load tests get statistics; the duplicate in `TestAC75LoadAtHospitalScale` removed. answers_test.go untouched.
 - Red first (the plan's 5 `undefined:` errors). gofmt clean; go vet exit 0; CI Go step verbatim exit 0, 29 packages; CI load step exit 0 (slowest median 131 ms); CI guards pass. No `vein_(test|scratch)_<8 hex>` database or role left.
 - Old leftovers `vein_load_exp`, `vein_p2recheck_test`, `vein_scratch_a8ff94f725d9` match neither sweep pattern and are kept; drop them by hand.
+
+### Round 2 — 2026-10-19
+
+Commit `966efd3` VEIN-153 fix: see runs on every maintenance database, fail on a lost lock session, anchor scratch names.
+
+- `run.free` checks `pg_locks` cluster-wide for another backend's granted lock on the run key before the try-lock, in both sweep and claim. New `TestAC76RunsOnDifferentMaintenanceDatabasesKeepWhatTheOtherMade` (fails before the fix in both directions).
+- `dropLeftovers` returns an error; `begin` pings the lock connection after the sweep and fails if it is gone; `finish` warns. New `TestAC76AStartThatLosesItsLockSessionFails`.
+- `runScratchName` anchored to the full form; databases count as a run's when owned by `current_user` or by a role of the same run (deviation: the pgtools and roles tests' scratch databases are owned by scratch roles). New `TestAC76OnlyAWholeScratchNameReadsAsARuns` (15 cases), `TestAC76AStartDropsOnlyTheDatabasesARunOwns`.
+- `endRun`: the child waits on stdin; the test holds a shared lock on the child's run until the premise check. `AND granted` added to the poll.
+- Also: child stdout and stderr in failure messages; kill then wait in cleanup; role drops retried up to 3 passes; `childTimeout` 8 s → 15 s.
+- Checks: gofmt clean; go vet exit 0; CI Go step verbatim twice exit 0; `go test -race -count=5 ./internal/testdb/` alongside a full suite exit 0; CI load step exit 0; no leftovers.
+- For QA: run_qa_acceptance_internal_test.go's `pg_locks` poll lacks `AND granted`; it does not share the endRun race.
 
 ## QA
 
