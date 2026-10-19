@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 3)
 acs: []
 deferred: []
 depends_on: [VEIN-145]
-status: qa
+status: done
 ---
 
 # VEIN-147 — Read Open for me in a fixed number of statements
@@ -48,11 +48,28 @@ Commit `59b8731` VEIN-147 fix: filter drafts in Open for me's query, compute its
 
 ## QA
 
+### Round 2 — 2026-10-19
+
+**Verdict: PASS.** No new tests needed. `TestVEIN147QAOpenForMeListsWhatItListedBefore` (16 subtests), `TestAC59OpenForMeReadsInAFixedNumberOfStatements`, `TestOpenWindowSpansEveryShiftInAnyOrder` and `TestOpenListingsPairEachShiftWithItsListing` pass; all three round 1 blocking items are fixed. Full suite 10,451 pass, 0 skip, 0 fail; gofmt and go vet clean. `--ticket VEIN-147 --check`: Check: PASS (enabler).
+
 ### Round 1 — 2026-10-19
 
 **Verdict: PASS.** Commit `4f4501e` added `TestVEIN147QAOpenForMeListsWhatItListedBefore` (16 subtests, `internal/trade/open_vein147_qa_acceptance_test.go`): month and time-zone edges (31 Oct night, a night into 1 Dec, a 00:00 shift that is 30 Nov in UTC), a draft December roster, an out-of-reach listing, the viewer's own shift, an already-requested listing, a pending trade, another organisation's listing, and per-month trade quotas; four viewers over several ranges; each listing's results match `Preview`. The same test passes on the base commit and the listing printouts are identical at base and head. Full suite passes, nothing skipped; gofmt and go vet clean. `--ticket VEIN-147 --check`: Check: PASS (enabler).
 
 ## Feedback
+
+### Round 2 — 2026-10-19 (PASS)
+
+Reviewed: `59b8731` (code-improver) and QA round 2. The three fixes and both extras are correct: the draft filter only narrows; `openWindow` seeds and spans in any order; `listingsOf` writes and reads lower-cased keys, checks presence and keeps order with `reached`.
+
+**Blocking from the review:** none.
+
+**Non-blocking (for the story review):**
+1. `trade/check.go:313` `prepareOpen` with no shifts would read a schedule around year 0001; unreachable (the caller returns early). Return early on an empty list.
+2. `trade/check.go:319` the holder de-duplication compares IDs case-sensitively, unlike the rest of the package; harmless today.
+3. Still open from round 1: items 5, 6, 9 and 10 (query plan at scale, the redundant second `InReach` loop, `InReach` per tree unit, `TradesOf` per month).
+
+Result: done in round 2 (enabler; no ACs).
 
 ### Round 1 — 2026-10-19
 
