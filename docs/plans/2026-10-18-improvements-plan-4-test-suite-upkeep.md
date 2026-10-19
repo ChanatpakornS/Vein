@@ -2,6 +2,53 @@
 
 > **For agentic workers:** implement this plan through the delivery workflow in `.claude/skills/implement/SKILL.md` (the `implement` skill in Claude Code). Each task below becomes one `VEIN-NNN` ticket in `docs/ticket/`, in order, after the last ticket of Plan 3. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Re-check 2026-10-19** (system designer, against `95f9fed`, Plans 1
+> to 3 done: VEIN-132 to VEIN-151). The design, its decisions D1–D20, the
+> seven tasks' scope and the ticket list are unchanged; the tasks are
+> VEIN-152 to VEIN-158. Every block was replayed on `95f9fed`, task by
+> task (Verification). What changed under the plan:
+> 1. **`internal/loadtest`** (Plan 3) uses `testdb.Scratch`, so it is the
+>    20th `internal` package to get a `testmain_test.go` (Task 1's loop,
+>    21 packages with `cmd/vein-api`). Its tests seed a `Scratch` database,
+>    which after Task 1 is a copy of the template; the load step passes on
+>    it and leaves nothing behind.
+> 2. **CI's coverage step** is VEIN-132's `coverage done|all <story> ||
+>    status=1`, and `TestVEIN132EveryDoneTicketsStoryHasACoverageLine`
+>    fails once a story has a done ticket and no line. So **Task 1** gains
+>    Steps 5 and 6: `coverage done docs/stories/2026-10-18-test-suite-upkeep.md || status=1`,
+>    as Plan 3's Task 1 did for its story; **Task 7**'s CI hunk is
+>    re-derived to switch that line to `all`, with a pin,
+>    `TestVEIN158TheCheckJobChecksTheWholeTestSuiteUpkeepStory`
+>    (`cmd/vein-api/upkeep_story_line_test.go`), mirroring `TestVEIN144…`
+>    and `TestVEIN151…`. Open question 6 is resolved (VEIN-132 did it).
+> 3. **CI's load step** (VEIN-151) runs a test binary after the root
+>    install.sh step, so **Task 3**'s leftovers step goes after the load
+>    step, and `TestAC76CIAndTheREADMEDescribeTheSameTestDatabases` also
+>    wants it after the load test's `go test`. The Go step's `-skip` is
+>    VEIN-151's exact pattern; Task 7's local run uses it. Task 3's
+>    `src/deploy/README.md` hunk is re-made after the load-test item.
+> 4. **`GET /people` pages** (`{"people": [...], "next"}`, VEIN-147):
+>    `setUp` (Task 5) reads every page, `?limit=100` and `?after=` until no
+>    `next`, and `journeyPeople`, which Plan 3 put in
+>    `trade_journey_test.go`, moves to `journey_setup_test.go` with
+>    `Next`. No journey reads `GET /role-assignments`.
+> 5. **The session cookie** is `__Host-vein_session` off localhost
+>    (VEIN-144): AC-09's journey keeps it, and Plan 2's AC-70 subtest
+>    becomes a `j.step` after the code sign-in (re-check item 6 below,
+>    done). **Sign-in refusal per address** (VEIN-142) counts failures
+>    only, per server, so a journey's sign-ins never reach it. **LINE
+>    Login's checks** (VEIN-143) are untouched: no journey calls LINE, and
+>    `serveAt` leaves `line.LoginClient.Now` on the wall clock.
+> 6. **Migrations 0023–0028** only change `db.MigrationsSum`, and so the
+>    template's name; session expiry (0028) is read against the
+>    application's clock, which `serveAt` sets, so a journey at a past
+>    month's end keeps its sessions.
+> 7. **Diffs re-made** on the current files: Task 1's README hunk 3
+>    (the Layout table gained `internal/loadtest`), Task 3's CI and
+>    `src/deploy/README.md` hunks, every journey diff of Tasks 5 and 6
+>    (the old set-up they delete now reads `journeyPeople`), and Task 7's
+>    `journey_setup_test.go` and CI hunks. The rest apply as written.
+
 **Goal:** the Go suite gives the same answer on every run, at any hour, and
 a new journey test is short. After this plan:
 - each package's test binary runs its tests in a database of its own,
@@ -23,7 +70,7 @@ a new journey test is short. After this plan:
 
 **Architecture:**
 - **`testdb.Run` wraps each package's tests:**
-  `func TestMain(m *testing.M) { os.Exit(testdb.Run(m)) }`, in the 20
+  `func TestMain(m *testing.M) { os.Exit(testdb.Run(m)) }`, in the 21
   packages whose tests use `internal/testdb`. On the first `New`, `Admin`
   or `Scratch`, the binary picks a run ID of 8 hex digits and copies the
   template to `vein_test_<id>` with `CREATE DATABASE … TEMPLATE`; when the
@@ -98,12 +145,13 @@ change. The guards use the standard library's `go/ast` and `go/parser`.
 - Commit after every task. Each commit subject starts with the task's
   ticket id, followed by the message the task gives.
 
-**Re-check before Task 1.** Plans 1 to 3 land first, on the same branch,
+**Re-check before Task 1** (done 2026-10-19: see the note at the top;
+each item below is settled there). Plans 1 to 3 land first, on the same branch,
 and this plan is written against `main` at `bd1329d` (`095eff6` adds only
 the stories and the roadmap). Before Task 1 the system designer re-checks
 it against the code, and in particular:
 1. The packages whose tests use `internal/testdb`, which each get a
-   `testmain_test.go` in Task 1: today 20, from
+   `testmain_test.go` in Task 1: 20 at `bd1329d`, 21 at `95f9fed`, from
    `grep -rl 'internal/testdb"' --include='*_test.go' . | xargs -n1 dirname | sort -u`.
    A package Plans 1 to 3 add joins the loop.
 2. The tests that create databases or roles, which take their names from
@@ -213,14 +261,34 @@ same time.
     `Failed: 3` and `Failed: 1` and sends nothing, as the notices the
     database stamped are over a day before the clock (`notify.MaxAge`).
     That is why the month end is never in the future (D16).
+- **Re-check replay, 2026-10-19,** on `95f9fed`, in a throwaway copy,
+  with Go 1.25.14 on PostgreSQL 17 (`postgres:17` with `dev/initdb`, in
+  private containers, never the shared server), 4 CPUs:
+  - every block of the re-checked plan, applied in order to `95f9fed`,
+    gives the verified tree file for file;
+  - each task's Step 4 tests pass with `-race`; the red outputs quoted in
+    Task 6 Step 2 and Task 7 Step 2 (the new pin) are as quoted;
+  - after Task 1 alone, on a fresh server, the whole suite as CI runs it
+    passes (10,472 tests and subtests; 12 skip, as before, for want of
+    PostgreSQL 17's `psql` and `pg_dump`) and leaves `vein_test` with no
+    table and the template the only other database;
+  - after Task 7, on a fresh server: the whole suite as CI runs it, with
+    VEIN-151's `-skip`, passes in 302 s (10,581; the same 12 skip); then
+    CI's load step, `VEIN_LOAD_TEST=1` without `-race`, passes both AC-75
+    tests in 183 s; then `dev/test-leftovers.sql` passes, with no
+    `vein_scratch_` role, no table in `vein_test` and only the template
+    left; and `ac_coverage.py --check` for this story, whole and as
+    `coverage done` with Task 1 alone, passes on that output with
+    stand-in tickets VEIN-152 to VEIN-158 shaped as the table under
+    "Tasks and tickets", in a temporary directory;
+  - the journeys ran at the month's end 2026-09-30 23:59 +07.
 - **Unverified:**
   - the workflow on GitHub's runner: its new step and its coverage line
     were run by hand as the shell commands they are, against the private
     server and the `go test -json` output above, with stand-in tickets for
     this story in a temporary directory;
-  - the form of CI's coverage step after Plans 1 to 3 if it is not
-    Plan 2's (re-check item 4), and Task 5 on top of Plan 2's server
-    (re-check item 6).
+  - the root install.sh step after Task 1, whose tests skip here (not
+    root); they use no database, so `testdb.Run` starts no run for them.
 
 ---
 
@@ -273,7 +341,7 @@ under load in an early run of the suite and passes alone (open question 7).
 
 | Task | Title | ACs (deferred part → where) | Depends on | Size |
 |---|---|---|---|---|
-| 1 | Run each test binary in a fresh database from a migrated template | AC-76 (AC-76 in part: a killed run's leftovers → Task 2; CI and the README alike → Task 3) | Plan 3's last ticket | M |
+| 1 | Run each test binary in a fresh database from a migrated template | AC-76 (AC-76 in part: a killed run's leftovers → Task 2; CI and the README alike → Task 3) | Plan 3's last ticket (VEIN-151) | M |
 | 2 | Name scratch databases for their run and drop what killed runs left | AC-76 (AC-76 in part: CI and the README alike → Task 3) | Task 1 | M |
 | 3 | Check in CI that the tests leave nothing behind | AC-76 | Task 2 | S |
 | 4 | Give serve a clock | AC-78 (AC-78 in part: the journeys on it → Tasks 5 to 7) | Task 3 | S |
@@ -295,15 +363,16 @@ section, and Tasks 4 to 7 the same journey files.
 | `src/server/internal/testdb/run.go` | `Run`, the run's database, the template, the run's lock, leftovers, `ScratchName` | 1, 2 |
 | `src/server/internal/testdb/testdb.go` | `New`, `Admin` and `Scratch` on the run's database | 1, 2 |
 | `src/server/internal/testdb/run_internal_test.go` | AC-76's tests of the run | 1, 2 |
-| `src/server/internal/*/testmain_test.go` (19), `src/server/cmd/vein-api/main_test.go` | Each package's tests through `testdb.Run` | 1 |
+| `src/server/internal/*/testmain_test.go` (20), `src/server/cmd/vein-api/main_test.go` | Each package's tests through `testdb.Run` | 1 |
 | `src/server/internal/db/openapp_test.go`, `src/server/cmd/vein-api/main_test.go`, `pgtools_test.go` | Scratch names for the run | 2 |
 | `src/server/dev/test-leftovers.sql` | The check that nothing was left behind | 3 |
-| `.github/workflows/ci.yml` | The leftovers step; this story's AC coverage | 3, 7 |
+| `.github/workflows/ci.yml` | This story's `coverage done` line (1); the leftovers step, after the load step (3); the line switched to `coverage all` (7) | 1, 3, 7 |
 | `src/server/README.md`, `src/deploy/README.md` | Test database; CI | 1–3 |
 | `src/server/cmd/vein-api/testdatabases_docs_test.go` | CI and the README describe the same set-up | 3 |
 | `src/server/cmd/vein-api/main.go`, `main_test.go` | `serveAt`, `startServeAt` | 4 |
 | `src/server/cmd/vein-api/serve_clock_test.go` | serve reads its clock | 4 |
-| `src/server/cmd/vein-api/journey_setup_test.go` | `newJourney`, `setUp`, `step`, `journeyAt`, `lastMinuteOfAMonth` | 5, 7 |
+| `src/server/cmd/vein-api/journey_setup_test.go` | `newJourney`, `setUp` (reading every page of `GET /people`), `journeyPeople`, `step`, `journeyAt`, `lastMinuteOfAMonth` | 5, 7 |
+| `src/server/cmd/vein-api/upkeep_story_line_test.go` | CI checks this story whole (`TestVEIN158…`) | 7 |
 | `src/server/cmd/vein-api/journeys_test.go` | AC-77's and AC-78's tests and guards; the list of journeys | 5–7 |
 | `src/server/cmd/vein-api/journey_test.go`, `setup_journey_test.go`, `roster_journey_test.go`, `listing_journey_test.go`, `trade_journey_test.go`, `notify_journey_test.go` | The developer journeys, on the shared set-up | 5 |
 | `src/server/cmd/vein-api/roster_journey_qa_acceptance_test.go`, `listing_journey_qa_acceptance_test.go`, `trade_journey_qa_acceptance_test.go`, `notify_journey_qa_test.go` | The QA journeys, on the shared set-up | 6 |
@@ -329,12 +398,12 @@ database. What a killed run leaves is Task 2's.
 - **`testdb.go`**: `New` and `Admin` connect to the run's database;
   `Scratch` copies the template instead of migrating an empty database,
   still named `vein_scratch_` and 12 hex digits until Task 2.
-- **`TestMain`** in the 19 `internal` packages whose tests use `testdb`,
+- **`TestMain`** in the 20 `internal` packages whose tests use `testdb`,
   and `cmd/vein-api`'s `TestMain` ends in `testdb.Run(m)`.
 
 **Files:**
-- Create: `src/server/internal/testdb/run.go`, `src/server/internal/<package>/testmain_test.go` (19)
-- Modify: `src/server/internal/db/migrate.go`, `src/server/internal/testdb/testdb.go`, `src/server/cmd/vein-api/main_test.go`, `src/server/README.md`
+- Create: `src/server/internal/testdb/run.go`, `src/server/internal/<package>/testmain_test.go` (20)
+- Modify: `src/server/internal/db/migrate.go`, `src/server/internal/testdb/testdb.go`, `src/server/cmd/vein-api/main_test.go`, `src/server/README.md`, `.github/workflows/ci.yml`
 - Test: `src/server/internal/db/migrations_sum_test.go`, `src/server/internal/db/export_test.go`, `src/server/internal/testdb/run_internal_test.go`
 
 - [ ] **Step 1: Write the failing tests**
@@ -1130,7 +1199,7 @@ Give every package whose tests use `internal/testdb` a `TestMain` that
 runs them through `testdb.Run` (re-check item 1 lists them):
 
 ```sh
-for p in audit auth db eligibility httpapi line names notice notify org pdpa people rbac roster rules shifttype testdb track trade; do
+for p in audit auth db eligibility httpapi line loadtest names notice notify org pdpa people rbac roster rules shifttype testdb track trade; do
 cat > internal/$p/testmain_test.go <<EOF
 package ${p}_test
 
@@ -1172,10 +1241,10 @@ Change `src/server/README.md`:
 
 ````diff
 diff --git a/src/server/README.md b/src/server/README.md
-index 4ae3907..b2a1e8d 100644
+index ef8f631..7d051d0 100644
 --- a/src/server/README.md
 +++ b/src/server/README.md
-@@ -277,19 +277,38 @@ has the public passwords again.
+@@ -289,19 +289,38 @@ has the public passwords again.
  
  ### Test database
  
@@ -1225,7 +1294,7 @@ index 4ae3907..b2a1e8d 100644
  
  The tests of the deployment scripts in `src/deploy` run PostgreSQL's
  client programs, `psql`, `pg_dump` and `pg_restore`, from the directory
-@@ -300,10 +319,10 @@ fail instead.
+@@ -312,10 +331,10 @@ fail instead.
  
  Some tests create databases and roles named `vein_scratch_…`, superuser
  and `BYPASSRLS` roles among them, and drop each when the test ends. A
@@ -1240,15 +1309,15 @@ index 4ae3907..b2a1e8d 100644
  
  To start again from an empty test database:
  
-@@ -340,7 +359,7 @@ With Docker, `docker compose down -v` resets everything.
+@@ -369,7 +388,7 @@ VEIN_LOAD_TEST=1 go test -count=1 -v -run '^TestAC75' ./internal/loadtest/
  | `internal/notify` | The notification work no request does: the reminders before the cutoff, the daily digests, pushing the outbox's notices to LINE, and the loop that serve runs |
  | `internal/eligibility` | Who may book a shift (structural checks) |
  | `internal/config` | Reading settings from a YAML file and an env file under the environment (see [Settings in a YAML file](#settings-in-a-yaml-file)) |
 -| `internal/testdb` | Test helpers: pools on the migrated test database, and error assertions |
 +| `internal/testdb` | Test helpers: each test binary's own migrated database (`testdb.Run`), pools on it, and error assertions |
+ | `internal/loadtest` | AC-75's load test at hospital scale (see [Load test](#load-test)): tests only |
  | `compose.yaml`, `dev/initdb` | Local PostgreSQL: the Docker service and the role script |
  
- ## Tenancy rules
 ````
 
 - [ ] **Step 4: Run them to see them pass**
@@ -1261,10 +1330,45 @@ suite, `go test -race -count=1 ./...`: every package now runs through
 `SELECT datname FROM pg_database WHERE datname LIKE 'vein_test%'` lists
 `vein_test` and the template only.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 5: Check this story's done tickets in CI**
+
+Once this ticket is done, `TestVEIN132EveryDoneTicketsStoryHasACoverageLine`
+(Plan 1, VEIN-132) wants a coverage line for this story in CI's
+`AC coverage` step, so this first ticket adds it in the `done` form, as
+Plan 3's first ticket did for its story; Task 7, the plan's last,
+switches it to `all`. Until the orchestrator marks this ticket done, the
+line fails the step with
+`::error::no done ticket of docs/stories/2026-10-18-test-suite-upkeep.md`,
+as the earlier stories' lines did between their first commit and its
+`done`. The VEIN-132 scratch-repository tests need no change:
+`scratchStepScript` keeps only M1's and data safety's lines.
+
+`.github/workflows/ci.yml`:
+
+```diff
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -202,6 +202,7 @@ jobs:
+           coverage all docs/stories/2026-10-18-data-safety.md || status=1
+           coverage all docs/stories/2026-10-18-security-hardening.md || status=1
+           coverage all docs/stories/2026-10-18-hospital-scale.md || status=1
++          coverage done docs/stories/2026-10-18-test-suite-upkeep.md || status=1
+           exit "$status"
+       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+         if: ${{ !cancelled() }}
+```
+
+- [ ] **Step 6: Run the CI guards and see them pass**
+
+Run: `go test -count=1 -run 'VEIN069|VEIN132|VEIN139|VEIN144|VEIN151' ./cmd/vein-api/`
+
+Expected: `ok`.
+
+- [ ] **Step 7: Commit**
 
 ```bash
-git add src/server/internal/db src/server/internal/testdb src/server/internal/*/testmain_test.go src/server/cmd/vein-api/main_test.go src/server/README.md
+git add src/server/internal/db src/server/internal/testdb src/server/internal/*/testmain_test.go src/server/cmd/vein-api/main_test.go src/server/README.md .github/workflows/ci.yml
 git commit -m "VEIN-NNN feat(testdb): run each test binary in a fresh database from a migrated template"
 ```
 
@@ -2065,8 +2169,9 @@ README and CI describe the same set-up (D7, D10).
 - **`dev/test-leftovers.sql`** raises an error naming every `vein_test_<id>`
   or `vein_scratch_` database or role, and every table in the database it
   runs on.
-- **CI** runs it on `vein_test` after the Go tests, the root ones too,
-  unless the run was cancelled; the comment of "Start PostgreSQL 17" and
+- **CI** runs it on `vein_test` after the Go tests, the root ones and
+  the load test too (it goes after VEIN-151's load step), unless the run
+  was cancelled; the comment of "Start PostgreSQL 17" and
   `src/deploy/README.md`'s CI list say what `vein_test` is now.
 - **The README** gives the same command, and says when to reset
   `vein_test` once.
@@ -2128,7 +2233,11 @@ func TestAC76CIAndTheREADMEDescribeTheSameTestDatabases(t *testing.T) {
 		if !strings.Contains(line, "psql '"+maintenance+"'") {
 			t.Errorf("CI runs %s as %q, want psql on %s", leftovers, line, maintenance)
 		}
-		for _, tests := range []string{"go test -race -count=1 -json ./...", "-run '^TestAC60InstallSh' ./cmd/vein-api/"} {
+		for _, tests := range []string{
+			"go test -race -count=1 -json ./...",
+			"-run '^TestAC60InstallSh' ./cmd/vein-api/",
+			"-run '^(TestAC75LoadAtHospitalScale|TestAC75TheTimedReadsAnswerHospitalScaleData)$' ./internal/loadtest/",
+		} {
 			if at := strings.Index(job, tests); at < 0 || at > check {
 				t.Errorf("CI's check job runs %s before %q, want after it", leftovers, tests)
 			}
@@ -2195,7 +2304,6 @@ Change `.github/workflows/ci.yml`:
 
 ```diff
 diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
-index 11b47aa..da7358f 100644
 --- a/.github/workflows/ci.yml
 +++ b/.github/workflows/ci.yml
 @@ -45,7 +45,8 @@ jobs:
@@ -2208,10 +2316,10 @@ index 11b47aa..da7358f 100644
          working-directory: src/server
          run: docker compose up -d --wait
        - name: PostgreSQL 17 client programs
-@@ -97,6 +98,12 @@ jobs:
-           if grep -q -- '--- SKIP' "$out"; then echo "::error::an install.sh test skipped"; exit 1; fi
-           if ! grep -q '^--- PASS: TestAC60InstallSh' "$out"; then echo "::error::no install.sh test ran"; exit 1; fi
-           go tool test2json -p github.com/ChanatpakornS/Vein/src/server/cmd/vein-api < "$out" > ../../test-results/install-sh.json
+@@ -119,6 +120,12 @@ jobs:
+           if grep -q -- '--- SKIP' "$out"; then echo "::error::the load test skipped"; exit 1; fi
+           if ! grep -q '^--- PASS: TestAC75LoadAtHospitalScale ' "$out"; then echo "::error::the timed load test did not run"; exit 1; fi
+           if ! grep -q '^--- PASS: TestAC75TheTimedReadsAnswerHospitalScaleData ' "$out"; then echo "::error::the load test's answers were not checked"; exit 1; fi
 +      - name: Nothing left behind by the Go tests
 +        # Every test binary drops its database and what its tests made, and
 +        # vein_test holds no table (src/server/README.md, Test database).
@@ -2253,10 +2361,10 @@ Change `src/deploy/README.md`:
 
 ```diff
 diff --git a/src/deploy/README.md b/src/deploy/README.md
-index 0097d69..793e863 100644
+index 135244a..518af1d 100644
 --- a/src/deploy/README.md
 +++ b/src/deploy/README.md
-@@ -143,9 +143,10 @@ nothing in `dist/`.
+@@ -151,9 +151,10 @@ nothing in `dist/`.
  runs by hand:
  
  1. PostgreSQL 17 from `src/server/compose.yaml` (`docker compose up -d --wait`),
@@ -2270,12 +2378,14 @@ index 0097d69..793e863 100644
  2. `gofmt -l`, `go vet ./...` and `go test -race -count=1 ./...`, with
     `VEIN_PG_BIN=/usr/lib/postgresql/17/bin` and
     `VEIN_TEST_REQUIRE_PG_TOOLS=1`, so a test that needs `psql` or `pg_dump`
-@@ -153,6 +154,9 @@ runs by hand:
-    `test-results/go.json`, with the output of every failed test and every
-    build error printed; then the tests of `install.sh` again, as root
-    (`sudo`), since they skip unless root: there a skip fails the run;
-+   then `src/server/dev/test-leftovers.sql`, which fails the run if the
-+   tests left a database, a `vein_scratch_` role or a table in `vein_test`
+@@ -165,7 +166,10 @@ runs by hand:
+    [`src/server/README.md`](../server/README.md#load-test)), on its own and
+    without `-race`, with `VEIN_LOAD_TEST=1`: there too a skip fails the
+    run, and its results go to `test-results/load.json`, which only the
+-   hospital-scale story's coverage check reads;
++   hospital-scale story's coverage check reads; then
++   `src/server/dev/test-leftovers.sql`, which fails the run if the tests
++   left a database, a `vein_scratch_` role or a table in `vein_test`
 +   behind (`src/server/README.md`, Test database);
  3. `pnpm install --frozen-lockfile`, then `format:check`, `lint`,
     `typecheck`, `check:api`, `test:json` and `build`;
@@ -2284,7 +2394,7 @@ index 0097d69..793e863 100644
 
 - [ ] **Step 4: Run it to see it pass**
 
-Run: `go test -count=1 -run 'TestAC76|TestVEIN069|TestTheRunbookNamesOnlyFilesThatExist' ./cmd/vein-api/`
+Run: `go test -count=1 -run 'TestAC76|TestVEIN069|TestVEIN132|TestVEIN151|TestTheRunbookNamesOnlyFilesThatExist' ./cmd/vein-api/`
 
 Expected: `ok`. Then, with no test run live, the README's check:
 
@@ -2517,7 +2627,9 @@ D17). The QA journeys move in Task 6; the month's end is Task 7's.
   `j.browser()`, `j.otherOrg` (a second organisation on the same server),
   `j.step` (one ordered sequence; it logs each step it skips), `need`,
   `j.date`, `j.auditRange`, `j.dbNow`; `setUp` and its `journeySpec`, the
-  shift types `morning`, `afternoon` and `night`; `j.root`, which fails
+  shift types `morning`, `afternoon` and `night`; `journeyPeople`, a
+  page of `GET /people`, which `setUp` reads to the last page (`?limit=100`,
+  then `?after=` while the answer has `next`); `j.root`, which fails
   with the units it got rather than index `[0]`; `journeyAt`.
 - **Each journey file:** its test is one line,
   `xJourney(t, journeyAt(t))`; `xJourney(t, now)` is the old body with its
@@ -2616,6 +2728,7 @@ import (
 	"context"
 	"maps"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"testing"
@@ -2887,6 +3000,16 @@ type journeyPerson struct {
 	home                string // the home unit as the staff list names it, such as "Medicine / Ward 5"
 }
 
+// journeyPeople is a page of the people list, as far as the journeys read
+// it (AC-73): Next, when more follow, is the cursor ?after= takes.
+type journeyPeople struct {
+	People []struct {
+		ID      string `json:"id"`
+		StaffID string `json:"staffId"`
+	} `json:"people"`
+	Next string `json:"next"`
+}
+
 // journeyRole is a built-in role at a unit; unit "" is the root.
 type journeyRole struct {
 	staffID, unit, role string
@@ -2944,16 +3067,23 @@ func (j *journey) setUp(t *testing.T, s journeySpec) {
 			rows[i] = []any{p.staffID, p.name, s.track, p.rank, p.home}
 		}
 		admin.expect(http.MethodPost, "/api/v1/people/import", map[string][]byte{"file": xlsxOf(t, rows...)}, http.StatusOK)
-		_, raw := admin.expect(http.MethodGet, "/api/v1/people", nil, http.StatusOK)
-		for _, p := range decodeAs[[]struct {
-			ID      string `json:"id"`
-			StaffID string `json:"staffId"`
-		}](t, raw) {
-			j.people[p.StaffID] = p.ID
+		// Every page of the list, by staff ID (AC-73).
+		var pages [][]byte
+		for path := "/api/v1/people?limit=100"; path != ""; {
+			_, raw := admin.expect(http.MethodGet, path, nil, http.StatusOK)
+			pages = append(pages, raw)
+			page := decodeAs[journeyPeople](t, raw)
+			for _, p := range page.People {
+				j.people[p.StaffID] = p.ID
+			}
+			path = ""
+			if page.Next != "" {
+				path = "/api/v1/people?limit=100&after=" + url.QueryEscape(page.Next)
+			}
 		}
 		for _, p := range s.staff {
 			if j.people[p.staffID] == "" {
-				t.Fatalf("people = %s, want %s imported", raw, p.staffID)
+				t.Fatalf("people = %s, want %s imported", bytes.Join(pages, []byte(", ")), p.staffID)
 			}
 		}
 	}
@@ -3006,11 +3136,14 @@ func (j *journey) root(t *testing.T) string {
 }
 ```
 
-Change `src/server/cmd/vein-api/journey_test.go` (AC-09):
+Change `src/server/cmd/vein-api/journey_test.go` (AC-09). The browser
+keeps reading `__Host-vein_session` (VEIN-144), and Plan 2's AC-70
+subtest becomes a `j.step` of the same name and body, after the code
+sign-in:
 
 ```diff
 diff --git a/src/server/cmd/vein-api/journey_test.go b/src/server/cmd/vein-api/journey_test.go
-index 1268da4..9b4ad8e 100644
+index bfe0e31..62bc5d7 100644
 --- a/src/server/cmd/vein-api/journey_test.go
 +++ b/src/server/cmd/vein-api/journey_test.go
 @@ -2,19 +2,15 @@ package main
@@ -3089,8 +3222,14 @@ index 1268da4..9b4ad8e 100644
  		if err := json.Unmarshal(raw, &s); err != nil || s.PasswordSet {
  			t.Fatalf("session = %s, want no password set", raw)
  		}
-@@ -172,16 +154,16 @@ func TestAC09AnInvitedPersonSignsInToTheApp(t *testing.T) {
+@@ -172,21 +154,21 @@ func TestAC09AnInvitedPersonSignsInToTheApp(t *testing.T) {
  			t.Fatalf("cookie = %+v, want a host-only Secure HttpOnly session cookie", b.cookie)
+ 		}
+ 	})
+-	t.Run("AC-70/off localhost, vein-api names the session cookie __Host-vein_session, on / and host-only", func(t *testing.T) {
++	j.step("AC-70/off localhost, vein-api names the session cookie __Host-vein_session, on / and host-only", func(t *testing.T) {
+ 		if b.cookie == nil || b.cookie.Name != "__Host-vein_session" || b.cookie.Path != "/" || b.cookie.Domain != "" || !b.cookie.Secure {
+ 			t.Errorf("cookie = %+v, want __Host-vein_session, Secure, on / with no Domain", b.cookie)
  		}
  	})
 -	t.Run("AC-09/until they set a password, member routes refuse them", func(t *testing.T) {
@@ -3109,7 +3248,7 @@ index 1268da4..9b4ad8e 100644
  		b.expect(http.MethodPost, "/api/v1/line/link", map[string]bool{"consent": false}, http.StatusUnprocessableEntity)
  		_, raw := b.expect(http.MethodPost, "/api/v1/line/link", map[string]bool{"consent": true}, http.StatusOK)
  		var body struct {
-@@ -199,7 +181,7 @@ func TestAC09AnInvitedPersonSignsInToTheApp(t *testing.T) {
+@@ -204,7 +186,7 @@ func TestAC09AnInvitedPersonSignsInToTheApp(t *testing.T) {
  			t.Error("the authorize URL carries the channel secret")
  		}
  	})
@@ -3118,7 +3257,7 @@ index 1268da4..9b4ad8e 100644
  		req, err := http.NewRequest(http.MethodPost, "http://"+b.addr+"/api/v1/line/link", strings.NewReader(`{"consent":true}`))
  		if err != nil {
  			t.Fatal(err)
-@@ -212,12 +194,12 @@ func TestAC09AnInvitedPersonSignsInToTheApp(t *testing.T) {
+@@ -217,12 +199,12 @@ func TestAC09AnInvitedPersonSignsInToTheApp(t *testing.T) {
  			t.Errorf("cross-site POST /api/v1/line/link = %d %s, want 403 bad_origin", a.status, a.body)
  		}
  	})
@@ -3141,7 +3280,7 @@ root comes from `j.root`:
 
 ```diff
 diff --git a/src/server/cmd/vein-api/setup_journey_test.go b/src/server/cmd/vein-api/setup_journey_test.go
-index f09648d..2b88fc6 100644
+index ce8e90c..7cf5cd2 100644
 --- a/src/server/cmd/vein-api/setup_journey_test.go
 +++ b/src/server/cmd/vein-api/setup_journey_test.go
 @@ -2,17 +2,13 @@ package main
@@ -3234,7 +3373,7 @@ Change `src/server/cmd/vein-api/roster_journey_test.go` (AC-14):
 
 ```diff
 diff --git a/src/server/cmd/vein-api/roster_journey_test.go b/src/server/cmd/vein-api/roster_journey_test.go
-index ac7df01..22a1a1f 100644
+index 964c59c..22a1a1f 100644
 --- a/src/server/cmd/vein-api/roster_journey_test.go
 +++ b/src/server/cmd/vein-api/roster_journey_test.go
 @@ -5,7 +5,6 @@ import (
@@ -3245,7 +3384,7 @@ index ac7df01..22a1a1f 100644
  	"strings"
  	"testing"
  	"time"
-@@ -94,99 +93,29 @@ type journeyRoster struct {
+@@ -94,96 +93,29 @@ type journeyRoster struct {
  // never run them filtered with -run. The sequence stops at the first that
  // fails, which reports the failure itself.
  func TestAC14ARosterManagerImportsEditsAndPublishesAMonth(t *testing.T) {
@@ -3344,10 +3483,7 @@ index ac7df01..22a1a1f 100644
 -			[]any{"R001", "Rosa", "Nursing", "RN", "Ward 5"})
 -		admin.expect(http.MethodPost, "/api/v1/people/import", map[string][]byte{"file": file}, http.StatusOK)
 -		_, raw = admin.expect(http.MethodGet, "/api/v1/people", nil, http.StatusOK)
--		for _, p := range decodeAs[[]struct {
--			ID      string `json:"id"`
--			StaffID string `json:"staffId"`
--		}](t, raw) {
+-		for _, p := range decodeAs[journeyPeople](t, raw).People {
 -			people[p.StaffID] = p.ID
 -		}
 -		admin.expect(http.MethodPost, "/api/v1/role-assignments", map[string]any{"personId": people["R001"], "unitId": wardID,
@@ -3370,7 +3506,7 @@ Change `src/server/cmd/vein-api/listing_journey_test.go` (AC-18):
 
 ```diff
 diff --git a/src/server/cmd/vein-api/listing_journey_test.go b/src/server/cmd/vein-api/listing_journey_test.go
-index e0e4302..3ade519 100644
+index 71d4834..3ade519 100644
 --- a/src/server/cmd/vein-api/listing_journey_test.go
 +++ b/src/server/cmd/vein-api/listing_journey_test.go
 @@ -1,15 +1,9 @@
@@ -3454,7 +3590,7 @@ index e0e4302..3ade519 100644
  	session := func(b *browser) map[string]any {
  		_, raw := b.expect(http.MethodGet, "/api/v1/session", nil, http.StatusOK)
  		return decodeAs[map[string]any](b.t, raw)
-@@ -113,48 +67,18 @@ func TestAC18AStaffMemberBrowsesTheirPublishedShifts(t *testing.T) {
+@@ -113,45 +67,18 @@ func TestAC18AStaffMemberBrowsesTheirPublishedShifts(t *testing.T) {
  	week := "/api/v1/my-shifts?from=" + month.Date(1) + "&to=" + month.Date(7)
  
  	var wardID, rosterPath string
@@ -3493,10 +3629,7 @@ index e0e4302..3ade519 100644
 -			[]any{"R001", "Rosa", "Nursing", "RN", "Ward 5"})
 -		admin.expect(http.MethodPost, "/api/v1/people/import", map[string][]byte{"file": file}, http.StatusOK)
 -		_, raw = admin.expect(http.MethodGet, "/api/v1/people", nil, http.StatusOK)
--		for _, p := range decodeAs[[]struct {
--			ID      string `json:"id"`
--			StaffID string `json:"staffId"`
--		}](t, raw) {
+-		for _, p := range decodeAs[journeyPeople](t, raw).People {
 -			people[p.StaffID] = p.ID
 -		}
 -		admin.expect(http.MethodPost, "/api/v1/role-assignments", map[string]any{"personId": people["R001"], "unitId": wardID,
@@ -3515,11 +3648,12 @@ index e0e4302..3ade519 100644
  	step("AC-10/the session says LINE cannot be linked until the hospital connects it", func(t *testing.T) {
 ```
 
-Change `src/server/cmd/vein-api/trade_journey_test.go` (AC-36):
+Change `src/server/cmd/vein-api/trade_journey_test.go` (AC-36). Its
+`journeyPeople` moves to `journey_setup_test.go`:
 
 ```diff
 diff --git a/src/server/cmd/vein-api/trade_journey_test.go b/src/server/cmd/vein-api/trade_journey_test.go
-index 900d0f9..63c12c7 100644
+index b5f56f0..63c12c7 100644
 --- a/src/server/cmd/vein-api/trade_journey_test.go
 +++ b/src/server/cmd/vein-api/trade_journey_test.go
 @@ -1,16 +1,10 @@
@@ -3539,7 +3673,23 @@ index 900d0f9..63c12c7 100644
  )
  
  // journeyReport is one check's results, as far as the journey reads them.
-@@ -113,55 +107,18 @@ type journeyApprovals struct {
+@@ -87,15 +81,6 @@ func (h journeyHistory) actions() []string {
+ 	return out
+ }
+ 
+-// journeyPeople is the first page of the people list, as far as the
+-// journeys read it: their few people fit on it (AC-73).
+-type journeyPeople struct {
+-	People []struct {
+-		ID      string `json:"id"`
+-		StaffID string `json:"staffId"`
+-	} `json:"people"`
+-}
+-
+ // journeyApprovals is the approvals queue, as far as the journey reads it.
+ type journeyApprovals struct {
+ 	Approvals []struct {
+@@ -122,55 +107,18 @@ type journeyApprovals struct {
  // fails, which reports the failure itself, and logs each step it skips. A
  // step that needs an ID an earlier step carries fails at once if it is empty.
  func TestAC36ANurseTradesAShiftEndToEnd(t *testing.T) {
@@ -3607,7 +3757,7 @@ index 900d0f9..63c12c7 100644
  	openForMonth := "/api/v1/open-shifts?from=" + month.Date(1) + "&to=" + month.Date(month.Days())
  	openOf := func(b *browser) journeyOpen {
  		_, raw := b.expect(http.MethodGet, openForMonth, nil, http.StatusOK)
-@@ -183,88 +140,33 @@ func TestAC36ANurseTradesAShiftEndToEnd(t *testing.T) {
+@@ -192,85 +140,33 @@ func TestAC36ANurseTradesAShiftEndToEnd(t *testing.T) {
  		}
  		return kinds
  	}
@@ -3681,10 +3831,7 @@ index 900d0f9..63c12c7 100644
 -			[]any{"N004", "Ploy", "Nursing", "RN", "Ward 9"})
 -		admin.expect(http.MethodPost, "/api/v1/people/import", map[string][]byte{"file": file}, http.StatusOK)
 -		_, raw = admin.expect(http.MethodGet, "/api/v1/people", nil, http.StatusOK)
--		for _, p := range decodeAs[[]struct {
--			ID      string `json:"id"`
--			StaffID string `json:"staffId"`
--		}](t, raw) {
+-		for _, p := range decodeAs[journeyPeople](t, raw).People {
 -			people[p.StaffID] = p.ID
 -		}
 -		for _, id := range []string{"N001", "N002", "N003", "N004", "R001"} {
@@ -3718,7 +3865,7 @@ AC-61):
 
 ```diff
 diff --git a/src/server/cmd/vein-api/notify_journey_test.go b/src/server/cmd/vein-api/notify_journey_test.go
-index adad1e5..ab55a80 100644
+index 8936a75..ab55a80 100644
 --- a/src/server/cmd/vein-api/notify_journey_test.go
 +++ b/src/server/cmd/vein-api/notify_journey_test.go
 @@ -4,7 +4,6 @@ import (
@@ -3848,7 +3995,7 @@ index adad1e5..ab55a80 100644
  	lineOf := map[string]string{"N001": "U" + strings.Repeat("a1", 16), "N002": "U" + strings.Repeat("b2", 16)}
  	// onlyLinked fails the test unless every push so far went to Malee's or
  	// Nok's LINE, through the organisation's channel.
-@@ -142,78 +89,29 @@ func TestAC47AC51AC61ATradeIsToldInLINEExportedAuditedAndErased(t *testing.T) {
+@@ -142,75 +89,29 @@ func TestAC47AC51AC61ATradeIsToldInLINEExportedAuditedAndErased(t *testing.T) {
  		return n
  	}
  	step("AC-08/the Org Admin sets up a ward, staff, roles, and connects LINE", func(t *testing.T) {
@@ -3898,10 +4045,7 @@ index adad1e5..ab55a80 100644
 -			[]any{"R001", "Rosa", "Nursing", "RN", "Ward 5"})
 -		admin.expect(http.MethodPost, "/api/v1/people/import", map[string][]byte{"file": file}, http.StatusOK)
 -		_, raw = admin.expect(http.MethodGet, "/api/v1/people", nil, http.StatusOK)
--		for _, p := range decodeAs[[]struct {
--			ID      string `json:"id"`
--			StaffID string `json:"staffId"`
--		}](t, raw) {
+-		for _, p := range decodeAs[journeyPeople](t, raw).People {
 -			people[p.StaffID] = p.ID
 -		}
 -		for _, id := range []string{"N001", "N002", "R001"} {
@@ -3941,7 +4085,7 @@ index adad1e5..ab55a80 100644
  	})
  
  	step("AC-47/a published roster reaches Malee and Nok in LINE, leading to the roster", func(t *testing.T) {
-@@ -313,7 +211,7 @@ func TestAC47AC51AC61ATradeIsToldInLINEExportedAuditedAndErased(t *testing.T) {
+@@ -310,7 +211,7 @@ func TestAC47AC51AC61ATradeIsToldInLINEExportedAuditedAndErased(t *testing.T) {
  	})
  
  	step("AC-50/the approver reads the trade in the audit log; staff may not", func(t *testing.T) {
@@ -3950,7 +4094,7 @@ index adad1e5..ab55a80 100644
  		var actions []string
  		for _, e := range decodeAs[struct {
  			Events []struct {
-@@ -399,7 +297,7 @@ func TestAC47AC51AC61ATradeIsToldInLINEExportedAuditedAndErased(t *testing.T) {
+@@ -396,7 +297,7 @@ func TestAC47AC51AC61ATradeIsToldInLINEExportedAuditedAndErased(t *testing.T) {
  			strings.Contains(string(raw), "Family") {
  			t.Errorf("Malee's data after erasure = %s, want her name but in the audit log, her LINE and reason gone", raw)
  		}
@@ -4112,7 +4256,7 @@ Change `src/server/cmd/vein-api/roster_journey_qa_acceptance_test.go`:
 
 ```diff
 diff --git a/src/server/cmd/vein-api/roster_journey_qa_acceptance_test.go b/src/server/cmd/vein-api/roster_journey_qa_acceptance_test.go
-index 568ea6d..72eb919 100644
+index 6802906..72eb919 100644
 --- a/src/server/cmd/vein-api/roster_journey_qa_acceptance_test.go
 +++ b/src/server/cmd/vein-api/roster_journey_qa_acceptance_test.go
 @@ -1,17 +1,13 @@
@@ -4133,7 +4277,7 @@ index 568ea6d..72eb919 100644
  	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
  )
  
-@@ -57,101 +53,30 @@ type qaRoster struct {
+@@ -57,98 +53,30 @@ type qaRoster struct {
  // is Plan 8: the trade is written straight to the test database, as the
  // main journey does.
  func TestAC13AC15AC16QARosterJourneyBoundaries(t *testing.T) {
@@ -4235,10 +4379,7 @@ index 568ea6d..72eb919 100644
 -	admin.expect(http.MethodPost, "/api/v1/people/import", map[string][]byte{"file": staff}, http.StatusOK)
 -	_, raw = admin.expect(http.MethodGet, "/api/v1/people", nil, http.StatusOK)
 -	people := map[string]string{}
--	for _, p := range decodeAs[[]struct {
--		ID      string `json:"id"`
--		StaffID string `json:"staffId"`
--	}](t, raw) {
+-	for _, p := range decodeAs[journeyPeople](t, raw).People {
 -		people[p.StaffID] = p.ID
 -	}
 -	if len(people) < 4 {
@@ -4253,7 +4394,7 @@ index 568ea6d..72eb919 100644
  
  	// trackOf returns the track the database stored for shift id.
  	trackOf := func(t *testing.T, id string) string {
-@@ -229,8 +154,8 @@ func TestAC13AC15AC16QARosterJourneyBoundaries(t *testing.T) {
+@@ -226,8 +154,8 @@ func TestAC13AC15AC16QARosterJourneyBoundaries(t *testing.T) {
  			if s.MinRankID != want {
  				t.Errorf("shift %+v: minRankId = %q, want the holder's rank %q", s, s.MinRankID, want)
  			}
@@ -4264,7 +4405,7 @@ index 568ea6d..72eb919 100644
  			}
  		}
  	})
-@@ -248,8 +173,8 @@ func TestAC13AC15AC16QARosterJourneyBoundaries(t *testing.T) {
+@@ -245,8 +173,8 @@ func TestAC13AC15AC16QARosterJourneyBoundaries(t *testing.T) {
  		if s.MinRankID != rank["PN"] {
  			t.Errorf("Suda's shift = %s, want her rank PN as its minimum", raw)
  		}
@@ -4281,7 +4422,7 @@ Change `src/server/cmd/vein-api/listing_journey_qa_acceptance_test.go`:
 
 ```diff
 diff --git a/src/server/cmd/vein-api/listing_journey_qa_acceptance_test.go b/src/server/cmd/vein-api/listing_journey_qa_acceptance_test.go
-index e54107e..3a82b51 100644
+index 0e4db99..3a82b51 100644
 --- a/src/server/cmd/vein-api/listing_journey_qa_acceptance_test.go
 +++ b/src/server/cmd/vein-api/listing_journey_qa_acceptance_test.go
 @@ -1,18 +1,14 @@
@@ -4303,7 +4444,7 @@ index e54107e..3a82b51 100644
  	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
  )
  
-@@ -61,133 +57,34 @@ type qaVeinDetail struct {
+@@ -61,130 +57,34 @@ type qaVeinDetail struct {
  // Trading is Plan 8: the trade and the vacancy are written straight to the
  // test database, as the roster QA journey does.
  func TestAC18AC19AC20AC21QAListingJourneyBoundaries(t *testing.T) {
@@ -4428,10 +4569,7 @@ index e54107e..3a82b51 100644
 -			[]any{"W001", "Wan", "Nursing", "RN", "Ward 6"}, []any{"R001", "Rosa", "Nursing", "RN", "Ward 5"})
 -		admin.expect(http.MethodPost, "/api/v1/people/import", map[string][]byte{"file": file}, http.StatusOK)
 -		_, raw = admin.expect(http.MethodGet, "/api/v1/people", nil, http.StatusOK)
--		for _, p := range decodeAs[[]struct {
--			ID      string `json:"id"`
--			StaffID string `json:"staffId"`
--		}](t, raw) {
+-		for _, p := range decodeAs[journeyPeople](t, raw).People {
 -			people[p.StaffID] = p.ID
 -		}
 -		for _, unit := range []string{ward5, ward6} {
@@ -4459,7 +4597,7 @@ index e54107e..3a82b51 100644
  		types["ช"], types["ด"] = typeOf(t, rosa, "ช"), typeOf(t, rosa, "ด")
  
  		rosters := map[string]bool{}
-@@ -306,8 +203,8 @@ func TestAC18AC19AC20AC21QAListingJourneyBoundaries(t *testing.T) {
+@@ -303,8 +203,8 @@ func TestAC18AC19AC20AC21QAListingJourneyBoundaries(t *testing.T) {
  		}
  		for _, h := range got.History {
  			at, err := time.Parse(time.RFC3339, h.At)
@@ -4470,7 +4608,7 @@ index e54107e..3a82b51 100644
  				t.Errorf("event = %+v, want Rosa's, in Bangkok time, of this run", h)
  			}
  		}
-@@ -340,7 +237,7 @@ func TestAC18AC19AC20AC21QAListingJourneyBoundaries(t *testing.T) {
+@@ -337,7 +237,7 @@ func TestAC18AC19AC20AC21QAListingJourneyBoundaries(t *testing.T) {
  			t.Errorf("the other hospital's admin's week = %s, want none", raw)
  		}
  		// Malee's session cookie means nothing at the other hospital's host.
@@ -4485,7 +4623,7 @@ Change `src/server/cmd/vein-api/trade_journey_qa_acceptance_test.go`:
 
 ```diff
 diff --git a/src/server/cmd/vein-api/trade_journey_qa_acceptance_test.go b/src/server/cmd/vein-api/trade_journey_qa_acceptance_test.go
-index d6a2248..a46cd61 100644
+index 930fed2..a46cd61 100644
 --- a/src/server/cmd/vein-api/trade_journey_qa_acceptance_test.go
 +++ b/src/server/cmd/vein-api/trade_journey_qa_acceptance_test.go
 @@ -1,18 +1,14 @@
@@ -4576,7 +4714,7 @@ index d6a2248..a46cd61 100644
  	openOf := func(b *browser) qa097Open {
  		_, raw := b.expect(http.MethodGet, "/api/v1/open-shifts?from="+month.Date(1)+"&to="+month.Date(month.Days()), nil, http.StatusOK)
  		return decodeAs[qa097Open](b.t, raw)
-@@ -184,52 +136,21 @@ func TestAC36QATradeJourneyBoundaries(t *testing.T) {
+@@ -184,49 +136,21 @@ func TestAC36QATradeJourneyBoundaries(t *testing.T) {
  		}](b.t, raw).Request
  	}
  
@@ -4605,10 +4743,7 @@ index d6a2248..a46cd61 100644
 -			[]any{"V001", "Vera", "Nursing", "RN", "Ward 5"})
 -		admin.expect(http.MethodPost, "/api/v1/people/import", map[string][]byte{"file": file}, http.StatusOK)
 -		_, raw = admin.expect(http.MethodGet, "/api/v1/people", nil, http.StatusOK)
--		for _, p := range decodeAs[[]struct {
--			ID      string `json:"id"`
--			StaffID string `json:"staffId"`
--		}](t, raw) {
+-		for _, p := range decodeAs[journeyPeople](t, raw).People {
 -			people[p.StaffID] = p.ID
 -		}
 -		for _, a := range []struct{ staffID, unitID, role string }{
@@ -4649,7 +4784,7 @@ Change `src/server/cmd/vein-api/notify_journey_qa_test.go`:
 
 ```diff
 diff --git a/src/server/cmd/vein-api/notify_journey_qa_test.go b/src/server/cmd/vein-api/notify_journey_qa_test.go
-index 1c6bf48..fa5ce03 100644
+index b913452..fa5ce03 100644
 --- a/src/server/cmd/vein-api/notify_journey_qa_test.go
 +++ b/src/server/cmd/vein-api/notify_journey_qa_test.go
 @@ -3,20 +3,13 @@ package main
@@ -4773,7 +4908,7 @@ index 1c6bf48..fa5ce03 100644
  	lineOf := map[string]string{"N001": "U" + strings.Repeat("c3", 16), "N002": "U" + strings.Repeat("d4", 16)}
  	// seen is how many of each person's LINE messages earlier steps read.
  	seen := map[string]int{}
-@@ -172,60 +118,18 @@ func TestAC47AC50QAEachTradeEventReachesItsRecipientsAndTheLogIsScoped(t *testin
+@@ -172,57 +118,18 @@ func TestAC47AC50QAEachTradeEventReachesItsRecipientsAndTheLogIsScoped(t *testin
  	}
  
  	step("AC-47/setup: a ward, Malee and Nok linked to LINE, Rosa approving with no LINE, a published morning", func(t *testing.T) {
@@ -4798,10 +4933,7 @@ index 1c6bf48..fa5ce03 100644
 -			[]any{"R001", "Rosa", "Nursing", "RN", "Ward 7"})
 -		admin.expect(http.MethodPost, "/api/v1/people/import", map[string][]byte{"file": file}, http.StatusOK)
 -		_, raw = admin.expect(http.MethodGet, "/api/v1/people", nil, http.StatusOK)
--		for _, p := range decodeAs[[]struct {
--			ID      string `json:"id"`
--			StaffID string `json:"staffId"`
--		}](t, raw) {
+-		for _, p := range decodeAs[journeyPeople](t, raw).People {
 -			people[p.StaffID] = p.ID
 -		}
 -		for _, a := range []struct{ staffID, role string }{
@@ -4844,7 +4976,7 @@ index 1c6bf48..fa5ce03 100644
  			"shiftTypeId": typeOf(t, rosa, "ช"), "holderId": people["N001"]}, http.StatusCreated)
  		shiftID = decodeAs[struct {
  			ID string `json:"id"`
-@@ -314,7 +218,7 @@ func TestAC47AC50QAEachTradeEventReachesItsRecipientsAndTheLogIsScoped(t *testin
+@@ -311,7 +218,7 @@ func TestAC47AC50QAEachTradeEventReachesItsRecipientsAndTheLogIsScoped(t *testin
  	}
  	events := func(t *testing.T, b *browser, action string) []event {
  		t.Helper()
@@ -4853,7 +4985,7 @@ index 1c6bf48..fa5ce03 100644
  		return decodeAs[struct {
  			Events []event `json:"events"`
  		}](t, raw).Events
-@@ -324,7 +228,7 @@ func TestAC47AC50QAEachTradeEventReachesItsRecipientsAndTheLogIsScoped(t *testin
+@@ -321,7 +228,7 @@ func TestAC47AC50QAEachTradeEventReachesItsRecipientsAndTheLogIsScoped(t *testin
  		need(t, "listingID", listingID)
  		got := events(t, rosa, "listing.approved")
  		if len(got) != 1 || got[0].Actor.Name != "Rosa" || got[0].Target.ID == "" || got[0].At.IsZero() ||
@@ -4896,11 +5028,15 @@ and CI checks this story (D16, D18 to D20).
   leap year's February and a year's end among them.
 - **`TestAC78EveryJourneyRunsOnTheClockItIsGiven`** parses the journey
   files.
-- **CI's AC coverage step** runs this story whole.
+- **CI's AC coverage step** runs this story whole: Task 1's
+  `coverage done` line becomes `coverage all`, which
+  `TestVEIN158TheCheckJobChecksTheWholeTestSuiteUpkeepStory` pins, as
+  `TestVEIN144…` and `TestVEIN151…` pin the earlier stories' (the name
+  assumes Tasks 1 to 7 are VEIN-152 to VEIN-158).
 
 **Files:**
 - Modify: `src/server/cmd/vein-api/journey_setup_test.go`, `.github/workflows/ci.yml`
-- Test: `src/server/cmd/vein-api/journeys_test.go`
+- Test: `src/server/cmd/vein-api/journeys_test.go`, `src/server/cmd/vein-api/upkeep_story_line_test.go`
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -5026,6 +5162,31 @@ index eedc8c0..d90faff 100644
 +}
 ```
 
+Create `src/server/cmd/vein-api/upkeep_story_line_test.go`:
+
+```go
+package main
+
+import (
+	"regexp"
+	"testing"
+)
+
+// VEIN-158: the test suite upkeep plan's last ticket checks its story
+// whole in CI: one "coverage all" line for it, and no "coverage done" line
+// left.
+func TestVEIN158TheCheckJobChecksTheWholeTestSuiteUpkeepStory(t *testing.T) {
+	check := ciJob(t, readCIWorkflow(t), "check")
+	const story = `docs/stories/2026-10-18-test-suite-upkeep\.md`
+	if n := len(regexp.MustCompile(`(?m)^\s*coverage all `+story+` \|\| status=1$`).FindAllString(check, -1)); n != 1 {
+		t.Errorf("VEIN-158/%d coverage all lines for the test suite upkeep story, want 1", n)
+	}
+	if regexp.MustCompile(`(?m)^\s*coverage done ` + story).MatchString(check) {
+		t.Error("VEIN-158/the test suite upkeep story still has a coverage done line")
+	}
+}
+```
+
 - [ ] **Step 2: Run them to see them fail**
 
 Run: `go test -count=1 -run TestAC78 ./cmd/vein-api/`
@@ -5038,16 +5199,25 @@ cmd/vein-api/journeys_test.go:70:14: undefined: lastMinuteOfAMonth
 FAIL	github.com/ChanatpakornS/Vein/src/server/cmd/vein-api [build failed]
 ```
 
+With Step 3's `journey_setup_test.go` change alone, the pin fails, as the
+line is still `done`:
+
+```text
+--- FAIL: TestVEIN158TheCheckJobChecksTheWholeTestSuiteUpkeepStory (0.00s)
+    upkeep_story_line_test.go:15: VEIN-158/0 coverage all lines for the test suite upkeep story, want 1
+    upkeep_story_line_test.go:18: VEIN-158/the test suite upkeep story still has a coverage done line
+```
+
 - [ ] **Step 3: Implement**
 
 Change `src/server/cmd/vein-api/journey_setup_test.go`:
 
 ```diff
 diff --git a/src/server/cmd/vein-api/journey_setup_test.go b/src/server/cmd/vein-api/journey_setup_test.go
-index 040e684..f9fc7c2 100644
+index 97b9afa..36830a1 100644
 --- a/src/server/cmd/vein-api/journey_setup_test.go
 +++ b/src/server/cmd/vein-api/journey_setup_test.go
-@@ -45,6 +45,23 @@ func journeyAt(t *testing.T) time.Time {
+@@ -46,6 +46,23 @@ func journeyAt(t *testing.T) time.Time {
  	return time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, now.Location())
  }
  
@@ -5071,7 +5241,7 @@ index 040e684..f9fc7c2 100644
  // A journey is an organisation create-org made on the run's test database,
  // served by a real vein-api serve, both on a clock that stands at now, and
  // its Org Admin's browser. Its steps run in order (step).
-@@ -206,7 +223,7 @@ func (j *journey) date(days int) string {
+@@ -207,7 +224,7 @@ func (j *journey) date(days int) string {
  // auditRange is the ?from= and ?to= of the 42 days from the journey's
  // clock's day. The audit log stamps events with the database's clock, which
  // no test sets: the wall clock, never on a day before the journey's clock's
@@ -5082,56 +5252,36 @@ index 040e684..f9fc7c2 100644
  }
 ```
 
-Change `.github/workflows/ci.yml`. Plan 2's last task leaves the coverage
-step with one whole-story line per finished story (re-check item 4); add
-this story's after the security hardening one:
+Change `.github/workflows/ci.yml`: every AC of the story is delivered now,
+so its line, Task 1's, checks it whole:
 
 ```diff
 diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 64dc7b6..f087a36 100644
 --- a/.github/workflows/ci.yml
 +++ b/.github/workflows/ci.yml
-@@ -153,6 +153,7 @@ jobs:
-           status=0
-           python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md "${results[@]}" --check "$@" || status=1
-           python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-18-security-hardening.md "${results[@]}" --check || status=1
-+          python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-18-test-suite-upkeep.md "${results[@]}" --check || status=1
+@@ -209,7 +209,7 @@ jobs:
+           coverage all docs/stories/2026-10-18-data-safety.md || status=1
+           coverage all docs/stories/2026-10-18-security-hardening.md || status=1
+           coverage all docs/stories/2026-10-18-hospital-scale.md || status=1
+-          coverage done docs/stories/2026-10-18-test-suite-upkeep.md || status=1
++          coverage all docs/stories/2026-10-18-test-suite-upkeep.md || status=1
            exit "$status"
        - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
          if: ${{ !cancelled() }}
 ```
 
-If the step is still as it is at `bd1329d`, add the run after M1's
-instead:
-
-```diff
-diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
-index da7358f..d94cafd 100644
---- a/.github/workflows/ci.yml
-+++ b/.github/workflows/ci.yml
-@@ -142,6 +142,9 @@ jobs:
-             --results "$PWD/src/web/test-results/vitest.json" \
-             --results "$PWD/src/web/test-results/playwright.json" \
-             --check "$@"
-+          # The test suite upkeep story, whole: every AC of it is delivered.
-+          python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-18-test-suite-upkeep.md \
-+            --results "$PWD/test-results/go.json" --check
-       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-         if: ${{ !cancelled() }}
-         with:
-```
-
-If it has any other form, add this story's whole-story check in that form.
-
 - [ ] **Step 4: Run them to see them pass**
 
-Run: `gofmt -l . && go vet ./... && go test -race -count=1 -run 'TestAC77|TestAC78' -v ./cmd/vein-api/ | grep -E '^(--- |ok|FAIL)|the journeys run at'`
+Run: `gofmt -l . && go vet ./... && go test -race -count=1 -run 'TestAC77|TestAC78|VEIN069|VEIN132|VEIN139|VEIN144|VEIN151|VEIN158' -v ./cmd/vein-api/ | grep -E '^(--- |ok|FAIL)|the journeys run at'`
 
 Expected: `the journeys run at <the last month end> 23:59:00 +0700 +07`,
 every test `PASS`, then `ok`. Then the whole suite as CI runs it, and the
 story's coverage on its output:
 
 ```sh
-go test -race -count=1 -json ./... -skip '^TestAC60InstallSh' > ../../test-results/go.json
+mkdir -p ../../test-results
+go test -race -count=1 -json ./... -skip '^(TestAC60InstallSh.*|TestAC75LoadAtHospitalScale|TestAC75TheTimedReadsAnswerHospitalScaleData)$' > ../../test-results/go.json
 cd ../.. && python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-18-test-suite-upkeep.md --results "$PWD/test-results/go.json" --check
 ```
 
@@ -5141,7 +5291,7 @@ and AC-78 `pass`, then `Check: PASS`.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/server/cmd/vein-api/journeys_test.go src/server/cmd/vein-api/journey_setup_test.go .github/workflows/ci.yml
+git add src/server/cmd/vein-api/journeys_test.go src/server/cmd/vein-api/journey_setup_test.go src/server/cmd/vein-api/upkeep_story_line_test.go .github/workflows/ci.yml
 git commit -m "VEIN-NNN test(api): run every journey at the last minute of a month"
 ```
 
@@ -5190,15 +5340,10 @@ Each has a recommended answer; the plan is written to it.
    is a QA acceptance test of VEIN-081, not a journey, so this story does
    not cover it. **Recommended: leave it to a small change** in Plan 6's
    lane.
-6. **Who fixes CI's AC coverage step for the stories after M1?** Today it
-   passes every done ticket's id as `--ticket` to the M1 story's run, and
-   `ac_coverage.py` stops with "no ticket for this story with id" as soon
-   as a done ticket belongs to another story, which Plan 1's first ticket
-   is. Plan 2's last task gives M1's run only M1's done tickets, and
-   Plan 2's open question 6 asks for Plan 1's first ticket to do it
-   instead, since CI breaks before Plan 2 starts. **Recommended: as Plan 2
-   recommends.** Task 7 then only adds this story's line, in the step's
-   form (re-check item 4; verified in Plan 2's).
+6. **Who fixes CI's AC coverage step for the stories after M1?**
+   *Resolved (re-check 2026-10-19):* VEIN-132, Plan 1's first ticket,
+   gave each story its own `coverage done|all <story> || status=1` line.
+   Task 1 adds this story's `done` line and Task 7 switches it to `all`.
 7. **`TestWasteCostsAWrongPasswordsVerify` (`internal/auth`) failed once**
    in an early run of the whole suite under heavy load, and passes alone
    and in every later run. It times Argon2, which a loaded machine slows
