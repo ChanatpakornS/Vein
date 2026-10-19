@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 5)
 acs: [AC-73]
 deferred: [AC-73]
 depends_on: [VEIN-148]
-status: todo
+status: dev
 ---
 
 # VEIN-149 — Page and search the People list
