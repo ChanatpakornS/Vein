@@ -305,18 +305,18 @@ func (c *checker) prepare(ctx context.Context, s roster.Shift, takerIDs []string
 }
 
 // prepareOpen reads at once what checking takerID as the taker of each of
-// shifts, which start from first and end by last, needs (AC-59): the
-// shifts and the shifts the taker takes in pending trades, the taker and
-// the holders, their tracks' rules, their trades in each month the shifts
-// start in, and the taker's schedule. The checks of an open listing that
-// follow, as no listing's (""), read nothing more.
-func (c *checker) prepareOpen(ctx context.Context, takerID string, shifts []roster.Listed, first, last time.Time) error {
+// shifts needs (AC-59): the shifts and the shifts the taker takes in
+// pending trades, the taker and the holders, their tracks' rules, their
+// trades in each month the shifts start in, and the taker's schedule from
+// the first start to the last end (openWindow). The checks of an open
+// listing that follow, as no listing's (""), read nothing more.
+func (c *checker) prepareOpen(ctx context.Context, takerID string, shifts []roster.Listed) error {
 	ids := make([]string, 0, len(shifts))
 	parties := []string{takerID}
 	var months []roster.Month
 	for _, s := range shifts {
 		ids = append(ids, s.ID)
-		if s.HolderID != "" {
+		if s.HolderID != "" && !slices.Contains(parties, s.HolderID) {
 			parties = append(parties, s.HolderID)
 		}
 		if m := roster.MonthAt(s.StartsAt, c.rules.Zone()); !slices.Contains(months, m) {
@@ -327,7 +327,7 @@ func (c *checker) prepareOpen(ctx context.Context, takerID string, shifts []rost
 	if err != nil {
 		return err
 	}
-	if err := c.rules.PreloadShifts(ctx, append(ids, takes...)); err != nil {
+	if err := c.rules.PreloadShifts(ctx, slices.Concat(ids, takes)); err != nil {
 		return err
 	}
 	if err := c.rules.PreloadPeople(ctx, parties); err != nil {
@@ -338,7 +338,22 @@ func (c *checker) prepareOpen(ctx context.Context, takerID string, shifts []rost
 			return err
 		}
 	}
+	first, last := openWindow(shifts)
 	return c.rules.Preload(ctx, takerID, first, last)
+}
+
+// openWindow returns the earliest start and the latest end of shifts,
+// whatever their order; zero times for none.
+func openWindow(shifts []roster.Listed) (first, last time.Time) {
+	for i, s := range shifts {
+		if i == 0 || s.StartsAt.Before(first) {
+			first = s.StartsAt
+		}
+		if i == 0 || s.EndsAt.After(last) {
+			last = s.EndsAt
+		}
+	}
+	return first, last
 }
 
 // check runs the rules for takerID taking shift s, of listing listingID

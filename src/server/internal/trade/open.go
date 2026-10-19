@@ -106,7 +106,8 @@ func openFor(ctx context.Context, tx pgx.Tx, personID, from, to string, now time
 		WHERE state = 'open' AND shift_id IN (
 		    SELECT s.id FROM rosters ro
 		    JOIN shifts s ON s.org_id = ro.org_id AND s.roster_id = ro.id
-		    WHERE ro.unit_id = ANY ($5::uuid[]) AND ro.month BETWEEN date_trunc('month', $3::date)::date AND $4::date
+		    WHERE ro.unit_id = ANY ($5::uuid[]) AND ro.status = 'published'
+		      AND ro.month BETWEEN date_trunc('month', $3::date)::date AND $4::date
 		      AND s.shift_date BETWEEN $3::date AND $4::date AND s.track_id = $1 AND s.holder_id IS DISTINCT FROM $2)`,
 		me.TrackID, personID, from, to, units)
 	if err != nil {
@@ -142,26 +143,26 @@ func openFor(ctx context.Context, tx pgx.Tx, personID, from, to string, now time
 	if len(reached) == 0 {
 		return nil, nil
 	}
-	listingIDs := make([]string, 0, len(reached))
-	first, last := reached[0].StartsAt, reached[0].EndsAt
-	for _, s := range reached {
-		listingIDs = append(listingIDs, byShift[strings.ToLower(s.ID)].ID)
-		if s.EndsAt.After(last) {
-			last = s.EndsAt
-		}
+	ls, err := listingsOf(reached, byShift)
+	if err != nil {
+		return nil, err
+	}
+	listingIDs := make([]string, 0, len(ls))
+	for _, l := range ls {
+		listingIDs = append(listingIDs, l.ID)
 	}
 	mine, err := askedFor(ctx, tx, personID, listingIDs)
 	if err != nil {
 		return nil, err
 	}
 	if check {
-		if err := c.prepareOpen(ctx, personID, reached, first, last); err != nil {
+		if err := c.prepareOpen(ctx, personID, reached); err != nil {
 			return nil, err
 		}
 	}
 	out := make([]Offered, 0, len(reached))
-	for _, s := range reached {
-		l := byShift[strings.ToLower(s.ID)]
+	for i, s := range reached {
+		l := ls[i]
 		a := mine[strings.ToLower(l.ID)]
 		o := Offered{Listing: l, Shift: s, Checked: check, Requested: a.live,
 			Refused: refusal(l, s.Shift, me, c.rules.CutoffHours(), now, a)}
@@ -174,6 +175,21 @@ func openFor(ctx context.Context, tx pgx.Tx, personID, from, to string, now time
 			}
 		}
 		out = append(out, o)
+	}
+	return out, nil
+}
+
+// listingsOf returns the listing of each of shifts, in their order, from
+// byShift, keyed by lower-cased shift ID; a shift with none is an error
+// naming it.
+func listingsOf(shifts []roster.Listed, byShift map[string]Listing) ([]Listing, error) {
+	out := make([]Listing, 0, len(shifts))
+	for _, s := range shifts {
+		l, ok := byShift[strings.ToLower(s.ID)]
+		if !ok {
+			return nil, fmt.Errorf("open shifts: no listing for shift %s", s.ID)
+		}
+		out = append(out, l)
 	}
 	return out, nil
 }
