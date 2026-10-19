@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-2-security-hardening.md (Task 3)
 acs: [AC-68]
 deferred: []
 depends_on: [VEIN-141]
-status: qa
+status: feedback
 ---
 
 # VEIN-142 — Refuse sign-in from an address past the limit
@@ -53,6 +53,14 @@ Commit `b4f4b88` VEIN-142 fix: read the clock once per sign-in and refuse IPv4-m
 
 ## QA
 
+### Round 2 — 2026-10-19
+
+**Verdict: PASS.** Commit `1a68ea9` added `TestAC68QAOneClockReadingPerSignIn` (fails on round 1 code) and `TestAC68QAAnIPv4MappedProxyIsRefusedAtStartup`. 95 AC-68 tests and subtests pass; full suite 10,301 pass, 0 fail, 0 skipped; gofmt and go vet clean. All three round 1 blocking items are fixed.
+
+Coverage (`--ticket VEIN-142 --check`): `Summary: pass 1 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0`, Check: PASS.
+
+QA found no test or AC broken by the earlier clock read on every route.
+
 ### Round 1 — 2026-10-19
 
 **Verdict: PASS.** Commit `c0372bd` added `internal/httpapi/signin_limit_qa_test.go` (`TestAC68QARefusalComesAfterTheOrgAndBeforeTheBody`, `TestAC68QAOnlyRefusedSignInsCount`, `TestAC68QAAPersonLockedRefusalCountsAgainstTheAddress`, `TestAC68QAAddressKeys`, `TestAC68QAReachingTheLimitLogsTheRoute`) and `cmd/vein-api/signin_limit_qa_test.go` (`TestAC68QATheSignInSettingsAtTheirLimits`). 85 AC-68 tests and subtests pass; full suite 10,291 pass, 0 fail, 0 skipped; gofmt and go vet clean.
@@ -62,6 +70,18 @@ Coverage (`--plan`): `Summary: pass 2 · partial 0 · untracked 0 · deferred 0 
 Optional note: the limiter is shared across organisations (as planned); no test pins that.
 
 ## Feedback
+
+### Round 2 — 2026-10-19
+
+Reviewed: `b4f4b88` (code-improver) and QA round 2. Fixes 2 and 3 and both ride-alongs are correct.
+
+**Blocking (for round 3):**
+1. `api.go:259` the round 2 fix reads `c.now` before the body read on every route, not only sign-in. The gap is the body read (up to `BodyTimeout`) plus the wait for a prepare slot plus the prepare work, and a client controls the first part by sending slowly. Handlers that check deadlines against `c.now` then use a stale time: a trade action could be accepted after its cutoff (`request.go:188` `cutoffPassed`, `trades.go:340` `CanRelease`), and `auth.Lookup` (`api.go:347`, `:386`) could accept a session that expired in the gap. Read the clock early only on limited (sign-in) routes, for the check and the count; every other route reads it after the body and prepare, as before round 2. The ticket's round 2 deviation note ("bounded by `BodyTimeout`") was wrong and is withdrawn.
+
+**Non-blocking:**
+2. `addrlimit/client.go:94` a short IPv6 prefix that covers the mapped range (`::/0`, `::/80`) is still accepted and can never match an unmapped hop. Needs an unusual config; for the story review.
+3. Still open from round 1: items 4, 5, 6 and 9 (count inside the transaction, `ErrLocked` counting, full IP in the WARN, `signInLimit` rename).
+4. `TestAC68ASignInIsCheckedAndCountedAtOneMoment` covers only the password route, not `/session/code`.
 
 ### Round 1 — 2026-10-19
 
