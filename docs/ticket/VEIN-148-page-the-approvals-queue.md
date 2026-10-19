@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 4)
 acs: [AC-72]
 deferred: []
 depends_on: []
-status: qa
+status: done
 ---
 
 # VEIN-148 — Page the approvals queue
@@ -53,6 +53,12 @@ Commit `b5dc071` VEIN-148 fix: count every loaded approvals page, key the queue 
 
 ## QA
 
+### Round 2 — 2026-10-19
+
+**Verdict: PASS.** Commit `e946f37` added `TestAC72QAAPageEmptiedBetweenTheReadsReadsOnAndEnds` (a transaction wrapper unpublishes rosters just before the second read: QueuePage reads on, terminates, and never returns an empty page with more), a vitest that "Show more" is held during the reload after a real decision, and one that the home link reads "(50+ waiting)", "(100+ waiting)", then "(107 waiting)". All three fail on the round 1 code. 52 AC-72 tests pass; Go suite 10,489 pass, 0 fail, 0 skipped; web format, lint, typecheck, check:api pass; vitest 1,595 pass. Playwright not run.
+
+Coverage (`--ticket VEIN-148 --check` with vitest results): `Summary: pass 1 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0`, Check: PASS.
+
 ### Round 1 — 2026-10-19
 
 **Verdict: PASS.** Commit `80abe7f` added Go tests `TestAC72QATheDefaultPageIsFiftyAndTiesPageByListingID`, `TestAC72QADecisionsBetweenPagesSkipAndRepeatNone`, `TestAC72QACursorsTheAPIDidNotOfferAndOtherOrganisations` (httpapi), `TestAC72QAAnApproverAbovePagesPastListingsNotRoutedToThem`, `TestAC72QATiesAtOneStartAndAListingAddedAtTheCursor`, `TestAC72QABoundsAndAnotherOrganisation` (trade), and vitest `ApprovalsPaging.qa.test.tsx` and `ApprovalsLink.qa.test.tsx`. 40 AC-72 tests pass. Go suite 10,481 pass, 0 fail, 0 skipped; web format, lint, typecheck, check:api pass; vitest 1,591 pass. Playwright not run (no browser).
@@ -62,6 +68,20 @@ Coverage (`--ticket VEIN-148 --check` with vitest results): `Summary: pass 1 · 
 Note: a well-formed cursor the API never issued is accepted and reads a page after that key, within the organisation and the approver's units; "refused" means malformed, as the OpenAPI text says.
 
 ## Feedback
+
+### Round 2 — 2026-10-19 (PASS)
+
+Reviewed: `b5dc071` (code-improver) and QA round 2. The three fixes hold. The added read-on past an emptied page terminates (each call's cursor is strictly after the last), keeps the limit, recomputes `more`, never returns an empty page with a cursor, and skips no row.
+
+**Blocking from the review:** none.
+
+**Non-blocking (for the story review):**
+1. `trade/queue.go:126` the read-on is recursion that re-reads the tree, holders and units per emptied page; a loop would read them once. Depth is bounded by vanishing pages.
+2. `trade/queue.go:115` the read-on branch and the short page after a partial drop have no test; extracting the post-read step would make them testable without a database. (The emptied-page case is now covered by QA in `e946f37`.)
+3. `trade/queue.go:121` a partial drop returns a short page with `more` true; harmless ("up to limit").
+4. Still open from round 1: items 4, 5 and 8 (query plan at scale, sequential refetch of loaded pages, lenient limit parsing).
+
+Result: done in round 2. AC-72 pass.
 
 ### Round 1 — 2026-10-19
 
