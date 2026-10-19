@@ -56,6 +56,20 @@ QA's `TestAC66EveryZoneTheDatabaseAcceptsLoadsInTheServer` inserted every `pg_ti
 
 ## QA
 
+### Round 2 — 2026-10-19 (qa-tester): PASS
+
+AC-66 write side proven; the warning half is VEIN-138. `vein_test` was recreated so the amended 0026 applied (its trigger carries the `posixrules` guard).
+
+**Tests:** none added in this round; `d285713` narrowed the every-zone test to skip the two non-zones, and cases 37/38 and the create-org tests still require both to be refused.
+
+**Suites:** `go vet` exit 0; `go test -race -count=1 ./...` exit 0, 9950 pass, 0 fail, 0 skip.
+
+**Coverage check:** Check: PASS; AC-66 551 tests pass. `Summary: pass 1 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0`.
+
+**Regressions:** none (AC-63 58, AC-64 53, AC-65 61 pass).
+
+**Optional:** the accepted set still depends on the database image's tzdata packaging.
+
 ### Round 1 — 2026-10-19 (qa-tester): FAIL
 
 **Blocking:**
