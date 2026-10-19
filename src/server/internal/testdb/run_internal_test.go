@@ -2,6 +2,7 @@ package testdb
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -10,8 +11,11 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 )
@@ -24,16 +28,21 @@ const runChildEnv = "VEIN_TESTDB_RUN_CHILD"
 var childLine = regexp.MustCompile(`(?m)^child: database=(\S+) orgs=(\d+) migrations=(\d+) scratch=(\S+) role=(\S+)$`)
 
 // startChild runs this test binary again as a run of its own, the next
-// start of a go test run, running test with runChildEnv set to mode.
-func startChild(t *testing.T, test, mode string) *exec.Cmd {
+// start of a go test run, running test with runChildEnv set to mode. env, as
+// key=value, overrides the environment the child would get.
+func startChild(t *testing.T, test, mode string, env ...string) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^"+test+"$", "-test.count=1", "-test.v")
+	set := map[string]bool{runEnv: true} // not this run's: the child starts one of its own
+	for _, kv := range env {
+		set[strings.SplitN(kv, "=", 2)[0]] = true
+	}
 	for _, kv := range os.Environ() {
-		// Not this run's: the child starts one of its own.
-		if !strings.HasPrefix(kv, runEnv+"=") {
+		if !set[strings.SplitN(kv, "=", 2)[0]] {
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
+	cmd.Env = append(cmd.Env, env...)
 	cmd.Env = append(cmd.Env, runChildEnv+"="+mode)
 	return cmd
 }
@@ -47,7 +56,7 @@ const (
 	childPanics          = "panic"
 	childPanicsElsewhere = "panic-goroutine"
 	childWaitsForTimeout = "timeout"
-	childTimeout         = 8 * time.Second // the child's -test.timeout: long enough for it to start
+	childTimeout         = 15 * time.Second // the child's -test.timeout: long enough for it to start under load
 )
 
 // child does, in a child, what mode names: it uses the database and prints
@@ -78,6 +87,12 @@ func child(t *testing.T, mode string) {
 		}
 	}
 	fmt.Printf("child: database=%s orgs=%d migrations=%d scratch=%s role=%s\n", database, orgs, migrations, scratch, role)
+	if leaves {
+		// The test that started the child holds the run too before it lets
+		// the child end, so no other start drops what it made before the
+		// test has seen it. With no one on stdin, it reads EOF and goes on.
+		_, _ = bufio.NewReader(os.Stdin).ReadString('\n') // a line or EOF: either lets it go on
+	}
 	switch mode {
 	case childLingers, childWaitsForTimeout:
 		time.Sleep(2 * time.Minute) // killed, or timed out, long before
@@ -237,61 +252,156 @@ func (l leftovers) gone(t *testing.T) {
 	}
 }
 
-// endRun starts a child run of test in mode, one of the modes that make a
-// scratch database and role, and reads what it made. It kills a child that
-// lingers and waits for any other to end itself. It returns once the server
-// has ended the child's session, and so released the run's lock.
-func endRun(t *testing.T, test, mode string) leftovers {
-	t.Helper()
-	ctx := context.Background()
-	cmd := startChild(t, test, mode)
-	if mode == childWaitsForTimeout {
-		cmd.Args = append(cmd.Args, "-test.timeout="+childTimeout.String())
+// childOutput collects what a child writes to stdout and stderr, and hands
+// over its childLine once the child has written the whole line.
+type childOutput struct {
+	mu   sync.Mutex
+	buf  bytes.Buffer
+	line chan []string // gets the child's line once; buffered
+	sent bool
+}
+
+func (o *childOutput) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.buf.Write(p)
+	if !o.sent {
+		whole := o.buf.Bytes()[:bytes.LastIndexByte(o.buf.Bytes(), '\n')+1]
+		if m := childLine.FindStringSubmatch(string(whole)); m != nil {
+			o.sent = true
+			o.line <- m
+		}
 	}
-	stdout, err := cmd.StdoutPipe()
+	return len(p), nil
+}
+
+func (o *childOutput) String() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.buf.String()
+}
+
+// liveChild is a child run a test started, which has said what it made.
+type liveChild struct {
+	cmd   *exec.Cmd
+	stdin io.WriteCloser
+	out   *childOutput
+	ended chan error // gets Wait's error once the child ends
+	left  leftovers
+}
+
+// launch starts a child run of test in mode, with env (see startChild) and
+// the child's extra args, and returns once the child has said what it made.
+// The test's cleanup kills the child, if it is still running, and waits for
+// it.
+func launch(t *testing.T, test, mode string, args []string, env ...string) *liveChild {
+	t.Helper()
+	cmd := startChild(t, test, mode, env...)
+	cmd.Args = append(cmd.Args, args...)
+	out := &childOutput{line: make(chan []string, 1)}
+	cmd.Stdout, cmd.Stderr = out, out
+	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = cmd.Process.Kill() }) // if the test fails before the child ends
-	lines := make(chan []string, 1)
-	go func() {
-		scan := bufio.NewScanner(stdout)
-		for scan.Scan() {
-			if m := childLine.FindStringSubmatch(scan.Text()); m != nil {
-				lines <- m
-				_, _ = io.Copy(io.Discard, stdout) // so the child never blocks on its output; Wait ends the copy
-				return
-			}
+	c := &liveChild{cmd: cmd, stdin: stdin, out: out, ended: make(chan error, 1)}
+	go func() { c.ended <- cmd.Wait() }()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill() // fails only if the child has ended already
+		select {
+		case err := <-c.ended:
+			c.ended <- err // for anyone waiting after this
+		case <-time.After(waitLimit):
+			t.Errorf("the child did not end within %v of being killed", waitLimit)
 		}
-		close(lines)
-	}()
-	var m []string
+	})
 	select {
-	case m = <-lines:
+	case m := <-out.line:
+		c.left = leftovers{database: m[1], scratch: m[4], role: m[5]}
+		return c
+	case err := <-c.ended:
+		c.ended <- err
+		t.Fatalf("the child ended without saying what it made: %v\n%s", err, out)
 	case <-time.After(waitLimit):
-		t.Fatalf("the child did not say what it made within %v", waitLimit)
+		t.Fatalf("the child did not say what it made within %v:\n%s", waitLimit, out)
 	}
-	if m == nil {
-		t.Fatal("the child ended without saying what it made")
+	return nil
+}
+
+// id is the child's run ID.
+func (c *liveChild) id() string {
+	return strings.TrimPrefix(c.left.database, "vein_test_")
+}
+
+// hold holds run id's lock, shared, as its binaries do, on a session of the
+// test's own on this run's maintenance database, so no start drops what the
+// run made while the test looks at it. It returns the session, which the
+// caller ends to let the run go.
+func hold(t *testing.T, id string) *pgx.Conn {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, current.Load().admin.String())
+	if err != nil {
+		t.Fatal(err)
 	}
-	l := leftovers{database: m[1], scratch: m[4], role: m[5]}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) }) // ending the session releases the lock
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock_shared($1, $2)", runLock, runKey(id)); err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+// heldByOthers reports whether a session other than conn's holds run id's
+// lock.
+func heldByOthers(t *testing.T, conn *pgx.Conn, id string) bool {
+	t.Helper()
+	var held bool
+	if err := conn.QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
+		AND classid::int8 = $1 AND objid::int8 = $2 AND objsubid = 2 AND pid <> pg_backend_pid())`,
+		int64(uint32(runLock)), int64(uint32(runKey(id)))).Scan(&held); err != nil {
+		t.Fatal(err)
+	}
+	return held
+}
+
+// endRun starts a child run of test in mode, one of the modes that make a
+// scratch database and role, and reads what it made. It kills a child that
+// lingers and lets any other end itself. It holds the child's run until it
+// has seen what the child left, and returns once no session holds the run's
+// lock any more.
+func endRun(t *testing.T, test, mode string) leftovers {
+	t.Helper()
+	ctx := context.Background()
+	var args []string
+	if mode == childWaitsForTimeout {
+		args = append(args, "-test.timeout="+childTimeout.String())
+	}
+	c := launch(t, test, mode, args)
+	l, id := c.left, c.id()
+	conn := hold(t, id)
+	if !heldByOthers(t, conn, id) {
+		// It ended before the test held its run: another start may have
+		// dropped what it left already.
+		t.Fatalf("premise: the child in mode %s ended before the test held its run:\n%s", mode, c.out)
+	}
 	if mode == childLingers {
-		if err := cmd.Process.Kill(); err != nil {
+		if err := c.cmd.Process.Kill(); err != nil {
 			t.Fatal(err)
 		}
+	} else if _, err := io.WriteString(c.stdin, "go\n"); err != nil {
+		t.Fatalf("let the child in mode %s go on: %v\n%s", mode, err, c.out)
 	}
-	ended := make(chan error, 1)
-	go func() { ended <- cmd.Wait() }()
 	select {
-	case err := <-ended:
+	case err := <-c.ended:
+		c.ended <- err
 		if err == nil {
-			t.Fatalf("premise: the child in mode %s ended without failing", mode)
+			t.Fatalf("premise: the child in mode %s ended without failing:\n%s", mode, c.out)
 		}
 	case <-time.After(childTimeout + waitLimit):
-		t.Fatalf("the child in mode %s did not end within %v", mode, childTimeout+waitLimit)
+		t.Fatalf("the child in mode %s did not end within %v:\n%s", mode, childTimeout+waitLimit, c.out)
 	}
 	premise := map[string][]string{"pg_database": {l.database, l.scratch}, "pg_roles": {l.role}}
 	if mode == childPanics {
@@ -302,17 +412,19 @@ func endRun(t *testing.T, test, mode string) leftovers {
 		column := map[string]string{"pg_database": "datname", "pg_roles": "rolname"}[catalog]
 		for _, name := range names {
 			if !exists(t, catalog, column, name) {
-				t.Fatalf("premise: the child in mode %s left %s", mode, name)
+				t.Fatalf("premise: the child in mode %s left %s:\n%s", mode, name, c.out)
 			}
 		}
 	}
-	// The server ends the child's session, and so its lock, once it sees the
-	// connection close.
-	id := strings.TrimPrefix(l.database, "vein_test_")
+	if err := conn.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The server ends the child's session and the test's, and so their
+	// locks, once it sees their connections close.
 	deadline := time.Now().Add(waitLimit)
 	for {
 		var held bool
-		if err := current.Load().server.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory'
+		if err := current.Load().server.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
 			AND classid::int8 = $1 AND objid::int8 = $2 AND objsubid = 2)`,
 			int64(uint32(runLock)), int64(uint32(runKey(id)))).Scan(&held); err != nil {
 			t.Fatal(err)
@@ -327,13 +439,78 @@ func endRun(t *testing.T, test, mode string) leftovers {
 	}
 }
 
-// nextStart starts another child run of test, which drops what ended runs
-// left as it starts.
-func nextStart(t *testing.T, test string) {
+// nextStart starts another child run of test, with env (see startChild),
+// which drops what ended runs left as it starts.
+func nextStart(t *testing.T, test string, env ...string) {
 	t.Helper()
-	if out, err := startChild(t, test, "start").CombinedOutput(); err != nil {
+	if out, err := startChild(t, test, "start", env...).CombinedOutput(); err != nil {
 		t.Fatalf("the next run failed: %v\n%s", err, out)
 	}
+}
+
+// Advisory locks are each database's own, but the databases and roles a run
+// makes are the server's: a start on one maintenance database keeps what a
+// live run on another made.
+func TestAC76RunsOnDifferentMaintenanceDatabasesKeepWhatTheOtherMade(t *testing.T) {
+	const test = "TestAC76RunsOnDifferentMaintenanceDatabasesKeepWhatTheOtherMade"
+	if mode := os.Getenv(runChildEnv); mode != "" {
+		child(t, mode)
+		return
+	}
+	ctx := context.Background()
+	r := started(t)
+	other := "postgres"
+	if strings.TrimPrefix(r.admin.Path, "/") == other {
+		other = "template1"
+	}
+	otherAdmin := "VEIN_TEST_ADMIN_URL=" + at(r.admin, other)
+
+	var myScratch string
+	if err := Scratch(t).QueryRow(ctx, "SELECT current_database()").Scan(&myScratch); err != nil {
+		t.Fatal(err)
+	}
+	myRole := ScratchName(t, "role")
+	t.Cleanup(func() { _, _ = r.server.Exec(context.Background(), "DROP ROLE IF EXISTS "+ident(myRole)) })
+	if _, err := Admin(t).Exec(ctx, "CREATE ROLE "+ident(myRole)+" NOLOGIN"); err != nil {
+		t.Fatal(err)
+	}
+
+	// A live run whose maintenance database is the other one.
+	c := launch(t, test, childLingers, nil, otherAdmin)
+	theirs := c.left
+	t.Cleanup(func() {
+		// Registered after launch's, so it runs first: kill, then drop.
+		_ = c.cmd.Process.Kill() // fails only if the child has ended already
+		err := <-c.ended
+		c.ended <- err
+		for _, name := range []string{theirs.database, theirs.scratch} {
+			_, _ = r.server.Exec(context.Background(), "DROP DATABASE IF EXISTS "+ident(name)+" WITH (FORCE)")
+		}
+		_, _ = r.server.Exec(context.Background(), "DROP ROLE IF EXISTS "+ident(theirs.role))
+	})
+
+	t.Run("AC-76/a start on another maintenance database keeps this live run's database, scratch database and role", func(t *testing.T) {
+		nextStart(t, test, otherAdmin)
+		for _, name := range []string{r.database, myScratch} {
+			if !exists(t, "pg_database", "datname", name) {
+				t.Errorf("the live run's database %s was dropped", name)
+			}
+		}
+		if !exists(t, "pg_roles", "rolname", myRole) {
+			t.Errorf("the live run's role %s was dropped", myRole)
+		}
+	})
+	t.Run("AC-76/a start keeps what a live run on another maintenance database made", func(t *testing.T) {
+		nextStart(t, test)
+		for _, name := range []string{theirs.database, theirs.scratch} {
+			if !exists(t, "pg_database", "datname", name) {
+				t.Errorf("the other live run's database %s was dropped", name)
+			}
+		}
+		if !exists(t, "pg_roles", "rolname", theirs.role) {
+			t.Errorf("the other live run's role %s was dropped", theirs.role)
+		}
+	})
 }
 
 func TestAC76ScratchNamesCarryTheRunAndTheirKind(t *testing.T) {
@@ -345,6 +522,36 @@ func TestAC76ScratchNamesCarryTheRunAndTheirKind(t *testing.T) {
 	}
 	if m := runScratchName.FindStringSubmatch(a); m == nil || m[1] != r.id {
 		t.Errorf("%q does not read back as run %s's", a, r.id)
+	}
+}
+
+// Only the whole form ScratchName gives reads as a run's: a name that merely
+// starts like one is someone else's, and the next start leaves it.
+func TestAC76OnlyAWholeScratchNameReadsAsARuns(t *testing.T) {
+	for name, want := range map[string]string{
+		"vein_scratch_0123abcd_role_0123456789ab":          "0123abcd",
+		"vein_scratch_0123abcd_db_0123456789ab":            "0123abcd",
+		"vein_scratch_0123abcd_login_0123456789ab":         "0123abcd",
+		"vein_scratch_0123abcd_abcdefghijkl_0123456789ab":  "0123abcd",
+		"vein_scratch_0123abcd_":                           "",
+		"vein_scratch_0123abcd_role":                       "",
+		"vein_scratch_0123abcd_role_0123456789":            "",
+		"vein_scratch_0123abcd_role_0123456789abc":         "",
+		"vein_scratch_0123abcd_role_0123456789ab_mine":     "",
+		"vein_scratch_0123abcd_Role_0123456789ab":          "",
+		"vein_scratch_0123abcd_abcdefghijklm_0123456789ab": "",
+		"vein_scratch_0123abcd__0123456789ab":              "",
+		"vein_scratch_0123abcd_role_0123456789AB":          "",
+		"vein_scratch_a8ff94f725d9":                        "",
+		"x_vein_scratch_0123abcd_role_0123456789ab":        "",
+	} {
+		got := ""
+		if m := runScratchName.FindStringSubmatch(name); m != nil {
+			got = m[1]
+		}
+		if got != want {
+			t.Errorf("%q reads as run %q, want %q", name, got, want)
+		}
 	}
 }
 
@@ -371,5 +578,91 @@ func TestAtReplacesOnlyTheDatabase(t *testing.T) {
 	}
 	if got, want := at(base, "vein_test_0123abcd"), "postgres://u:p%40ss@h:5/vein_test_0123abcd?sslmode=disable"; got != want {
 		t.Errorf("at = %s, want %s", got, want)
+	}
+}
+
+// A start drops a run's databases only if the schema owner owns them, or a
+// role named for the same run does; a database another role owns is not a
+// run's, whatever its name.
+func TestAC76AStartDropsOnlyTheDatabasesARunOwns(t *testing.T) {
+	const test = "TestAC76AStartDropsOnlyTheDatabasesARunOwns"
+	if mode := os.Getenv(runChildEnv); mode != "" {
+		child(t, mode)
+		return
+	}
+	ctx := context.Background()
+	r := started(t)
+	hex12 := func() string { return strings.TrimPrefix(ScratchName(t, "x"), "vein_scratch_"+r.id+"_x_") }
+	id := hex12()[:8] // no run holds it: the tests of this run never claim one
+	stranger := "vein_stranger_" + hex12()
+	runsRole := "vein_scratch_" + id + "_role_" + hex12()
+	strangers := []string{"vein_test_" + id, "vein_scratch_" + id + "_db_" + hex12()}
+	runs := "vein_scratch_" + id + "_db_" + hex12()
+	t.Cleanup(func() {
+		for _, name := range append([]string{runs}, strangers...) {
+			_, _ = r.server.Exec(context.Background(), "DROP DATABASE IF EXISTS "+ident(name)+" WITH (FORCE)")
+		}
+		for _, name := range []string{stranger, runsRole} {
+			_, _ = r.server.Exec(context.Background(), "DROP ROLE IF EXISTS "+ident(name))
+		}
+	})
+	// Held while the test makes them, so no other start drops them halfway.
+	conn := hold(t, id)
+	for _, name := range []string{stranger, runsRole} {
+		if _, err := r.server.Exec(ctx, "CREATE ROLE "+ident(name)+" NOLOGIN"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range strangers {
+		if _, err := r.server.Exec(ctx, "CREATE DATABASE "+ident(name)+" OWNER "+ident(stranger)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := r.server.Exec(ctx, "CREATE DATABASE "+ident(runs)+" OWNER "+ident(runsRole)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_unlock_shared($1, $2)", runLock, runKey(id)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Any start from here on, this one or another binary's, may drop the
+	// run's; none may drop the stranger's.
+	nextStart(t, test)
+	t.Run("AC-76/a start keeps a database named for a run that another role owns", func(t *testing.T) {
+		for _, name := range strangers {
+			if !exists(t, "pg_database", "datname", name) {
+				t.Errorf("the database %s, owned by %s, was dropped", name, stranger)
+			}
+		}
+	})
+	t.Run("AC-76/a start drops an ended run's database that the run's own role owns, and the role", func(t *testing.T) {
+		if exists(t, "pg_database", "datname", runs) {
+			t.Errorf("the database %s, owned by the ended run's role %s, is still there", runs, runsRole)
+		}
+		if exists(t, "pg_roles", "rolname", runsRole) {
+			t.Errorf("the ended run's role %s is still there", runsRole)
+		}
+	})
+}
+
+// A start whose session holding the run's lock is lost fails before it
+// makes the run's database: the next start would take the run for ended.
+func TestAC76AStartThatLosesItsLockSessionFails(t *testing.T) {
+	ctx := context.Background()
+	live := started(t)
+	lock, err := pgx.Connect(ctx, live.admin.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Close(context.Background()) })
+	r := &run{admin: live.admin, app: live.app, template: live.template, server: live.server, lock: lock}
+	if err := r.claim(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := live.server.Exec(ctx, "SELECT pg_terminate_backend($1)", lock.PgConn().PID()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.dropLeftovers(ctx); err == nil || !strings.Contains(err.Error(), "lock was lost") {
+		t.Errorf("dropLeftovers after the lock session ended = %v, want it to fail as the lock was lost", err)
 	}
 }

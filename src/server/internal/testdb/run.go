@@ -49,11 +49,11 @@ const (
 const templatePrefix = "vein_test_template_"
 
 // A run's database is vein_test_ and the run's ID. Every other database and
-// role a run makes, and every name ScratchName gives, starts vein_scratch_
-// and the run's ID.
+// role a run makes is named by ScratchName: vein_scratch_, the run's ID, a
+// kind and 12 hex digits.
 var (
 	runDatabaseName = regexp.MustCompile(`^vein_test_([0-9a-f]{8})$`)
-	runScratchName  = regexp.MustCompile(`^vein_scratch_([0-9a-f]{8})_`)
+	runScratchName  = regexp.MustCompile(`^vein_scratch_([0-9a-f]{8})_[a-z]{1,12}_[0-9a-f]{12}$`)
 	runID           = regexp.MustCompile(`^[0-9a-f]{8}$`)
 	scratchKind     = regexp.MustCompile(`^[a-z]{1,12}$`)
 )
@@ -113,6 +113,11 @@ func finish() error {
 	ctx, cancel := context.WithTimeout(context.Background(), finishTimeout)
 	defer cancel()
 	var err error
+	if e := r.lock.Ping(ctx); e != nil {
+		// Another start may have taken the run for ended, and dropped what
+		// it made, while its tests ran.
+		warn("the session holding run %s's lock was lost before the run ended: %v", r.id, e)
+	}
 	if r.own {
 		if _, e := r.server.Exec(ctx, "DROP DATABASE IF EXISTS "+ident(r.database)+" WITH (FORCE)"); e != nil {
 			err = fmt.Errorf("drop the test database %s: %w", r.database, e)
@@ -187,7 +192,9 @@ func (r *run) begin(ctx context.Context) error {
 	if err := r.claim(ctx); err != nil {
 		return err
 	}
-	r.dropLeftovers(ctx)
+	if err := r.dropLeftovers(ctx); err != nil {
+		return err
+	}
 	r.database, r.own = "vein_test_"+r.id, true
 	if err := r.clone(ctx, r.database); err != nil {
 		return err
@@ -205,8 +212,8 @@ func (r *run) claim(ctx context.Context) error {
 			return err
 		}
 		id := hex.EncodeToString(b)
-		var free bool
-		if err := r.lock.QueryRow(ctx, "SELECT pg_try_advisory_lock($1, $2)", runLock, runKey(id)).Scan(&free); err != nil {
+		free, err := r.free(ctx, id)
+		if err != nil {
 			return fmt.Errorf("claim a run ID: %w", err)
 		}
 		if !free {
@@ -224,18 +231,52 @@ func (r *run) claim(ctx context.Context) error {
 	return errors.New("claim a run ID: 10 tries found none free")
 }
 
+// free reports whether no live run holds run id's lock, and if so holds it
+// alone, on the lock session, until the caller unlocks it. A run's lock is
+// its maintenance database's, so a lock on any database counts: pg_locks
+// shows them all.
+func (r *run) free(ctx context.Context, id string) (bool, error) {
+	var held bool
+	if err := r.lock.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
+		AND classid::int8 = $1 AND objid::int8 = $2 AND objsubid = 2 AND pid <> pg_backend_pid())`,
+		int64(uint32(runLock)), int64(uint32(runKey(id)))).Scan(&held); err != nil {
+		return false, err
+	}
+	if held {
+		return false, nil
+	}
+	// Still taken, as a live run on this maintenance database may take the
+	// lock between the two queries.
+	var free bool
+	if err := r.lock.QueryRow(ctx, "SELECT pg_try_advisory_lock($1, $2)", runLock, runKey(id)).Scan(&free); err != nil {
+		return false, err
+	}
+	return free, nil
+}
+
 // dropLeftovers drops the databases and roles named for a run whose lock no
 // binary holds: a run killed before Run could drop them. A name of this
 // run's own ID counts too: the ID was free, so they are an ended run's. It
-// writes a failure to stderr and goes on, since a leftover takes room but
-// changes no test.
-func (r *run) dropLeftovers(ctx context.Context) {
-	databases, err := namesByRun(ctx, r.server, "SELECT datname FROM pg_database WHERE NOT datistemplate", true)
+// drops only the databases owned by the schema owner, or by a role named for
+// the same run. It writes a failure to stderr and goes on, since a leftover
+// takes room but changes no test; but it fails if the session holding this
+// run's lock is gone, as the next start would then take this run for ended.
+func (r *run) dropLeftovers(ctx context.Context) error {
+	r.sweep(ctx)
+	if err := r.lock.Ping(ctx); err != nil {
+		return fmt.Errorf("the session holding run %s's lock was lost: %w", r.id, err)
+	}
+	return nil
+}
+
+// sweep does dropLeftovers' dropping.
+func (r *run) sweep(ctx context.Context) {
+	databases, err := runDatabases(ctx, r.server)
 	if err != nil {
 		warn("list databases: %v", err)
 		return
 	}
-	roles, err := namesByRun(ctx, r.server, "SELECT rolname FROM pg_roles", false)
+	roles, err := runRoles(ctx, r.server)
 	if err != nil {
 		warn("list roles: %v", err)
 		return
@@ -248,8 +289,8 @@ func (r *run) dropLeftovers(ctx context.Context) {
 		ids[id] = true
 	}
 	for id := range ids {
-		var ended bool
-		if err := r.lock.QueryRow(ctx, "SELECT pg_try_advisory_lock($1, $2)", runLock, runKey(id)).Scan(&ended); err != nil {
+		ended, err := r.free(ctx, id)
+		if err != nil {
 			warn("check run %s: %v", id, err)
 			continue
 		}
@@ -262,22 +303,76 @@ func (r *run) dropLeftovers(ctx context.Context) {
 				warn("drop database %s, left by an ended run: %v", name, err)
 			}
 		}
-		for _, name := range roles[id] {
-			if _, err := r.server.Exec(ctx, "DROP ROLE IF EXISTS "+ident(name)); err != nil {
-				warn("drop role %s, left by an ended run: %v", name, err)
-			}
-		}
+		dropRoles(ctx, r.server, roles[id])
 		if _, err := r.lock.Exec(ctx, "SELECT pg_advisory_unlock($1, $2)", runLock, runKey(id)); err != nil {
 			warn("release run %s: %v", id, err)
 		}
 	}
 }
 
-// namesByRun runs query, which selects names, and returns those named for a
-// run, by the run's ID: scratch names, and with runDatabases a run's
-// database too.
-func namesByRun(ctx context.Context, pool *pgxpool.Pool, query string, runDatabases bool) (map[string][]string, error) {
-	rows, err := pool.Query(ctx, query)
+// rolePasses bounds the passes dropRoles makes over the roles it has not
+// dropped yet.
+const rolePasses = 3
+
+// dropRoles drops the roles names, an ended run's. A role that granted
+// another a membership cannot be dropped before it, so it tries the roles
+// that failed again, up to rolePasses passes, and warns once of each role
+// still left.
+func dropRoles(ctx context.Context, pool *pgxpool.Pool, names []string) {
+	failed := map[string]error{}
+	for range rolePasses {
+		left := names
+		names, failed = nil, map[string]error{}
+		for _, name := range left {
+			if _, err := pool.Exec(ctx, "DROP ROLE IF EXISTS "+ident(name)); err != nil {
+				names, failed[name] = append(names, name), err
+			}
+		}
+		if len(names) == 0 || len(names) == len(left) {
+			break // all dropped, or a pass dropped none
+		}
+	}
+	for _, name := range names {
+		warn("drop role %s, left by an ended run: %v", name, failed[name])
+	}
+}
+
+// runDatabases returns, by run ID, the databases named for a run that the
+// schema owner owns, or a role named for the same run does: what a run made.
+func runDatabases(ctx context.Context, pool *pgxpool.Pool) (map[string][]string, error) {
+	rows, err := pool.Query(ctx, `SELECT d.datname, o.rolname = current_user, o.rolname FROM pg_database d
+		JOIN pg_roles o ON o.oid = d.datdba WHERE NOT d.datistemplate`)
+	if err != nil {
+		return nil, err
+	}
+	type database struct {
+		Name  string
+		Mine  bool
+		Owner string
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[database])
+	if err != nil {
+		return nil, err
+	}
+	byRun := map[string][]string{}
+	for _, d := range all {
+		m := runScratchName.FindStringSubmatch(d.Name)
+		if m == nil {
+			m = runDatabaseName.FindStringSubmatch(d.Name)
+		}
+		if m == nil {
+			continue
+		}
+		if o := runScratchName.FindStringSubmatch(d.Owner); d.Mine || (o != nil && o[1] == m[1]) {
+			byRun[m[1]] = append(byRun[m[1]], d.Name)
+		}
+	}
+	return byRun, nil
+}
+
+// runRoles returns, by run ID, the roles named for a run.
+func runRoles(ctx context.Context, pool *pgxpool.Pool) (map[string][]string, error) {
+	rows, err := pool.Query(ctx, "SELECT rolname FROM pg_roles")
 	if err != nil {
 		return nil, err
 	}
@@ -287,11 +382,7 @@ func namesByRun(ctx context.Context, pool *pgxpool.Pool, query string, runDataba
 	}
 	byRun := map[string][]string{}
 	for _, name := range names {
-		m := runScratchName.FindStringSubmatch(name)
-		if m == nil && runDatabases {
-			m = runDatabaseName.FindStringSubmatch(name)
-		}
-		if m != nil {
+		if m := runScratchName.FindStringSubmatch(name); m != nil {
 			byRun[m[1]] = append(byRun[m[1]], name)
 		}
 	}
