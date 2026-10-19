@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-2-security-hardening.md (Task 3)
 acs: [AC-68]
 deferred: []
 depends_on: [VEIN-141]
-status: qa
+status: feedback
 ---
 
 # VEIN-142 — Refuse sign-in from an address past the limit
@@ -42,4 +42,30 @@ Commit `563b680` VEIN-142 feat(server): refuse sign-in from an address past the 
 
 ## QA
 
+### Round 1 — 2026-10-19
+
+**Verdict: PASS.** Commit `c0372bd` added `internal/httpapi/signin_limit_qa_test.go` (`TestAC68QARefusalComesAfterTheOrgAndBeforeTheBody`, `TestAC68QAOnlyRefusedSignInsCount`, `TestAC68QAAPersonLockedRefusalCountsAgainstTheAddress`, `TestAC68QAAddressKeys`, `TestAC68QAReachingTheLimitLogsTheRoute`) and `cmd/vein-api/signin_limit_qa_test.go` (`TestAC68QATheSignInSettingsAtTheirLimits`). 85 AC-68 tests and subtests pass; full suite 10,291 pass, 0 fail, 0 skipped; gofmt and go vet clean.
+
+Coverage (`--plan`): `Summary: pass 2 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 2 · not started 0` (AC-69 and AC-70 belong to VEIN-143 and VEIN-144). `--ticket VEIN-142 --check`: pass 1, Check: PASS.
+
+Optional note: the limiter is shared across organisations (as planned); no test pins that.
+
 ## Feedback
+
+### Round 1 — 2026-10-19
+
+Reviewed: `563b680` (code-improver) and QA round 1.
+
+**Blocking (for round 2):**
+1. `api.go:259` and `:292` read the clock twice: the limit check uses `s.Now()` and the count later uses `c.now`, so under an injected clock the check and the count can fall in different windows. Read the clock once, before the limit check, and reuse `c.now`.
+2. `addrlimit/client.go:97` `ParseTrusted` keeps an IPv4-mapped prefix such as `::ffff:10.0.0.0/104` as a v6 prefix, but hops are unmapped, so it never matches. Now that `VEIN_TRUSTED_PROXIES` feeds it, that silently untrusts the proxy and every client shares its address, locking everyone out after 100 failures. Refuse such a prefix with an error naming the item's position (or unmap it and adjust the bits).
+3. `addrlimit/limiter.go:75` `Refused` and `Fail` are separate calls, so a burst from one address can pass the limit by the number in flight. Say so in `Refused`'s doc comment.
+
+**Non-blocking:**
+4. `routes.go:260` the address is counted inside the transaction, so a failed commit rolls back the person's count but not the address's. The effect is one extra count against the address; kept as is.
+5. `routes.go:249` `ErrLocked` counts against the address as well as `ErrInvalidCredentials` (the plan's decision). Staff behind one NAT retrying a locked colleague spend the shared budget. For the story review.
+6. `routes.go:262` the WARN logs the full client IP under `client_addr` (plan decision D7). That is personal data under PDPA; for the story review. Could log the counted network instead, through a `logging` key helper.
+7. `api.go:256` the comment says a refused address costs no database work, but the organisation lookup has run; also the count is shared across organisations. Correct the comment (ride along).
+8. `api.go:134` a negative `SignInLimit` or `SignInWindow` passed to `NewServer` directly panics in `addrlimit.New` without naming the `Deps` field (ride along).
+9. `api.go:106` `server.signInLimit` (limiter) sits beside `Deps.SignInLimit` (int); rename to `signInFailures`.
+
