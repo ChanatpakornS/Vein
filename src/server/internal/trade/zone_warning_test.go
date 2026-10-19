@@ -4,10 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/logging"
+	"github.com/ChanatpakornS/Vein/src/server/internal/notice"
 	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
 	"github.com/ChanatpakornS/Vein/src/server/internal/trade"
 )
@@ -68,4 +73,38 @@ func TestAC66TheSweepWarnsAboutAZoneItCannotLoad(t *testing.T) {
 			})
 		})
 	}
+}
+
+// AC-66: DigestDue returns a *ZoneError for an organisation whose zone
+// cannot be loaded only when it spends the day, so the notifier, which
+// warns on it, warns once a day however often it meets the organisation.
+func TestAC66DigestDueReturnsAZoneErrorOnceASpentDay(t *testing.T) {
+	f := newFixture(t)
+	f.in(t, func(ctx context.Context, tx pgx.Tx) error {
+		return notice.Subscribe(ctx, tx, f.ann.ID, "18:00", time.Now())
+	})
+	testdb.PlantTimeZone(t, f.org.ID, "Mars/Olympus_Mons")
+	digest := func(now time.Time) (err error) {
+		f.in(t, func(ctx context.Context, tx pgx.Tx) error {
+			_, err = trade.DigestDue(ctx, tx, now)
+			return nil
+		})
+		return err
+	}
+	var zone *trade.ZoneError
+	t.Run("AC-66/the first call of the day spends it and returns the zone error", func(t *testing.T) {
+		if err := digest(at(9, 8)); !errors.As(err, &zone) || zone.Zone != "Mars/Olympus_Mons" {
+			t.Errorf("DigestDue = %v, want a *ZoneError naming Mars/Olympus_Mons", err)
+		}
+	})
+	t.Run("AC-66/a later call that day returns none", func(t *testing.T) {
+		if err := digest(at(9, 9)); err != nil {
+			t.Errorf("DigestDue = %v, want nil: the day is already spent", err)
+		}
+	})
+	t.Run("AC-66/the next day returns it again", func(t *testing.T) {
+		if err := digest(at(10, 9)); !errors.As(err, &zone) {
+			t.Errorf("DigestDue = %v, want a *ZoneError", err)
+		}
+	})
 }

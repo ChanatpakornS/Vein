@@ -35,8 +35,10 @@ var ErrNotDigested = errors.New("trade: some digests could not be given")
 
 // ZoneError is DigestDue's error for an organisation whose stored time
 // zone, Zone, cannot be loaded (AC-66): it gave no digest, and spent the
-// day (notice.SpendDigestDay), which the caller commits, so the notifier
-// meets the organisation, and warns about it, once a day.
+// day (notice.SpendDigestDay), which the caller commits. It comes once per
+// spent day: a call that finds the day already spent returns no error, so
+// the notifier warns about the organisation once a day however often it
+// meets it.
 type ZoneError struct {
 	Zone string
 	Err  error
@@ -78,9 +80,10 @@ type digestWindow struct {
 // keeps failing is tried once a day, not at every tick, and its listings
 // roll into its next digest. The error then wraps ErrNotDigested and every
 // person's error, and the count is of the digests that stand. An
-// organisation whose time zone cannot be loaded gives none and returns a
-// *ZoneError, its day spent in tx, to be committed. Any other error leaves
-// tx to be rolled back.
+// organisation whose time zone cannot be loaded gives none; the call that
+// spends its day in tx, to be committed, returns a *ZoneError, and any
+// later call that day returns 0, nil. Any other error leaves tx to be
+// rolled back.
 func DigestDue(ctx context.Context, tx pgx.Tx, now time.Time) (int, error) {
 	return digestDue(ctx, tx, now, digest)
 }
@@ -98,9 +101,15 @@ func digestDue(ctx context.Context, tx pgx.Tx, now time.Time, one digestFunc) (i
 	loc, err := roster.Location(o.TimeZone)
 	if err != nil {
 		// The local time is unknown, so no digest is due; the day is spent
-		// so that the notifier meets the organisation once a day (AC-66).
-		if _, serr := notice.SpendDigestDay(ctx, tx, now); serr != nil {
+		// and the error returned only by the call that spends it, so that
+		// the notifier warns once a day however often it meets the
+		// organisation (AC-66).
+		spent, serr := notice.SpendDigestDay(ctx, tx, now)
+		if serr != nil {
 			return 0, errors.Join(err, serr)
+		}
+		if spent == 0 {
+			return 0, nil
 		}
 		return 0, &ZoneError{Zone: o.TimeZone, Err: err}
 	}
