@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 5)
 acs: [AC-65]
 deferred: []
 depends_on: [VEIN-134]
-status: qa
+status: done
 ---
 
 # VEIN-136 — Clear every reason an erased person wrote
@@ -59,3 +59,15 @@ AC-65 proven; AC-61 has not regressed.
 **Optional:** the ticket clears approved, rejected and reassigned reasons too, beyond the story's wording (as the design gate decided); people erased before 0025 are not cleaned up (decided).
 
 ## Feedback
+
+### Round 1 — 2026-10-19
+
+Reviewed: `124f665` (code-improver, with a focus on how narrow the audit-log exception is and whether the definer can be steered) and QA round 1 (PASS).
+
+**Blocking:** none. The reviewer traced the trigger's exception (four kinds, only `after.reason` set to the marker, every other column unchanged, actor erased in the same org) and the function's scoping (schema-qualified `current_org_id()`, pinned `search_path`, STRICT, literal marker) and found no path to another org or person. Every place that writes a person's free-text reason into the audit log is covered.
+
+**Non-blocking (for the story review):**
+1. `'(erased)'` is written both in the SQL and as `pdpa.ErasedReason`; a comment in the SQL pointing at the constant would keep them in step.
+
+Result: done in round 1. AC-65 pass; AC-61 still passes.
+
