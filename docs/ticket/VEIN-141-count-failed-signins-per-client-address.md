@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-2-security-hardening.md (Task 2)
 acs: [AC-68]
 deferred: [AC-68]
 depends_on: [VEIN-140]
-status: dev
+status: qa
 ---
 
 # VEIN-141 — Count failed sign-ins per client address
@@ -28,6 +28,18 @@ A standard-library package counts failed sign-ins per client address in a fixed 
 - Full steps: the plan, Task 2.
 
 ## Implementation
+
+### Round 1 — 2026-10-19 (developer)
+
+**Commit:** `6ef4903` VEIN-141 feat(server): count failed sign-ins per client address. Base `e5f4ed4`.
+
+New standard-library package `internal/addrlimit`: `Limiter` (fixed window per key, IPv4 per address, IPv6 per /64, at most 100,000 keys), `ClientAddr` (believes `X-Forwarded-For` only from trusted proxies), `ParseTrusted`.
+
+**Files:** `internal/addrlimit/{limiter,client}.go`, `{limiter,client,export}_test.go`, a layout row in `src/server/README.md`.
+
+**Checks:** red first (`undefined: Limiter`); `gofmt`, `go vet`, `go test -race -count=1 ./...` exit 0; 6 `TestAC68…` tests pass.
+
+**Deviations:** none. Refusing sign-ins, settings and the log are VEIN-142.
 
 ## QA
 
