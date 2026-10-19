@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-2-security-hardening.md (Task 5)
 acs: [AC-70]
 deferred: []
 depends_on: [VEIN-143]
-status: todo
+status: dev
 ---
 
 # VEIN-144 — Name the session cookie __Host-vein_session and check the story in CI
