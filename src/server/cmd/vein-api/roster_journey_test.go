@@ -170,10 +170,7 @@ func TestAC14ARosterManagerImportsEditsAndPublishesAMonth(t *testing.T) {
 			[]any{"R001", "Rosa", "Nursing", "RN", "Ward 5"})
 		admin.expect(http.MethodPost, "/api/v1/people/import", map[string][]byte{"file": file}, http.StatusOK)
 		_, raw = admin.expect(http.MethodGet, "/api/v1/people", nil, http.StatusOK)
-		for _, p := range decodeAs[[]struct {
-			ID      string `json:"id"`
-			StaffID string `json:"staffId"`
-		}](t, raw) {
+		for _, p := range decodeAs[journeyPeople](t, raw).People {
 			people[p.StaffID] = p.ID
 		}
 		admin.expect(http.MethodPost, "/api/v1/role-assignments", map[string]any{"personId": people["R001"], "unitId": wardID,

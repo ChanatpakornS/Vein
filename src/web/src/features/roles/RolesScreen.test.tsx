@@ -49,7 +49,7 @@ function rolesApi(extra: Record<string, Reply> = {}) {
     'GET /api/v1/roles': () => json(roles),
     'GET /api/v1/role-assignments': () => json([assignment]),
     'GET /api/v1/units': () => json(units),
-    'GET /api/v1/people': () => json([somchai, malee]),
+    'GET /api/v1/people': () => json({ people: [somchai, malee] }),
     ...extra,
   });
 }
@@ -203,7 +203,7 @@ describe('AC-06 roles', () => {
   });
 
   it('AC-06 says to import people first when there is no one to give a role', async () => {
-    rolesApi({ 'GET /api/v1/people': () => json([]) });
+    rolesApi({ 'GET /api/v1/people': () => json({ people: [] }) });
     renderAt(<RolesScreen />, '/admin/roles');
     expect(await screen.findByRole('link', { name: 'Import people first' })).toHaveAttribute(
       'href',
@@ -389,7 +389,7 @@ describe('AC-06 roles', () => {
   it('AC-06 treats a chosen person who left the list as no choice', async () => {
     let people = [somchai];
     rolesApi({
-      'GET /api/v1/people': () => json(people),
+      'GET /api/v1/people': () => json({ people }),
       'POST /api/v1/role-assignments': () => apiError(409, 'person_inactive'),
     });
     renderAt(<RolesScreen />, '/admin/roles');
@@ -399,5 +399,36 @@ describe('AC-06 roles', () => {
     await screen.findByRole('option', { name: 'N003 Somchai' });
     expect(screen.getByLabelText('Person')).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Give role' })).toBeDisabled();
+  });
+});
+
+describe('AC-73 finding the person to give a role', () => {
+  beforeEach(() => {
+    setLanguage('en');
+  });
+
+  it('AC-73 asks the server for the people whose name or staff ID is typed, once typing stops', async () => {
+    const asked: string[] = [];
+    rolesApi({
+      'GET /api/v1/people': (r) => {
+        const q = new URL(r.url).searchParams.get('q') ?? '';
+        asked.push(q);
+        return json({ people: q === 'som' ? [somchai] : q === '' ? [somchai, malee] : [] });
+      },
+    });
+    renderAt(<RolesScreen />, '/admin/roles');
+    await screen.findByRole('option', { name: 'N001 Somchai' });
+    await userEvent.type(screen.getByLabelText('Find a person by name or staff ID'), 'som');
+    await waitFor(() => {
+      expect(asked).toContain('som');
+    });
+    expect(asked).toEqual(['', 'som']);
+    expect(screen.getByRole('option', { name: 'N001 Somchai' })).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText('Find a person by name or staff ID'));
+    await userEvent.type(screen.getByLabelText('Find a person by name or staff ID'), 'zz');
+    expect(
+      await screen.findByText('No active person’s name or staff ID contains “zz”.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'N001 Somchai' })).not.toBeInTheDocument();
   });
 });

@@ -91,7 +91,7 @@ func TestAC61ExportAndErasureBoundariesOverTheAPI(t *testing.T) {
 		}
 	})
 	t.Run("AC-61/the people list says who is erased", func(t *testing.T) {
-		list := decodeBody[[]personListBody](t, s.admin.mustDo(http.MethodGet, "/api/v1/people", nil, http.StatusOK))
+		list := decodeBody[peopleBody](t, s.admin.mustDo(http.MethodGet, "/api/v1/people", nil, http.StatusOK)).People
 		seen := 0
 		for _, p := range list {
 			if p.ID == ann.ID {
@@ -119,7 +119,7 @@ func TestAC61ExportAndErasureBoundariesOverTheAPI(t *testing.T) {
 		}
 	})
 	t.Run("AC-61/another organisation's people are untouched", func(t *testing.T) {
-		list := decodeBody[[]personListBody](t, other.admin.mustDo(http.MethodGet, "/api/v1/people", nil, http.StatusOK))
+		list := decodeBody[peopleBody](t, other.admin.mustDo(http.MethodGet, "/api/v1/people", nil, http.StatusOK)).People
 		for _, p := range list {
 			if p.Erased || p.Name == pdpa.ErasedName {
 				t.Errorf("%+v erased in the other organisation", p)

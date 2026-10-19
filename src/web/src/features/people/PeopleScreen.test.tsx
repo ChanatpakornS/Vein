@@ -25,7 +25,7 @@ const somchai: PersonDetail = {
 
 function staffed(extra: Record<string, (r: Request) => Response | Promise<Response>> = {}) {
   return serve({
-    'GET /api/v1/people': () => json([somchai]),
+    'GET /api/v1/people': () => json({ people: [somchai] }),
     'GET /api/v1/tracks': () => json([nursing]),
     'GET /api/v1/units': () => json(units),
     ...extra,
@@ -123,7 +123,10 @@ describe('AC-05 people', () => {
   });
 
   it('asks for a track before a staff list', async () => {
-    staffed({ 'GET /api/v1/tracks': () => json([]), 'GET /api/v1/people': () => json([]) });
+    staffed({
+      'GET /api/v1/tracks': () => json([]),
+      'GET /api/v1/people': () => json({ people: [] }),
+    });
     renderAt(<PeopleScreen />, '/admin/people');
     expect(
       await screen.findByText('A staff list names each person’s track and rank.'),
@@ -136,7 +139,7 @@ describe('AC-05 people', () => {
   });
 
   it('says when there is nobody yet', async () => {
-    staffed({ 'GET /api/v1/people': () => json([]) });
+    staffed({ 'GET /api/v1/people': () => json({ people: [] }) });
     renderAt(<PeopleScreen />, '/admin/people');
     expect(
       await screen.findByText('No people yet. Import a staff list to add them.'),
@@ -165,7 +168,7 @@ describe('AC-05 people', () => {
 
   it('switches a person back on', async () => {
     const seen = staffed({
-      'GET /api/v1/people': () => json([{ ...somchai, active: false }]),
+      'GET /api/v1/people': () => json({ people: [{ ...somchai, active: false }] }),
       [`PUT /api/v1/people/${somchai.id}/active`]: () => json(somchai),
     });
     renderAt(<PeopleScreen />, '/admin/people');
@@ -241,7 +244,7 @@ describe('AC-05 people', () => {
   });
 
   it('offers no code to a person who is switched off', async () => {
-    staffed({ 'GET /api/v1/people': () => json([{ ...somchai, active: false }]) });
+    staffed({ 'GET /api/v1/people': () => json({ people: [{ ...somchai, active: false }] }) });
     renderAt(<PeopleScreen />, '/admin/people');
     await userEvent.click(
       await screen.findByRole('button', { name: 'Units and invite for Somchai' }),
@@ -324,7 +327,7 @@ describe('AC-05 people', () => {
     staffed({
       'GET /api/v1/people': () => {
         reads += 1;
-        return json(reads === 1 ? [somchai] : [{ ...somchai, active: false }]);
+        return json({ people: reads === 1 ? [somchai] : [{ ...somchai, active: false }] });
       },
       [`PUT /api/v1/people/${somchai.id}/active`]: () => apiError(404, 'not_found'),
     });
@@ -365,7 +368,7 @@ describe('AC-05 people', () => {
   it('hides a code once the person is switched off, even when switched on again', async () => {
     let active = true;
     staffed({
-      'GET /api/v1/people': () => json([{ ...somchai, active }]),
+      'GET /api/v1/people': () => json({ people: [{ ...somchai, active }] }),
       [`PUT /api/v1/people/${somchai.id}/active`]: async (r) => {
         active = ((await r.json()) as { active: boolean }).active;
         return json({ ...somchai, active });
@@ -485,5 +488,78 @@ describe('AC-05 people', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Import' }));
     expect(await screen.findByText('Line 4, a cell: this value cannot be used')).toBeVisible();
     expect(screen.queryByText(/shoe/)).not.toBeInTheDocument();
+  });
+});
+
+describe('AC-73 a paged, searched people list', () => {
+  beforeEach(() => {
+    setLanguage('en');
+  });
+
+  const malee: PersonDetail = {
+    ...somchai,
+    id: '00000000-0000-4000-8000-000000000031',
+    staffId: 'N002',
+    name: 'Malee',
+  };
+
+  // paged serves Somchai with a cursor, then Malee, the last page, and
+  // Malee alone for a search; asked records the query of each request.
+  function paged() {
+    const asked: string[] = [];
+    staffed({
+      'GET /api/v1/people': (r) => {
+        const q = new URL(r.url).searchParams;
+        asked.push(q.toString());
+        if (q.get('q') !== null) {
+          return json({ people: q.get('q') === 'mal' ? [malee] : [] });
+        }
+        return q.get('after') === 'cursor-1'
+          ? json({ people: [malee] })
+          : json({ people: [somchai], next: 'cursor-1' });
+      },
+    });
+    return asked;
+  }
+
+  it('AC-73 shows the first page, and the next below it on demand', async () => {
+    const asked = paged();
+    renderAt(<PeopleScreen />, '/admin/people');
+    await screen.findByRole('cell', { name: 'N001' });
+    expect(screen.queryByRole('cell', { name: 'N002' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(await screen.findByRole('cell', { name: 'N002' })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: 'N001' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+    expect(asked).toEqual(['', 'after=cursor-1']);
+  });
+
+  it('AC-73 searches the people on the server by name or staff ID', async () => {
+    const asked = paged();
+    renderAt(<PeopleScreen />, '/admin/people');
+    await screen.findByRole('cell', { name: 'N001' });
+    await userEvent.type(
+      screen.getByRole('searchbox', { name: 'Find by name or staff ID' }),
+      'mal',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Find' }));
+    expect(await screen.findByRole('cell', { name: 'N002' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole('cell', { name: 'N001' })).not.toBeInTheDocument();
+    });
+    expect(asked).toContain('q=mal');
+  });
+
+  it('AC-73 says when a search finds no one, in Thai too', async () => {
+    paged();
+    renderAt(<PeopleScreen />, '/admin/people');
+    await screen.findByRole('cell', { name: 'N001' });
+    await userEvent.type(screen.getByRole('searchbox'), 'zz');
+    await userEvent.click(screen.getByRole('button', { name: 'Find' }));
+    expect(await screen.findByText('No one’s name or staff ID contains “zz”.')).toBeInTheDocument();
+    act(() => {
+      setLanguage('th');
+    });
+    expect(await screen.findByText('ไม่พบผู้ที่ชื่อหรือรหัสพนักงานมี “zz”')).toBeInTheDocument();
   });
 });

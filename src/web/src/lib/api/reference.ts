@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { api, unwrap } from './client';
 import type { Unit } from './types';
 import { adminKeys } from './keys';
@@ -38,11 +38,28 @@ export function withDepth(units: Unit[]): (Unit & { depth: number })[] {
   });
 }
 
-// usePeople is everyone at home where the caller manages people (AC-05).
-export function usePeople() {
-  return useQuery({
-    queryKey: adminKeys.people,
-    queryFn: async () => unwrap(await api.GET('/people')),
+// usePeople is the people at home where the caller manages people, by
+// staff ID, a page at a time (AC-05, AC-73): those whose name or staff ID
+// contains search, as the server finds them, or everyone for ''.
+// fetchNextPage reads the page after the last with the cursor it gave.
+// While a new search loads, the last one's people stay.
+export function usePeople(search = '') {
+  return useInfiniteQuery({
+    queryKey: [...adminKeys.people, search] as const,
+    queryFn: async ({ pageParam }) =>
+      unwrap(
+        await api.GET('/people', {
+          params: {
+            query: {
+              ...(search === '' ? {} : { q: search }),
+              ...(pageParam === '' ? {} : { after: pageParam }),
+            },
+          },
+        }),
+      ),
+    initialPageParam: '',
+    getNextPageParam: (page) => page.next,
+    placeholderData: keepPreviousData,
   });
 }
 

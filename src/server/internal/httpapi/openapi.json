@@ -163,9 +163,15 @@
         "operationId": "listPeople",
         "x-vein-access": "permitted",
         "x-vein-permission": "people.manage",
-        "summary": "The people at home in units where the caller holds people.manage, by staff ID (AC-05)",
+        "summary": "The people at home in units where the caller holds people.manage, by staff ID (AC-05), a page at a time (AC-73): ?limit= people, 1 to 100, 50 by default, after ?after=, the next cursor of the page before, and only those whose name or staff ID contains ?q=, in any case. A limit or cursor the API did not give answers 400 bad_request.",
+        "parameters": [
+          { "$ref": "#/components/parameters/PageLimit" },
+          { "$ref": "#/components/parameters/PageAfter" },
+          { "name": "q", "in": "query", "description": "Part of a name or staff ID, in any case.", "schema": { "type": "string" } }
+        ],
         "responses": {
-          "200": { "description": "The people", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/PersonDetail" } } } } },
+          "200": { "description": "A page of people", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/People" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
           "401": { "$ref": "#/components/responses/Error" },
           "403": { "$ref": "#/components/responses/Error" }
         }
@@ -1390,6 +1396,14 @@
           "line": { "type": "integer" },
           "column": { "type": "string", "enum": ["staffId", "name", "track", "rank", "homeUnit"] },
           "code": { "type": "string", "enum": ["staff_id_missing", "staff_id_invalid", "staff_id_repeated", "name_missing", "name_invalid", "track_unknown", "rank_unknown", "unit_unknown", "unit_ambiguous"] }
+        }
+      },
+      "People": {
+        "type": "object",
+        "required": ["people"],
+        "properties": {
+          "people": { "type": "array", "items": { "$ref": "#/components/schemas/PersonDetail" } },
+          "next": { "type": "string", "description": "More follow: ?after= this cursor reads them. Absent on the last page." }
         }
       },
       "PersonDetail": {

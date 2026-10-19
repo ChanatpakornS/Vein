@@ -169,10 +169,7 @@ func TestAC18AC19AC20AC21QAListingJourneyBoundaries(t *testing.T) {
 			[]any{"W001", "Wan", "Nursing", "RN", "Ward 6"}, []any{"R001", "Rosa", "Nursing", "RN", "Ward 5"})
 		admin.expect(http.MethodPost, "/api/v1/people/import", map[string][]byte{"file": file}, http.StatusOK)
 		_, raw = admin.expect(http.MethodGet, "/api/v1/people", nil, http.StatusOK)
-		for _, p := range decodeAs[[]struct {
-			ID      string `json:"id"`
-			StaffID string `json:"staffId"`
-		}](t, raw) {
+		for _, p := range decodeAs[journeyPeople](t, raw).People {
 			people[p.StaffID] = p.ID
 		}
 		for _, unit := range []string{ward5, ward6} {

@@ -107,7 +107,7 @@ function fakeRoles(opts: {
     'GET /api/v1/role-assignments': () =>
       json(assignments.filter((a) => under(a.unitId, opts.cover))),
     'GET /api/v1/units': () => json(units),
-    'GET /api/v1/people': () => json([admin, somchai, malee]),
+    'GET /api/v1/people': () => json({ people: [admin, somchai, malee] }),
     'POST /api/v1/role-assignments': async (r) => {
       const body = (await r.json()) as { personId: string; unitId: string; role: RoleRef };
       const perms = permsOf(body.role);

@@ -130,7 +130,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** The people at home in units where the caller holds people.manage, by staff ID (AC-05) */
+    /** The people at home in units where the caller holds people.manage, by staff ID (AC-05), a page at a time (AC-73): ?limit= people, 1 to 100, 50 by default, after ?after=, the next cursor of the page before, and only those whose name or staff ID contains ?q=, in any case. A limit or cursor the API did not give answers 400 bad_request. */
     get: operations['listPeople'];
     put?: never;
     post?: never;
@@ -1193,6 +1193,11 @@ export interface components {
         | 'unit_unknown'
         | 'unit_ambiguous';
     };
+    People: {
+      people: components['schemas']['PersonDetail'][];
+      /** @description More follow: ?after= this cursor reads them. Absent on the last page. */
+      next?: string;
+    };
     PersonDetail: {
       /** Format: uuid */
       id: string;
@@ -2215,22 +2220,30 @@ export interface operations {
   };
   listPeople: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description How many items the page holds at most (AC-72, AC-73). */
+        limit?: components['parameters']['PageLimit'];
+        /** @description The next cursor of the page before; absent for the first page. Opaque: only a cursor the API gave is taken. */
+        after?: components['parameters']['PageAfter'];
+        /** @description Part of a name or staff ID, in any case. */
+        q?: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description The people */
+      /** @description A page of people */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['PersonDetail'][];
+          'application/json': components['schemas']['People'];
         };
       };
+      400: components['responses']['Error'];
       401: components['responses']['Error'];
       403: components['responses']['Error'];
     };

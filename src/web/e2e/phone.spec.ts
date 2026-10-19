@@ -460,16 +460,18 @@ const peopleManager: Api = {
     person: { ...me, name: managerName },
     grants: [{ unitId: ward.id, permissions: ['people.manage'] }],
   },
-  'GET /api/v1/people': [
-    leaver,
-    {
-      ...leaver,
-      id: '00000000-0000-4000-8000-000000000032',
-      staffId: 'erased-00000000400080000000000000000032',
-      name: '(erased)',
-      erased: true,
-    },
-  ],
+  'GET /api/v1/people': {
+    people: [
+      leaver,
+      {
+        ...leaver,
+        id: '00000000-0000-4000-8000-000000000032',
+        staffId: 'erased-00000000400080000000000000000032',
+        name: '(erased)',
+        erased: true,
+      },
+    ],
+  },
   [`GET /api/v1/people/${leaver.id}/data`]: {
     exportedAt: '2026-11-02T18:00:00Z',
     person: {

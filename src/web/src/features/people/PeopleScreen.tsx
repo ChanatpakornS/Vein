@@ -23,7 +23,7 @@ import { cardClass, cardTitleClass } from '@/components/ui/Card';
 import { Notice } from '@/components/ui/Notice';
 import { tableClass, TableCard, tdClass, thClass } from '@/components/ui/TableCard';
 import { UnitSelect } from '@/components/ui/UnitSelect';
-import { labelClass } from '@/components/ui/controls';
+import { controlClass, labelClass } from '@/components/ui/controls';
 import { useFocusOnOpen } from '@/lib/useFocusOnOpen';
 
 // PeopleScreen imports a staff list, where each row creates or updates one
@@ -32,16 +32,19 @@ import { useFocusOnOpen } from '@/lib/useFocusOnOpen';
 // on (AC-05), and their data under PDPA: a download, and an erasure once
 // they are inactive (AC-61). An erased person is named as erased and is
 // never switched back on. The API lists only the people the caller
-// manages.
+// manages, a page at a time, and searches them by name or staff ID
+// (AC-73): the screen shows the first page and adds the next on demand.
 export function PeopleScreen() {
   const { t } = useTranslation();
   const nameOf = (p: PersonDetail) => (p.erased ? t('people.erasedName') : p.name);
-  const people = usePeople();
+  const [search, setSearch] = useState('');
+  const people = usePeople(search);
   const tracks = useTracks();
   const units = useUnits();
   const setActive = useSetActive();
   const [open, setOpen] = useState<string | null>(null);
-  const opened = people.data?.find((p) => p.id === open);
+  const list = people.data?.pages.flatMap((p) => p.people);
+  const opened = list?.find((p) => p.id === open);
   const unitName = new Map(units.data?.map((u) => [u.id, u.name]));
   const rankName = new Map(
     tracks.data?.flatMap((tr) => tr.ranks.map((r) => [r.id, `${tr.name} · ${r.name}`])),
@@ -57,10 +60,15 @@ export function PeopleScreen() {
         </Notice>
       )}
       {tracks.data && tracks.data.length > 0 && <ImportForm />}
+      <SearchForm search={search} onSearch={setSearch} />
       {people.isPending && <p className="text-muted-foreground">{t('app.loading')}</p>}
       <ErrorMessage error={people.error ?? tracks.error ?? units.error ?? setActive.error} />
-      {people.data?.length === 0 && <p className="text-muted-foreground">{t('people.empty')}</p>}
-      {people.data && people.data.length > 0 && (
+      {list?.length === 0 && (
+        <p className="text-muted-foreground">
+          {search === '' ? t('people.empty') : t('people.noMatch', { search })}
+        </p>
+      )}
+      {list && list.length > 0 && (
         <TableCard label={t('people.title')}>
           {/* relative keeps the screen-reader-only header inside the
               scrolling region, so it never widens the page. */}
@@ -78,7 +86,7 @@ export function PeopleScreen() {
               </tr>
             </thead>
             <tbody>
-              {people.data.map((p) => (
+              {list.map((p) => (
                 <tr key={p.id}>
                   <td className={`${tdClass} tabular-nums`}>{p.staffId}</td>
                   <td className={tdClass}>{nameOf(p)}</td>
@@ -125,6 +133,18 @@ export function PeopleScreen() {
           </table>
         </TableCard>
       )}
+      {people.hasNextPage && (
+        <Button
+          variant="outline"
+          className="self-start"
+          disabled={people.isFetchingNextPage}
+          onClick={() => {
+            void people.fetchNextPage();
+          }}
+        >
+          {t('people.more')}
+        </Button>
+      )}
       {opened && (
         <PersonPanel
           key={opened.id}
@@ -167,6 +187,43 @@ function isProblem(v: unknown): v is Problem {
     typeof v.column === 'string' &&
     'code' in v &&
     typeof v.code === 'string'
+  );
+}
+
+// SearchForm asks the server for the people whose name or staff ID
+// contains what is typed (AC-73), once it is sent; clearing the field and
+// sending it lists everyone again.
+function SearchForm(props: { search: string; onSearch: (search: string) => void }) {
+  const { t } = useTranslation();
+  const [text, setText] = useState(props.search);
+  const id = useId();
+  return (
+    <form
+      role="search"
+      className="flex flex-wrap items-end gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        props.onSearch(text.trim());
+      }}
+    >
+      <div className="flex flex-col gap-1">
+        <label htmlFor={id} className={labelClass}>
+          {t('people.search')}
+        </label>
+        <input
+          id={id}
+          type="search"
+          value={text}
+          className={controlClass}
+          onChange={(e) => {
+            setText(e.target.value);
+          }}
+        />
+      </div>
+      <Button type="submit" variant="outline">
+        {t('people.searchSubmit')}
+      </Button>
+    </form>
   );
 }
 

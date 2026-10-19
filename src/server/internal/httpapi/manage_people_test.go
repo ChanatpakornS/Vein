@@ -16,7 +16,7 @@ import (
 // and deactivates and reactivates people; each change is audited.
 func TestAC05AnOrgAdminManagesPeople(t *testing.T) {
 	s := setUpStaffed(t, newOrgFixture(t, testdb.New(t), nil))
-	list := decodeBody[[]personListBody](t, s.admin.mustDo(http.MethodGet, "/api/v1/people", nil, http.StatusOK))
+	list := decodeBody[peopleBody](t, s.admin.mustDo(http.MethodGet, "/api/v1/people", nil, http.StatusOK)).People
 	var staffID string
 	var staffIDs []string
 	for _, p := range list {
@@ -76,7 +76,7 @@ func TestAC05AnOrgAdminManagesPeople(t *testing.T) {
 func TestAC06PeopleAreManagedWithinScope(t *testing.T) {
 	s := setUpStaffed(t, newOrgFixture(t, testdb.New(t), nil))
 	// wardAdmin holds roles.manage and people.manage at Surgery.
-	list := decodeBody[[]personListBody](t, s.wardAdmin.mustDo(http.MethodGet, "/api/v1/people", nil, http.StatusOK))
+	list := decodeBody[peopleBody](t, s.wardAdmin.mustDo(http.MethodGet, "/api/v1/people", nil, http.StatusOK)).People
 	ids := map[string]string{}
 	for _, p := range list {
 		ids[p.StaffID] = p.ID
@@ -116,7 +116,7 @@ func TestAC58AnotherOrganisationsPeopleAreNotFound(t *testing.T) {
 		http.StatusNotFound, "not_found")
 	expectError(t, s.admin.do(http.MethodPost, "/api/v1/people/"+mine.ID+"/memberships", map[string]string{"unitId": other.surgery.ID}),
 		http.StatusNotFound, "not_found")
-	for _, p := range decodeBody[[]personListBody](t, s.admin.mustDo(http.MethodGet, "/api/v1/people", nil, http.StatusOK)) {
+	for _, p := range decodeBody[peopleBody](t, s.admin.mustDo(http.MethodGet, "/api/v1/people", nil, http.StatusOK)).People {
 		if p.ID == olga.ID {
 			t.Errorf("the list shows the other organisation's Olga")
 		}
@@ -129,7 +129,7 @@ func TestAC58AnotherOrganisationsPeopleAreNotFound(t *testing.T) {
 func TestAC06ReactivatingNeedsCoverOfTheRolesTheyGetBack(t *testing.T) {
 	s := setUpStaffed(t, newOrgFixture(t, testdb.New(t), nil))
 	var approverID string
-	for _, p := range decodeBody[[]personListBody](t, s.admin.mustDo(http.MethodGet, "/api/v1/people", nil, http.StatusOK)) {
+	for _, p := range decodeBody[peopleBody](t, s.admin.mustDo(http.MethodGet, "/api/v1/people", nil, http.StatusOK)).People {
 		if p.StaffID == "P0001" {
 			approverID = p.ID
 		}
@@ -180,7 +180,7 @@ func TestAC05SettingTheActiveStateAgainIsNotAudited(t *testing.T) {
 func TestAC05DeactivatingAnInactivePersonStillEndsTheirSessions(t *testing.T) {
 	s := setUpStaffed(t, newOrgFixture(t, testdb.New(t), nil))
 	var staffID string
-	for _, p := range decodeBody[[]personListBody](t, s.admin.mustDo(http.MethodGet, "/api/v1/people", nil, http.StatusOK)) {
+	for _, p := range decodeBody[peopleBody](t, s.admin.mustDo(http.MethodGet, "/api/v1/people", nil, http.StatusOK)).People {
 		if p.StaffID == "S0001" {
 			staffID = p.ID
 		}
@@ -206,7 +206,7 @@ func TestAC05DeactivatingAnInactivePersonStillEndsTheirSessions(t *testing.T) {
 func TestAC06ReactivatingAnActivePersonIsANoOp(t *testing.T) {
 	s := setUpStaffed(t, newOrgFixture(t, testdb.New(t), nil))
 	var approverID string
-	for _, p := range decodeBody[[]personListBody](t, s.wardAdmin.mustDo(http.MethodGet, "/api/v1/people", nil, http.StatusOK)) {
+	for _, p := range decodeBody[peopleBody](t, s.wardAdmin.mustDo(http.MethodGet, "/api/v1/people", nil, http.StatusOK)).People {
 		if p.StaffID == "P0001" {
 			approverID = p.ID
 		}

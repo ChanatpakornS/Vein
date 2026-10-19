@@ -8,6 +8,7 @@ import (
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/audit"
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
+	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 	"github.com/ChanatpakornS/Vein/src/server/internal/staffimport"
@@ -158,33 +159,50 @@ func personListOf(p people.Person) personListBody {
 		HomeUnitID: p.HomeUnitID, SecondaryUnitIDs: secondary, Active: p.Active, Erased: p.Erased}
 }
 
-// listPeople returns, by staff ID, the people whose home unit the caller
-// holds people.manage at (AC-05).
+// peopleBody is a page of the people list, by staff ID (AC-73): Next,
+// when more follow, is the cursor ?after= takes to read them.
+type peopleBody struct {
+	People []personListBody `json:"people"`
+	Next   string           `json:"next,omitempty"`
+}
+
+// listPeople returns a page of the people whose home unit the caller holds
+// people.manage at (AC-05, AC-73), by staff ID: ?limit= of them, 50 by
+// default, after ?after=, the cursor the page before gave, and only those
+// whose name or staff ID contains ?q=, in any case.
 func listPeople(c *call) (int, any, error) {
 	if err := c.authorizeAnywhere(); err != nil {
 		return 0, nil, err
 	}
-	// The rows first, so every home unit they name is in the tree read
-	// after them, whatever is created in between.
-	all, err := people.List(c.ctx, c.tx)
+	limit, key, err := c.pageOf(2)
 	if err != nil {
 		return 0, nil, err
 	}
-	tree, err := c.loadTree()
+	var after *people.Key
+	if key != nil {
+		if db.CheckID(key[1]) != nil {
+			return 0, nil, errBadRequest
+		}
+		after = &people.Key{StaffID: key[0], ID: key[1]}
+	}
+	units, err := c.unitsAllowing(rbac.ManagePeople)
 	if err != nil {
 		return 0, nil, err
 	}
-	out := []personListBody{}
-	for _, p := range all {
-		ok, err := c.grants.Allows(tree, rbac.ManagePeople, p.HomeUnitID)
-		if err != nil {
-			return 0, nil, err
-		}
-		if ok {
-			out = append(out, personListOf(p))
-		}
+	list, more, err := people.Page(c.ctx, c.tx, people.PageQuery{HomeUnits: units, Search: c.r.URL.Query().Get("q"),
+		After: after, Limit: limit})
+	if err != nil {
+		return 0, nil, err
 	}
-	return http.StatusOK, out, nil
+	b := peopleBody{People: make([]personListBody, 0, len(list))}
+	for _, p := range list {
+		b.People = append(b.People, personListOf(p))
+	}
+	if more {
+		last := list[len(list)-1]
+		b.Next = pageCursor(last.StaffID, last.ID)
+	}
+	return http.StatusOK, b, nil
 }
 
 type membershipBody struct {

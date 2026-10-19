@@ -190,6 +190,10 @@
     "onDate": "Too many wrong tries. Try again after {{time}} on {{date}}."
   },
   "people": {
+    "search": "Find by name or staff ID",
+    "searchSubmit": "Find",
+    "noMatch": "No one’s name or staff ID contains “{{search}}”.",
+    "more": "Show more",
     "title": "People",
     "import": "Import a staff list",
     "importHint": "An Excel file (.xlsx): a header row, then staff ID, name, track, rank and home unit in columns A to E. Each row creates or updates one person.",
@@ -259,6 +263,8 @@
     }
   },
   "roles": {
+    "findPerson": "Find a person by name or staff ID",
+    "noMatch": "No active person’s name or staff ID contains “{{search}}”.",
     "title": "Roles",
     "person": "Person",
     "role": "Role",

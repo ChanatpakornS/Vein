@@ -31,7 +31,7 @@ describe('AC-61 erasure in the browser', () => {
 
   it('AC-61/unticking the confirmation disables Erase again and nothing is erased', async () => {
     const seen = serve({
-      'GET /api/v1/people': () => json([bea]),
+      'GET /api/v1/people': () => json({ people: [bea] }),
       'GET /api/v1/tracks': () => json([nursing]),
       'GET /api/v1/units': () => json(units),
     });
@@ -52,7 +52,7 @@ describe('AC-61 erasure in the browser', () => {
   it('AC-61/an erased person is shown as (erased) everywhere, with no Reactivate or Erase', async () => {
     serve({
       'GET /api/v1/people': () =>
-        json([{ ...bea, name: 'Bea', staffId: 'erased-0005', erased: true }]),
+        json({ people: [{ ...bea, name: 'Bea', staffId: 'erased-0005', erased: true }] }),
       'GET /api/v1/tracks': () => json([nursing]),
       'GET /api/v1/units': () => json(units),
     });

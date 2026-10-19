@@ -59,7 +59,7 @@ function fakePeople(initial: PersonDetail[], extra: Record<string, Reply> = {}) 
   let people = initial.map((p) => ({ ...p, secondaryUnitIds: [...p.secondaryUnitIds] }));
   const codes: string[] = [];
   const replies: Record<string, Reply> = {
-    'GET /api/v1/people': () => json(people),
+    'GET /api/v1/people': () => json({ people }),
     'GET /api/v1/tracks': () => json([nursing]),
     'GET /api/v1/units': () => json(units),
   };
@@ -413,7 +413,7 @@ describe('AC-05 listing and managing people (QA)', () => {
     });
     renderAt(<PeopleScreen />, '/admin/people');
     expect(await screen.findByText('Loading…')).toBeInTheDocument();
-    pending.answer(json([somchai, { ...malee, active: false }]));
+    pending.answer(json({ people: [somchai, { ...malee, active: false }] }));
     await waitFor(() => {
       expect(rowOf('N002')).toHaveTextContent('N002MaleeNursing · PNMedicineSwitched off');
     });

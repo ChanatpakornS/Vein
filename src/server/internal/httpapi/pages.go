@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"strconv"
+
+	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 )
 
 // pageLimit is how many items a page of a paged list holds unless ?limit=
@@ -48,4 +50,25 @@ func (c *call) pageOf(n int) (int, []string, error) {
 func pageCursor(key ...string) string {
 	raw, _ := json.Marshal(key) // a []string always marshals
 	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+// unitsAllowing returns the units where the caller's grants allow p: the
+// units a paged list of what lives in units filters by in SQL, so a page
+// reads only what the caller may see.
+func (c *call) unitsAllowing(p rbac.Permission) ([]string, error) {
+	tree, err := c.loadTree()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, u := range tree.Units() {
+		ok, err := c.grants.Allows(tree, p, u.ID)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, u.ID)
+		}
+	}
+	return out, nil
 }

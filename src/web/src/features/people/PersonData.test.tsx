@@ -50,7 +50,7 @@ const sure = 'I understand erasing cannot be undone. The audit log keeps their n
 // people serves the people list, as current() is at each read.
 function people(current: () => PersonDetail, extra: Parameters<typeof serve>[0] = {}) {
   return serve({
-    'GET /api/v1/people': () => json([current()]),
+    'GET /api/v1/people': () => json({ people: [current()] }),
     'GET /api/v1/tracks': () => json([nursing]),
     'GET /api/v1/units': () => json(units),
     ...extra,

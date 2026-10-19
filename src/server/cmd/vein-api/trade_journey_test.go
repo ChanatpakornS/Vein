@@ -87,6 +87,15 @@ func (h journeyHistory) actions() []string {
 	return out
 }
 
+// journeyPeople is the first page of the people list, as far as the
+// journeys read it: their few people fit on it (AC-73).
+type journeyPeople struct {
+	People []struct {
+		ID      string `json:"id"`
+		StaffID string `json:"staffId"`
+	} `json:"people"`
+}
+
 // journeyApprovals is the approvals queue, as far as the journey reads it.
 type journeyApprovals struct {
 	Approvals []struct {
@@ -238,10 +247,7 @@ func TestAC36ANurseTradesAShiftEndToEnd(t *testing.T) {
 			[]any{"N004", "Ploy", "Nursing", "RN", "Ward 9"})
 		admin.expect(http.MethodPost, "/api/v1/people/import", map[string][]byte{"file": file}, http.StatusOK)
 		_, raw = admin.expect(http.MethodGet, "/api/v1/people", nil, http.StatusOK)
-		for _, p := range decodeAs[[]struct {
-			ID      string `json:"id"`
-			StaffID string `json:"staffId"`
-		}](t, raw) {
+		for _, p := range decodeAs[journeyPeople](t, raw).People {
 			people[p.StaffID] = p.ID
 		}
 		for _, id := range []string{"N001", "N002", "N003", "N004", "R001"} {

@@ -61,20 +61,84 @@ func ByIDs(ctx context.Context, tx pgx.Tx, ids []string) ([]Person, error) {
 	return list, nil
 }
 
-// listWhere returns the people for whom cond, a fixed SQL condition on p
-// with args as its parameters, holds, by staff ID.
-func listWhere(ctx context.Context, tx pgx.Tx, cond string, args ...any) ([]Person, error) {
-	rows, err := tx.Query(ctx, `
+// Key is where a person sorts in the people list: by staff ID, then ID
+// (AC-73). A page of the list starts after one.
+type Key struct {
+	StaffID, ID string
+}
+
+// PageQuery asks for a page of the people list (AC-73): the people at home
+// in one of HomeUnits whose name or staff ID contains Search, in any case
+// ("" for everyone), after After (nil for the first page), Limit of them
+// at most.
+type PageQuery struct {
+	HomeUnits []string
+	Search    string
+	After     *Key
+	Limit     int
+}
+
+// Page returns the page of the people list q asks for, by staff ID, each
+// as Get returns them, and whether more follow (AC-73). It reads the page
+// in one statement, after a key rather than at an offset. A Limit below 1,
+// or no HomeUnits, returns no one; a unit or After ID that is not a UUID
+// returns an error wrapping db.ErrNotFound.
+func Page(ctx context.Context, tx pgx.Tx, q PageQuery) ([]Person, bool, error) {
+	for _, id := range q.HomeUnits {
+		if err := db.CheckID(id); err != nil {
+			return nil, false, fmt.Errorf("page people: unit: %w", err)
+		}
+	}
+	var staffID, id *string
+	if q.After != nil {
+		if err := db.CheckID(q.After.ID); err != nil {
+			return nil, false, fmt.Errorf("page people: after: %w", err)
+		}
+		staffID, id = &q.After.StaffID, &q.After.ID
+	}
+	if q.Limit < 1 || len(q.HomeUnits) == 0 {
+		return nil, false, nil
+	}
+	list, err := collectPeople(tx.Query(ctx, peopleSelect+`
+		WHERE h.unit_id = ANY ($1::uuid[])
+		  AND ($2 = '' OR strpos(lower(p.name), lower($2)) > 0 OR strpos(lower(p.staff_id), lower($2)) > 0)
+		  AND ($3::text IS NULL OR (p.staff_id, p.id) > ($3::text, $4::uuid))`+peopleOrder+`
+		LIMIT $5`, q.HomeUnits, q.Search, staffID, id, q.Limit+1))
+	if err != nil {
+		return nil, false, fmt.Errorf("page people: %w", err)
+	}
+	if len(list) > q.Limit {
+		return list[:q.Limit], true, nil
+	}
+	return list, false, nil
+}
+
+// peopleSelect and peopleOrder read people as Get returns them, by staff
+// ID, around the conditions between them, on p and h, the person's home
+// membership.
+const (
+	peopleSelect = `
 		SELECT p.id::text, p.staff_id, p.name, p.track_id::text, p.rank_id::text, r.level, p.active,
 		       p.erased_at IS NOT NULL, coalesce(h.unit_id::text, ''),
 		       coalesce(array_agg(s.unit_id::text ORDER BY s.unit_id) FILTER (WHERE s.unit_id IS NOT NULL), '{}')
 		FROM persons p
 		JOIN ranks r ON r.org_id = p.org_id AND r.track_id = p.track_id AND r.id = p.rank_id
 		LEFT JOIN memberships h ON h.org_id = p.org_id AND h.person_id = p.id AND h.is_home
-		LEFT JOIN memberships s ON s.org_id = p.org_id AND s.person_id = p.id AND NOT s.is_home
-		WHERE `+cond+`
+		LEFT JOIN memberships s ON s.org_id = p.org_id AND s.person_id = p.id AND NOT s.is_home`
+	peopleOrder = `
 		GROUP BY p.id, p.staff_id, p.name, p.track_id, p.rank_id, r.level, p.active, p.erased_at, h.unit_id
-		ORDER BY p.staff_id, p.id`, args...)
+		ORDER BY p.staff_id, p.id`
+)
+
+// listWhere returns the people for whom cond, a fixed SQL condition on p
+// with args as its parameters, holds, by staff ID.
+func listWhere(ctx context.Context, tx pgx.Tx, cond string, args ...any) ([]Person, error) {
+	return collectPeople(tx.Query(ctx, peopleSelect+`
+		WHERE `+cond+peopleOrder, args...))
+}
+
+// collectPeople returns the people of rows, read with peopleSelect.
+func collectPeople(rows pgx.Rows, err error) ([]Person, error) {
 	if err != nil {
 		return nil, err
 	}

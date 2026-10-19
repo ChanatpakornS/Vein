@@ -181,10 +181,7 @@ func TestAC07AnOrgAdminCompletesTheSetupChecklist(t *testing.T) {
 			t.Errorf("second import = %s, want both unchanged", raw)
 		}
 		_, raw = b.expect(http.MethodGet, "/api/v1/people", nil, http.StatusOK)
-		for _, p := range decodeAs[[]struct {
-			ID      string `json:"id"`
-			StaffID string `json:"staffId"`
-		}](t, raw) {
+		for _, p := range decodeAs[journeyPeople](t, raw).People {
 			if p.StaffID == "N001" {
 				nurseID = p.ID
 			}

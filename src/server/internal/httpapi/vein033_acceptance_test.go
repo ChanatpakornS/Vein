@@ -72,7 +72,7 @@ func qa033Decode[T any](t *testing.T, resp *http.Response, body string, status i
 func (o rbacOrg) qa033People(token string) []qa033Person {
 	o.t.Helper()
 	resp, body := o.do(http.MethodGet, "/api/v1/people", "", token)
-	return qa033Decode[[]qa033Person](o.t, resp, body, http.StatusOK)
+	return qa033Decode[struct{ People []qa033Person }](o.t, resp, body, http.StatusOK).People
 }
 
 // qa033Assignments lists the role assignments token's caller sees.
@@ -289,8 +289,8 @@ func TestAC05QAPeopleAreListedWithinTheCallersScope(t *testing.T) {
 		eve := a.person("Eve", a.ward.ID)
 		a.assign(eve.ID, empty.ID, rbac.RoleRef{CustomID: peopleRole})
 		resp, body := a.do(http.MethodGet, "/api/v1/people", "", a.signIn(eve))
-		if resp.StatusCode != http.StatusOK || strings.TrimSpace(body) != "[]" {
-			t.Errorf("GET /people = %d %s, want 200 []", resp.StatusCode, body)
+		if resp.StatusCode != http.StatusOK || strings.TrimSpace(body) != `{"people":[]}` {
+			t.Errorf("GET /people = %d %s, want 200 {\"people\":[]}", resp.StatusCode, body)
 		}
 	})
 

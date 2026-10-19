@@ -137,10 +137,7 @@ func TestAC13AC15AC16QARosterJourneyBoundaries(t *testing.T) {
 	admin.expect(http.MethodPost, "/api/v1/people/import", map[string][]byte{"file": staff}, http.StatusOK)
 	_, raw = admin.expect(http.MethodGet, "/api/v1/people", nil, http.StatusOK)
 	people := map[string]string{}
-	for _, p := range decodeAs[[]struct {
-		ID      string `json:"id"`
-		StaffID string `json:"staffId"`
-	}](t, raw) {
+	for _, p := range decodeAs[journeyPeople](t, raw).People {
 		people[p.StaffID] = p.ID
 	}
 	if len(people) < 4 {

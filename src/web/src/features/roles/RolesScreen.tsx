@@ -17,6 +17,7 @@ import { usePeople, useUnits } from '@/lib/api/reference';
 import type { Permission, Role, RoleRef, Unit } from '@/lib/api/types';
 import { ApiError } from '@/lib/api/client';
 import { useLoadedSession } from '@/lib/api/queries';
+import { useDebounced } from '@/lib/useDebounced';
 import { AdminPage } from '@/components/ui/AdminPage';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { Field } from '@/components/ui/Field';
@@ -184,9 +185,15 @@ function assignErrorOf(error: unknown): unknown {
   return error;
 }
 
-// AssignForm gives an active person a role at a unit. It needs the people
-// list, which needs people.manage: without it, or with no one to choose, it
-// says so instead.
+// findDelayMs is how long AssignForm waits after the last key typed in
+// its search before asking the server.
+const findDelayMs = 300;
+
+// AssignForm gives an active person a role at a unit. It finds the person
+// on the server, by name or staff ID as it is typed (AC-73), offering the
+// active people of the first page found. It needs the people list, which
+// needs people.manage: without it, or with no one to choose, it says so
+// instead.
 function AssignForm(props: {
   roles: Role[];
   roleName: (r: RoleRef) => string;
@@ -196,12 +203,16 @@ function AssignForm(props: {
 }) {
   const { assign } = props;
   const { t } = useTranslation();
-  const people = usePeople();
+  const [find, setFind] = useState('');
+  const search = useDebounced(find.trim(), findDelayMs);
+  const people = usePeople(search);
   const [personId, setPersonId] = useState('');
   const [unitId, setUnitId] = useState(props.units[0]?.id ?? '');
   const [role, setRole] = useState(props.roles[0] ? roleKey(props.roles[0].role) : '');
-  const ids = { person: useId(), role: useId() };
-  const active = people.data?.filter((p) => p.active);
+  const ids = { find: useId(), person: useId(), role: useId() };
+  const active = people.data?.pages[0]?.people.filter((p) => p.active);
+  // Nobody to choose at all, as against nobody the search finds.
+  const nobody = search === '' && !people.isPlaceholderData && active?.length === 0;
   // A chosen person who has left the list is no choice.
   const person = active?.some((p) => p.id === personId) ? personId : '';
   // choose keeps a new choice and forgets the outcome of the last one.
@@ -221,7 +232,7 @@ function AssignForm(props: {
       ) : (
         <ErrorMessage error={people.error} />
       )}
-      {active?.length === 0 && (
+      {nobody && (
         <Notice>
           {t('roles.noPeople')}{' '}
           <Link href="/admin/people" className="font-medium text-primary underline">
@@ -229,7 +240,7 @@ function AssignForm(props: {
           </Link>
         </Notice>
       )}
-      {active && active.length > 0 && (
+      {active && !nobody && (
         <form
           className="flex flex-col gap-3"
           onSubmit={(e) => {
@@ -245,6 +256,23 @@ function AssignForm(props: {
             );
           }}
         >
+          <div className="flex flex-col gap-1">
+            <label htmlFor={ids.find} className={labelClass}>
+              {t('roles.findPerson')}
+            </label>
+            <input
+              id={ids.find}
+              type="search"
+              value={find}
+              className={controlClass}
+              onChange={(e) => {
+                setFind(e.target.value);
+              }}
+            />
+            {active.length === 0 && (
+              <p className="text-sm text-muted-foreground">{t('roles.noMatch', { search })}</p>
+            )}
+          </div>
           <div className="flex flex-col gap-1">
             <label htmlFor={ids.person} className={labelClass}>
               {t('roles.person')}

@@ -646,5 +646,5 @@ hold it to.
    `?limit=` (`pageLimit`, 50, at most `maxPageLimit`, 100) and `?after=`
    with `call.pageOf`, and answers `next`, made by `pageCursor` from the
    last item's sort key, while more follow. A page starts after a key,
-   never at an offset, and reads only what the caller may see in SQL, so
-   it costs the same however long the list.
+   never at an offset, and reads only what the caller may see in SQL
+   (`call.unitsAllowing`), so it costs the same however long the list.
