@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-4-test-suite-upkeep.md (Task 2)
 acs: [AC-76]
 deferred: [AC-76]
 depends_on: [VEIN-152]
-status: dev
+status: qa
 ---
 
 # VEIN-153 — Name scratch databases for their run and drop what killed runs left
@@ -50,6 +50,16 @@ Commit `966efd3` VEIN-153 fix: see runs on every maintenance database, fail on a
 - Also: child stdout and stderr in failure messages; kill then wait in cleanup; role drops retried up to 3 passes; `childTimeout` 8 s → 15 s.
 - Checks: gofmt clean; go vet exit 0; CI Go step verbatim twice exit 0; `go test -race -count=5 ./internal/testdb/` alongside a full suite exit 0; CI load step exit 0; no leftovers.
 - For QA: run_qa_acceptance_internal_test.go's `pg_locks` poll lacks `AND granted`; it does not share the endRun race.
+
+### Round 3 — 2026-10-19
+
+Commit `14a292a` VEIN-153 fix: wait for a foreign sweep, an ended backend and a timed-out child in the run tests.
+
+- `eventually(t, cond)` polls to `waitLimit`; `leftovers.gone` (signature kept) and the owned-database subtest poll until the database, scratch database and role are gone.
+- The lost-session test checks `pg_terminate_backend` returned true and waits for the pid to leave `pg_stat_activity`.
+- `endRun` accepts a failed write to a timed-out child and checks its output says `panic: test timed out after 15s` (deviation: `-test.timeout` cannot restart after the handshake). Reproduced with a temporary sleep: old code failed with `file already closed`, new code passes.
+- Folded in: comment at `templateLock` (per maintenance database; all runs on a server should share one); one `runLockHeld` helper; `TestAC76AStartSeesTheLockOfARunWhoseKeyIsNegative` (id `ffffffff`, fails without the `uint32` cast); `dropRoles` loops until a pass drops nothing; the different-maintenance-database test skips when the admin is not a superuser.
+- Checks: gofmt clean; go vet exit 0; CI Go step verbatim exit 0, 29 packages, no skips; `go test -race -count=5 ./internal/testdb/` beside a full `go test -count=2 ./...`: both exit 0. No run-form databases, roles or advisory locks left.
 
 ## QA
 
