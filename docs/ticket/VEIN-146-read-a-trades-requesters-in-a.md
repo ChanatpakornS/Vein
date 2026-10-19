@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 2)
 acs: [AC-74]
 deferred: []
 depends_on: [VEIN-145]
-status: qa
+status: done
 ---
 
 # VEIN-146 — Read a trade's requesters in a fixed number of statements
@@ -41,4 +41,25 @@ Commit `1bbd317` VEIN-146 perf(server): read a trade's requesters in a fixed num
 
 ## QA
 
+### Round 1 — 2026-10-19
+
+**Verdict: PASS.** Commit `32a000f` added `internal/trade/requesters_qa_acceptance_test.go` (`TestAC74QAReviewNamesEachRequesterWithItsOwnOutcome`: seven requesters across pass, inactive, override, erased, block and moved out of bounds, each report equal to a lone `CheckFor`; `TestAC74QAAReviewWithADeclineIsAFixedNumberOfStatements`) and `internal/httpapi/requesters_qa_acceptance_test.go` (`TestAC74QARequestersAreNamedAsBeforeOverTheAPI`). The behaviour tests also pass on the base commit (no behaviour change); the decline count test fails there (28 vs 58 statements). Full suite 10,429 pass, 0 fail, 0 skipped; go vet clean.
+
+Coverage (`--ticket VEIN-146 --check`): `Summary: pass 1 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0`, Check: PASS.
+
 ## Feedback
+
+### Round 1 — 2026-10-19 (PASS)
+
+Reviewed: `1bbd317` (code-improver) and QA round 1. The reviewer traced the cache read against the old per-request `active()` read: the same row and `Active` value (inactive is declined as before; an erased person is always inactive); each decline calls `reset` and the next iteration re-prepares the remaining requesters, so no stale entry is used; mixed-case IDs hit the cache; `c.me()` names the caller only where the requester is the caller.
+
+**Blocking from the review:** none.
+
+**Non-blocking (for the story review):**
+1. `trade/fixed_reads_test.go:15` the count test covers only the path with no decline; add a case with an inactive and a picked-ineligible requester before a surviving one. (Covered by QA in `32a000f`.)
+2. `trade/request.go:405` the statement count is fixed per decline: each decline resets the cache and the next `prepare` re-reads. Say so in the `recheck` doc comment.
+3. `trade/request.go:421` `prepare` runs every iteration even when nothing was reset (in-memory only); could run only after a reset.
+4. `trade/request.go:424` wrap the `Person` error with the request ID.
+
+Result: done in round 1. AC-74 pass.
+
