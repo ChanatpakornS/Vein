@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-4-test-suite-upkeep.md (Task 2)
 acs: [AC-76]
 deferred: [AC-76]
 depends_on: [VEIN-152]
-status: qa
+status: blocked
 ---
 
 # VEIN-153 — Name scratch databases for their run and drop what killed runs left
@@ -63,6 +63,23 @@ Commit `14a292a` VEIN-153 fix: wait for a foreign sweep, an ended backend and a 
 
 ## QA
 
+## QA — round 3 — 2026-10-19
+
+**Verdict: FAIL.** QA rewrote its own `TestAC76QAConcurrentLiveRunsKeepTheirDatabasesAndRoles` on the shared helpers (975d035); it passes.
+
+- gofmt clean; `go vet ./...` exit 0; CI Go step verbatim twice exit 0; `-race -count=5 ./internal/testdb/` beside a full `go test -count=2 ./...` (filtered and unfiltered): exit 0.
+- Probe: 3 concurrent testdb binaries running `TestAC76` → 2 of 3 failed; 2 concurrent binaries running `TestAC76AStartSeesTheLockOfARunWhoseKeyIsNegative -count=50` → 34/50 and 19/50 failed. Deterministic repro: an outside session holding `pg_advisory_lock_shared(1986357614, -1)` makes the test fail once.
+- `ac_coverage.py --ticket VEIN-153 --check`: exit 0, AC-76 29 pass (in go1.json). Load step not rerun (nothing it covers changed).
+- Server afterwards matches the starting snapshot.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-76 | killed, panicked and timed-out runs; different maintenance databases; lost lock session; names and owners | pass |
+| AC-76 | `TestAC76AStartSeesTheLockOfARunWhoseKeyIsNegative` | flaky: fails when two testdb binaries run it at once |
+| AC-76 | `TestAC76QAConcurrentLiveRunsKeepTheirDatabasesAndRoles`; VEIN-152's AC-76 tests | pass |
+
+**Blocking:** the negative-key test uses the fixed run ID `ffffffff` (run_internal_test.go:548), so concurrent binaries see each other's holder (`:575 a session other than the test's holds run ffffffff's lock`, `:596 … reads as live once no session holds its lock`). Test defect only; `runLockHeld` and `free` behave correctly. Fix: a random run ID with the high bit set, claimed by the test first.
+
 ## QA — round 2 — 2026-10-19
 
 **Verdict: PASS.** QA's test gains `AND granted` in its pg_locks poll (c87de6b); no tests added.
@@ -101,6 +118,26 @@ Blocking: none. Regressions: none.
 Blocking: none. Regressions: none.
 
 ## Feedback
+
+### Round 3 — 2026-10-19
+
+code-improver on 14a292a (read only; ran nothing). The polling and the wait for a terminated backend close their races; `dropRoles` cannot spin; `runLockHeld` keeps the old query's meaning.
+
+**Blocking**
+- None.
+
+**Non-blocking**
+- run_internal_test.go:398-407: the timeout child's 15 s clock still runs through `launch` and `hold`, so under heavy load it could time out before the test holds its run and fail the premise check (a spurious failure, never a false pass). Judged non-blocking: `go test -race -count=5 ./internal/testdb/` beside a full `go test -count=2 ./...` passed. The one-line margin (`childTimeout = 15s + waitLimit/2`, or skip as inconclusive) rides with VEIN-154.
+- run.go:272: `pid <> $3` treats a NULL pid (a prepared transaction's lock) as not held; use `IS DISTINCT FROM`. Rides with VEIN-154.
+- run_internal_test.go:407: the waived write error could be narrowed to EPIPE or a closed pipe.
+- run.go:153: `start` runs with `context.Background()`, so a stuck lock or drop hangs until `-test.timeout` (carried).
+- In `childPanics` mode the scratch database is already dropped by the child's cleanup, so `gone` checks only the database and role there.
+- Carried from rounds 1–2: a joining child does not check the run's database exists; template lock per maintenance database (now documented); load test's global owner map; legacy time-based sweeper; hard-coded `vein_app`.
+
+**Blocking (from QA round 3)**
+- run_internal_test.go:548: `TestAC76AStartSeesTheLockOfARunWhoseKeyIsNegative` uses the fixed run ID `ffffffff` and fails when two testdb binaries run it at once (34/50 and 19/50). Fix: a random ID with the high bit set, claimed first.
+
+Result: blocked after round 3, waiting for the user (a one-line test fix remains).
 
 ### Round 2 — 2026-10-19
 
