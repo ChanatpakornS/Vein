@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 3)
 acs: []
 deferred: []
 depends_on: [VEIN-145]
-status: feedback
+status: qa
 ---
 
 # VEIN-147 — Read Open for me in a fixed number of statements
@@ -35,6 +35,16 @@ Commit `3c93c7b` VEIN-147 perf(server): read Open for me in a fixed number of st
 - `trade/check.go`: `checker.prepareOpen` reads one taker against many shifts in one pass. `trade/open.go`: the listing query finds shifts through their units' published rosters for the months in range and calls `prepareOpen` instead of `Preload`; `OpenFor` doc updated.
 - Test `TestAC59OpenForMeReadsInAFixedNumberOfStatements` (`trade/fixed_reads_test.go`): failed before the change (3 shifts in 22 statements, 12 in 49), passes after.
 - gofmt, go vet, `go test -race ./...` pass. No plan deviations.
+
+### Round 2 — 2026-10-19
+
+Commit `59b8731` VEIN-147 fix: filter drafts in Open for me's query, compute its window in prepareOpen, check listing presence.
+
+- Feedback 1: the listing query has `AND ro.status = 'published'` (QA's draft case already covers the behaviour).
+- Feedback 2: `openWindow(shifts)` gives the earliest start and latest end in any order; `prepareOpen` calls it and loses its bound parameters. Test `TestOpenWindowSpansEveryShiftInAnyOrder`.
+- Feedback 3: `listingsOf(reached, byShift)` checks each shift has a listing and errors with "open shifts: no listing for shift …". Test `TestOpenListingsPairEachShiftWithItsListing`.
+- Extras: holders in `parties` de-duplicated; `slices.Concat(ids, takes)`.
+- New `trade/open_internal_test.go`. gofmt, go vet, `go test -race ./...` pass; QA's `TestVEIN147QA…` unchanged and passing.
 
 ## QA
 
