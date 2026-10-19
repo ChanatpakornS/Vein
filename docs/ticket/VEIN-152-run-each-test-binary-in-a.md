@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-4-test-suite-upkeep.md (Task 1)
 acs: [AC-76]
 deferred: [AC-76]
 depends_on: [VEIN-151]
-status: todo
+status: dev
 ---
 
 # VEIN-152 — Run each test binary in a fresh database from a migrated template
