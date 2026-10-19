@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 7)
 acs: [AC-75]
 deferred: []
 depends_on: [VEIN-146, VEIN-147, VEIN-148, VEIN-149, VEIN-150]
-status: qa
+status: done
 ---
 
 # VEIN-151 — Load-test hospital scale in CI
@@ -68,6 +68,26 @@ Commit `576157b` VEIN-151 fix: skip every install.sh test in the Go tests step.
 
 ## QA
 
+## QA — round 3 — 2026-10-19
+
+**Verdict: PASS.** No tests added.
+
+- gofmt clean; `go vet ./...` exit 0; `go test ./cmd/vein-api/` exit 0, all three `TestVEIN151*` pins pass.
+- CI install.sh step as root: 5/5 `TestAC60InstallSh*` pass (install-sh.json regenerated).
+- CI Go step exactly as written, as `su nobody` from a world-readable copy: exit 0, 10,516 pass, 0 fail, 0 skip, no `TestAC60InstallSh*` or `TestAC75*` event.
+- CI AC coverage step (bash) on those results plus load.json: exit 0, every story Check: PASS; AC-60 246 pass; hospital scale whole: AC-72 52, AC-73 99, AC-74 20, AC-75 13 pass.
+- Mutation in the copy: restoring the round-2 pattern makes `TestVEIN151TheGoTestsStepSkipsEveryInstallShTestAndOnlyTheLoadTests` fail for all five install.sh tests.
+- Not rerun (nothing they cover changed since 35eda4c): the load step, web checks; Playwright and the GitHub Actions run not run.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-75 | `TestAC75LoadAtHospitalScale`, `TestAC75TheTimedReadsAnswerHospitalScaleData` | pass |
+| AC-75 (CI wiring) | three `TestVEIN151*` pins | pass |
+| AC-60 (regression) | install.sh tests only in install-sh.json | pass (246) |
+| whole story | CI coverage step, `coverage all` | Check: PASS |
+
+Blocking: none. Regressions: none.
+
 ## QA — round 2 — 2026-10-19
 
 **Verdict: PASS.** No tests added; answers_test.go (b690328) passes unchanged.
@@ -108,6 +128,26 @@ Blocking: none. Non-blocking: median of 9 versus every answer (story review). No
 Limit is `time.Second`, unpadded, failing at `median >= limit`. Not blocking: the median of 9 lets a single request over 1 s pass; the first cold approvals request took 0.89 s. Blocking findings: none. Regressions: none.
 
 ## Feedback
+
+### Round 3 — 2026-10-19 (PASS)
+
+code-improver on 576157b (read only; ran nothing). The `-skip` pattern skips exactly the five `TestAC60InstallSh*` tests and the two load tests at level 0, with their subtests; no build tags or other `TestAC75*` exist.
+
+**Blocking**
+- None. Every finding below is about how strictly the pin tests guard against future edits; none is a path to a wrong result in CI today, so all are judged non-blocking.
+
+**Non-blocking**
+- hospital_story_line_test.go:150, 160: guards and the status line are matched with `strings.Contains`, so a prefixed or suffixed guard (`… || true`) still passes; compare trimmed whole lines.
+- hospital_story_line_test.go:101, 105: only two directories are scanned, but `-skip` applies to `./...`; a `TestAC60InstallSh*` or `TestAC75*` test in another package would be skipped and never run. Walk `src/server` (ideally with `go/parser`) and require each skipped name to live in cmd/vein-api or internal/loadtest.
+- hospital_story_line_test.go:82: the declaration regex requires `(t *testing.T)` exactly; use `go/parser`.
+- hospital_story_line_test.go:120: negatives are five hand-picked names; derive them from all real test declarations.
+- hospital_story_line_test.go:139: the exact-literal pin duplicates the semantic pin and fails on harmless rewrites.
+- hospital_story_line_test.go:154: the `-race` check misses continuations and `GOFLAGS=-race`.
+- hospital_story_line_test.go:115: `append(install, load...)` may alias; use `slices.Concat`.
+- hospital_story_line_test.go:60: a reformatted `-skip` fails with a misleading message.
+- Carried: median versus maximum against the limit (story review); approvals JIT; one shared seed.
+
+Result: done in round 3. AC-75 pass; whole hospital-scale story Check: PASS.
 
 ### Round 2 — 2026-10-19
 
