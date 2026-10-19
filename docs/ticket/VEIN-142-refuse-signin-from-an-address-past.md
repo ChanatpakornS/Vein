@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-2-security-hardening.md (Task 3)
 acs: [AC-68]
 deferred: []
 depends_on: [VEIN-141]
-status: qa
+status: done
 ---
 
 # VEIN-142 — Refuse sign-in from an address past the limit
@@ -61,6 +61,12 @@ Commit `0a34f97` VEIN-142 fix: read the clock early only on sign-in routes.
 
 ## QA
 
+### Round 3 — 2026-10-19
+
+**Verdict: PASS.** Commit `d9cd34e` added `TestAC68QAADeadlineIsJudgedAfterTheBody` (a session expiring during a slow body, a release whose cutoff passes during a slow body, a session expiring while waiting for a prepare slot; all three fail on the round 2 code) and `TestAC68QAOtherRoutesReadTheClockOnce`. 105 AC-68 tests and subtests pass; full suite 10,311 pass, 0 fail, 0 skipped; gofmt and go vet clean.
+
+Coverage (`--ticket VEIN-142 --check`): `Summary: pass 1 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0`, Check: PASS.
+
 ### Round 2 — 2026-10-19
 
 **Verdict: PASS.** Commit `1a68ea9` added `TestAC68QAOneClockReadingPerSignIn` (fails on round 1 code) and `TestAC68QAAnIPv4MappedProxyIsRefusedAtStartup`. 95 AC-68 tests and subtests pass; full suite 10,301 pass, 0 fail, 0 skipped; gofmt and go vet clean. All three round 1 blocking items are fixed.
@@ -78,6 +84,20 @@ Coverage (`--plan`): `Summary: pass 2 · partial 0 · untracked 0 · deferred 0 
 Optional note: the limiter is shared across organisations (as planned); no test pins that.
 
 ## Feedback
+
+### Round 3 — 2026-10-19 (PASS)
+
+Reviewed: `0a34f97` (code-improver) and QA round 3. The reviewer confirmed only the two sign-in routes read the clock before the body, every other route reads it after the body and prepare, each request reads it once, and no path reaches a handler with a zero time.
+
+**Blocking from the review:** none.
+
+**Non-blocking (for the story review):**
+1. `api.go:300` "already read" is inferred from `c.now.IsZero()`; an injected clock returning the zero time would read twice. An explicit flag would be clearer.
+2. `api.go:257` the comment "One reading of the clock serves the whole request." now sits where the clock is not read; move or reword it.
+3. `signin_limit_test.go:268` the body-then-clock order is tested on one body route only; no `[clock body]` assertion for a sign-in route, no no-body route case.
+4. Still open from earlier rounds: short IPv6 prefixes covering the mapped range; count inside the transaction; `ErrLocked` counting; full IP in the WARN; `signInLimit` rename.
+
+Result: done in round 3. AC-68 pass.
 
 ### Round 2 — 2026-10-19
 
