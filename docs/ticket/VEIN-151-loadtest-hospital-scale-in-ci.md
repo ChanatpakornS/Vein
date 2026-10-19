@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 7)
 acs: [AC-75]
 deferred: []
 depends_on: [VEIN-146, VEIN-147, VEIN-148, VEIN-149, VEIN-150]
-status: dev
+status: qa
 ---
 
 # VEIN-151 — Load-test hospital scale in CI
@@ -56,6 +56,15 @@ Commit `35eda4c` VEIN-151 fix: cap statements race-free over every request, keep
 - Also: `byWard` stores the ward index; new pin test `TestVEIN151TheLoadStepRunsTheLoadTestsAndKeepsTheirResults` checks the skip pattern, VEIN_LOAD_TEST, the exact -run, the SKIP and PASS greps, no -race, and test2json before the exit (fails on the old ci.yml).
 - Checks: gofmt clean, go vet exit 0, CI Go step exit 0 (no TestAC75 in the race run), CI load step exit 0 (max statements 21/22/13/8/8/8; medians 99/144/83/9/11/7 ms), CI coverage step exit 0 (AC-75 13 pass). A deliberately failing cap (reverted) left a load.json naming the failing subtest and the coverage step reported Check: FAIL (fail: AC-75).
 - Still open (non-blocking): median versus maximum against the limit (story review), approvals JIT, one shared seed.
+
+### Round 3 — 2026-10-19
+
+Commit `576157b` VEIN-151 fix: skip every install.sh test in the Go tests step.
+
+- ci.yml:78 and its pin: `-skip '^(TestAC60InstallSh.*|TestAC75LoadAtHospitalScale|TestAC75TheTimedReadsAnswerHospitalScaleData)$'`.
+- New pin `TestVEIN151TheGoTestsStepSkipsEveryInstallShTestAndOnlyTheLoadTests` compiles the step's pattern and checks it matches every `func TestAC60InstallSh\w*` (at least 5) and both load tests, and not `TestAC75Other`, `TestAC75LoadAtHospitalScaleToo`, `TestAC60InstallsSomething`, `TestAC60` or a pin name. It fails on the round-2 pattern for all five install.sh tests.
+- Load-step pins ignore comment lines and require the SKIP and PASS guards as whole lines ending `exit 1; fi` (fails with the SKIP guard commented out).
+- Checks: gofmt clean; go vet exit 0; `go test ./cmd/vein-api/` ok; CI Go step as non-root (`su nobody`) exit 0, 10,516 pass, 0 skipped, no install.sh or AC-75 test ran; same as root.
 
 ## QA
 
