@@ -149,7 +149,9 @@ func TestAC66Migration0026Cases(t *testing.T) {
 // in every zone pg_timezone_names lists, all of which 0026 must accept, and
 // loads each with roster.Location, as the server's calendars, digest and
 // expiry sweep do: a zone the database takes but the server cannot load is
-// the stalled organisation AC-66 is about.
+// the stalled organisation AC-66 is about. localtime and posixrules are
+// zoneinfo files, not zones; TestAC66Migration0026Cases requires 0026 to
+// refuse them, so they are left out here.
 func TestAC66EveryZoneTheDatabaseAcceptsLoadsInTheServer(t *testing.T) {
 	ctx := context.Background()
 	admin := testdb.Admin(t)
@@ -159,11 +161,13 @@ func TestAC66EveryZoneTheDatabaseAcceptsLoadsInTheServer(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	tag, err := tx.Exec(ctx, `INSERT INTO orgs (id, name, time_zone)
-		SELECT gen_random_uuid(), 'test-zone', name FROM pg_catalog.pg_timezone_names`)
+		SELECT gen_random_uuid(), 'test-zone', name FROM pg_catalog.pg_timezone_names
+		WHERE name NOT IN ('localtime', 'posixrules')`)
 	if err != nil {
 		t.Fatalf("the database refused one of its own zones: %v", err)
 	}
-	rows, err := tx.Query(ctx, `SELECT name FROM pg_catalog.pg_timezone_names ORDER BY name`)
+	rows, err := tx.Query(ctx, `SELECT name FROM pg_catalog.pg_timezone_names
+		WHERE name NOT IN ('localtime', 'posixrules') ORDER BY name`)
 	if err != nil {
 		t.Fatal(err)
 	}
