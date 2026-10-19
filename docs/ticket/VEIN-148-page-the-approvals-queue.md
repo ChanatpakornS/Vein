@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 4)
 acs: [AC-72]
 deferred: []
 depends_on: []
-status: todo
+status: dev
 ---
 
 # VEIN-148 — Page the approvals queue
