@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 3)
 acs: []
 deferred: []
 depends_on: [VEIN-145]
-status: todo
+status: dev
 ---
 
 # VEIN-147 — Read Open for me in a fixed number of statements
