@@ -163,6 +163,7 @@ type client struct {
 	host    string
 	cookies map[string]*http.Cookie
 	header  http.Header // extra headers for every request
+	remote  string      // the address requests come from; empty is httptest's, 192.0.2.1:1234
 }
 
 // do sends a request with body, as JSON if it is not nil, and returns the
@@ -179,6 +180,9 @@ func (c *client) do(method, path string, body any) *http.Response {
 	}
 	req := httptest.NewRequest(method, path, r)
 	req.Host = c.host
+	if c.remote != "" {
+		req.RemoteAddr = c.remote
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

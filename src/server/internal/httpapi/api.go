@@ -10,12 +10,14 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ChanatpakornS/Vein/src/server/internal/addrlimit"
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/line"
@@ -69,6 +71,16 @@ type Deps struct {
 	// Web answers every path the API and /healthz do not take: the app,
 	// from NewWebApp or, in development, NewWebDevProxy. nil serves no app.
 	Web http.Handler
+	// SignInLimit and SignInWindow refuse sign-in from a client address
+	// once it has had SignInLimit failed sign-ins within SignInWindow,
+	// until the window ends (AC-68); zero means addrlimit.DefaultLimit and
+	// addrlimit.DefaultWindow.
+	SignInLimit  int
+	SignInWindow time.Duration
+	// TrustedProxies are the proxies in front of the server whose
+	// X-Forwarded-For names the client (see addrlimit.ClientAddr); none,
+	// the default, when the server faces the internet itself.
+	TrustedProxies []netip.Prefix
 }
 
 // NewServer returns the handler for all of Vein: GET /healthz, the JSON API
@@ -90,6 +102,8 @@ type server struct {
 	// channelOf reads the organisation's own LINE channel: line.GetChannel,
 	// which a test may replace to make the read fail.
 	channelOf func(ctx context.Context, tx pgx.Tx) (line.Channel, error)
+	// signInLimit counts failed sign-ins per client address (AC-68).
+	signInLimit *addrlimit.Limiter
 }
 
 // ServeHTTP answers r with the route its method and path match. Each
@@ -117,10 +131,16 @@ func newServer(d Deps, table []route) *server {
 	if d.NewLINE == nil {
 		d.NewLINE = func(id, secret string) line.Provider { return &line.LoginClient{ChannelID: id, ChannelSecret: secret} }
 	}
+	if d.SignInLimit == 0 {
+		d.SignInLimit = addrlimit.DefaultLimit
+	}
+	if d.SignInWindow == 0 {
+		d.SignInWindow = addrlimit.DefaultWindow
+	}
 	d.BaseDomain = strings.ToLower(d.BaseDomain)
 	mux := http.NewServeMux()
 	s := &server{Deps: d, routes: table, mux: mux, prepareSlots: make(chan struct{}, maxPrepares),
-		channelOf: line.GetChannel}
+		channelOf: line.GetChannel, signInLimit: addrlimit.New(d.SignInLimit, d.SignInWindow)}
 	mux.HandleFunc("GET /healthz", healthz(d.Pool))
 	for i := range table {
 		rt := &table[i]
@@ -176,6 +196,10 @@ type route struct {
 	// the route's access refuses is sent to, with 303, instead of a JSON
 	// error.
 	failTo string
+	// limited, for a sign-in route, refuses a client address past the
+	// sign-in limit before the body is read, and lets the handler count a
+	// refused sign-in against it with signInFailed (AC-68).
+	limited bool
 }
 
 // call is one request to a route, inside the transaction db.InOrg scoped to
@@ -191,6 +215,7 @@ type call struct {
 	host      string // the host orgID was found by: lowercase, no trailing dot, with any port
 	now       time.Time
 	principal auth.Principal // zero without a session
+	addr      netip.Addr     // the client's address, on a limited route
 	grants    rbac.Grants    // a permitted route's caller's grants
 	tree      *org.Tree      // loaded by the first loadTree
 	body      any            // the decoded request body, if the route reads one
@@ -227,6 +252,15 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
 		logging.Set(ctx, logging.OrgKey, orgID)
 	}
 	c := &call{ctx: ctx, w: w, r: r, srv: s, route: rt, orgID: orgID, host: host}
+	if rt.limited {
+		// Before the body and the database: a refused address costs
+		// neither, and its answer cannot depend on the staff ID it sent.
+		c.addr = addrlimit.ClientAddr(r, s.TrustedProxies)
+		if until, refused := s.signInLimit.Refused(c.addr, s.Now()); refused {
+			s.fail(ctx, w, r, rt, &auth.LockedError{Until: until})
+			return
+		}
+	}
 	if rt.body != nil {
 		// Read the whole body before taking a database connection, so a
 		// client that sends it slowly holds none.

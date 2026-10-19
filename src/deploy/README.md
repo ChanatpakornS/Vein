@@ -94,6 +94,14 @@ to HTTPS. A name that is not an organisation's address gets no
 certificate, so wildcard DNS cannot make it spend the domain's quota.
 Every HTTPS answer carries `Strict-Transport-Security: max-age=63072000`.
 
+With no proxy in front, the address a request comes from is the client's,
+which the sign-in limit per address counts under (AC-68), so
+`VEIN_TRUSTED_PROXIES` stays unset. A proxy or load balancer put in front
+later must append the client's address to `X-Forwarded-For`, and its own
+addresses go in `VEIN_TRUSTED_PROXIES`; otherwise every sign-in counts
+under the proxy's address, and a hundred mistyped passwords anywhere
+refuse everyone for 15 minutes.
+
 DNS needs one wildcard record, `*.<base domain>`, pointing at the server
 (see Hosting). A new organisation needs no DNS or certificate step:
 `vein-api create-org`, then open its address.

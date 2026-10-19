@@ -66,13 +66,16 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/ChanatpakornS/Vein/src/server/internal/addrlimit"
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
 	"github.com/ChanatpakornS/Vein/src/server/internal/config"
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
@@ -365,10 +368,12 @@ func serveTLS(ctx context.Context, s *tlsSettings, deps httpapi.Deps, listen lis
 // VEIN_BASE_DOMAIN, and Secure session cookies everywhere but on the default
 // base domain, localhost, which development reaches over plain HTTP, and the
 // LINE Login channel from VEIN_LINE_CHANNEL_ID and VEIN_LINE_CHANNEL_SECRET;
-// without both, LINE linking answers that it is unavailable; and the app
-// (see webApp). It returns an error if VEIN_BASE_DOMAIN is not a bare domain
-// (see baseDomain), if only one of the LINE variables is set, naming them
-// and never their values, or if the app's setting is refused.
+// without both, LINE linking answers that it is unavailable; the app (see
+// webApp); and the sign-in limit per client address and the trusted proxies
+// (see signInLimit and trustedProxies). It returns an error if
+// VEIN_BASE_DOMAIN is not a bare domain (see baseDomain), if only one of the
+// LINE variables is set, naming them and never their values, or if the
+// app's, the limit's or the proxies' setting is refused.
 func serverDeps(pool *db.AppPool, getenv func(string) string) (httpapi.Deps, error) {
 	domain, err := baseDomain(getenv)
 	if err != nil {
@@ -391,7 +396,51 @@ func serverDeps(pool *db.AppPool, getenv func(string) string) (httpapi.Deps, err
 	if d.Web, err = webApp(getenv, domain); err != nil {
 		return httpapi.Deps{}, err
 	}
+	if d.SignInLimit, d.SignInWindow, err = signInLimit(getenv); err != nil {
+		return httpapi.Deps{}, err
+	}
+	if d.TrustedProxies, err = trustedProxies(getenv); err != nil {
+		return httpapi.Deps{}, err
+	}
 	return d, nil
+}
+
+// signInLimit returns how many failed sign-ins a client address may make
+// within how long before its sign-ins are refused until that time is over
+// (AC-68): VEIN_SIGNIN_ADDRESS_LIMIT, a whole number of at least 1, and
+// VEIN_SIGNIN_ADDRESS_WINDOW, a Go duration from 1m to 24h, or addrlimit's
+// defaults when unset. It returns an error naming the variable, not its
+// value, for any other value.
+func signInLimit(getenv func(string) string) (int, time.Duration, error) {
+	limit, window := addrlimit.DefaultLimit, addrlimit.DefaultWindow
+	if v := strings.TrimSpace(getenv("VEIN_SIGNIN_ADDRESS_LIMIT")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return 0, 0, errors.New("VEIN_SIGNIN_ADDRESS_LIMIT must be a whole number of failed sign-ins, at least 1, such as 100")
+		}
+		limit = n
+	}
+	if v := strings.TrimSpace(getenv("VEIN_SIGNIN_ADDRESS_WINDOW")); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < time.Minute || d > 24*time.Hour {
+			return 0, 0, errors.New("VEIN_SIGNIN_ADDRESS_WINDOW must be a duration from 1m to 24h, such as 15m")
+		}
+		window = d
+	}
+	return limit, window, nil
+}
+
+// trustedProxies returns the proxies in front of the server whose
+// X-Forwarded-For names the client (see addrlimit.ClientAddr), from
+// VEIN_TRUSTED_PROXIES: IP addresses and CIDR prefixes separated by commas,
+// or none when unset, as when vein-api serves HTTPS itself (src/deploy). It
+// returns an error naming the variable and the position of a bad item.
+func trustedProxies(getenv func(string) string) ([]netip.Prefix, error) {
+	p, err := addrlimit.ParseTrusted(getenv("VEIN_TRUSTED_PROXIES"))
+	if err != nil {
+		return nil, fmt.Errorf("VEIN_TRUSTED_PROXIES: %w", err)
+	}
+	return p, nil
 }
 
 // webApp returns the handler for the app: the static export in VEIN_WEB_DIR,

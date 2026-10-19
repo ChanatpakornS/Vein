@@ -17,3 +17,7 @@ vein:
   # notify:interval: 30s                 # VEIN_NOTIFY_INTERVAL
   # sweep:interval: 1m                   # VEIN_SWEEP_INTERVAL
   # line:push: "off"                     # VEIN_LINE_PUSH: on or off
+  # signin:address_limit: 100            # VEIN_SIGNIN_ADDRESS_LIMIT
+  # signin:address_window: 15m           # VEIN_SIGNIN_ADDRESS_WINDOW
+  # trusted_proxies:                     # VEIN_TRUSTED_PROXIES: only behind a proxy
+  #   - 10.0.0.0/8

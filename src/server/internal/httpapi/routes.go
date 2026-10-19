@@ -7,6 +7,7 @@ import (
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
 	"github.com/ChanatpakornS/Vein/src/server/internal/line"
+	"github.com/ChanatpakornS/Vein/src/server/internal/logging"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
@@ -17,8 +18,9 @@ import (
 // these routes with the same access and permission.
 var routes = []route{
 	{method: http.MethodGet, path: "/api/v1/org", access: public, handle: getOrg},
-	{method: http.MethodPost, path: "/api/v1/session", access: public, body: bodyOf[signInBody], handle: signIn},
-	{method: http.MethodPost, path: "/api/v1/session/code", access: public, body: bodyOf[signInWithCodeBody], handle: signInWithCode},
+	{method: http.MethodPost, path: "/api/v1/session", access: public, body: bodyOf[signInBody], handle: signIn, limited: true},
+	{method: http.MethodPost, path: "/api/v1/session/code", access: public, body: bodyOf[signInWithCodeBody], handle: signInWithCode,
+		limited: true},
 	{method: http.MethodGet, path: "/api/v1/session", access: signedIn, handle: getSession},
 	{method: http.MethodDelete, path: "/api/v1/session", access: signedIn, handle: signOut},
 	{method: http.MethodPut, path: "/api/v1/session/password", access: signedIn, body: bodyOf[setPasswordBody], handle: setPassword},
@@ -222,9 +224,7 @@ func signIn(c *call) (int, any, error) {
 	in := c.body.(*signInBody)
 	s, err := auth.SignIn(c.ctx, c.tx, c.srv.Hasher, in.StaffID, in.Password, c.now)
 	if err != nil {
-		// A refused sign-in counts as a failed attempt; commit the count.
-		c.keepOnError = isSignInRefusal(err)
-		return 0, nil, err
+		return c.signInFailed(err)
 	}
 	return c.signedInAs(s)
 }
@@ -238,8 +238,7 @@ func signInWithCode(c *call) (int, any, error) {
 	in := c.body.(*signInWithCodeBody)
 	s, err := auth.SignInWithCode(c.ctx, c.tx, c.srv.Hasher, in.StaffID, in.Code, c.now)
 	if err != nil {
-		c.keepOnError = isSignInRefusal(err)
-		return 0, nil, err
+		return c.signInFailed(err)
 	}
 	return c.signedInAs(s)
 }
@@ -248,6 +247,22 @@ func signInWithCode(c *call) (int, any, error) {
 // attempt the transaction must keep.
 func isSignInRefusal(err error) bool {
 	return errors.Is(err, auth.ErrInvalidCredentials) || errors.Is(err, auth.ErrLocked)
+}
+
+// signInFailed answers a sign-in that failed with err. A refusal is a
+// failed attempt: the transaction is kept, so the person's count is
+// (AC-09), and the attempt counts against the client's address (AC-68).
+// The attempt that brings the address to the limit is logged, once, with
+// the address and the end of its window, for the operator.
+func (c *call) signInFailed(err error) (int, any, error) {
+	if isSignInRefusal(err) {
+		c.keepOnError = true
+		if until, reached := c.srv.signInLimit.Fail(c.addr, c.now); reached {
+			logging.Warn(c.ctx, "api: too many failed sign-ins from one address; refusing its sign-ins until the window ends",
+				logging.Route(c.route.path), "client_addr", c.addr.String(), "until", until.UTC())
+		}
+	}
+	return 0, nil, err
 }
 
 func getSession(c *call) (int, any, error) {
