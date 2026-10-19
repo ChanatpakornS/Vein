@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 5)
 acs: [AC-73]
 deferred: [AC-73]
 depends_on: [VEIN-148]
-status: feedback
+status: qa
 ---
 
 # VEIN-149 — Page and search the People list
@@ -52,6 +52,16 @@ Commit `4c6245d` VEIN-149 fix: keep the role picker's find box and choice honest
 - Feedback 5: while a new search loads, People keeps the old rows, marks the table `aria-busy`, and hides "Show more" and the no-match text (the Roles picker does the same).
 - Feedback 6: `q` is trimmed; a `q` or cursor staff ID with a NUL byte or invalid UTF-8 is a 400 (`isText`).
 - gofmt, go vet, `go test -race ./...`; web format:check, lint, typecheck, check:api, vitest (1,614) pass.
+
+### Round 3 — 2026-10-19
+
+Commit `ddbb36b` VEIN-149 fix: read on through every page with no active person, and do not take a failed page for an answer. Each new test failed first.
+
+- Stall cause: mocked (and fast real) pages resolve before a render with `isFetchingNextPage` true, so the effect's dependencies never changed after page 2. The effect now keys on the last page's cursor and `isFetching`, fetching while `next` exists and nothing is in flight; an error stops it.
+- `answered` requires `!people.isError`; `nobody` depends on `answered`. A failed page keeps the find box and shows the error.
+- Ride-alongs: a chosen person is cleared only on an answered search; People shows the loading line when a new search loads over an empty list.
+- Tests: "reads on through page after page with no active person until one appears", "a page that fails while reading on is no answer…", "keeps the chosen person while a search fails", "says it is loading while a new search loads over an empty list".
+- Web format:check, lint, typecheck, check:api, vitest (1,624, including `RolesPicker.qa` 6/6) pass. No server change.
 
 ## QA
 
