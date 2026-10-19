@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 7)
 acs: [AC-66]
 deferred: []
 depends_on: [VEIN-137]
-status: qa
+status: done
 ---
 
 # VEIN-138 — Warn about a time zone the server cannot load
@@ -56,6 +56,18 @@ Fixes feedback round 1: `trade.digestDue` keeps `notice.SpendDigestDay`'s row co
 
 ## QA
 
+### Round 2 — 2026-10-19 (qa-tester): PASS
+
+The round 1 failure is fixed: the digest's zone warning comes once a UTC day. With VEIN-137, AC-66 is fully covered (refusal on write and the warnings), 636 tests pass. No tests added: QA's round 1 notifier test and the developer's `TestAC66DigestDueReturnsAZoneErrorOnceASpentDay` prove the fix.
+
+**Suites:** `go vet` and `go test -race -count=1 ./...` exit 0, 28 packages ok.
+
+**Coverage check:** `Summary: pass 1 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0`. Story-wide: pass 4, missing 1 (AC-67, VEIN-139).
+
+**Regressions:** none (AC-63 58, AC-64 53, AC-65 61, M1's bad-zone test pass).
+
+**Optional:** an org with an unloadable zone and no digest subscribers gets only the sweep's warning; someone subscribing mid-day causes one more warning that day; a zone Go loads but PostgreSQL does not know is visited at UTC midnight (only zones stored before 0026).
+
 ### Round 1 — 2026-10-19 (qa-tester): FAIL
 
 **Blocking:**
@@ -70,6 +82,19 @@ Fixes feedback round 1: `trade.digestDue` keeps `notice.SpendDigestDay`'s row co
 **Optional:** the sweep warns on every hourly sweep (nothing promises once a day for it); a zone Go loads but PostgreSQL does not know is visited at UTC midnight (only zones stored before 0026).
 
 ## Feedback
+
+### Round 2 — 2026-10-19
+
+Reviewed: `2b71d6f` (code-improver) and QA round 2 (PASS).
+
+**Blocking:** none from the review. The reviewer traced every branch of `digestDue` and `digestOrgSafe`: the spent day commits on a zone error, a second call the same day commits normally, and a `SpendDigestDay` failure rolls back and is returned.
+
+**Non-blocking (for the story review):**
+1. A person who subscribes after the day was spent causes one more warning that day; the doc comment could say "once per newly spent subscription".
+2. If the commit fails after a zone error, the warning is logged and the next round warns again; the failure is also reported.
+3. `SpendDigestDay` decides zone validity in SQL and `roster.Location` in Go; if they disagree the day is spent against the org's zone, still a valid date.
+
+Result: done in round 2. AC-66 pass (with VEIN-137).
 
 ### Round 1 — 2026-10-19
 
