@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 8)
 acs: [AC-67]
 deferred: []
 depends_on: [VEIN-132, VEIN-133, VEIN-134, VEIN-135, VEIN-136, VEIN-137, VEIN-138]
-status: qa
+status: done
 ---
 
 # VEIN-139 — Clear expired sign-ins every hour and check the story in CI
@@ -44,4 +44,31 @@ The hourly anonymiser round now clears sign-ins 24 hours after they expire (`pdp
 
 ## QA
 
+### Round 1 — 2026-10-19 (qa-tester): PASS
+
+AC-67 proven, and the whole data-safety story passes, so CI's `coverage all` line passes.
+
+**Tests added** (`d6c30e0`): `TestAC67Migration0028Cases` (48 SQL cases from the sql-tester plus replay, re-migrate and forward-only in Go), `TestAC67DueOrgsMergesLapsedAndExpiredOnce`, `TestAC67EachOrganisationIsClearedInItsOwnTransaction`, `TestAC67AnonymiseIntervalZeroTurnsClearingOff`.
+
+**Suites:** `go vet` and `go test -race -count=1 ./...` exit 0, 0 skips; web 1581 of 1581 pass; CI's check-job script (M1 `done`, data safety `all`) exit 0, both `Check: PASS`.
+
+**Coverage check:** `Check: PASS` — `Summary: pass 5 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0`. AC-63 58, AC-64 56, AC-65 61, AC-66 636, AC-67 72 tests pass. M1: pass 62, fail 0.
+
+**Regressions:** none.
+
+**Optional:** Playwright not re-run (no web change); if `LapsedOrgs` fails, that round clears no sign-ins either and recovers next round.
+
 ## Feedback
+
+### Round 1 — 2026-10-19
+
+Reviewed: `53fc75d` (code-improver) and QA round 1 (PASS).
+
+**Blocking from the review:** none. The reviewer traced that each delete runs inside `db.InOrg`, so row-level security keeps it to one organisation; sessions are never extended and every read requires `expires_at > now`, so no live sign-in is deleted; each organisation is cleared in its own transaction and a failure doesn't stop the others; the CI step's `coverage all` line still fails the step when any data-safety AC regresses.
+
+**Non-blocking (for the story review):**
+1. `DueOrgs` returns early if `SignInOrgs` fails, which also skips the anonymise phase that round; both queries hit the same database.
+2. The first round after deploy clears the whole backlog of expired rows in one transaction per organisation; the cost is unmeasured.
+
+Result: done in round 1. AC-67 pass; the data-safety story passes as a whole.
+
