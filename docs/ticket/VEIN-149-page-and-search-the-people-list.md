@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 5)
 acs: [AC-73]
 deferred: [AC-73]
 depends_on: [VEIN-148]
-status: qa
+status: feedback
 ---
 
 # VEIN-149 — Page and search the People list
@@ -55,6 +55,14 @@ Commit `4c6245d` VEIN-149 fix: keep the role picker's find box and choice honest
 
 ## QA
 
+### Round 2 — 2026-10-19
+
+**Verdict: FAIL.** Commit `4d2c5b1` added `RolesPicker.qa.test.tsx` (6 tests) and a round 2 subtest of `TestAC73QAThePeopleListOverTheAPI` (bad text is a 400 for every caller, `q` trimmed). Go suite 10,525 pass; web format, lint, typecheck, check:api pass; vitest 1,618 pass, 2 fail:
+- `AC-73/reads on through a search past pages with none active, then gives the role end to end`: with pages [inactive] → [inactive] → [active], the picker fetches only the second page and then shows "Loading…" forever (requests `[null, "c1"]`).
+- `AC-73/a page that fails while reading on keeps the find box and does not say to import people`: when page 1 has no active person and the next page fails, `answered`/`nobody` treat the error as a complete answer, hide the find box and say "Import people first".
+
+Items 1, 3 (on a first-page error), 4, 5 and 6 are verified fixed. Coverage (`--ticket VEIN-149 --check`): `Summary: pass 0 · partial 0 · untracked 0 · deferred 0 · fail 1 · skipped 0 · missing 0 · not started 0`, Check: FAIL.
+
 ### Round 1 — 2026-10-19
 
 **Verdict: PASS.** Commit `55be2db` added `TestAC73QAPageBoundaries` (11 subtests, people), `TestAC73QAThePeopleListOverTheAPI` (11 subtests, httpapi: a ward manager does not see a sibling ward's people, 400s for bad limits and cursors, `%`, `_` and Thai matched literally, an erased person's old name and staff ID no longer find them), `PeopleSearch.qa.test.tsx` (5) and `RolesFind.qa.test.tsx` (4). 46 AC-73 tests pass. Go suite 10,522 pass, 0 fail, 0 skip; web format, lint, typecheck, check:api pass; vitest 1,608 pass. Playwright not run. The earlier tests edited for the new shape keep every assertion.
@@ -64,6 +72,23 @@ Coverage (`--ticket VEIN-149 --check` with vitest results): `Summary: pass 1 · 
 Notes: the test database orders punctuation in staff IDs by its collation, not bytes (the README calls `vein_test` C); paging is still correct because order and cursor use the same collation.
 
 ## Feedback
+
+### Round 2 — 2026-10-19
+
+Reviewed: `4c6245d` (code-improver) and QA round 2. All six fixes are sound: the read-on effect ends (each fetch advances the cursor), cannot fire twice, stops on error and does nothing after unmount; the render-time clear converges in one render; the find box is labelled and outside the form; trimming precedes validation and `isText` covers what Postgres refuses in `text`.
+
+**Blocking from the review:** none. One low correctness finding was judged non-blocking: the clear of a chosen person also fires on a failed search and while reading on past a page with no active person, so the choice can be dropped early. That fails safe (the user chooses again).
+
+**Non-blocking (for the story review):**
+1. `web/src/features/people/PeopleScreen.tsx:67` when the old list was empty and a new search loads, nothing on screen (or for screen readers) shows a search is running; show the loading line in that case.
+2. `web/src/features/roles/RolesScreen.tsx:217` the picker hides its no-match text while loading but is not marked busy; the ticket's "does the same" overstates it.
+3. `RolesScreen.tsx:218` the picker shows only the pages read so far (usually 50 people) with no hint that more match; add a "narrow your search" hint or "Show more".
+4. `RolesScreen.tsx:233` gate the clear on an answered search (above).
+5. Still open from round 1: items 7–9 (announcing results, search index and Unicode normal form, an erased person's anonymised name, refetching every cached search).
+
+**Blocking from QA (for round 3):**
+- The Roles picker's read-on stalls after one extra page: two pages in a row with no active person leave it on "Loading…" (`RolesScreen.tsx` ~220–226).
+- A failed read-on page counts as an answer: the find box is hidden and "Import people first" shown (`answered`/`nobody` must not treat `isError` as complete).
 
 ### Round 1 — 2026-10-19
 
