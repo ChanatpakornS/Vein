@@ -1,6 +1,70 @@
 # Vein Improvements Plan 5 — Slim Refactor Implementation Plan
 
-> **For agentic workers:** implement this plan through the delivery workflow in `.claude/skills/implement/SKILL.md` (the `implement` skill in Claude Code). Each task below becomes one ticket in `docs/ticket/`, in order, after Plan 4's last ticket; the orchestrator assigns the ids (open question 8 proposes reusing four of the refactor's). Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** implement this plan through the delivery workflow in `.claude/skills/implement/SKILL.md` (the `implement` skill in Claude Code). Each task below becomes one ticket in `docs/ticket/`, in order, after Plan 4's last ticket (VEIN-158). The design gate of 2026-10-18 ([decision](../raw/2026-10-18-improvements-design-gate-decision.md)) answered open question 8: Tasks 1, 2, 3 and 5 reuse VEIN-116, VEIN-126, VEIN-129 and VEIN-131, their files rewritten to this plan and this story; Task 4 is VEIN-159. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+> **Re-check 2026-10-19** (system designer, against `a41e630`: Plans 1
+> to 3 done, VEIN-132 to VEIN-151; Plan 4's VEIN-152 done, VEIN-153
+> nearly, VEIN-154 to VEIN-158 to come, read from Plan 4's file). The
+> design, its decisions D1–D10, the five tasks and the answers the gate
+> gave are unchanged. Task 1 was replayed whole on `a41e630` in a
+> throwaway copy, Task 2's service and every bridge, and Task 3's move on
+> a prototype of Task 2 (Verification). What changed under the plan:
+> 1. **New packages** `internal/addrlimit` (Plan 2) and
+>    `internal/loadtest` (Plan 3) join `notMoved` (27 names at Task 1, 25
+>    once Tasks 3 and 4 move two); the README's Layout table already has
+>    both. `loadtest` builds the HTTP server, so Task 3 changes its two
+>    test files too.
+> 2. **Plan 4's `testdb.Run`.** Every package whose tests use the
+>    database needs `testmain_test.go`; `adapter/postgres` is a new one,
+>    so Task 1 adds its file (without it `postgres_test.go` fails, seen).
+>    Task 1's import `sed` carries the 20 others and `platform/testdb`
+>    along; the README's Test database section (Plan 4) names
+>    `internal/testdb` three times and changes path only.
+> 3. **`platform/db/db.go`** now imports `internal/logging`: the
+>    `core/tenant` import joins that group (the refactor plan's hunk no
+>    longer applies as written).
+> 4. **Trading grew** (Plans 1 and 3): three more port functions
+>    (`People.ByIDs`, `Notices.RosterChanged`, `Notices.SpendDigestDay`:
+>    29, not 26), four more `RuleChecker` methods (`PreloadSchedules`,
+>    `PreloadShifts`, `PreloadPeople`, `Person`), and 33 functions that
+>    take a `pgx.Tx`, not 31 (`Queue` became `QueuePage`; `PendingTakesOf`
+>    and `TradesOf` are new). `export_test.go` now has twelve helpers and
+>    a `Checker` type, and the package has four internal tests of pure
+>    code. Task 2's `bridge.go` is now given whole; Task 4's facade has 37
+>    functions.
+> 5. **The HTTP adapter still runs no SQL of its own**: paging (Plan 3)
+>    added `db.CheckID` calls only. Task 3's edits are re-made: the order
+>    of its rewrites, `settings.go`'s savepoint, two test forms the old
+>    `sed` missed, `loadtest`, and `cmd/vein-api/main.go` as Plan 4's
+>    Task 4 leaves it (`serveAt`'s `now` drives the sweeper).
+> 6. **CI's coverage step** is VEIN-132's `coverage done|all <story> ||
+>    status=1`, which a pin test requires once a story has a done ticket,
+>    and its `-skip` is VEIN-151's exact pattern, which
+>    `TestVEIN151TheLoadStepRunsTheLoadTestsAndKeepsTheirResults` pins.
+>    A skipped `TestAC82` in `go.json` would fail `coverage done` for
+>    Task 1's ticket (it names AC-82), so **Task 1 now adds the CI part**:
+>    `TestAC82` joins `-skip`, the baseline step runs after Playwright,
+>    and the story's `coverage done` line reads its JSON, all pinned by
+>    `TestAC82CIComparesEveryRunWithTheBaseline`; VEIN-151's pin learns
+>    the new `-skip`. **Task 5** switches the line to `coverage all` with
+>    the pin `TestTheCheckJobChecksTheWholeSlimRefactorStory`. The
+>    baseline step uses `if …; then status=0; else status=$?; fi`: VEIN-069
+>    allows one `|| status=$?` in the job.
+> 7. **The load test's results** (`load.json`, VEIN-151) are a fifth
+>    result file: the baseline and every comparison read it.
+> 8. **Step 5 of Task 1 is done**: the twelve tickets are `dropped` and
+>    the refactor plan has its status table (2026-10-18), so
+>    `TestAC83TheTicketsNotKeptAreDropped` passes from the start.
+> 9. **Files Plan 4 and this plan both change**: `.github/workflows/ci.yml`
+>    (Plan 4 Tasks 3 and 7; here Tasks 1 and 5), `src/server/README.md`
+>    (Plan 4 Tasks 1–3, Test database; here Tasks 1, 3, 4, Layout and
+>    paths), `src/deploy/README.md` (Plan 4 Task 3; here Task 5),
+>    `cmd/vein-api/main.go` and `main_test.go` (Plan 4 Tasks 2 and 4;
+>    here Tasks 1 and 3), every `testmain_test.go` and the journey files
+>    of Plan 4 Tasks 5–7 (here Task 1's import `sed` only), and
+>    `internal/testdb` (Plan 4 Tasks 1–2; moved here by Task 1). Plan 4
+>    finishes first; nothing here edits a hunk Plan 4 writes except
+>    `serveAt`'s sweeper line (Task 3).
 
 **Story:** [`docs/stories/2026-10-18-slim-refactor.md`](../stories/2026-10-18-slim-refactor.md),
 AC-79 to AC-83. **Roadmap:** [`2026-10-18-improvements-roadmap.md`](2026-10-18-improvements-roadmap.md), row 5.
@@ -20,7 +84,7 @@ layers, and nothing else moved. After this plan:
 - `internal/architecture` fails, naming the importing package and the
   import, when core imports pgx, `net/http`, `database/sql`, excelize, an
   adapter, platform or the wiring, or production code outside
-  `cmd/vein-api` imports the wiring; the 23 packages not moved are listed
+  `cmd/vein-api` imports the wiring; the 25 packages not moved are listed
   by name (AC-79);
 - trading is `core/trade` (models, state machine, rules and one `Service`
   over ports, no SQL) and `adapter/postgres/trade` (all of its SQL, and the
@@ -30,8 +94,9 @@ layers, and nothing else moved. After this plan:
   calls trading's service in it, and runs no SQL of its own, which a typed
   check and a counting test prove (AC-81);
 - a committed baseline of every test result before Task 1 is compared in
-  CI with every run: each test that passed still passes, and the tests
-  that name an M1 AC have exactly their baseline results (AC-82);
+  CI with every run from Task 1 on: each test that passed still passes,
+  and the tests that name an M1 AC have exactly their baseline results
+  (AC-82);
 - the refactor's twelve tickets not kept are `dropped` with their reason,
   the refactor plan carries a status table, and `src/server/README.md`'s
   Layout table is checked against the module (AC-83);
@@ -46,18 +111,19 @@ layers, and nothing else moved. After this plan:
 - **Core may import the packages not moved, for their types and pure
   functions.** `core/trade` keeps `roster.Shift`, `org.Tree`,
   `rules.Report`, `rbac.Holder`, `audit.Event` and the pure
-  `roster.MonthAt`, `rules.Resolve`, `eligibility.Check`, `names.Trim`, as
-  the story allows. Those packages import pgx, so **`core/trade`'s build
+  `roster.MonthAt`, `roster.Location`, `roster.Times`, `roster.CheckRange`,
+  `rules.Resolve`, `names.Trim`, as the story allows. Those packages import pgx, so **`core/trade`'s build
   still links pgx transitively**; the guard checks direct imports, and
   AC-79 asks no more. Removing the transitive link would need the moves of
   VEIN-117 to VEIN-125, which this story drops. What keeps the core free of
   SQL is the AC-80 typed check: no call in `core/trade` may use a function
   of pgx or `database/sql`, or one whose signature takes or returns a type
   of pgx, `database/sql` or platform.
-- **Trading reaches the packages not moved through nine ports** (26
+- **Trading reaches the packages not moved through nine ports** (29
   functions): `Orgs` (4), `Rosters` (8), `Rules` (3, its `NewChecker`
-  returning a `RuleChecker` interface over `*rules.Checker`), `People` (2),
-  `Roles` (2), `Notices` (4), `ShiftTypes`, `Tracks`, `Auditor` (1 each);
+  returning a `RuleChecker` interface over `*rules.Checker`, ten methods),
+  `People` (3), `Roles` (2), `Notices` (6), `ShiftTypes`, `Tracks`,
+  `Auditor` (1 each);
   plus its own `Store`, a `Directory` (`DueOrgs`) and the `UoW` (the
   sweep). Each bridge is one line: the package's function on
   `postgres.PGX(tx)`.
@@ -75,7 +141,7 @@ layers, and nothing else moved. After this plan:
   The tenancy rules of `src/server/README.md` do not change.
 - **Tests keep their names and their packages' directories.** Trading's
   tests stay beside `core/trade` as external tests and reach PostgreSQL
-  through `adapter/postgres/trade/tradetest`, a facade with the 35 old
+  through `adapter/postgres/trade/tradetest`, a facade with the 37 old
   signatures; `export_test.go`'s helpers become test-only methods on
   `*Service` (Go compiles the core's test variant into the facade's
   graph, checked in a scratch module).
@@ -111,26 +177,39 @@ copy lacked `.github/` and `.gitignore`, which `vein068`/`vein069` read;
 with them, they pass. The Vitest journey `AC09Journey.qa.test.tsx` timed
 out once at 5 s on a machine at load 14; alone it passes.
 
+**Re-check, 2026-10-19, on `a41e630`** (Go 1.25.14; throwaway copies
+under the scratch directory, deleted after; PostgreSQL 17 on
+127.0.0.1:55432 until the machine restarted, then a throwaway
+PostgreSQL 16 cluster on the same port for the last runs; Go suite
+without `-race`, with CI's `-skip`):
+
+| What | Result |
+|---|---|
+| Task 1 whole as now written (Steps 1–6, the new `notMoved`, `testmain_test.go`, the `db.go` import) | builds, vets, `gofmt` clean; suite 10,488 → 10,521 tests, none failing; `TestAC82` passes against a baseline recorded from the base run; migrations hash-identical |
+| Task 1's CI hunk and pins | `TestAC82CIComparesEveryRunWithTheBaseline`, VEIN-069's, VEIN-132's, VEIN-144's and VEIN-151's pins pass on the edited `ci.yml` (with `|| status=$?` in the new step VEIN-069 failed: hence `if …; then …`); the YAML parses |
+| Task 2: `service.go`, the whole `bridge.go`, `PostVacancy` and its helpers as methods, the in-memory test | builds and vets; all 29 bridges answer their ports; the in-memory test and every vacancy test pass |
+| Task 3 on that prototype (handlers call `App.Trade.PostVacancy`; the other trade calls still the old functions on `c.pg`, as Task 2 is not done), with `App` in `Deps`, `c.tx`/`c.pg`, `line.ReadChannel`, `Directory`, `loadtest`, `main.go` (the sweeper on the old pool function) | builds and vets; `TestAC79…`, `TestAC81…` (all three checks and the counting test) pass; the full suite on PostgreSQL 16 against a base run on the same server: `TestAC82` passes but for the release archive test, which failed on a `node_modules` symlink the copy had for the web checks and passes without it; `pnpm check:api` and `format:check` pass after Step 4 |
+| AC-80 typed rule | refuses and allows as written; finds 363 uses in today's `internal/trade` |
+| The hex fold | the old `[0-9a-fA-F]{8,}` folded `TestAC13ABadHeader…`'s `AC13ABad` to `<hex>`, losing its AC id; the new fold keeps it (10,485 → 10,488 distinct names on the same run) |
+| Task 4, Task 2's other 32 functions and the sweep | **unverified** (recipe unchanged) |
+| Vitest and Playwright on the moved contract, CI on GitHub Actions | **unverified** in the re-check |
+
 ## Re-check before Task 1
 
-Plans 1 to 4 land first and add code this plan names. Before Task 1, on
-the branch as they leave it:
-- **New packages** (Plan 2 adds `internal/addrlimit`; check the others):
-  add each to `notMoved` and to the README's Layout table, or the guard and
-  AC-83 fail on it.
-- **New trade functions or signatures** (Plans 1 to 4 touch
-  `internal/trade`): each exported function that takes a `pgx.Tx` or a
-  pool joins Task 2's recipe and Task 4's facade list; each new call into
-  a package not moved becomes a port method, its bridge and an assertion.
-- **New SQL in `internal/httpapi`** (paging, Plan 3): a handler that
-  queries itself moves the query into the package it reads, or Task 3's
-  typed check fails; new `c.tx` call sites follow Task 3's rule.
-- **`internal/testdb` changes** (Plan 4's template databases): Task 1's
-  move takes them along; check the paths they read.
-- **CI's AC coverage step**: Task 5 follows the multi-story form Plans 1
-  to 4 leave; `TestAC82` joins the main step's `-skip`.
-- Record the baseline (Task 1, Step 1) only after all of this, on the
-  commit Task 1 branches from.
+Done on 2026-10-19 against `a41e630` (the note at the top): new packages
+(`internal/addrlimit`, `internal/loadtest`) are in `notMoved`; trading's
+new functions and calls are in Tasks 2 and 4; the HTTP adapter has no new
+SQL; Plan 4's `testdb` is moved whole and `adapter/postgres` gets its
+`testmain_test.go`; CI's coverage step is the per-story form, and Task 1
+adds this story's line. Plan 4's Tasks 3 to 7 land before Task 1 and
+touch no name this plan uses but `serveAt` (Task 3). Before Task 1, on the
+commit it branches from (Plan 4 done):
+- `go list ./...` names no package beyond the 27 of `notMoved` and the
+  two `internal/db`, `internal/testdb`; any other joins `notMoved` and
+  the Layout table;
+- every package whose tests import `internal/testdb` has a
+  `testmain_test.go` calling `testdb.Run` (Plan 4 leaves 21);
+- then record the baseline (Task 1, Step 1).
 
 ## Decisions
 
@@ -171,11 +250,14 @@ the branch as they leave it:
   production code. Open question 2.
 - **D8 — AC-82's baseline is a committed file**,
   `internal/architecture/testdata/baseline.txt`: every test of one full
-  run on the commit before Task 1 (`go test -json` of the main step and of
-  `install.sh`'s step, Vitest's and Playwright's JSON reports), one line
-  per test and result. A test is keyed by kind and name, not package (as
-  `ac_coverage.py` counts); runs of 8 or more hex digits in a name are
-  folded. About 10,300 lines, 1 MB (140 KB gzipped). Open question 7.
+  run on the commit before Task 1 (`go test -json` of the main step, of
+  `install.sh`'s step and of the load step, Vitest's and Playwright's
+  JSON reports: five files), one line per test and result. A test is
+  keyed by kind and name, not package (as `ac_coverage.py` counts); a run
+  of 8 or more hex digits that no letter or digit touches is folded, so
+  random slugs fold and `TestAC13ABadHeader…` keeps its AC id (re-check:
+  the bare `[0-9a-fA-F]{8,}` folded `AC13ABad` away). About 10,500 Go
+  lines, 1 MB. Open question 7 (answered: standing, plain text).
 - **D9 — AC-83 is checked, not just done.** `TestAC83…` holds the README's
   Layout table to `go list` (every package named; every path in the first
   column exists) and the refactor's tickets to the decision: each not kept
@@ -186,6 +268,14 @@ the branch as they leave it:
   sweeper from `App.Trade` (Task 3) and keeps `wiring.New(pool)` as its one
   graph. The notifier and anonymiser keep their pool entry points: they are
   not moved.
+- **D11 — CI runs the AC-82 comparison from Task 1** (re-check). Task
+  1's ticket names AC-82, and CI's `coverage done` line fails a ticket
+  whose AC has a skipped test, which `TestAC82` is in the main Go step
+  without the run's results. So Task 1 adds `TestAC82TheBaselineTestsStillPass`
+  to the Go step's exact `-skip`, a step of its own after Playwright that
+  runs it on the five files, and the story's coverage line reading its
+  JSON. Tasks 2 to 4 are then compared with the baseline on every push,
+  not only by hand.
 
 ## What the kept tickets need from the dropped ones
 
@@ -204,17 +294,19 @@ the branch as they leave it:
 
 | # | Task | ACs | Deferred | Depends on | Ticket |
 |---|---|---|---|---|---|
-| 1 | Add the platform layer, the unit of work and the layer guard | AC-79, AC-83, AC-82 (part) | AC-82 → Task 5 (in CI) | — | continues VEIN-116 |
-| 2 | Put trading behind its ports | AC-80 (part) | AC-80 → Task 4 (the split) | 1 | continues VEIN-126 |
-| 3 | Move the HTTP adapter onto the services | AC-81 | — | 2 | continues VEIN-129 (and VEIN-130's needed part) |
-| 4 | Split trading into core and its PostgreSQL adapter | AC-80 | — | 3 | new |
-| 5 | Update the docs and check the story in CI | AC-82 | — | 4 | continues VEIN-131 |
+| 1 | Add the platform layer, the unit of work and the layer guard | AC-79, AC-83, AC-82 (part) | AC-82 → Task 5 (the story-end comparison) | Plan 4 done | VEIN-116 (reused) |
+| 2 | Put trading behind its ports | AC-80 (part) | AC-80 → Task 4 (the split) | 1 | VEIN-126 (reused) |
+| 3 | Move the HTTP adapter onto the services | AC-81 | — | 2 | VEIN-129 (reused; and VEIN-130's needed part) |
+| 4 | Split trading into core and its PostgreSQL adapter | AC-80 | — | 3 | VEIN-159 |
+| 5 | Update the docs and check the story in CI | AC-82 | — | 4 | VEIN-131 (reused) |
 
 ## File structure
 
 ```
 src/server/
   cmd/vein-api/                  composition root (Task 3: App, TLS policy, sweeper)
+    slim_story_line_test.go      CI's baseline step and this story's line (Tasks 1, 5)
+    hospital_story_line_test.go  VEIN-151's pin learns the new -skip (Task 1)
   core/
     tenant/  tenant.go ids.go    Tx, UnitOfWork, ErrNotFound, CheckID (Task 1)
     tenant/tenanttest/           a Tx and UnitOfWork with no database (Task 1)
@@ -223,6 +315,7 @@ src/server/
   adapter/
     httpapi/                     the JSON API, moved from internal/httpapi (Task 3)
     postgres/postgres.go         UnitOfWork, PGX (Task 1)
+    postgres/testmain_test.go    its tests through testdb.Run (Task 1)
     postgres/directory.go        Directory over org.IDBySlug (Task 3)
     postgres/trade/              trading's SQL, its bridges, New, RemindDue, DigestDue (Task 4)
     postgres/trade/tradetest/    the facade tests call (Task 4)
@@ -234,39 +327,49 @@ src/server/
     architecture/                the checks of AC-79 to AC-83 and testdata/baseline.txt (Tasks 1, 3, 4)
     line/channel.go              + ReadChannel (Task 3)
     trade/                       service.go, bridge.go (Task 2); gone in Task 4
-    …                            the 23 packages not moved, as they are
+    loadtest/                    builds the server with App (Task 3)
+    …                            the 25 packages not moved, as they are
 ```
 
 ## Proof of no change
 
-Every task ends with the same three checks, in `src/server` unless said:
+Every task ends with the same checks, in `src/server` unless said, with
+CI's `-skip` (Task 1 adds `TestAC82TheBaselineTestsStillPass` to it):
 
 ```sh
 gofmt -l . ; go vet ./...
-go test -race -count=1 -json ./... -skip '^TestAC60InstallSh' > /tmp/go.json
-VEIN_TEST_RESULTS=/tmp/go.json:$B/test-results/install-sh.json:$B/src/web/test-results/vitest.json:$B/src/web/test-results/playwright.json \
+go test -race -count=1 -json ./... \
+  -skip '^(TestAC60InstallSh.*|TestAC75LoadAtHospitalScale|TestAC75TheTimedReadsAnswerHospitalScaleData|TestAC82TheBaselineTestsStillPass)$' > /tmp/go.json
+VEIN_LOAD_TEST=1 go test -count=1 -v -run '^(TestAC75LoadAtHospitalScale|TestAC75TheTimedReadsAnswerHospitalScaleData)$' \
+  ./internal/loadtest/ 2>&1 | go tool test2json -p github.com/ChanatpakornS/Vein/src/server/internal/loadtest > /tmp/load.json
+VEIN_TEST_RESULTS=/tmp/go.json:$B/test-results/install-sh.json:/tmp/load.json:$B/src/web/test-results/vitest.json:$B/src/web/test-results/playwright.json \
   go test -count=1 -run '^TestAC82' ./internal/architecture/
 ```
 
 `$B` holds the result files the baseline was recorded from (Task 1, Step
-1). A task that touches `src/web` (Task 3) runs `pnpm test:json` and
-`pnpm test:e2e` again and passes its own reports instead. Expected: the
-suite passes; `TestAC82` passes both subtests. Before the story gate, the
-M1 table: `python3 .claude/scripts/ac_coverage.py --story
-docs/stories/2026-10-03-vein-m1-design.md --results …` (the four files)
+1); `install.sh`'s tests need root, so the baseline's own file stands in
+locally, and CI runs them. A task that touches `src/web` (Task 3) runs
+`pnpm test:json` and `pnpm test:e2e` again and passes its own reports
+instead. Expected: the suite passes; `TestAC82` passes both subtests; CI's
+baseline step passes on the task's push (from Task 1). Before the story
+gate, the M1 table: `python3 .claude/scripts/ac_coverage.py --story
+docs/stories/2026-10-03-vein-m1-design.md --results …` (the five files)
 has the same `| AC-` rows as on the baseline's files.
 
 ## Task 1: Add the platform layer, the unit of work and the layer guard
 
 **Goal:** the refactor plan's Task 3 (platform, `core/tenant`, unit of
 work, `core/app`, `internal/wiring`) with this story's guard in place of
-its `legacy` list, the AC-82 baseline and the AC-83 checks. No business
-code moves.
+its `legacy` list, the AC-82 baseline, its CI step (D11), this story's
+coverage line and the AC-83 checks. No business code moves.
 
-**ACs:** AC-79, AC-83; AC-82 in part (the baseline and its test; CI runs it
-from Task 5). **Risk:** `InOrg` now passes a wrapper; `db.Tx.Begin` must
+**ACs:** AC-79, AC-83; AC-82 in part (the baseline, its test and its CI
+step; the story-end comparison and the whole-story check are Task 5's).
+**Risk:** `InOrg` now passes a wrapper; `db.Tx.Begin` must
 keep savepoints scoped (tested); the migrations change directory and must
-keep their bytes (hash-checked). **Verified** whole (see Verification).
+keep their bytes (hash-checked); a package whose tests use the database
+without `testdb.Run` fails (Plan 4). **Verified** whole on `a41e630` (see
+Verification); the CI step **unverified** on GitHub Actions.
 
 - [ ] **Step 1: Record the baseline.** Write
 `internal/architecture/baseline_test.go` (below), then take the result
@@ -274,13 +377,14 @@ files of one full run on the commit this task branches from: the
 `test-results` artifact of its green CI run
 (`gh run download <run-id> -n test-results -D "$B"`, which holds
 `test-results/go.json`, `test-results/install-sh.json`,
-`src/web/test-results/vitest.json` and `src/web/test-results/playwright.json`;
-**unverified**), or, without one, the same four from a local run as CI's
-steps make them. Then, in `src/server`:
+`test-results/load.json`, `src/web/test-results/vitest.json` and
+`src/web/test-results/playwright.json`; **unverified**), or, without one,
+the same five from a local run as CI's steps make them. Then, in
+`src/server`:
 
 ```sh
 mkdir -p internal/architecture/testdata
-VEIN_TEST_RESULTS="$B/test-results/go.json:$B/test-results/install-sh.json:$B/src/web/test-results/vitest.json:$B/src/web/test-results/playwright.json" \
+VEIN_TEST_RESULTS="$B/test-results/go.json:$B/test-results/install-sh.json:$B/test-results/load.json:$B/src/web/test-results/vitest.json:$B/src/web/test-results/playwright.json" \
   go test -count=1 -run '^TestAC82' ./internal/architecture/ -record-baseline -v   # "wrote N tests"
 ```
 
@@ -317,8 +421,10 @@ var recordBaseline = flag.Bool("record-baseline", false, "write testdata/baselin
 const baselineFile = "testdata/baseline.txt"
 
 // hex folds the random IDs and slugs some subtest names carry, so that two
-// runs name the same test alike.
-var hex = regexp.MustCompile(`[0-9a-fA-F]{8,}`)
+// runs name the same test alike: a run of 8 or more hex digits that no
+// letter or digit touches, so that a name such as TestAC13ABadHeader keeps
+// its AC id.
+var hex = regexp.MustCompile(`(^|[^0-9A-Za-z])[0-9a-fA-F]{8,}([^0-9A-Za-z]|$)`)
 
 // m1AC matches an AC id of the M1 story (AC-01 to AC-62) in a test name, as
 // .claude/scripts/ac_coverage.py reads one.
@@ -499,7 +605,17 @@ func cmpOr(a, b string) string {
 	return b
 }
 
-func fold(name string) string { return hex.ReplaceAllString(name, "<hex>") }
+// fold replaces each hex run of name with <hex>, until none is left: a match
+// takes the character after its run, which may start the next run.
+func fold(name string) string {
+	for {
+		folded := hex.ReplaceAllString(name, "${1}<hex>${2}")
+		if folded == name {
+			return name
+		}
+		name = folded
+	}
+}
 
 // webPath is a test file's path from src/web, the same on every machine:
 // Vitest reports absolute paths, Playwright paths from its test directory.
@@ -557,10 +673,31 @@ func writeBaseline(t *testing.T, now map[testKey]tally) {
 (below; it replaces the refactor plan's A5 file and its `legacy` list),
 `internal/architecture/docs_test.go` (below), and the refactor plan's
 Task 3 Step 2 files `platform/db/tx_test.go` and
-`adapter/postgres/postgres_test.go`, unchanged. Expected before Step 3:
-`platform/db`, `adapter/postgres` and `core/tenant` do not compile;
-`TestAC79TheLayersHold` names `internal/db` and `internal/testdb`;
-`TestAC83…` fail on the README and the missing status table.
+`adapter/postgres/postgres_test.go`, unchanged, and
+`adapter/postgres/testmain_test.go` (Plan 4's form; without it
+`testdb.New` fails both of `postgres_test.go`'s database tests):
+
+```go
+package postgres_test
+
+import (
+	"os"
+	"testing"
+
+	"github.com/ChanatpakornS/Vein/src/server/platform/testdb"
+)
+
+// The tests run in a database of their own, which testdb drops when they end.
+func TestMain(m *testing.M) { os.Exit(testdb.Run(m)) }
+```
+
+Expected before Step 3: `platform/db`, `adapter/postgres` and
+`core/tenant` do not compile; `TestAC79TheLayersHold` names `internal/db`
+and `internal/testdb`; `TestAC83TheLayoutTableIsTheLayout` names the
+packages the table misses (`internal/architecture`, `internal/datefmt`,
+`internal/logging`, `internal/rules`, `internal/trade`);
+`TestAC83TheTicketsNotKeptAreDropped` already passes (Step 5 was done
+at the design gate).
 
 ```go
 // Package architecture_test holds src/server to its layers (AC-79; the plan
@@ -599,13 +736,13 @@ const module = "github.com/ChanatpakornS/Vein/src/server"
 // that is in no layer and not listed here fails, and so does a name listed
 // here that is no package.
 var notMoved = []string{
-	"internal/audit", "internal/auth", "internal/config", "internal/datefmt",
-	"internal/eligibility", "internal/httpapi", "internal/line", "internal/line/linetest",
-	"internal/logging", "internal/names", "internal/notice", "internal/notify",
-	"internal/org", "internal/pdpa", "internal/people", "internal/rbac",
-	"internal/roster", "internal/rosterexport", "internal/rosterimport", "internal/rules",
-	"internal/sheet", "internal/shifttype", "internal/staffimport", "internal/track",
-	"internal/trade",
+	"internal/addrlimit", "internal/audit", "internal/auth", "internal/config",
+	"internal/datefmt", "internal/eligibility", "internal/httpapi", "internal/line",
+	"internal/line/linetest", "internal/loadtest", "internal/logging", "internal/names",
+	"internal/notice", "internal/notify", "internal/org", "internal/pdpa",
+	"internal/people", "internal/rbac", "internal/roster", "internal/rosterexport",
+	"internal/rosterimport", "internal/rules", "internal/sheet", "internal/shifttype",
+	"internal/staffimport", "internal/track", "internal/trade",
 }
 
 // goFile is what the rules look at: a package's production files, or its
@@ -1067,13 +1204,20 @@ Task 3 Step 4, unchanged — `core/tenant/tenant.go`, `core/tenant/ids.go`,
 `platform/db/tx.go`, the `platform/db/db.go` edits (`ErrNotFound` is
 `tenant.ErrNotFound`; `InOrg` passes `&Tx{Tx: tx, orgID: orgID}`),
 `adapter/postgres/postgres.go`, `core/app/app.go` (`Services{UoW}`) and
-`internal/wiring/wiring.go` (`New(pool)` with the `UoW`).
+`internal/wiring/wiring.go` (`New(pool)` with the `UoW`). One change to
+the `db.go` diff (re-check): `db.go` now imports `internal/logging`, so
+`core/tenant`'s import goes into that group, before it:
 
-- [ ] **Step 5: Mark the refactor's tickets and plan.** Applied by the
-orchestrator when this plan is approved (AC-83 says "when the story's plan
-is approved"), before this ticket starts: the twelve tickets of "Tickets to
-drop" get `status: dropped`, and the refactor plan gets the status note of
-"The refactor plan's status note" below, before its `## Decisions`. The
+```go
+	"github.com/ChanatpakornS/Vein/src/server/core/tenant"
+	"github.com/ChanatpakornS/Vein/src/server/internal/logging"
+```
+
+- [x] **Step 5: Mark the refactor's tickets and plan.** Done by the
+orchestrator at the design gate on 2026-10-18 (AC-83 says "when the
+story's plan is approved"): the twelve tickets of "Tickets to drop" are
+`status: dropped`, and the refactor plan has the status note of "The
+refactor plan's status note" below, before its `## Decisions`. The
 developer only checks they are there.
 
 - [ ] **Step 6: Write the Layout table.** In `src/server/README.md`, replace
@@ -1086,13 +1230,133 @@ services once and injects them), `core/tenant` (with `tenanttest`),
 `internal/architecture` ("Tests only: the layer guard (AC-79), the baseline
 of passing tests (AC-82) and this table's check (AC-83)"), and the four
 today's table misses: `internal/trade`, `internal/rules`, `internal/datefmt`,
-`internal/logging`. Keep `compose.yaml`, `dev/initdb`. In the tenancy and
-API rules, change paths only (`internal/db` → `platform/db`,
-`internal/testdb` → `platform/testdb`).
+`internal/logging`. Keep `compose.yaml`, `dev/initdb`, and the rows of
+`internal/addrlimit` and `internal/loadtest`. In the Test database section
+(Plan 4's, which names `internal/testdb` three times), the tenancy rules,
+the migration notes and the API rules, change paths only (`internal/db` →
+`platform/db`, `internal/testdb` → `platform/testdb`); the strings
+`TestAC76CIAndTheREADMEDescribeTheSameTestDatabases` reads hold no path.
 
-- [ ] **Step 7: Check** as "Proof of no change". Expected new tests only:
+- [ ] **Step 7: Check this story in CI (D11).** In `.github/workflows/ci.yml`:
+the Go tests step's comment and `-skip`, a new step after "Playwright on
+the build", and in the AC coverage step the baseline's results for this
+story and its line (verified: the pin tests below, VEIN-069's, VEIN-132's
+and VEIN-151's pass on it; **unverified** on GitHub Actions). The step
+keeps the status with `if …; then status=0; else status=$?; fi`, as the
+install.sh step does: `TestVEIN069QATheCheckJobRunsEveryContributorCheck`
+allows one `|| status=$?` in the job.
+
+```diff
+-          # install.sh's tests need root, and the load test a runner of its
+-          # own: the next steps run them, so they are left out here rather
+-          # than recorded as skipped.
+-          go test -race -count=1 -json ./... -skip '^(TestAC60InstallSh.*|TestAC75LoadAtHospitalScale|TestAC75TheTimedReadsAnswerHospitalScaleData)$' > ../../test-results/go.json || status=$?
++          # install.sh's tests need root, the load test a runner of its
++          # own, and the baseline's comparison every suite's results: later
++          # steps run them, so they are left out here rather than recorded
++          # as skipped.
++          go test -race -count=1 -json ./... -skip '^(TestAC60InstallSh.*|TestAC75LoadAtHospitalScale|TestAC75TheTimedReadsAnswerHospitalScaleData|TestAC82TheBaselineTestsStillPass)$' > ../../test-results/go.json || status=$?
+@@ after "Playwright on the build"
+           pnpm test:e2e
++      - name: The baseline's tests still pass (AC-82)
++        # Every test that passed on the run before the slim refactor's
++        # first ticket still passes, and each test naming an M1 AC has its
++        # baseline results (src/server/internal/architecture/testdata/
++        # baseline.txt), read from this run's five result files. The Go
++        # tests step leaves the comparison out; its JSON is for the AC
++        # coverage step.
++        if: ${{ !cancelled() }}
++        working-directory: src/server
++        run: |
++          r=$GITHUB_WORKSPACE/test-results w=$GITHUB_WORKSPACE/src/web/test-results
++          results="$r/go.json:$r/install-sh.json:$r/load.json:$w/vitest.json:$w/playwright.json"
++          if VEIN_TEST_RESULTS="$results" go test -count=1 -json -run '^TestAC82TheBaselineTestsStillPass$' \
++            ./internal/architecture/ > "$r/baseline.json"; then status=0; else status=$?; fi
++          jq -r 'select(.Action == "output") | .Output' "$r/baseline.json"
++          exit "$status"
+@@ in coverage(), after the load test's results
+               set -- "$@" --results "$PWD/test-results/load.json"
+             fi
++            # The baseline's comparison only the slim-refactor story reads
++            # (AC-82).
++            if [ "$story" = docs/stories/2026-10-18-slim-refactor.md ]; then
++              set -- "$@" --results "$PWD/test-results/baseline.json"
++            fi
+@@ the story lines
+           coverage done docs/stories/2026-10-18-test-suite-upkeep.md || status=1
++          coverage done docs/stories/2026-10-18-slim-refactor.md || status=1
+```
+
+(After Plan 4's Task 7 the upkeep line reads `coverage all`; the new
+line goes after it either way.) `cmd/vein-api/hospital_story_line_test.go`,
+VEIN-151's pin of the exact `-skip`, learns the new name:
+
+```diff
+-	if !strings.Contains(vein151Step(t, "Go tests"), `-skip '^(TestAC60InstallSh.*|`+loadTests+`)$'`) {
+-		t.Error("VEIN-151/the Go tests step does not skip exactly install.sh's tests and the two load tests")
++	if !strings.Contains(vein151Step(t, "Go tests"), `-skip '^(TestAC60InstallSh.*|`+loadTests+`|TestAC82TheBaselineTestsStillPass)$'`) {
++		t.Error("VEIN-151/the Go tests step does not skip exactly install.sh's tests, the two load tests and the baseline's comparison")
+```
+
+and `cmd/vein-api/slim_story_line_test.go` pins the rest (verified):
+
+```go
+package main
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// slimStory is the slim refactor's story, as CI's AC coverage step names it.
+const slimStory = "docs/stories/2026-10-18-slim-refactor.md"
+
+// AC-82: CI compares every run with the baseline taken before the slim
+// refactor's first ticket. The Go tests step leaves the comparison out,
+// since it skips without the run's results; a step of its own, after
+// Playwright and before the AC coverage step, runs it on the run's five
+// result files and keeps its JSON; and the slim-refactor story's one
+// coverage line reads that JSON.
+func TestAC82CIComparesEveryRunWithTheBaseline(t *testing.T) {
+	const name = "The baseline's tests still pass (AC-82)"
+	if skip := vein151SkipPattern(t); !skip.MatchString("TestAC82TheBaselineTestsStillPass") {
+		t.Errorf("AC-82/the Go tests step's -skip %q does not leave out TestAC82TheBaselineTestsStillPass", skip)
+	}
+	step := vein151Step(t, name)
+	for _, want := range []string{
+		`if: ${{ !cancelled() }}`,
+		`working-directory: src/server`,
+		`results="$r/go.json:$r/install-sh.json:$r/load.json:$w/vitest.json:$w/playwright.json"`,
+		`if VEIN_TEST_RESULTS="$results" go test -count=1 -json -run '^TestAC82TheBaselineTestsStillPass$' \`,
+		`./internal/architecture/ > "$r/baseline.json"; then status=0; else status=$?; fi`,
+		`exit "$status"`,
+	} {
+		if !strings.Contains(step, want) {
+			t.Errorf("AC-82/the baseline step lacks %s", want)
+		}
+	}
+	job := ciJob(t, readCIWorkflow(t), "check")
+	at := func(step string) int { return strings.Index(job, "\n      - name: "+step+"\n") }
+	if pw, b, cov := at("Playwright on the build"), at(name), at("AC coverage"); pw < 0 || b < pw || cov < b {
+		t.Error("AC-82/the baseline step does not run after Playwright and before the AC coverage step")
+	}
+	if !strings.Contains(coverageStepScript(t), `--results "$PWD/test-results/baseline.json"`) {
+		t.Error("AC-82/the AC coverage step does not read the baseline step's results")
+	}
+	story := regexp.QuoteMeta(slimStory)
+	if n := len(regexp.MustCompile(`(?m)^\s*coverage (?:done|all) `+story+` \|\| status=1$`).FindAllString(job, -1)); n != 1 {
+		t.Errorf("AC-82/%d coverage lines for the slim-refactor story, want 1", n)
+	}
+}
+```
+
+- [ ] **Step 8: Check** as "Proof of no change", and
+`go test -count=1 -run 'VEIN069|VEIN132|VEIN151|AC82CI|AC76' ./cmd/vein-api/`.
+Expected new tests only:
 `TestAC79TheLayersHold`, `TestAC79TheLayerRulesRefuse` (24 subtests),
-`TestAC82TheBaselineTestsStillPass` (skipped without `VEIN_TEST_RESULTS`),
+`TestAC82TheBaselineTestsStillPass` (in CI's step of its own; skipped
+locally without `VEIN_TEST_RESULTS`), `TestAC82CIComparesEveryRunWithTheBaseline`,
 the two `TestAC83…`, and the refactor plan's four (`TestInOrgGivesATxOfItsOrganisation`,
 `TestPGXRefusesATransactionItDidNotOpen`,
 `TestUnitOfWorkCommitsOrRollsBackWhatFnDid`,
@@ -1110,7 +1374,10 @@ organisation, then the shift, then the listing; D20 of M1 Plan 8) must stay
 the order of the port calls, and every `KeepsWrites` refusal must keep its
 writes; the AC-52 concurrency tests prove both. A nil `*rules.Checker` in a
 `RuleChecker` would not be nil: the bridge returns a nil interface on error.
-**Verified:** the files below, `PostVacancy` and the sweep; the other 30
+**Verified:** the files below, `PostVacancy` (re-checked on `a41e630`:
+`service.go`, the whole `bridge.go`, `PostVacancy` with its helpers
+`lowestRank`, `beforeCutoff` and `record` as methods, and the in-memory
+test; the vacancy tests pass) and the sweep (at `bd1329d`); the other 32
 functions follow the recipe and are **unverified** until this task runs.
 
 - [ ] **Step 1: Write `internal/trade/service.go`** (verified):
@@ -1185,12 +1452,17 @@ type RuleChecker interface {
 	CutoffHours() int
 	Check(ctx context.Context, req rules.Request) (rules.Report, error)
 	Preload(ctx context.Context, personID string, from, to time.Time) error
+	PreloadSchedules(ctx context.Context, personIDs []string, from, to time.Time) error
+	PreloadShifts(ctx context.Context, ids []string) error
+	PreloadPeople(ctx context.Context, ids []string) error
+	Person(ctx context.Context, id string) (people.Person, error)
 }
 
 // People reads people: internal/people's functions.
 type People interface {
 	Get(ctx context.Context, tx tenant.Tx, id string) (people.Person, error)
 	List(ctx context.Context, tx tenant.Tx) ([]people.Person, error)
+	ByIDs(ctx context.Context, tx tenant.Tx, ids []string) ([]people.Person, error)
 }
 
 // Roles reads who holds which permission: internal/rbac's functions.
@@ -1205,6 +1477,8 @@ type Notices interface {
 	Digest(ctx context.Context, tx tenant.Tx, personID string, shiftIDs []string) (bool, error)
 	DigestSent(ctx context.Context, tx tenant.Tx, personID, date string, until time.Time) error
 	LockDueDigests(ctx context.Context, tx tenant.Tx, date, clock string) ([]notice.DueDigest, error)
+	RosterChanged(ctx context.Context, tx tenant.Tx, shiftID string, personIDs []string) (int, error)
+	SpendDigestDay(ctx context.Context, tx tenant.Tx, now time.Time) (int, error)
 }
 
 // ShiftTypes reads shift types: internal/shifttype's functions.
@@ -1255,9 +1529,7 @@ func NewService(d Deps) *Service {
 
 - [ ] **Step 2: Write `internal/trade/bridge.go`**: one bridge per port
 method, each the package's function on `postgres.PGX(tx)`, the
-compile-time assertions, `OverPostgres` and `std`. Verified whole; the
-`Rosters`, `People`, `Roles`, `Notices`, `ShiftTypes`, `Tracks` and
-`Auditor` bridges, left out here, have the form of `orgs`'s:
+compile-time assertions, `OverPostgres` and `std` (verified whole):
 
 ```go
 package trade
@@ -1299,6 +1571,33 @@ func (orgs) GetSettings(ctx context.Context, tx tenant.Tx) (org.Settings, error)
 	return org.GetSettings(ctx, postgres.PGX(tx))
 }
 
+type rosters struct{}
+
+func (rosters) Find(ctx context.Context, tx tenant.Tx, unitID string, m roster.Month) (roster.Roster, error) {
+	return roster.Find(ctx, postgres.PGX(tx), unitID, m)
+}
+func (rosters) Get(ctx context.Context, tx tenant.Tx, id string) (roster.Roster, error) {
+	return roster.Get(ctx, postgres.PGX(tx), id)
+}
+func (rosters) GetShift(ctx context.Context, tx tenant.Tx, id string) (roster.Shift, error) {
+	return roster.GetShift(ctx, postgres.PGX(tx), id)
+}
+func (rosters) LockShift(ctx context.Context, tx tenant.Tx, id string) (roster.Shift, error) {
+	return roster.LockShift(ctx, postgres.PGX(tx), id)
+}
+func (rosters) Hand(ctx context.Context, tx tenant.Tx, id, fromID, holderID string, at time.Time) (roster.Shift, error) {
+	return roster.Hand(ctx, postgres.PGX(tx), id, fromID, holderID, at)
+}
+func (rosters) ListedIn(ctx context.Context, tx tenant.Tx, ids []string) ([]roster.Listed, error) {
+	return roster.ListedIn(ctx, postgres.PGX(tx), ids)
+}
+func (rosters) AddVacancy(ctx context.Context, tx tenant.Tx, r roster.Roster, s roster.NewShift) (roster.Shift, error) {
+	return roster.AddVacancy(ctx, postgres.PGX(tx), r, s)
+}
+func (rosters) Touch(ctx context.Context, tx tenant.Tx, id string, revision int) (roster.Roster, error) {
+	return roster.Touch(ctx, postgres.PGX(tx), id, revision)
+}
+
 type workRules struct{}
 
 // NewChecker returns rules.NewChecker's Checker, or a nil RuleChecker, not a
@@ -1317,8 +1616,65 @@ func (workRules) TrackProfile(ctx context.Context, tx tenant.Tx, trackID string)
 	return rules.TrackProfile(ctx, postgres.PGX(tx), trackID)
 }
 
-// rosters, staff (People), roles, notices, shiftTypes, tracks and auditor:
-// one bridge per port method, in the form of orgs's.
+type staff struct{}
+
+func (staff) Get(ctx context.Context, tx tenant.Tx, id string) (people.Person, error) {
+	return people.Get(ctx, postgres.PGX(tx), id)
+}
+func (staff) List(ctx context.Context, tx tenant.Tx) ([]people.Person, error) {
+	return people.List(ctx, postgres.PGX(tx))
+}
+func (staff) ByIDs(ctx context.Context, tx tenant.Tx, ids []string) ([]people.Person, error) {
+	return people.ByIDs(ctx, postgres.PGX(tx), ids)
+}
+
+type roles struct{}
+
+func (roles) GrantsOf(ctx context.Context, tx tenant.Tx, personID string) (rbac.Grants, error) {
+	return rbac.GrantsOf(ctx, postgres.PGX(tx), personID)
+}
+func (roles) HoldersOf(ctx context.Context, tx tenant.Tx, p rbac.Permission) ([]rbac.Holder, error) {
+	return rbac.HoldersOf(ctx, postgres.PGX(tx), p)
+}
+
+type notices struct{}
+
+func (notices) About(ctx context.Context, tx tenant.Tx, kind notice.Kind, shiftID string, personIDs []string) (int, error) {
+	return notice.About(ctx, postgres.PGX(tx), kind, shiftID, personIDs)
+}
+func (notices) Digest(ctx context.Context, tx tenant.Tx, personID string, shiftIDs []string) (bool, error) {
+	return notice.Digest(ctx, postgres.PGX(tx), personID, shiftIDs)
+}
+func (notices) DigestSent(ctx context.Context, tx tenant.Tx, personID, date string, until time.Time) error {
+	return notice.DigestSent(ctx, postgres.PGX(tx), personID, date, until)
+}
+func (notices) LockDueDigests(ctx context.Context, tx tenant.Tx, date, clock string) ([]notice.DueDigest, error) {
+	return notice.LockDueDigests(ctx, postgres.PGX(tx), date, clock)
+}
+func (notices) RosterChanged(ctx context.Context, tx tenant.Tx, shiftID string, personIDs []string) (int, error) {
+	return notice.RosterChanged(ctx, postgres.PGX(tx), shiftID, personIDs)
+}
+func (notices) SpendDigestDay(ctx context.Context, tx tenant.Tx, now time.Time) (int, error) {
+	return notice.SpendDigestDay(ctx, postgres.PGX(tx), now)
+}
+
+type shiftTypes struct{}
+
+func (shiftTypes) Get(ctx context.Context, tx tenant.Tx, id string) (shifttype.Type, error) {
+	return shifttype.Get(ctx, postgres.PGX(tx), id)
+}
+
+type tracks struct{}
+
+func (tracks) List(ctx context.Context, tx tenant.Tx) ([]track.Track, error) {
+	return track.List(ctx, postgres.PGX(tx))
+}
+
+type auditor struct{}
+
+func (auditor) Record(ctx context.Context, tx tenant.Tx, actor audit.Actor, ev audit.Event) error {
+	return audit.Record(ctx, postgres.PGX(tx), actor, ev)
+}
 
 // sqlStore is Store over trade's SQL.
 type sqlStore struct{}
@@ -1383,13 +1739,15 @@ func (s *Service) PostVacancy(ctx context.Context, tx tenant.Tx, posterID string
 	if err := s.d.Orgs.LockOrg(ctx, tx); err != nil {
 ```
 
-For each of the 31 functions that take a `pgx.Tx` (`ActiveFor`,
+For each of the 33 functions that take a `pgx.Tx` (`ActiveFor`,
 `ActiveForShifts`, `Approve`, `Approvers`, `BackToDraft`, `Cancel`,
 `Candidates`, `Deactivated`, `DigestDue`, `ExpireDue`, `Get`, `GetRequest`,
 `MakeRequest`, `MineOf`, `OpenFor`, `OpenUnchecked`, `PendingTakes`,
-`Pick`, `PostVacancy`, `Preview`, `Queue`, `Reassign`, `Reject`,
-`Release`, `RemindDue`, `Requests`, `Review`, `ShiftsChanged`,
-`TogglesFor`, `Trades`, `Withdraw`; `PostVacancy` is done) and the unexported helpers they call:
+`PendingTakesOf`, `Pick`, `PostVacancy`, `Preview`, `QueuePage`,
+`Reassign`, `Reject`, `Release`, `RemindDue`, `Requests`, `Review`,
+`ShiftsChanged`, `TogglesFor`, `Trades`, `TradesOf`, `Withdraw`;
+`PostVacancy` is done) and the unexported helpers they call, the
+checker's `prepare` and the queue's reads among them:
 the body moves to a method of the same name with `tx tenant.Tx`; a call
 into a package not moved becomes `s.d.<Port>.<Func>(ctx, tx, …)`; a block
 of trading's own SQL becomes a `Store` method (add it to `Store` and to
@@ -1399,7 +1757,14 @@ error mappings whole); `db.CheckID` and `db.ErrNotFound` become
 `s`; `checker` holds a `RuleChecker`. The old function stays, its doc
 comment unchanged, as `return std.X(ctx, db.Scope(tx), …)`. The pure
 functions (`InReach`, `KeepsWrites`, `Next`, `RequestRefused`, `Route`)
-stay as they are.
+stay as they are, and so do the pure helpers the four internal tests
+(`open_`, `queue_`, `remind_`, `route_internal_test.go`) call, such as
+`queuedOf`. A test-variant `export_test.go` helper that calls an
+unexported function now a method (`CheckFor`, `NewCheckerFor`,
+`CloseListing`, `CloseRequest`, `PickRequest`, `WriteDecision`, `Hand`,
+`WriteReassignment`, `RemindOne`, `RemindDueFailing`, `DigestDueFailing`)
+calls it through `std` with `db.Scope(tx)`, its closures taking a
+`tenant.Tx`; its signature stays, so no test changes.
 
 - [ ] **Step 4: Move the sweep onto the `UoW` and the `Directory`**
 (verified): `Sweep`, `SweepOrgs`, `StartSweeper` and `sweepOnce` become
@@ -1407,8 +1772,7 @@ methods that call `s.d.Directory.DueOrgs` and `s.d.UoW.InOrg` (with
 `s.ExpireDue(ctx, tx, now)` inside); a nil `due` is
 `s.d.Directory.DueOrgs`; the pool functions stay as wrappers,
 `return OverPostgres(pool).Sweep(ctx, now)`; `DueOrgs(ctx, pool, now)`
-keeps its SQL and backs `directory`. `export_test.go`'s helpers call the
-methods through `std`.
+keeps its SQL and backs `directory`.
 
 - [ ] **Step 5: Add the in-memory test**
 `internal/trade/vacancy_service_test.go` (verified):
@@ -1560,7 +1924,12 @@ moved with the same transaction as a `pgx.Tx`, imports no platform
 package and runs no SQL; `cmd/vein-api` injects the services. **AC:**
 AC-81. **Risk:** a handler that ran SQL itself, or a second unit of work,
 fails the checks below; the web app's generator reads the contract's new
-path. **Verified** whole on a prototype of Task 2 (see Verification).
+path. **Verified** on a prototype of Task 2 (at `bd1329d` whole; re-checked
+on `a41e630` with only `PostVacancy` through the service: see
+Verification). `openapi.json`'s description still says
+"internal/httpapi's TestRoutesMatchTheContract"; it is left as it is, since
+a change to the contract's text is a change to the API's published
+document, and `schema.ts` does not carry it.
 
 - [ ] **Step 1: Write the failing tests.**
 `internal/architecture/httpapi_test.go` and
@@ -1578,7 +1947,7 @@ path. **Verified** whole on a prototype of Task 2 (see Verification).
 ```
 
 (the `case` goes before `case l == "adapter" && to == "adapter":`), and
-drop `"internal/httpapi"` from `notMoved`.
+drop `"internal/httpapi"` from `notMoved` (26 names left).
 
 ```go
 package architecture_test
@@ -1931,7 +2300,9 @@ In `adapter/httpapi` (verified): `Deps.App *app.Services` replaces `Pool`;
 `newServer` panics `"httpapi.NewServer: App, with every service, and
 BaseDomain are required"` when `App`, any of its fields or `BaseDomain` is
 missing; `channelOf: line.ReadChannel`, and `settings.go`'s savepoint
-around it goes; `healthz(d.App.Health)`; `orgOf` returns
+around it goes (`lineProvider` reads `own, err := c.srv.channelOf(c.ctx, c.pg)`;
+the two tests that replace `channelOf` with a failing read touch no
+transaction, and pass); `healthz(d.App.Health)`; `orgOf` returns
 `s.App.Orgs.IDBySlug(ctx, slug)`; `call` gets two fields,
 `tx tenant.Tx // the request's transaction, as the services take it` and
 `pg pgx.Tx // the same transaction, as the packages not moved take it`;
@@ -1959,17 +2330,31 @@ func scoped(tx tenant.Tx) (tenant.Tx, pgx.Tx, error) {
 }
 ```
 
-`confirmLink` opens its own the same way, its first line in the function
-`defer func() { c.tx, c.pg = nil, nil }()`. Every call to a trading function that took
-a `pgx.Tx` becomes `c.srv.App.Trade.X(c.ctx, c.tx, …)`; every other
-`(c.ctx, c.tx` and `(v.c.ctx, v.c.tx,` becomes `c.pg`; `db.ErrNotFound`
-and `db.CheckID` become `tenant.`'s. In the tests, `Deps{Pool: X,` becomes
-`Deps{App: wiring.New(X),`, `c.tx.Exec(` becomes `c.pg.Exec(`, and
-`decisions_test.go`'s `call` literal gets `tx: db.Scope(tx), pg: tx`.
-`cmd/vein-api/main.go`: `deps.App = wiring.New(pool)`, `serverDeps` sets
-`App: wiring.New(pool)`, the TLS host policy calls
-`deps.App.Orgs.IDBySlug(ctx, slug)`, and the sweeper starts as
-`deps.App.Trade.StartSweeper(jobsCtx, every, time.Now, nil, slog.Default())`.
+After `InOrg`, `c.tx = nil` becomes `c.tx, c.pg = nil, nil`.
+`confirmLink` opens its own the same way, the closure's first line
+`defer func() { c.tx, c.pg = nil, nil }()`, and `line.Link` takes `c.pg`
+where it took the closure's `tx`. Then, in this order (re-check: the
+other order turns the service calls back into `c.pg`): every call to one
+of trading's 33 functions that took a `pgx.Tx` (Task 2's list; today the
+adapter calls 23 of them) becomes `c.srv.App.Trade.X(c.ctx, c.tx, …)`
+(`v.c.` likewise); every other `(c.ctx, c.tx` and `(v.c.ctx, v.c.tx,`
+becomes `c.pg`; `db.ErrNotFound` and `db.CheckID` become `tenant.`'s
+(paging's key checks in `people.go` and `roles.go` among them), and the
+adapter's production files drop `platform/db`. `server.go`'s `db.Ping` is
+its parameter, not the package. In the tests (`adapter/httpapi` and
+`internal/loadtest`'s `answers_test.go` and `load_test.go`), `Deps{Pool: X,`
+becomes `Deps{App: wiring.New(X),`; `c.tx.Exec(` and `(c.ctx, c.tx` become
+`c.pg`'s (`body_test.go`, `dispatch_test.go`, `session_test.go`);
+`signin_limit_test.go`'s `d.Pool, d.BaseDomain = testdb.New(t), testBaseDomain`
+becomes `d.App, d.BaseDomain = wiring.New(testdb.New(t)), testBaseDomain`;
+and `decisions_test.go`'s `call` literal gets `tx: db.Scope(tx), pg: tx`.
+`cmd/vein-api/main.go`, as Plan 4's Task 4 leaves it (`serveAt` with
+`now`): `deps.Pool = pool` becomes `deps.App = wiring.New(pool)` (the
+`deps.Now = now` after it stays), `serverDeps` sets `App: wiring.New(pool)`,
+`serveTLS`'s host policy calls `deps.App.Orgs.IDBySlug(ctx, slug)` (the
+`internal/org` import goes), and the sweeper starts as
+`deps.App.Trade.StartSweeper(jobsCtx, every, now, nil, slog.Default())`,
+on `serveAt`'s clock as Plan 4 made it.
 
 ```go
 package httpapi
@@ -2058,17 +2443,21 @@ Playwright reports. New tests: `TestAC81TheHTTPAdapterRunsNoSQLOfItsOwn`,
 **Goal:** `core/trade` holds trading's types, state machine, routing,
 `Service` and ports, with no SQL; `adapter/postgres/trade` holds its SQL,
 the bridges, `New(pool)` and the notifier's two entry points;
-`adapter/postgres/trade/tradetest` gives tests the 35 old functions.
+`adapter/postgres/trade/tradetest` gives tests the 37 old functions.
 **AC:** AC-80. **Risk:** an import cycle (the facade imports the wiring,
 which imports the adapter, which imports the core): the core's own tests
-must stay external (`package trade_test`) except `export_test.go`;
+must stay external (`package trade_test`) except `export_test.go` and the
+four internal tests of pure code (`open_`, `queue_`, `remind_`,
+`route_internal_test.go`), which import no adapter and whose functions
+(`queuedOf` and the like) stay in the core;
 `go-reroute.py` must not touch the core's production files. **Unverified**
 but for the test-variant mechanism (a scratch module: an external test
 calling a method `export_test.go` defines, on a `*Service` built by a
 facade over the adapter, compiles and runs).
 
 - [ ] **Step 1: Write the failing test** `internal/architecture/trade_test.go`
-(verified: its rule refuses and allows as below):
+(verified, re-checked on `a41e630`: its rule refuses and allows as below,
+and finds 363 uses in today's `internal/trade` with Task 2's bridges):
 
 ```go
 package architecture_test
@@ -2155,14 +2544,18 @@ func RemindDue(ctx context.Context, tx pgx.Tx, now time.Time) (int, error) {
 ```
 
 and `DigestDue` likewise. In `core/trade`, delete `std`, the wrappers and
-`bridge.go`; `export_test.go`'s helpers become methods on `*Service`
-(`func (s *Service) CheckFor(ctx context.Context, tx tenant.Tx, …)`), and
-its two `var`s and `RollbackOnly` stay as they are. `core/trade` must now
+`bridge.go`; `export_test.go`'s eleven tx-taking helpers (Task 2, Step 3)
+become methods on `*Service` (`func (s *Service) CheckFor(ctx
+context.Context, tx tenant.Tx, …)`, `NewCheckerFor` returning its
+`*Checker`, the `…Failing` ones with closures on `tenant.Tx`), and its two
+`var`s, `RollbackOnly` and the `Checker` type with its `Check`, `Reset` and
+`Prepare` stay as they are. `core/trade` must now
 import neither pgx nor platform (the guard says so).
 
 - [ ] **Step 3: Write the facade** `adapter/postgres/trade/tradetest/tradetest.go`:
 `var svc = wiring.New(nil).Trade`, and for each of the 31 tx functions
-`func X(ctx context.Context, tx pgx.Tx, …) … { return svc.X(ctx, db.Scope(tx), …) }`,
+`func X(ctx context.Context, tx pgx.Tx, …) … { return svc.X(ctx, db.Scope(tx), …) }`
+(the 33 of Task 2, Step 3),
 for `Sweep`, `SweepOrgs` and `StartSweeper` `return tradepg.New(pool).X(…)`,
 for `DueOrgs` `return tradepg.Directory{Pool: pool}.DueOrgs(ctx, now)`,
 and `func Service() *trade.Service { return svc }`; each with the doc
@@ -2175,7 +2568,7 @@ the repository, `$TOOLS`):
 
 ```sh
 python3 $TOOLS/go-reroute.py . trade core/trade adapter/postgres/trade/tradetest \
-  ActiveFor,ActiveForShifts,Approve,Approvers,BackToDraft,Cancel,Candidates,Deactivated,DigestDue,DueOrgs,ExpireDue,Get,GetRequest,MakeRequest,MineOf,OpenFor,OpenUnchecked,PendingTakes,Pick,PostVacancy,Preview,Queue,Reassign,Reject,Release,RemindDue,Requests,Review,ShiftsChanged,StartSweeper,Sweep,SweepOrgs,TogglesFor,Trades,Withdraw \
+  ActiveFor,ActiveForShifts,Approve,Approvers,BackToDraft,Cancel,Candidates,Deactivated,DigestDue,DueOrgs,ExpireDue,Get,GetRequest,MakeRequest,MineOf,OpenFor,OpenUnchecked,PendingTakes,PendingTakesOf,Pick,PostVacancy,Preview,QueuePage,Reassign,Reject,Release,RemindDue,Requests,Review,ShiftsChanged,StartSweeper,Sweep,SweepOrgs,TogglesFor,Trades,TradesOf,Withdraw \
   --skip adapter/postgres/trade
 gofmt -w . && go build ./... && go vet ./...
 git diff --stat -- 'core/trade/*.go' ':!core/trade/*_test.go'   # only Step 2's own changes
@@ -2184,8 +2577,11 @@ git diff --stat -- 'core/trade/*.go' ':!core/trade/*_test.go'   # only Step 2's 
 Then by hand: `internal/notify/notify.go`'s `remindDue` and `digestDue`
 become `tradepg.RemindDue` and `tradepg.DigestDue`; the external tests'
 calls of `export_test.go`'s helpers become `wired.X(ctx, db.Scope(tx), …)`
-with `var wired = tradetest.Service()` in `core/trade/fixture_test.go`;
-the HTTP adapter and `cmd/vein-api` change import paths only. `notMoved` loses `"internal/trade"`.
+with `var wired = tradetest.Service()` in `core/trade/fixture_test.go`
+(30 calls today: `CheckFor` 6, `NewCheckerFor` 5, `WriteReassignment` 4,
+`CloseRequest` 3, `CloseListing` 2, `Hand` 2, one each of the other five;
+`RollbackOnly`'s 3 stay); the HTTP adapter and `cmd/vein-api` change
+import paths only. `notMoved` loses `"internal/trade"` (25 names left).
 
 - [ ] **Step 5: Update the Layout table**: `core/trade`,
 `adapter/postgres/trade` (with `tradetest`) replace `internal/trade`.
@@ -2197,11 +2593,13 @@ Step 1. **Commit** `refactor(server): split trading into core and its PostgreSQL
 
 ## Task 5: Update the docs and check the story in CI
 
-**Goal:** the docs describe the layout as built, and CI runs `TestAC82`
-against every run and checks this story's ACs. **AC:** AC-82 (in CI).
-**Risk:** none to behaviour; `vein069` and `vein112` read
-`.github/workflows/ci.yml` and the docs, so run `go test ./cmd/vein-api/`
-after editing. CI steps **unverified**.
+**Goal:** the docs describe the layout as built, and CI checks this
+story whole (its `coverage done` line, Task 1's, becomes `coverage all`).
+**AC:** AC-82 (the story-end comparison: the M1 table and `TestAC82` on
+the last task's run). **Risk:** none to behaviour; `vein069`, `vein112`
+and the coverage pins read `.github/workflows/ci.yml` and the docs, so run
+`go test ./cmd/vein-api/` after editing. CI **unverified** on GitHub
+Actions.
 
 - [ ] **Step 1: Docs**, paths and the layers only (the refactor plan's A6,
 the rows that still apply):
@@ -2213,37 +2611,44 @@ the rows that still apply):
     `platform/db/migration_pins_test.go`, `go test ./platform/db/`;
   - `.claude/skills/typescript-standards/SKILL.md`: the contract is
     `src/server/adapter/httpapi/openapi.json`;
-  - `src/deploy/README.md` line 147 and `.github/workflows/ci.yml`'s
-    comment: `platform/testdb`;
+  - `src/deploy/README.md`'s CI list (the item naming the PostgreSQL
+    service "`internal/testdb` expects"; line 155 today, after Plan 4's
+    Task 3 wherever it lands) and `.github/workflows/ci.yml`'s comment of
+    "Start PostgreSQL 17": `platform/testdb`;
   - `AGENTS.md`, "Directory contract": one line pointing at
     `src/server/README.md`'s Layout and `internal/architecture`;
   - `docs/wiki/architecture.md`: the shape as built (two contexts split,
     the rest by package), and an entry in `docs/wiki/log.md`.
 
-- [ ] **Step 2: CI.** After the Playwright step, before the AC coverage
-step, in `.github/workflows/ci.yml`:
+- [ ] **Step 2: CI.** Task 1 put the baseline step, the `-skip` and the
+story's line in (D11); here the line becomes `coverage all`:
 
-```yaml
-      - name: The baseline's tests still pass (AC-82)
-        if: ${{ !cancelled() }}
-        working-directory: src/server
-        run: |
-          r=$GITHUB_WORKSPACE/test-results w=$GITHUB_WORKSPACE/src/web/test-results
-          VEIN_TEST_RESULTS="$r/go.json:$r/install-sh.json:$w/vitest.json:$w/playwright.json" \
-            go test -count=1 -json -run '^TestAC82' ./internal/architecture/ > "$r/baseline.json" || status=$?
-          jq -r 'select(.Action == "output") | .Output' "$r/baseline.json"
-          exit "${status:-0}"
+```diff
+-          coverage done docs/stories/2026-10-18-slim-refactor.md || status=1
++          coverage all docs/stories/2026-10-18-slim-refactor.md || status=1
 ```
 
-in the main Go step, `-skip '^TestAC60InstallSh|^TestAC82'` (a skipped
-`TestAC82` there would count as skipped for AC-82, since the worst result
-wins); and in the AC coverage step, `--results "$PWD/test-results/baseline.json"`
-and this story, `docs/stories/2026-10-18-slim-refactor.md`, in the form
-Plans 1 to 4 leave the step (one `ac_coverage.py --check` per story).
+pinned in `cmd/vein-api/slim_story_line_test.go`, after Task 1's test
+(verified), as `TestVEIN144…` and `TestVEIN151…` pin theirs:
+
+```go
+// The slim refactor's last ticket checks its story whole in CI: one
+// "coverage all" line for it, and no "coverage done" line left.
+func TestTheCheckJobChecksTheWholeSlimRefactorStory(t *testing.T) {
+	check := ciJob(t, readCIWorkflow(t), "check")
+	story := regexp.QuoteMeta(slimStory)
+	if n := len(regexp.MustCompile(`(?m)^\s*coverage all `+story+` \|\| status=1$`).FindAllString(check, -1)); n != 1 {
+		t.Errorf("%d coverage all lines for the slim-refactor story, want 1", n)
+	}
+	if regexp.MustCompile(`(?m)^\s*coverage done ` + story).MatchString(check) {
+		t.Error("the slim-refactor story still has a coverage done line")
+	}
+}
+```
 
 - [ ] **Step 3: Check**: `go test ./cmd/vein-api/ ./internal/architecture/`;
 `python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-18-slim-refactor.md
---results …` (the four files and `baseline.json`) `--check` shows AC-79 to
+--results …` (the five files and `baseline.json`) `--check` shows AC-79 to
 AC-83 `pass`. **Commit** `docs: the server's layers as built; check the slim refactor in CI`.
 
 ## The refactor plan's status note
@@ -2308,18 +2713,22 @@ the table keeps were built, in the form Plan 5 gives.
 | AC-79 | Task 1 | — |
 | AC-80 | Task 4 (Task 2 in part) | — |
 | AC-81 | Task 3 | — |
-| AC-82 | Task 5 (Task 1 in part) | — |
+| AC-82 | Task 5 (Task 1 in part: the baseline, its test and CI step) | — |
 | AC-83 | Task 1 | — |
 
 ## Not in this plan
 
-- Moving the other 23 packages, and ports for the ~83 functions the HTTP
+- Moving the other 25 packages, and ports for the ~83 functions the HTTP
   adapter calls in them (VEIN-117 to VEIN-125, VEIN-127, VEIN-128).
 - Removing pgx from `core/trade`'s transitive imports (D2).
 - The web app (VEIN-114 is done; VEIN-115 finishes under its own plan).
 - Any change in behaviour, API, schema or migrations.
 
 ## Open questions
+
+Questions 1 to 9 were answered at the design gate on 2026-10-18 as
+recommended ([decision](../raw/2026-10-18-improvements-design-gate-decision.md));
+they stay below for the record. The re-check of 2026-10-19 adds 10 to 12.
 
 1. **How AC-81's "calls the services through their ports" reads.** This
    plan (D5, design D-B): the adapter calls trading's service with the
@@ -2371,3 +2780,18 @@ the table keeps were built, in the form Plan 5 gives.
    artifact of the green CI run of the commit Task 1 branches from, so it
    includes `install.sh`'s root tests and CI's Playwright run; a local run
    is the fallback. **Recommended:** the CI artifact.
+10. **CI runs the AC-82 comparison from Task 1** (D11), not from Task 5
+    as approved. Needed: `coverage done` fails Task 1's ticket on a
+    skipped `TestAC82` otherwise, and the alternative (only adding it to
+    `-skip` until Task 5) leaves Tasks 2 to 4, the risky ones, compared by
+    hand only. **Recommended:** from Task 1.
+11. **The load test's results join the baseline** (five files, not four).
+    AC-82 says every test that passed; the two AC-75 tests now run in a
+    step of their own. The cost is a few minutes of the local proof per
+    task. **Recommended:** include them.
+12. **Pin test names.** Plans 2 to 4 name their CI pins after the last
+    ticket's id (`TestVEIN151…`); this plan names Task 1's after its AC
+    (`TestAC82CIComparesEveryRunWithTheBaseline`, which also proves AC-82
+    in the main Go step) and Task 5's without an id, so neither depends on
+    whether the orchestrator reuses VEIN-116 and VEIN-131 as the gate
+    decided. **Recommended:** keep them id-free.
