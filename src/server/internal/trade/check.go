@@ -304,6 +304,43 @@ func (c *checker) prepare(ctx context.Context, s roster.Shift, takerIDs []string
 	return c.rules.PreloadSchedules(ctx, takerIDs, s.StartsAt, s.EndsAt)
 }
 
+// prepareOpen reads at once what checking takerID as the taker of each of
+// shifts, which start from first and end by last, needs (AC-59): the
+// shifts and the shifts the taker takes in pending trades, the taker and
+// the holders, their tracks' rules, their trades in each month the shifts
+// start in, and the taker's schedule. The checks of an open listing that
+// follow, as no listing's (""), read nothing more.
+func (c *checker) prepareOpen(ctx context.Context, takerID string, shifts []roster.Listed, first, last time.Time) error {
+	ids := make([]string, 0, len(shifts))
+	parties := []string{takerID}
+	var months []roster.Month
+	for _, s := range shifts {
+		ids = append(ids, s.ID)
+		if s.HolderID != "" {
+			parties = append(parties, s.HolderID)
+		}
+		if m := roster.MonthAt(s.StartsAt, c.rules.Zone()); !slices.Contains(months, m) {
+			months = append(months, m)
+		}
+	}
+	takes, err := c.preloadTakes(ctx, []string{takerID}, "")
+	if err != nil {
+		return err
+	}
+	if err := c.rules.PreloadShifts(ctx, append(ids, takes...)); err != nil {
+		return err
+	}
+	if err := c.rules.PreloadPeople(ctx, parties); err != nil {
+		return err
+	}
+	for _, m := range months {
+		if err := c.preloadTrades(ctx, parties, m, ""); err != nil {
+			return err
+		}
+	}
+	return c.rules.Preload(ctx, takerID, first, last)
+}
+
 // check runs the rules for takerID taking shift s, of listing listingID
 // ("" for none, as in a reassignment), with the trades and pending takes
 // of both sides other than this listing's (AC-42, AC-45).

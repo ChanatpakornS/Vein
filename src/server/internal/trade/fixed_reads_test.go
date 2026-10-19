@@ -58,3 +58,45 @@ func TestAC74ReviewReadsTheRequestersInAFixedNumberOfStatements(t *testing.T) {
 		}
 	})
 }
+
+// AC-59: Open for me runs the same number of statements for three
+// open shifts of three holders as for twelve of twelve: the shifts, their
+// holders and the holders' trades are read at once.
+func TestAC59OpenForMeReadsInAFixedNumberOfStatements(t *testing.T) {
+	f := newFixture(t)
+	holders := f.staffOf(t, f.ward, "H", 12)
+	var shifts []string
+	for i, p := range holders {
+		shifts = append(shifts, f.shift(t, f.ward, p, f.morning, 10+i))
+	}
+	reads := func() (int, int) {
+		n := 0
+		var offered []trade.Offered
+		f.in(t, func(ctx context.Context, tx pgx.Tx) error {
+			var err error
+			offered, err = trade.OpenFor(ctx, countingTx{Tx: tx, reads: &n}, f.cat.ID, "2026-11-01", "2026-11-30", at(1, 0))
+			return err
+		})
+		return n, len(offered)
+	}
+	for i := range 3 {
+		if _, err := f.release(t, holders[i], shifts[i], trade.Offer{}, at(1, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	few, listed := reads()
+	if listed != 3 {
+		t.Fatalf("Open for me = %d shifts, want 3", listed)
+	}
+	for i := 3; i < len(holders); i++ {
+		if _, err := f.release(t, holders[i], shifts[i], trade.Offer{}, at(1, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	many, listed := reads()
+	t.Run("AC-59/twelve open shifts cost the statements three do", func(t *testing.T) {
+		if listed != len(holders) || many != few {
+			t.Errorf("Open for me: %d shifts in %d statements, 3 in %d; want the same number", listed, many, few)
+		}
+	})
+}

@@ -51,7 +51,9 @@ func (o Offered) CanRequest() bool { return o.Checked && o.Refused == nil && o.R
 // one of their units (InReach); eligible or not, each with their results,
 // by start, then shift ID. A pending listing is not shown. Each is refused
 // as Preview refuses it (refusal). One rules.Checker serves them all,
-// reading the person's schedule once (AC-59). Dates are checked as
+// reading the person's schedule once, and the shifts, their holders and
+// the holders' trades at once (checker.prepareOpen), so the statements it
+// runs do not grow with the listings (AC-59). Dates are checked as
 // roster.CheckRange checks them; a person ID that is not a UUID, or of no
 // one, returns an error wrapping db.ErrNotFound. It reads without locking.
 func OpenFor(ctx context.Context, tx pgx.Tx, personID, from, to string, now time.Time) ([]Offered, error) {
@@ -96,11 +98,16 @@ func openFor(ctx context.Context, tx pgx.Tx, personID, from, to string, now time
 	if len(units) == 0 {
 		return nil, nil
 	}
+	// The shifts are found through their units' rosters of the months
+	// the range covers, so the read does not grow with the months of
+	// rosters kept (AC-59).
 	rows, err := tx.Query(ctx, `
 		SELECT `+listingColumns+` FROM listings
 		WHERE state = 'open' AND shift_id IN (
-		    SELECT id FROM shifts WHERE track_id = $1 AND holder_id IS DISTINCT FROM $2
-		    AND unit_id = ANY ($5::uuid[]) AND shift_date BETWEEN $3::date AND $4::date)`,
+		    SELECT s.id FROM rosters ro
+		    JOIN shifts s ON s.org_id = ro.org_id AND s.roster_id = ro.id
+		    WHERE ro.unit_id = ANY ($5::uuid[]) AND ro.month BETWEEN date_trunc('month', $3::date)::date AND $4::date
+		      AND s.shift_date BETWEEN $3::date AND $4::date AND s.track_id = $1 AND s.holder_id IS DISTINCT FROM $2)`,
 		me.TrackID, personID, from, to, units)
 	if err != nil {
 		return nil, fmt.Errorf("open shifts: %w", err)
@@ -148,7 +155,7 @@ func openFor(ctx context.Context, tx pgx.Tx, personID, from, to string, now time
 		return nil, err
 	}
 	if check {
-		if err := c.rules.Preload(ctx, personID, first, last); err != nil {
+		if err := c.prepareOpen(ctx, personID, reached, first, last); err != nil {
 			return nil, err
 		}
 	}
