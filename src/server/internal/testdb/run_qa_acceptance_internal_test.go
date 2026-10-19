@@ -1,11 +1,8 @@
 package testdb
 
 import (
-	"bufio"
 	"context"
-	"io"
 	"os"
-	"strings"
 	"testing"
 	"time"
 )
@@ -28,37 +25,8 @@ func TestAC76QAConcurrentLiveRunsKeepTheirDatabasesAndRoles(t *testing.T) {
 	t.Cleanup(func() { _, _ = r.server.Exec(context.Background(), "DROP ROLE IF EXISTS "+ident(myRole)) })
 
 	// A second, independent run that stays alive while another one starts.
-	other := startChild(t, test, childLingers)
-	stdout, err := other.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := other.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
-	lines := make(chan []string, 1)
-	go func() {
-		scan := bufio.NewScanner(stdout)
-		for scan.Scan() {
-			if m := childLine.FindStringSubmatch(scan.Text()); m != nil {
-				lines <- m
-				_, _ = io.Copy(io.Discard, stdout)
-				return
-			}
-		}
-		close(lines)
-	}()
-	var m []string
-	select {
-	case m = <-lines:
-	case <-time.After(waitLimit):
-		t.Fatalf("the live child did not say what it made within %v", waitLimit)
-	}
-	if m == nil {
-		t.Fatal("the live child ended without saying what it made")
-	}
-	live := leftovers{database: m[1], scratch: m[4], role: m[5]}
+	other := launch(t, test, childLingers, nil)
+	live := other.left
 	if live.database == r.database {
 		t.Fatalf("premise: the second run shares this run's database %s", r.database)
 	}
@@ -85,26 +53,17 @@ func TestAC76QAConcurrentLiveRunsKeepTheirDatabasesAndRoles(t *testing.T) {
 	})
 
 	// Kill it; once the server releases its lock, the next start drops it all.
-	if err := other.Process.Kill(); err != nil {
+	if err := other.cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	_ = other.Wait()
-	id := strings.TrimPrefix(live.database, "vein_test_")
-	deadline := time.Now().Add(waitLimit)
-	for {
-		var held bool
-		if err := r.server.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
-			AND classid::int8 = $1 AND objid::int8 = $2 AND objsubid = 2)`,
-			int64(uint32(runLock)), int64(uint32(runKey(id)))).Scan(&held); err != nil {
-			t.Fatal(err)
-		}
-		if !held {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the killed run's lock is still held after %v", waitLimit)
-		}
-		time.Sleep(20 * time.Millisecond)
+	select {
+	case err := <-other.ended:
+		other.ended <- err
+	case <-time.After(waitLimit):
+		t.Fatalf("the killed child did not end within %v:\n%s", waitLimit, other.out)
+	}
+	if !eventually(t, func() bool { return !lockHeld(t, other.id(), 0) }) {
+		t.Fatalf("the killed run's lock is still held after %v", waitLimit)
 	}
 	nextStart(t, test)
 	t.Run("AC-76/once killed, the next start drops the formerly live run's database, scratch database and role", func(t *testing.T) {
