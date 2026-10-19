@@ -75,7 +75,7 @@ jobs:
           # install.sh's tests need root, and the load test a runner of its
           # own: the next steps run them, so they are left out here rather
           # than recorded as skipped.
-          go test -race -count=1 -json ./... -skip '^(TestAC60InstallSh|TestAC75LoadAtHospitalScale|TestAC75TheTimedReadsAnswerHospitalScaleData)$' > ../../test-results/go.json || status=$?
+          go test -race -count=1 -json ./... -skip '^(TestAC60InstallSh.*|TestAC75LoadAtHospitalScale|TestAC75TheTimedReadsAnswerHospitalScaleData)$' > ../../test-results/go.json || status=$?
           # Print the output of every failed test and package, as go test
           # would, and every build error, which has no package.
           jq -js '[.[] | select(.Action == "fail") | [.Package, .Test]] as $failed
