@@ -88,6 +88,13 @@ func TestAC57ShiftTimesAreInTheOrganisationsTimeZone(t *testing.T) {
 	if _, err := roster.Location("Mars/Olympus"); !errors.Is(err, roster.ErrInvalidZone) {
 		t.Errorf("Location(Mars/Olympus) = %v, want ErrInvalidZone", err)
 	}
+	for _, zone := range []string{"Local", "localtime", "posixrules"} {
+		t.Run("AC-66/Location refuses "+zone+", a host file rather than an IANA zone", func(t *testing.T) {
+			if _, err := roster.Location(zone); !errors.Is(err, roster.ErrInvalidZone) {
+				t.Errorf("Location(%s) = %v, want ErrInvalidZone", zone, err)
+			}
+		})
+	}
 	if _, _, err := roster.Times(bangkok, "30/11/2026", night); !errors.Is(err, roster.ErrInvalidDate) {
 		t.Errorf("Times with a bad date = %v, want ErrInvalidDate", err)
 	}

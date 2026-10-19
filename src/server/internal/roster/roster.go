@@ -97,10 +97,16 @@ func monthOf(t time.Time) Month { return Month{Year: t.Year(), Month: t.Month()}
 func MonthAt(t time.Time, loc *time.Location) Month { return monthOf(t.In(loc)) }
 
 // Location returns the time zone named zone, such as Asia/Bangkok, or an
-// error wrapping ErrInvalidZone.
+// error wrapping ErrInvalidZone. It refuses "", "Local" and "localtime",
+// which name the zone of whichever host reads them, and "posixrules", zic's
+// default-rules file: none is an IANA zone (AC-66).
 func Location(zone string) (*time.Location, error) {
+	switch zone {
+	case "", "Local", "localtime", "posixrules":
+		return nil, fmt.Errorf("%w: %q", ErrInvalidZone, zone)
+	}
 	loc, err := time.LoadLocation(zone)
-	if err != nil || zone == "" || zone == "Local" {
+	if err != nil {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidZone, zone)
 	}
 	return loc, nil
