@@ -10,7 +10,7 @@ import { useApprovals } from '@/lib/api/trades';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { ShiftBadge } from '@/components/ui/ShiftBadge';
 import { ShiftTimes } from '@/components/ui/ShiftTimes';
-import { buttonClass } from '@/components/ui/Button';
+import { Button, buttonClass } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Chevron } from '@/components/ui/MenuLink';
 import { Screen } from '@/components/ui/Screen';
@@ -50,18 +50,19 @@ export function ApprovalsScreen() {
 }
 
 // Queue is the approver's queue, which only an approver asks for: one card
-// of rows, each a whole tappable link to its decision.
+// of rows, each a whole tappable link to its decision, a page at a time,
+// with a button that adds the next page below while one follows (AC-72).
 function Queue() {
   const { t, i18n } = useTranslation();
   const queue = useApprovals();
   const units = useUnits();
   const types = useShiftTypes();
-  const zone = queue.data?.timeZone ?? '';
+  const zone = queue.data?.pages[0]?.timeZone ?? '';
   const error = queue.error ?? units.error ?? types.error;
   // The rows wait for the units and shift types that name them; an empty
   // queue needs neither.
   const named = units.data && types.data ? { units: units.data, types: types.data } : null;
-  const approvals = queue.data?.approvals ?? [];
+  const approvals = queue.data?.pages.flatMap((p) => p.approvals) ?? [];
   const loading = queue.isPending || (!error && !named && approvals.length > 0);
   return (
     <>
@@ -71,7 +72,7 @@ function Queue() {
           {t('app.loading')}
         </p>
       )}
-      {queue.data?.approvals.length === 0 && (
+      {queue.data && approvals.length === 0 && (
         <p className="text-muted-foreground">{t('approvals.none')}</p>
       )}
       {named && approvals.length > 0 && (
@@ -107,6 +108,18 @@ function Queue() {
             })}
           </ul>
         </Card>
+      )}
+      {named && queue.hasNextPage && (
+        <Button
+          variant="outline"
+          className="self-start"
+          disabled={queue.isFetchingNextPage}
+          onClick={() => {
+            void queue.fetchNextPage();
+          }}
+        >
+          {t('approvals.more')}
+        </Button>
       )}
     </>
   );

@@ -641,3 +641,10 @@ hold it to.
    and holds none, and opens its own transaction with `db.InOrg` for what
    it writes, as the LINE callback does. A request body is read before the
    transaction starts, for the same reason.
+8. A list that grows with the organisation, such as the approvals queue,
+   People or the role assignments, is paged (AC-72, AC-73): it reads
+   `?limit=` (`pageLimit`, 50, at most `maxPageLimit`, 100) and `?after=`
+   with `call.pageOf`, and answers `next`, made by `pageCursor` from the
+   last item's sort key, while more follow. A page starts after a key,
+   never at an offset, and reads only what the caller may see in SQL, so
+   it costs the same however long the list.

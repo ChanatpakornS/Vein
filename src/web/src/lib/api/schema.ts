@@ -716,7 +716,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** The caller's approvals queue (AC-18, AC-33, AC-34), as an approval routes each decision: each pending release whose routing, leaving out its holder and its picked requester, reaches the caller, and each open vacancy with an active request whose routing, leaving out that request's requester, does; only listings of published rosters, soonest shift first, with how many live requests each has. Routing goes to the approvers at the nearest level from the shift's unit up that has one left, else to the Org Admins covering it, so an approver above that level, or an Org Admin while any level has one, has an empty queue. Needs trade.approve at some unit (403 forbidden). Times are in the organisation's time zone (AC-57). */
+    /** The caller's approvals queue (AC-18, AC-33, AC-34), as an approval routes each decision: each pending release whose routing, leaving out its holder and its picked requester, reaches the caller, and each open vacancy with an active request whose routing, leaving out that request's requester, does; only listings of published rosters, soonest shift first, with how many live requests each has. Routing goes to the approvers at the nearest level from the shift's unit up that has one left, else to the Org Admins covering it, so an approver above that level, or an Org Admin while any level has one, has an empty queue. A page at a time (AC-72): ?limit= listings, 1 to 100, 50 by default, after ?after=, the next cursor of the page before; a listing decided between pages, or added after the cursor, repeats or skips none. A limit or cursor the API did not give answers 400 bad_request. Needs trade.approve at some unit (403 forbidden). Times are in the organisation's time zone (AC-57). */
     get: operations['listApprovals'];
     put?: never;
     post?: never;
@@ -1686,6 +1686,8 @@ export interface components {
     Approvals: {
       timeZone: string;
       approvals: components['schemas']['Approval'][];
+      /** @description More follow: ?after= this cursor reads them. Absent on the last page. */
+      next?: string;
     };
     Decision: {
       listing: components['schemas']['Listing'];
@@ -1955,7 +1957,12 @@ export interface components {
       };
     };
   };
-  parameters: never;
+  parameters: {
+    /** @description How many items the page holds at most (AC-72, AC-73). */
+    PageLimit: number;
+    /** @description The next cursor of the page before; absent for the first page. Opaque: only a cursor the API gave is taken. */
+    PageAfter: string;
+  };
   requestBodies: never;
   headers: never;
   pathItems: never;
@@ -3381,14 +3388,19 @@ export interface operations {
   };
   listApprovals: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description How many items the page holds at most (AC-72, AC-73). */
+        limit?: components['parameters']['PageLimit'];
+        /** @description The next cursor of the page before; absent for the first page. Opaque: only a cursor the API gave is taken. */
+        after?: components['parameters']['PageAfter'];
+      };
       header?: never;
       path?: never;
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description The queue */
+      /** @description A page of the queue */
       200: {
         headers: {
           [name: string]: unknown;
@@ -3397,6 +3409,7 @@ export interface operations {
           'application/json': components['schemas']['Approvals'];
         };
       };
+      400: components['responses']['Error'];
       401: components['responses']['Error'];
       403: components['responses']['Error'];
     };

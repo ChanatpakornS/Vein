@@ -27,10 +27,13 @@ type approvalBody struct {
 	Requests int         `json:"requests"`
 }
 
-// approvalsBody is the caller's approvals queue, soonest shift first.
+// approvalsBody is a page of the caller's approvals queue, soonest shift
+// first (AC-72): Next, when more follow, is the cursor ?after= takes to
+// read them.
 type approvalsBody struct {
 	TimeZone  string         `json:"timeZone"`
 	Approvals []approvalBody `json:"approvals"`
+	Next      string         `json:"next,omitempty"`
 }
 
 // listShift returns shift s as the listing views show it, with its
@@ -51,48 +54,46 @@ func (c *call) listShift(s roster.Shift, loc *time.Location) (veinBody, error) {
 	return list[0], nil
 }
 
-// listApprovals answers the listings routed to the caller for a decision
-// (AC-18, AC-33, AC-34). It needs trade.approve at some unit.
+// listApprovals answers a page of the listings routed to the caller for a
+// decision (AC-18, AC-33, AC-34, AC-72): ?limit= of them, 50 by default,
+// after ?after=, the cursor the page before gave. It needs trade.approve
+// at some unit.
 func listApprovals(c *call) (int, any, error) {
 	if err := c.authorizeAnywhere(); err != nil {
 		return 0, nil, err
+	}
+	limit, key, err := c.pageOf(2)
+	if err != nil {
+		return 0, nil, err
+	}
+	var after *trade.QueueKey
+	if key != nil {
+		at, err := time.Parse(time.RFC3339Nano, key[0])
+		if err != nil || db.CheckID(key[1]) != nil {
+			return 0, nil, errBadRequest
+		}
+		after = &trade.QueueKey{StartsAt: at, ListingID: key[1]}
 	}
 	loc, err := c.location()
 	if err != nil {
 		return 0, nil, err
 	}
-	queue, err := trade.Queue(c.ctx, c.tx, c.principal.PersonID)
+	page, more, err := trade.QueuePage(c.ctx, c.tx, c.principal.PersonID, after, limit)
 	if err != nil {
 		return 0, nil, err
 	}
-	b := approvalsBody{TimeZone: loc.String(), Approvals: []approvalBody{}}
-	for _, l := range queue {
-		s, err := roster.GetShift(c.ctx, c.tx, l.ShiftID)
-		if err != nil {
-			return 0, nil, err
-		}
-		vb, err := c.listShift(s, loc)
-		if err != nil {
-			return 0, nil, err
-		}
-		a := approvalBody{Listing: listingOf(l, loc), Shift: vb}
-		requests, err := trade.Requests(c.ctx, c.tx, l.ID)
-		if err != nil {
-			return 0, nil, err
-		}
-		for _, r := range requests {
-			if r.State.Live() {
-				a.Requests++
-			}
-			if strings.EqualFold(r.ID, l.PickedRequestID) {
-				p, err := people.Get(c.ctx, c.tx, r.RequesterID)
-				if err != nil {
-					return 0, nil, err
-				}
-				a.Picked = &holderBody{ID: p.ID, Name: p.Name}
-			}
+	b := approvalsBody{TimeZone: loc.String(), Approvals: make([]approvalBody, 0, len(page))}
+	for _, q := range page {
+		a := approvalBody{Listing: listingOf(q.Listing, loc), Shift: withListing(veinOf(q.Shift, loc), q.Listing),
+			Requests: q.Requests}
+		if q.Picked != nil {
+			a.Picked = &holderBody{ID: q.Picked.ID, Name: q.Picked.Name}
 		}
 		b.Approvals = append(b.Approvals, a)
+	}
+	if more {
+		last := page[len(page)-1].Key()
+		b.Next = pageCursor(last.StartsAt.UTC().Format(time.RFC3339Nano), last.ListingID)
 	}
 	return http.StatusOK, b, nil
 }

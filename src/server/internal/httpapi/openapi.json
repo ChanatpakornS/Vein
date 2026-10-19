@@ -866,9 +866,14 @@
         "operationId": "listApprovals",
         "x-vein-access": "permitted",
         "x-vein-permission": "trade.approve",
-        "summary": "The caller's approvals queue (AC-18, AC-33, AC-34), as an approval routes each decision: each pending release whose routing, leaving out its holder and its picked requester, reaches the caller, and each open vacancy with an active request whose routing, leaving out that request's requester, does; only listings of published rosters, soonest shift first, with how many live requests each has. Routing goes to the approvers at the nearest level from the shift's unit up that has one left, else to the Org Admins covering it, so an approver above that level, or an Org Admin while any level has one, has an empty queue. Needs trade.approve at some unit (403 forbidden). Times are in the organisation's time zone (AC-57).",
+        "summary": "The caller's approvals queue (AC-18, AC-33, AC-34), as an approval routes each decision: each pending release whose routing, leaving out its holder and its picked requester, reaches the caller, and each open vacancy with an active request whose routing, leaving out that request's requester, does; only listings of published rosters, soonest shift first, with how many live requests each has. Routing goes to the approvers at the nearest level from the shift's unit up that has one left, else to the Org Admins covering it, so an approver above that level, or an Org Admin while any level has one, has an empty queue. A page at a time (AC-72): ?limit= listings, 1 to 100, 50 by default, after ?after=, the next cursor of the page before; a listing decided between pages, or added after the cursor, repeats or skips none. A limit or cursor the API did not give answers 400 bad_request. Needs trade.approve at some unit (403 forbidden). Times are in the organisation's time zone (AC-57).",
+        "parameters": [
+          { "$ref": "#/components/parameters/PageLimit" },
+          { "$ref": "#/components/parameters/PageAfter" }
+        ],
         "responses": {
-          "200": { "description": "The queue", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Approvals" } } } },
+          "200": { "description": "A page of the queue", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Approvals" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
           "401": { "$ref": "#/components/responses/Error" },
           "403": { "$ref": "#/components/responses/Error" }
         }
@@ -1162,6 +1167,20 @@
     }
   },
   "components": {
+    "parameters": {
+      "PageLimit": {
+        "name": "limit",
+        "in": "query",
+        "description": "How many items the page holds at most (AC-72, AC-73).",
+        "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 }
+      },
+      "PageAfter": {
+        "name": "after",
+        "in": "query",
+        "description": "The next cursor of the page before; absent for the first page. Opaque: only a cursor the API gave is taken.",
+        "schema": { "type": "string" }
+      }
+    },
     "responses": {
       "Error": { "description": "A refusal", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
       "Session": { "description": "The signed-in person", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } } }
@@ -1866,7 +1885,8 @@
         "required": ["timeZone", "approvals"],
         "properties": {
           "timeZone": { "type": "string" },
-          "approvals": { "type": "array", "items": { "$ref": "#/components/schemas/Approval" } }
+          "approvals": { "type": "array", "items": { "$ref": "#/components/schemas/Approval" } },
+          "next": { "type": "string", "description": "More follow: ?after= this cursor reads them. Absent on the last page." }
         }
       },
       "Decision": {

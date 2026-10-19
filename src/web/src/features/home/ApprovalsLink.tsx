@@ -8,8 +8,9 @@ import { approvalsPath } from '@/lib/routes';
 import { MenuLink } from '@/components/ui/MenuLink';
 
 // ApprovalsLink leads an approver to their approvals queue, with how many
-// wait once the queue is in (AC-18, AC-33), or a note beside it that the
-// count could not be loaded. It waits for the session to say whether the
+// wait once the queue's first page is in (AC-18, AC-33), counted with a
+// plus when more pages follow (AC-72), or a note beside it that the count
+// could not be loaded. It waits for the session to say whether the
 // person approves; a person who approves nothing sees nothing, and asks the
 // API nothing.
 export function ApprovalsLink() {
@@ -17,14 +18,17 @@ export function ApprovalsLink() {
   const session = useSession();
   const approver = holds(session.data, 'trade.approve');
   const approvals = useApprovals(approver);
+  const first = approvals.data?.pages[0];
   if (!approver) {
     return null;
   }
   return (
     <div className="flex flex-col gap-1">
       <MenuLink href={approvalsPath}>
-        {approvals.data
-          ? t('home.approvals', { count: approvals.data.approvals.length })
+        {first
+          ? t(approvals.hasNextPage ? 'home.approvalsMore' : 'home.approvals', {
+              count: first.approvals.length,
+            })
           : t('home.approvalsHeading')}
       </MenuLink>
       {approvals.isError && (

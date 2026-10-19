@@ -177,6 +177,54 @@ describe('AC-33 the approvals queue', () => {
   });
 });
 
+describe('AC-72 a paged approvals queue', () => {
+  beforeEach(() => {
+    setLanguage('en');
+  });
+
+  const vacancy: Approval = {
+    listing: { ...listing, id: '00000000-0000-4000-8000-000000000072', kind: 'vacancy' },
+    shift: vein('00000000-0000-4000-8000-000000000063', morning, 5, null),
+    requests: 2,
+  };
+
+  // paged serves the queue in two pages: Ann's release, with a cursor, then
+  // the vacancy, the last.
+  function paged() {
+    return as(['trade.approve'], {
+      'GET /api/v1/approvals': (r) =>
+        new URL(r.url).searchParams.get('after') === 'cursor-1'
+          ? json({ timeZone: 'Asia/Bangkok', approvals: [vacancy] })
+          : json({
+              timeZone: 'Asia/Bangkok',
+              approvals: [{ listing: pending, shift: annMorning, picked: cat, requests: 1 }],
+              next: 'cursor-1',
+            }),
+    });
+  }
+
+  it('AC-72 shows the first page, and the next below it on demand, after the cursor it gave', async () => {
+    const seen = paged();
+    renderAt(<ApprovalsScreen />, '/approvals');
+    await screen.findByText(`Ward 5 · ${ann.name} → Cat`);
+    expect(screen.queryByText('Ward 5 · Vacancy · 2 requests')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(await screen.findByText('Ward 5 · Vacancy · 2 requests')).toBeInTheDocument();
+    expect(screen.getByText(`Ward 5 · ${ann.name} → Cat`)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+    expect(seen.filter((r) => r.path === '/api/v1/approvals')).toHaveLength(2);
+  });
+
+  it('AC-72 offers no more when the first page is the last', async () => {
+    as(['trade.approve'], {
+      'GET /api/v1/approvals': () => json({ timeZone: 'Asia/Bangkok', approvals: [vacancy] }),
+    });
+    renderAt(<ApprovalsScreen />, '/approvals');
+    await screen.findByText('Ward 5 · Vacancy · 2 requests');
+    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+  });
+});
+
 describe('AC-36 to AC-39 and AC-55 a decision', () => {
   beforeEach(() => {
     setLanguage('en');

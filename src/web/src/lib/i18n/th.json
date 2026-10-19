@@ -40,6 +40,7 @@
     "approvalsHeading": "รายการรออนุมัติ",
     "approvalsUnknown": "โหลดจำนวนรายการที่รออนุมัติไม่ได้",
     "approvals_other": "รายการรออนุมัติ ({{count}} รายการ)",
+    "approvalsMore": "รายการรออนุมัติ ({{count}}+ รายการ)",
     "places": "เมนู",
     "account": "บัญชีของฉัน",
     "audit": "บันทึกการตรวจสอบ"
@@ -909,7 +910,8 @@
     "none": "ไม่มีรายการรอคุณ",
     "release": "{{unit}} · {{holder}} → {{taker}}",
     "vacancy_other": "{{unit}} · เวรว่าง · {{count}} คำขอ",
-    "postVacancy": "ประกาศเวรว่าง"
+    "postVacancy": "ประกาศเวรว่าง",
+    "more": "แสดงเพิ่ม"
   },
   "decision": {
     "back": "กลับรายการรออนุมัติ",

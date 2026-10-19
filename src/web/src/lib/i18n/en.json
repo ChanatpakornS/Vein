@@ -42,6 +42,7 @@
     "approvalsUnknown": "The number of trades waiting could not be loaded.",
     "approvals_one": "Approvals (1 waiting)",
     "approvals_other": "Approvals ({{count}} waiting)",
+    "approvalsMore": "Approvals ({{count}}+ waiting)",
     "places": "Menu",
     "account": "My account",
     "audit": "Audit log"
@@ -920,7 +921,8 @@
     "release": "{{unit}} · {{holder}} → {{taker}}",
     "vacancy_one": "{{unit}} · Vacancy · 1 request",
     "vacancy_other": "{{unit}} · Vacancy · {{count}} requests",
-    "postVacancy": "Post a vacancy"
+    "postVacancy": "Post a vacancy",
+    "more": "Show more"
   },
   "decision": {
     "back": "Back to approvals",

@@ -1,16 +1,26 @@
-import { type QueryKey, useQuery } from '@tanstack/react-query';
+import { type QueryKey, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { isDate } from '@/lib/i18n/format';
 import { api, ApiError, unwrap } from './client';
 import type { OpenShift, Report } from './types';
 import { noticeKeys, tradeKeys, tradeStaleMs, veinKeys } from './keys';
 import { useChange } from './mutations';
 
-// useApprovals is the approver's queue (AC-18, AC-33); enabled waits for
-// the session to say they approve.
+// useApprovals is the approver's queue, a page at a time (AC-18, AC-33,
+// AC-72): fetchNextPage reads the page after the last with the cursor it
+// gave, and hasNextPage says whether one follows. A reload reads the pages
+// again from the first, each after the one before. enabled waits for the
+// session to say they approve.
 export function useApprovals(enabled = true) {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: tradeKeys.approvals,
-    queryFn: async () => unwrap(await api.GET('/approvals')),
+    queryFn: async ({ pageParam }) =>
+      unwrap(
+        await api.GET('/approvals', {
+          params: { query: pageParam === '' ? {} : { after: pageParam } },
+        }),
+      ),
+    initialPageParam: '',
+    getNextPageParam: (page) => page.next,
     enabled,
     staleTime: tradeStaleMs,
   });
