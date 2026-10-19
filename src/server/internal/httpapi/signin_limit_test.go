@@ -3,8 +3,11 @@ package httpapi
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -213,30 +216,80 @@ func TestAC68ReachingTheLimitIsLoggedOnce(t *testing.T) {
 }
 
 // AC-68: a sign-in reads the clock once, so the limit check and the count
-// fall in the same window even when time moves during the request.
+// fall in the same window even when time moves during the request, on both
+// sign-in routes.
 func TestAC68ASignInIsCheckedAndCountedAtOneMoment(t *testing.T) {
 	pool := testdb.New(t)
+	for _, a := range []signInAttempt{passwordAttempt("NOBODY", "guess"), codeAttempt("NOBODY", "00000-00000")} {
+		t.Run("AC-68/"+a.path, func(t *testing.T) {
+			f := newOrgFixture(t, pool, nil)
+			start := f.clock.Now()
+			stepping := func() time.Time {
+				now := f.clock.Now()
+				f.clock.advance(10 * time.Minute)
+				return now
+			}
+			f.srv = newServer(Deps{Pool: f.pool, BaseDomain: testBaseDomain, Hasher: fastHasher, Now: stepping,
+				SignInLimit: 1, SignInWindow: 15 * time.Minute}, routes)
+			logs := recordJSONLog(t)
+			f.clientAt(t, "203.0.113.7:50000").do(http.MethodPost, a.path, a.body)
+			until := start.Add(15 * time.Minute).UTC().Format(time.RFC3339)
+			var got []any
+			for _, line := range logs() {
+				if strings.HasPrefix(line["msg"].(string), "api: too many failed sign-ins") {
+					got = append(got, line["until"])
+				}
+			}
+			if len(got) != 1 || got[0] != until {
+				t.Fatalf("until = %v, want one line until %s, the window from the one reading of the clock", got, until)
+			}
+		})
+	}
+}
+
+// eventReader records "body" in events when its body is read to the end.
+type eventReader struct {
+	r      io.Reader
+	events *[]string
+}
+
+func (e eventReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err == io.EOF {
+		*e.events = append(*e.events, "body")
+	}
+	return n, err
+}
+
+// AC-68: only a sign-in reads the clock before its body. Every other route
+// reads it once, after the body is read, so a client that sends its body
+// slowly cannot make a handler, or the session lookup, work from a time
+// before the body arrived.
+func TestAC68OtherRoutesReadTheClockAfterTheBody(t *testing.T) {
+	pool := testdb.New(t)
 	f := newOrgFixture(t, pool, nil)
-	start := f.clock.Now()
-	stepping := func() time.Time {
-		now := f.clock.Now()
-		f.clock.advance(10 * time.Minute)
-		return now
+	ann := f.signedIn(t, f.addPerson(t, "N0001", "Ann", f.ward.ID))
+	var events []string
+	recording := func() time.Time {
+		events = append(events, "clock")
+		return f.clock.Now()
 	}
-	f.srv = newServer(Deps{Pool: f.pool, BaseDomain: testBaseDomain, Hasher: fastHasher, Now: stepping,
+	ann.h = newServer(Deps{Pool: f.pool, BaseDomain: testBaseDomain, Hasher: fastHasher, Now: recording,
 		SignInLimit: 1, SignInWindow: 15 * time.Minute}, routes)
-	logs := recordJSONLog(t)
-	f.clientAt(t, "203.0.113.7:50000").do(http.MethodPost, "/api/v1/session",
-		map[string]string{"staffId": "NOBODY", "password": "guess"})
-	until := start.Add(15 * time.Minute).UTC().Format(time.RFC3339)
-	var got []any
-	for _, line := range logs() {
-		if strings.HasPrefix(line["msg"].(string), "api: too many failed sign-ins") {
-			got = append(got, line["until"])
-		}
+	body := `{"currentPassword":"` + testPassword + `","password":"` + testPassword + `-new"}`
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/session/password", eventReader{strings.NewReader(body), &events})
+	req.Host = ann.host
+	req.Header.Set("Content-Type", "application/json")
+	for _, ck := range ann.cookies {
+		req.AddCookie(&http.Cookie{Name: ck.Name, Value: ck.Value})
 	}
-	if len(got) != 1 || got[0] != until {
-		t.Fatalf("AC-68: until = %v, want one line until %s, the window from the one reading of the clock", got, until)
+	rec := httptest.NewRecorder()
+	ann.h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
+	}
+	if want := []string{"body", "clock"}; !slices.Equal(events, want) {
+		t.Errorf("events = %v, want %v: one clock reading, after the body", events, want)
 	}
 }
 

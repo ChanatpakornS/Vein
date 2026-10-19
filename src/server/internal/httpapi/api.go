@@ -254,14 +254,15 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
 	if orgID != "" {
 		logging.Set(ctx, logging.OrgKey, orgID)
 	}
-	// One reading of the clock serves the whole request, so the sign-in
-	// limit is checked and counted at the same moment.
-	c := &call{ctx: ctx, w: w, r: r, srv: s, route: rt, orgID: orgID, host: host, now: s.Now()}
+	// One reading of the clock serves the whole request.
+	c := &call{ctx: ctx, w: w, r: r, srv: s, route: rt, orgID: orgID, host: host}
 	if rt.limited {
 		// After the organisation lookup, before the body and the
 		// transaction: a refused address costs neither, and its answer
 		// cannot depend on the staff ID it sent. The count is per address
-		// across all organisations.
+		// across all organisations. The clock is read here, so the limit
+		// is checked and counted at the same moment.
+		c.now = s.Now()
 		c.addr = addrlimit.ClientAddr(r, s.TrustedProxies)
 		if until, refused := s.signInLimit.Refused(c.addr, c.now); refused {
 			s.fail(ctx, w, r, rt, &auth.LockedError{Until: until})
@@ -295,6 +296,12 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
 				return
 			}
 		}
+	}
+	if c.now.IsZero() {
+		// Every other route reads the clock after the body and the
+		// prepare, so a client that sends its body slowly cannot make the
+		// handler, or the session lookup, work from an earlier time.
+		c.now = s.Now()
 	}
 	var status int
 	var body any
