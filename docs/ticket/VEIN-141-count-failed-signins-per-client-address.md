@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-2-security-hardening.md (Task 2)
 acs: [AC-68]
 deferred: [AC-68]
 depends_on: [VEIN-140]
-status: todo
+status: dev
 ---
 
 # VEIN-141 — Count failed sign-ins per client address
