@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 4)
 acs: [AC-72]
 deferred: []
 depends_on: []
-status: qa
+status: feedback
 ---
 
 # VEIN-148 — Page the approvals queue
@@ -42,4 +42,29 @@ Commit `7527420` VEIN-148 feat(approvals): page the approvals queue. Base `7fedf
 
 ## QA
 
+### Round 1 — 2026-10-19
+
+**Verdict: PASS.** Commit `80abe7f` added Go tests `TestAC72QATheDefaultPageIsFiftyAndTiesPageByListingID`, `TestAC72QADecisionsBetweenPagesSkipAndRepeatNone`, `TestAC72QACursorsTheAPIDidNotOfferAndOtherOrganisations` (httpapi), `TestAC72QAAnApproverAbovePagesPastListingsNotRoutedToThem`, `TestAC72QATiesAtOneStartAndAListingAddedAtTheCursor`, `TestAC72QABoundsAndAnotherOrganisation` (trade), and vitest `ApprovalsPaging.qa.test.tsx` and `ApprovalsLink.qa.test.tsx`. 40 AC-72 tests pass. Go suite 10,481 pass, 0 fail, 0 skipped; web format, lint, typecheck, check:api pass; vitest 1,591 pass. Playwright not run (no browser).
+
+Coverage (`--ticket VEIN-148 --check` with vitest results): `Summary: pass 1 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0`, Check: PASS.
+
+Note: a well-formed cursor the API never issued is accepted and reads a page after that key, within the organisation and the approver's units; "refused" means malformed, as the OpenAPI text says.
+
 ## Feedback
+
+### Round 1 — 2026-10-19
+
+Reviewed: `7527420` (code-improver) and QA round 1. The cursor came out clean: microsecond timestamps round-trip in UTC, ties broken by `(starts_at, id)` matching the `ORDER BY`, every malformed cursor is a 400, the limit is capped 1–100 with a default, the chunk loop ends, and a refetch after a decision rebuilds cursors from values so nothing repeats or is skipped.
+
+**Blocking (for round 2):**
+1. `web/src/features/home/ApprovalsLink.tsx:29` the home count uses only the first page. Once the queue screen has loaded every page (shared cache), 120 waiting reads "Approvals (50 waiting)" with no "+". Count every loaded page and keep "+" while another page follows; test two loaded pages with no `next`.
+2. `server/internal/trade/queue.go:38` `Key()` takes `StartsAt` from the second read (`roster.ListedIn`) while the page was ordered by the first; a shift missing from the second read (roster unpublished in between) leaves a zero time, and the next page restarts from the top, repeating rows. Carry the ordering key from the candidate, or drop rows whose shift is missing.
+3. `web/src/features/approvals/ApprovalsScreen.tsx:116` "Show more" is disabled only while fetching the next page; a click during the refetch after a decision cancels it and a decided row can stay shown. Disable it while `isFetching`.
+
+**Non-blocking:**
+4. `queue.go:201` the cursor is applied after the join and no `shifts` index leads with `starts_at`, so the read may sort all active listings; the doc comment claims page-bounded cost. Unmeasured; VEIN-151's load test times the approvals read.
+5. `trades.ts:13` every loaded page refetches in sequence after a decision; consider `maxPages` for long queues.
+6. `queue.go:190` `l.closed_at` is selected and never used (ride along).
+7. `pages.go:49` the `json.Marshal` panic branch is unreachable (ride along).
+8. `pages.go:25` `strconv.Atoi` accepts "+5" and "007"; harmless.
+
