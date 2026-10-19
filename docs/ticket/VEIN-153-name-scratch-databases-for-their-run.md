@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-4-test-suite-upkeep.md (Task 2)
 acs: [AC-76]
 deferred: [AC-76]
 depends_on: [VEIN-152]
-status: todo
+status: dev
 ---
 
 # VEIN-153 — Name scratch databases for their run and drop what killed runs left
