@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 7)
 acs: [AC-75]
 deferred: []
 depends_on: [VEIN-146, VEIN-147, VEIN-148, VEIN-149, VEIN-150]
-status: todo
+status: dev
 ---
 
 # VEIN-151 — Load-test hospital scale in CI

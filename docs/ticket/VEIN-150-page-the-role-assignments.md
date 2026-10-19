@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 6)
 acs: [AC-73]
 deferred: []
 depends_on: [VEIN-149]
-status: qa
+status: done
 ---
 
 # VEIN-150 — Page the role assignments
@@ -52,6 +52,23 @@ Commit `2c32b5d` VEIN-150 fix: disable Show more while a list reloads.
 
 ## QA
 
+## QA — round 2 — 2026-10-19
+
+**Verdict: PASS.** Tests committed in 1dfd28b; round 1 tests (821d9b3) still pass.
+
+- `go vet ./...` exit 0; `go test -race -count=1 -cover -json ./...` exit 0: 10,540 pass, 0 fail, 0 skipped.
+- src/web: format:check, lint, typecheck, check:api, test:json all exit 0; Vitest 90 files, 1,643 pass. Playwright not run (no browser here).
+- `ac_coverage.py --ticket VEIN-150 --check` exit 0: AC-73 99 tests pass. Check: PASS.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-73 | `TestAC73QATheRoleAssignmentListOverTheAPI` (8 subtests) | pass |
+| AC-73 | `RolesPaged.qa.test.tsx` (8 tests, new: Show more cannot add a stale page while the list reloads after a give, two pages loaded) | pass |
+| AC-73 | `PeopleSearch.qa.test.tsx` (7 tests, new: reload of two pages after a switch-off; no next page of the last search while a new one loads) | pass |
+| AC-73 | developer's "offers no Show more click while a … reloads the list" (Roles, People) and server paging tests | pass |
+
+The two new reload tests fail at 7b90b9d (before the fix) and pass at HEAD. Blocking findings: none. Regressions: none.
+
 ## QA — round 1 — 2026-10-19
 
 **Verdict: PASS.** Tests committed in 821d9b3.
@@ -69,6 +86,22 @@ Commit `2c32b5d` VEIN-150 fix: disable Show more while a list reloads.
 Blocking findings: none. Regressions: none. Earlier QA files changed only to unwrap `{assignments}` / `.Assignments`; no assertion changed.
 
 ## Feedback
+
+### Round 2 — 2026-10-19
+
+code-improver on 2c32b5d (read only; ran nothing). The fix is correct, dropping the assignments invalidation from `useAddRole` is safe, and the new tests fail without the fix by reading.
+
+**Blocking**
+- None.
+
+**Non-blocking**
+- RolesScreen.test.tsx:368: nothing pins that creating a role no longer reloads assignments; count assignment reads in the "creates a custom role" test.
+- RolesScreen.tsx:163, PeopleScreen.tsx:147: a window may remain between a mutation's response and the start of its invalidation refetch (judged non-blocking: microtasks wide and unmeasured, no user can click in it); closing it means adding the mutation's `isPending` to `disabled`.
+- RolesScreen.test.tsx:621, PeopleScreen.test.tsx:677: the cursor mock returns the same row, so a stale page would not show in the DOM; the `asked` assertion carries the proof.
+- RolesScreen.test.tsx:592, PeopleScreen.test.tsx:651: `release` reassigned per held request; a hanging request would time out rather than fail clearly.
+- Carried from round 1: remove-with-two-pages and failed Show more tests; page_test full-order, delete-cursor-row and mixed-case cases; repeated grant check in roles.go; sort cost (VEIN-151).
+
+Result: done in round 2. AC-73 pass.
 
 ### Round 1 — 2026-10-19
 
