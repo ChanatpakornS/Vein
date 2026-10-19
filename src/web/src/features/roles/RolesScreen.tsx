@@ -218,20 +218,28 @@ function AssignForm(props: {
   const active = people.data?.pages.flatMap((p) => p.people).filter((p) => p.active);
   // readOn: the pages read hold no active person, and another follows.
   const readOn = !searching && !people.isError && active?.length === 0 && people.hasNextPage;
-  const { isFetchingNextPage, fetchNextPage } = people;
+  // next is the cursor of the page to read on to, if any. The effect keys
+  // on it rather than on isFetchingNextPage, whose true may never reach a
+  // render when a page comes back at once: each page read moves the cursor
+  // on, so the effect runs again after every page. While the query is
+  // fetching it waits, and runs again once it stops.
+  const next = readOn ? people.data?.pages.at(-1)?.next : undefined;
+  const { isFetching, fetchNextPage } = people;
   useEffect(() => {
-    if (readOn && !isFetchingNextPage) {
+    if (next !== undefined && !isFetching) {
       void fetchNextPage();
     }
-  }, [readOn, isFetchingNextPage, fetchNextPage]);
-  // answered: active is all the search finds, as far as it is read.
-  const answered = active !== undefined && !searching && !readOn;
+  }, [next, isFetching, fetchNextPage]);
+  // answered: active is all the search finds, as far as it is read. A
+  // failed page is no answer: what follows it is unknown.
+  const answered = active !== undefined && !searching && !readOn && !people.isError;
   // Nobody to choose at all, as against nobody the search finds.
   const nobody = search === '' && answered && active.length === 0;
-  // A chosen person the search no longer lists is no choice, and is
-  // forgotten, so widening the search does not choose them again.
+  // A chosen person an answered search no longer lists is no choice, and
+  // is forgotten, so widening the search does not choose them again. While
+  // a search loads, reads on or fails, the choice waits.
   const listed = active?.some((p) => p.id === personId) ?? false;
-  if (personId !== '' && !listed && !searching) {
+  if (personId !== '' && !listed && answered) {
     setPersonId('');
   }
   const person = listed ? personId : '';

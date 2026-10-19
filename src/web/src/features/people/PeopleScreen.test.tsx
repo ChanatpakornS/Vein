@@ -617,4 +617,32 @@ describe('AC-73 a paged, searched people list', () => {
     release();
     expect(await screen.findByText('No one’s name or staff ID contains “yy”.')).toBeInTheDocument();
   });
+
+  it('AC-73 says it is loading while a new search loads over an empty list', async () => {
+    let release = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    staffed({
+      'GET /api/v1/people': async (r) => {
+        const q = new URL(r.url).searchParams.get('q');
+        if (q === 'mal') await held;
+        return json({ people: q === null ? [somchai] : q === 'mal' ? [malee] : [] });
+      },
+    });
+    renderAt(<PeopleScreen />, '/admin/people');
+    await screen.findByRole('cell', { name: 'N001' });
+    const box = screen.getByRole('searchbox', { name: 'Find by name or staff ID' });
+    await userEvent.type(box, 'zz');
+    await userEvent.click(screen.getByRole('button', { name: 'Find' }));
+    await screen.findByText('No one’s name or staff ID contains “zz”.');
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    await userEvent.clear(box);
+    await userEvent.type(box, 'mal');
+    await userEvent.click(screen.getByRole('button', { name: 'Find' }));
+    expect(screen.getByText('Loading…')).toBeInTheDocument();
+    release();
+    expect(await screen.findByRole('cell', { name: 'N002' })).toBeInTheDocument();
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+  });
 });

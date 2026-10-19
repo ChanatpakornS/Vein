@@ -496,4 +496,56 @@ describe('AC-73 finding the person to give a role', () => {
     expect(screen.getByLabelText('Person')).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Give role' })).toBeDisabled();
   });
+
+  it('AC-73 reads on through page after page with no active person until one appears', async () => {
+    const gone = { ...malee, active: false };
+    const after: (string | null)[] = [];
+    rolesApi({
+      'GET /api/v1/people': (r) => {
+        const cursor = new URL(r.url).searchParams.get('after');
+        after.push(cursor);
+        const next = { null: 'c1', c1: 'c2', c2: 'c3' }[String(cursor)];
+        return next === undefined ? json({ people: [somchai] }) : json({ people: [gone], next });
+      },
+    });
+    renderAt(<RolesScreen />, '/admin/roles');
+    expect(await screen.findByRole('option', { name: 'N001 Somchai' })).toBeInTheDocument();
+    expect(after).toEqual([null, 'c1', 'c2', 'c3']);
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+  });
+
+  it('AC-73 a page that fails while reading on is no answer: the find box stays, nothing says no one is there', async () => {
+    rolesApi({
+      'GET /api/v1/people': (r) => {
+        const p = new URL(r.url).searchParams;
+        if (p.get('after') === 'c1') return apiError(400, 'bad_request');
+        return json({ people: [{ ...malee, active: false }], next: 'c1' });
+      },
+    });
+    renderAt(<RolesScreen />, '/admin/roles');
+    await screen.findByRole('alert');
+    expect(screen.getByLabelText('Find a person by name or staff ID')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Import people first' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/No active person/)).not.toBeInTheDocument();
+  });
+
+  it('AC-73 keeps the chosen person while a search fails', async () => {
+    rolesApi({
+      'GET /api/v1/people': (r) => {
+        const q = new URL(r.url).searchParams.get('q') ?? '';
+        return q === 'zz' ? apiError(400, 'bad_request') : json({ people: [somchai] });
+      },
+    });
+    renderAt(<RolesScreen />, '/admin/roles');
+    await screen.findByRole('option', { name: 'N001 Somchai' });
+    await userEvent.selectOptions(screen.getByLabelText('Person'), somchai.id);
+    const box = screen.getByLabelText('Find a person by name or staff ID');
+    await userEvent.type(box, 'zz');
+    await screen.findByRole('alert');
+    await userEvent.clear(box);
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+    expect(screen.getByLabelText('Person')).toHaveValue(somchai.id);
+  });
 });

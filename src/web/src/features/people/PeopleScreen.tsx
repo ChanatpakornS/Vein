@@ -64,7 +64,11 @@ export function PeopleScreen() {
       )}
       {tracks.data && tracks.data.length > 0 && <ImportForm />}
       <SearchForm search={search} onSearch={setSearch} />
-      {people.isPending && <p className="text-muted-foreground">{t('app.loading')}</p>}
+      {/* A new search over an empty last list has no busy rows to show it
+          loads, so it says so. */}
+      {(people.isPending || (searching && list?.length === 0)) && (
+        <p className="text-muted-foreground">{t('app.loading')}</p>
+      )}
       <ErrorMessage error={people.error ?? tracks.error ?? units.error ?? setActive.error} />
       {list?.length === 0 && !searching && (
         <p className="text-muted-foreground">
