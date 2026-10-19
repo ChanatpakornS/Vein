@@ -37,11 +37,14 @@ type Action = { isError: boolean; isSuccess: boolean; reset: () => void };
 // to the unit and its whole subtree, and creates custom roles from any set
 // of permissions (AC-06). The API decides what the admin may grant and
 // refuses the rest; the screen shows its reason, or what it did, for the
-// latest action only. Removing one's own role is asked about first.
+// latest action only. Removing one's own role is asked about first. The
+// assignments come a page at a time (AC-73): the screen shows the first
+// and adds the next on demand.
 export function RolesScreen() {
   const { t } = useTranslation();
   const roles = useRoles();
   const assignments = useAssignments();
+  const listed = assignments.data?.pages.flatMap((p) => p.assignments);
   const units = useUnits();
   const unassign = useUnassign();
   const assign = useAssign();
@@ -88,10 +91,8 @@ export function RolesScreen() {
       >
         {done}
       </p>
-      {assignments.data?.length === 0 && (
-        <p className="text-muted-foreground">{t('roles.empty')}</p>
-      )}
-      {assignments.data && assignments.data.length > 0 && (
+      {listed?.length === 0 && <p className="text-muted-foreground">{t('roles.empty')}</p>}
+      {listed && listed.length > 0 && (
         <TableCard label={t('roles.title')}>
           <table className={tableClass}>
             <thead>
@@ -111,7 +112,7 @@ export function RolesScreen() {
               </tr>
             </thead>
             <tbody>
-              {assignments.data.map((a) => (
+              {listed.map((a) => (
                 <tr key={a.id}>
                   <td className={tdClass}>
                     {a.staffId} {a.personName}
@@ -154,6 +155,18 @@ export function RolesScreen() {
             </tbody>
           </table>
         </TableCard>
+      )}
+      {assignments.hasNextPage && (
+        <Button
+          variant="outline"
+          className="self-start"
+          disabled={assignments.isFetchingNextPage}
+          onClick={() => {
+            void assignments.fetchNextPage();
+          }}
+        >
+          {t('roles.more')}
+        </Button>
       )}
       {roles.data && units.data && (
         <AssignForm

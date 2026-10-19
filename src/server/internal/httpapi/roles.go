@@ -8,6 +8,7 @@ import (
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/audit"
 	"github.com/ChanatpakornS/Vein/src/server/internal/auth"
+	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
 )
@@ -256,33 +257,51 @@ type listedAssignmentBody struct {
 	PersonName string `json:"personName"`
 }
 
-// listAssignments returns the assignments at the units the caller holds
-// roles.manage at (AC-06), by unit, then staff ID.
+// assignmentsBody is a page of the role-assignment list, by unit, then
+// staff ID (AC-73): Next, when more follow, is the cursor ?after= takes
+// to read them.
+type assignmentsBody struct {
+	Assignments []listedAssignmentBody `json:"assignments"`
+	Next        string                 `json:"next,omitempty"`
+}
+
+// listAssignments answers a page of the assignments at the units where the
+// caller holds roles.manage (AC-06, AC-73), by unit, then staff ID:
+// ?limit= of them, 50 by default, after ?after=, the cursor the page
+// before gave.
 func listAssignments(c *call) (int, any, error) {
 	if err := c.authorizeAnywhere(); err != nil {
 		return 0, nil, err
 	}
-	// The rows first, so every unit they name is in the tree read after
-	// them, whatever is created in between.
-	all, err := rbac.ListAssignments(c.ctx, c.tx)
+	limit, key, err := c.pageOf(3)
 	if err != nil {
 		return 0, nil, err
 	}
-	tree, err := c.loadTree()
+	var after *rbac.AssignmentKey
+	if key != nil {
+		if db.CheckID(key[0]) != nil || !isText(key[1]) || db.CheckID(key[2]) != nil {
+			return 0, nil, errBadRequest
+		}
+		after = &rbac.AssignmentKey{UnitID: key[0], StaffID: key[1], ID: key[2]}
+	}
+	units, err := c.unitsAllowing(rbac.ManageRoles)
 	if err != nil {
 		return 0, nil, err
 	}
-	out := []listedAssignmentBody{}
-	for _, a := range all {
-		ok, err := c.grants.Allows(tree, rbac.ManageRoles, a.UnitID)
-		if err != nil {
-			return 0, nil, err
-		}
-		if ok {
-			out = append(out, listedAssignmentBody{assignmentBody: assignmentOf(a.Assignment), StaffID: a.StaffID, PersonName: a.PersonName})
-		}
+	list, more, err := rbac.AssignmentPage(c.ctx, c.tx, units, after, limit)
+	if err != nil {
+		return 0, nil, err
 	}
-	return http.StatusOK, out, nil
+	b := assignmentsBody{Assignments: make([]listedAssignmentBody, 0, len(list))}
+	for _, a := range list {
+		b.Assignments = append(b.Assignments, listedAssignmentBody{assignmentBody: assignmentOf(a.Assignment), StaffID: a.StaffID,
+			PersonName: a.PersonName})
+	}
+	if more {
+		last := list[len(list)-1]
+		b.Next = pageCursor(last.UnitID, last.StaffID, last.ID)
+	}
+	return http.StatusOK, b, nil
 }
 
 // recordAssignment records a change to assignment a, labelled with its

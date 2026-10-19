@@ -53,7 +53,7 @@ function api(people: Reply) {
   const asked: { q: string | null; after: string | null }[] = [];
   const seen = serve({
     'GET /api/v1/roles': () => json(roles),
-    'GET /api/v1/role-assignments': () => json([]),
+    'GET /api/v1/role-assignments': () => json({ assignments: [] }),
     'GET /api/v1/units': () => json(units),
     'GET /api/v1/people': (r) => {
       const p = new URL(r.url).searchParams;

@@ -263,6 +263,7 @@
     }
   },
   "roles": {
+    "more": "Show more",
     "findPerson": "Find a person by name or staff ID",
     "noMatch": "No active person’s name or staff ID contains “{{search}}”.",
     "title": "Roles",

@@ -79,7 +79,7 @@ func (o rbacOrg) qa033People(token string) []qa033Person {
 func (o rbacOrg) qa033Assignments(token string) []qa033Assignment {
 	o.t.Helper()
 	resp, body := o.do(http.MethodGet, "/api/v1/role-assignments", "", token)
-	return qa033Decode[[]qa033Assignment](o.t, resp, body, http.StatusOK)
+	return qa033Decode[struct{ Assignments []qa033Assignment }](o.t, resp, body, http.StatusOK).Assignments
 }
 
 // qa033SetActive sends PUT /people/{id}/active.
@@ -376,7 +376,7 @@ func TestAC06QARoleAssignmentsAreListedWithinTheCallersScope(t *testing.T) {
 		a.assign(eve.ID, empty.ID, rbac.RoleRef{CustomID: a.role("Empty keeper", rbac.ManageRoles)})
 		resp, body := a.do(http.MethodGet, "/api/v1/role-assignments", "", a.signIn(eve))
 		// Eve's own assignment is at Empty, so she sees exactly that one.
-		list := qa033Decode[[]qa033Assignment](t, resp, body, http.StatusOK)
+		list := qa033Decode[struct{ Assignments []qa033Assignment }](t, resp, body, http.StatusOK).Assignments
 		if len(list) != 1 || list[0].PersonID != eve.ID || list[0].UnitID != empty.ID {
 			t.Errorf("Eve sees %+v, want only her own assignment at Empty", list)
 		}

@@ -38,7 +38,7 @@ function rolesApi() {
   const asked: { q: string; at: number }[] = [];
   const seen = serve({
     'GET /api/v1/roles': () => json(roles),
-    'GET /api/v1/role-assignments': () => json([]),
+    'GET /api/v1/role-assignments': () => json({ assignments: [] }),
     'GET /api/v1/units': () => json(units),
     'GET /api/v1/people': (r) => {
       const q = new URL(r.url).searchParams.get('q') ?? '';

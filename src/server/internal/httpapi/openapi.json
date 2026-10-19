@@ -117,9 +117,14 @@
         "operationId": "listAssignments",
         "x-vein-access": "permitted",
         "x-vein-permission": "roles.manage",
-        "summary": "The assignments at the units where the caller holds roles.manage, by unit, then staff ID (AC-06)",
+        "summary": "The assignments at the units where the caller holds roles.manage, by unit, then staff ID (AC-06), a page at a time (AC-73): ?limit= assignments, 1 to 100, 50 by default, after ?after=, the next cursor of the page before. A limit or cursor the API did not give answers 400 bad_request.",
+        "parameters": [
+          { "$ref": "#/components/parameters/PageLimit" },
+          { "$ref": "#/components/parameters/PageAfter" }
+        ],
         "responses": {
-          "200": { "description": "The assignments", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/ListedAssignment" } } } } },
+          "200": { "description": "A page of assignments", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ListedAssignments" } } } },
+          "400": { "$ref": "#/components/responses/Error" },
           "401": { "$ref": "#/components/responses/Error" },
           "403": { "$ref": "#/components/responses/Error" }
         }
@@ -1479,6 +1484,14 @@
         "required": ["active"],
         "additionalProperties": false,
         "properties": { "active": { "type": "boolean" } }
+      },
+      "ListedAssignments": {
+        "type": "object",
+        "required": ["assignments"],
+        "properties": {
+          "assignments": { "type": "array", "items": { "$ref": "#/components/schemas/ListedAssignment" } },
+          "next": { "type": "string", "description": "More follow: ?after= this cursor reads them. Absent on the last page." }
+        }
       },
       "ListedAssignment": {
         "type": "object",

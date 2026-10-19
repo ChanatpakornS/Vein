@@ -105,7 +105,7 @@ function fakeRoles(opts: {
   const replies: Record<string, Reply> = {
     'GET /api/v1/roles': () => json(roles),
     'GET /api/v1/role-assignments': () =>
-      json(assignments.filter((a) => under(a.unitId, opts.cover))),
+      json({ assignments: assignments.filter((a) => under(a.unitId, opts.cover)) }),
     'GET /api/v1/units': () => json(units),
     'GET /api/v1/people': () => json({ people: [admin, somchai, malee] }),
     'POST /api/v1/role-assignments': async (r) => {
@@ -484,7 +484,7 @@ describe('AC-06 roles screen (QA)', () => {
       });
       renderAt(<RolesScreen />, '/admin/roles');
       expect(await screen.findAllByText('Loading…')).not.toHaveLength(0);
-      list.answer(json([adminAtRoot]));
+      list.answer(json({ assignments: [adminAtRoot] }));
       await screen.findByRole('cell', { name: 'A0001 Admin' });
     });
 

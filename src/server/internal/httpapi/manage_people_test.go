@@ -91,8 +91,8 @@ func TestAC06PeopleAreManagedWithinScope(t *testing.T) {
 		map[string]bool{"active": false}), http.StatusForbidden, "forbidden")
 	s.wardAdmin.mustDo(http.MethodPut, "/api/v1/people/"+ids["X0001"]+"/active", map[string]bool{"active": false}, http.StatusOK)
 
-	assignments := decodeBody[[]listedAssignmentBody](t, s.wardAdmin.mustDo(http.MethodGet, "/api/v1/role-assignments", nil, http.StatusOK))
-	all := decodeBody[[]listedAssignmentBody](t, s.admin.mustDo(http.MethodGet, "/api/v1/role-assignments", nil, http.StatusOK))
+	assignments := decodeBody[assignmentsBody](t, s.wardAdmin.mustDo(http.MethodGet, "/api/v1/role-assignments", nil, http.StatusOK)).Assignments
+	all := decodeBody[assignmentsBody](t, s.admin.mustDo(http.MethodGet, "/api/v1/role-assignments", nil, http.StatusOK)).Assignments
 	if len(all) != 4 || len(assignments) != 3 {
 		t.Errorf("assignments: admin sees %d, wardAdmin %d; want 4 and the 3 below Surgery", len(all), len(assignments))
 	}

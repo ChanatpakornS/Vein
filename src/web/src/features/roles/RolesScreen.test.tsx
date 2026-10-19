@@ -47,7 +47,7 @@ const assignment = {
 function rolesApi(extra: Record<string, Reply> = {}) {
   return serve({
     'GET /api/v1/roles': () => json(roles),
-    'GET /api/v1/role-assignments': () => json([assignment]),
+    'GET /api/v1/role-assignments': () => json({ assignments: [assignment] }),
     'GET /api/v1/units': () => json(units),
     'GET /api/v1/people': () => json({ people: [somchai, malee] }),
     ...extra,
@@ -107,7 +107,7 @@ describe('AC-06 roles', () => {
   });
 
   it('AC-06 says when no one has a role at the units the admin manages', async () => {
-    rolesApi({ 'GET /api/v1/role-assignments': () => json([]) });
+    rolesApi({ 'GET /api/v1/role-assignments': () => json({ assignments: [] }) });
     renderAt(<RolesScreen />, '/admin/roles');
     expect(
       await screen.findByText('No one has a role at the units you manage yet.'),
@@ -353,7 +353,11 @@ describe('AC-06 roles', () => {
   it('AC-06 names a role missing from the loaded list as unknown, not blank', async () => {
     rolesApi({
       'GET /api/v1/role-assignments': () =>
-        json([{ ...assignment, role: { customId: '00000000-0000-4000-8000-000000000099' } }]),
+        json({
+          assignments: [
+            { ...assignment, role: { customId: '00000000-0000-4000-8000-000000000099' } },
+          ],
+        }),
     });
     renderAt(<RolesScreen />, '/admin/roles');
     expect(
@@ -547,5 +551,39 @@ describe('AC-73 finding the person to give a role', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
     expect(screen.getByLabelText('Person')).toHaveValue(somchai.id);
+  });
+});
+
+describe('AC-73 paged role assignments', () => {
+  beforeEach(() => {
+    setLanguage('en');
+  });
+
+  it('AC-73 shows the first page of assignments, and the next below it on demand', async () => {
+    const asked: string[] = [];
+    const malees = {
+      ...assignment,
+      id: '00000000-0000-4000-8000-000000000051',
+      personId: malee.id,
+      staffId: 'N002',
+      personName: 'Malee',
+    };
+    rolesApi({
+      'GET /api/v1/role-assignments': (r) => {
+        const after = new URL(r.url).searchParams.get('after') ?? '';
+        asked.push(after);
+        return after === 'cursor-1'
+          ? json({ assignments: [malees] })
+          : json({ assignments: [assignment], next: 'cursor-1' });
+      },
+    });
+    renderAt(<RolesScreen />, '/admin/roles');
+    await screen.findByRole('cell', { name: 'N001 Somchai' });
+    expect(screen.queryByRole('cell', { name: 'N002 Malee' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(await screen.findByRole('cell', { name: 'N002 Malee' })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: 'N001 Somchai' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+    expect(asked).toEqual(['', 'cursor-1']);
   });
 });

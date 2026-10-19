@@ -442,18 +442,49 @@ type Listed struct {
 	StaffID, PersonName string
 }
 
-// ListAssignments returns every assignment of the organisation tx is scoped
-// to, by unit, then the person's staff ID (AC-06). A transaction that no
-// organisation scopes sees none.
-func ListAssignments(ctx context.Context, tx pgx.Tx) ([]Listed, error) {
+// AssignmentKey is where an assignment sorts in the role-assignment list:
+// by unit, then the person's staff ID, then its ID (AC-73). A page of the
+// list starts after one.
+type AssignmentKey struct {
+	UnitID, StaffID, ID string
+}
+
+// AssignmentPage returns up to limit of the assignments at units, after
+// key after (nil for the first page), by unit, then the person's staff
+// ID, then ID, each with its person's staff ID and name, and whether more
+// follow (AC-06, AC-73). It reads the page in one statement, after a key
+// rather than at an offset. A limit below 1, or no units, returns none; a
+// unit or key ID that is not a UUID returns an error wrapping
+// db.ErrNotFound.
+func AssignmentPage(ctx context.Context, tx pgx.Tx, units []string, after *AssignmentKey, limit int) ([]Listed, bool, error) {
+	for _, id := range units {
+		if err := db.CheckID(id); err != nil {
+			return nil, false, fmt.Errorf("page assignments: unit: %w", err)
+		}
+	}
+	var unitID, staffID, id *string
+	if after != nil {
+		for _, ref := range []string{after.UnitID, after.ID} {
+			if err := db.CheckID(ref); err != nil {
+				return nil, false, fmt.Errorf("page assignments: after: %w", err)
+			}
+		}
+		unitID, staffID, id = &after.UnitID, &after.StaffID, &after.ID
+	}
+	if limit < 1 || len(units) == 0 {
+		return nil, false, nil
+	}
 	rows, err := tx.Query(ctx, `
 		SELECT ra.id::text, ra.person_id::text, ra.unit_id::text, coalesce(ra.builtin_role, ''), coalesce(ra.role_id::text, ''),
 		       p.staff_id, p.name
 		FROM role_assignments ra
 		JOIN persons p ON p.org_id = ra.org_id AND p.id = ra.person_id
-		ORDER BY ra.unit_id, p.staff_id, ra.id`)
+		WHERE ra.unit_id = ANY ($1::uuid[])
+		  AND ($2::uuid IS NULL OR (ra.unit_id, p.staff_id, ra.id) > ($2::uuid, $3::text, $4::uuid))
+		ORDER BY ra.unit_id, p.staff_id, ra.id
+		LIMIT $5`, units, unitID, staffID, id, limit+1)
 	if err != nil {
-		return nil, fmt.Errorf("list assignments: %w", err)
+		return nil, false, fmt.Errorf("page assignments: %w", err)
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Listed, error) {
 		var l Listed
@@ -463,9 +494,12 @@ func ListAssignments(ctx context.Context, tx pgx.Tx) ([]Listed, error) {
 		return l, err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list assignments: %w", err)
+		return nil, false, fmt.Errorf("page assignments: %w", err)
 	}
-	return list, nil
+	if len(list) > limit {
+		return list[:limit], true, nil
+	}
+	return list, false, nil
 }
 
 // assignmentColumns are the columns scanAssignment reads, in its order.

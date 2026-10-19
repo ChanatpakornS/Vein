@@ -95,7 +95,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** The assignments at the units where the caller holds roles.manage, by unit, then staff ID (AC-06) */
+    /** The assignments at the units where the caller holds roles.manage, by unit, then staff ID (AC-06), a page at a time (AC-73): ?limit= assignments, 1 to 100, 50 by default, after ?after=, the next cursor of the page before. A limit or cursor the API did not give answers 400 bad_request. */
     get: operations['listAssignments'];
     put?: never;
     /** Give a person a role at a unit and its subtree (AC-06); needs roles.manage and every permission of the role there */
@@ -1319,6 +1319,11 @@ export interface components {
     SetActive: {
       active: boolean;
     };
+    ListedAssignments: {
+      assignments: components['schemas']['ListedAssignment'][];
+      /** @description More follow: ?after= this cursor reads them. Absent on the last page. */
+      next?: string;
+    };
     ListedAssignment: {
       /** Format: uuid */
       id: string;
@@ -2143,22 +2148,28 @@ export interface operations {
   };
   listAssignments: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description How many items the page holds at most (AC-72, AC-73). */
+        limit?: components['parameters']['PageLimit'];
+        /** @description The next cursor of the page before; absent for the first page. Opaque: only a cursor the API gave is taken. */
+        after?: components['parameters']['PageAfter'];
+      };
       header?: never;
       path?: never;
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description The assignments */
+      /** @description A page of assignments */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ListedAssignment'][];
+          'application/json': components['schemas']['ListedAssignments'];
         };
       };
+      400: components['responses']['Error'];
       401: components['responses']['Error'];
       403: components['responses']['Error'];
     };

@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { api, unwrap, unwrapEmpty } from '@/lib/api/client';
 import { keys } from '@/lib/api/queries';
 import type { Permission, RoleRef } from '@/lib/api/types';
@@ -83,12 +83,20 @@ export function useAddRole() {
   );
 }
 
-// useAssignments is every role assignment at the units where the caller
-// manages roles (AC-06).
+// useAssignments is the role assignments at the units where the caller
+// manages roles, by unit, then staff ID, a page at a time (AC-06, AC-73):
+// fetchNextPage reads the page after the last with the cursor it gave.
 export function useAssignments() {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: roleKeys.assignments,
-    queryFn: async () => unwrap(await api.GET('/role-assignments')),
+    queryFn: async ({ pageParam }) =>
+      unwrap(
+        await api.GET('/role-assignments', {
+          params: { query: pageParam === '' ? {} : { after: pageParam } },
+        }),
+      ),
+    initialPageParam: '',
+    getNextPageParam: (page) => page.next,
   });
 }
 
