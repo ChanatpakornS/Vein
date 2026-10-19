@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 5)
 acs: [AC-73]
 deferred: [AC-73]
 depends_on: [VEIN-148]
-status: qa
+status: done
 ---
 
 # VEIN-149 — Page and search the People list
@@ -65,6 +65,14 @@ Commit `ddbb36b` VEIN-149 fix: read on through every page with no active person,
 
 ## QA
 
+### Round 3 — 2026-10-19
+
+**Verdict: PASS.** Both round 2 failures are fixed. Commit `ab35d42` added `RolesReadOn.qa.test.tsx` (6 tests: slow pages read once each and stop at the active person; 25 pages read once each then no-match; a search changed mid read-on; unmount mid read-on; a slow failing page stops the read-on and keeps the find box; with no search, all pages then "import people"). 71 AC-73 tests pass. Go suite 10,525 pass, 0 fail, 0 skip; web format, lint, typecheck, check:api pass; vitest 1,630 pass. Playwright not run.
+
+Coverage (`--ticket VEIN-149 --check` with vitest results): `Summary: pass 1 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0`, Check: PASS.
+
+Note for future tests: one long `act(async () => sleep)` holds React's re-render and effects until it ends; wait in short steps or with `findBy*`/`waitFor`.
+
 ### Round 2 — 2026-10-19
 
 **Verdict: FAIL.** Commit `4d2c5b1` added `RolesPicker.qa.test.tsx` (6 tests) and a round 2 subtest of `TestAC73QAThePeopleListOverTheAPI` (bad text is a 400 for every caller, `q` trimmed). Go suite 10,525 pass; web format, lint, typecheck, check:api pass; vitest 1,618 pass, 2 fail:
@@ -82,6 +90,21 @@ Coverage (`--ticket VEIN-149 --check` with vitest results): `Summary: pass 1 · 
 Notes: the test database orders punctuation in staff IDs by its collation, not bytes (the README calls `vein_test` C); paging is still correct because order and cursor use the same collation.
 
 ## Feedback
+
+### Round 3 — 2026-10-19 (PASS)
+
+Reviewed: `ddbb36b` (code-improver) and QA round 3. The read-on fetches once per cursor, stops when an active person appears, at the last page or on an error, does nothing after unmount and never fetches for an old search; a failed page keeps the find box with no "Import people first"; a role can only go to a person the current list shows; the People loading line is right.
+
+**Blocking from the review:** none. One error-handling finding was judged non-blocking: after a read-on page fails, the picker shows the error but offers no retry; the user can change the search to try again.
+
+**Non-blocking (for the story review):**
+1. `web/src/features/roles/RolesScreen.tsx:220` add "Try again" next to a failed read-on page.
+2. `RolesScreen.tsx:228` under React Strict Mode in development the effect can fetch one cursor twice; `fetchNextPage({ cancelRefetch: false })` avoids it.
+3. `RolesScreen.tsx:220` the read-on has no cap: an organisation with many inactive people is read page after page; filtering active people on the server would remove the loop.
+4. `web/src/features/people/PeopleScreen.tsx:50` an open person panel closes silently when a search drops the person and reopens when widened.
+5. Still open from round 2: the picker is not marked busy, no hint when more than a page matches; from round 1: items 7–9.
+
+Result: done in round 3. AC-73 People part pass; role assignments are VEIN-150.
 
 ### Round 2 — 2026-10-19
 
