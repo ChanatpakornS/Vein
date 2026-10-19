@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { PersonDetail, RoleRef } from '@/lib/api/types';
 import { setLanguage } from '@/lib/i18n';
@@ -74,7 +74,10 @@ const byKey = (a: Assignment, b: Assignment) => {
 
 // pagedRoles is the roles API with assignments, two a page. asked holds
 // each list request's cursor ('' for the first page).
-function pagedRoles(start: Assignment[], opts: { hold?: () => Promise<void> } = {}) {
+function pagedRoles(
+  start: Assignment[],
+  opts: { hold?: () => Promise<void>; holdFirst?: () => Promise<void> | undefined } = {},
+) {
   let held = [...start].sort(byKey);
   let next = 100;
   const asked: string[] = [];
@@ -86,6 +89,7 @@ function pagedRoles(start: Assignment[], opts: { hold?: () => Promise<void> } = 
       const after = new URL(r.url).searchParams.get('after') ?? '';
       asked.push(after);
       if (after !== '' && opts.hold) await opts.hold();
+      if (after === '' && opts.holdFirst) await opts.holdFirst();
       const key = after === '' ? null : (JSON.parse(atob(after)) as string[]);
       const rest = key
         ? held.filter(
@@ -279,6 +283,59 @@ describe('AC-73 paged role assignments (QA)', () => {
       expect(rows()).toEqual(['N001 Anan', 'N002 Bua', 'N003 Chai', 'N004 Dao']);
     });
     expect(api.held().map((a) => a.id)).not.toContain(uuid(51));
+    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+  });
+
+  it('AC-73/Show more cannot add a stale page while the list reloads after a give', async () => {
+    let armed = false;
+    let release = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const api = pagedRoles(five, { holdFirst: () => (armed ? gate : undefined) });
+    renderAt(<RolesScreen />, '/admin/roles');
+    await userEvent.click(await screen.findByRole('button', { name: 'Show more' }));
+    await screen.findByRole('cell', { name: 'N003 Chai' });
+    expect(api.asked).toHaveLength(2);
+    const staleCursor = api.asked[1];
+    // Giving Bua Staff at the root sorts first: every later row moves down.
+    await screen.findByRole('option', { name: 'N002 Bua' });
+    await userEvent.selectOptions(screen.getByLabelText('Person'), bua.id);
+    await userEvent.selectOptions(screen.getByLabelText('Role'), 'builtin:staff');
+    await userEvent.selectOptions(screen.getByLabelText('Unit'), root.id);
+    armed = true;
+    await userEvent.click(screen.getByRole('button', { name: 'Give role' }));
+    await waitFor(() => {
+      expect(api.asked).toHaveLength(3);
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Show more' })).toBeDisabled();
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(api.asked).toHaveLength(3);
+    act(() => {
+      release();
+    });
+    await waitFor(() => {
+      expect(rows()).toEqual(['N001 Anan', 'N002 Bua', 'N001 Anan', 'N002 Bua']);
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Show more' })).toBeEnabled();
+    });
+    // Only the refetch's two pages were asked; the stale cursor was not reused.
+    expect(api.asked).toHaveLength(4);
+    expect(api.asked[2]).toBe('');
+    expect(api.asked[3]).not.toBe(staleCursor);
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await screen.findByRole('cell', { name: 'N003 Chai' });
+    expect(rows()).toEqual([
+      'N001 Anan',
+      'N002 Bua',
+      'N001 Anan',
+      'N002 Bua',
+      'N003 Chai',
+      'N004 Dao',
+    ]);
     expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
   });
 });

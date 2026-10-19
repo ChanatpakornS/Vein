@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { PersonDetail } from '@/lib/api/types';
 import { setLanguage } from '@/lib/i18n';
@@ -146,5 +146,104 @@ describe('AC-73 searching and paging People (QA)', () => {
     expect(screen.getByRole('button', { name: 'ค้นหา' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'แสดงเพิ่ม' }));
     expect(await screen.findByRole('cell', { name: 'N002' })).toBeInTheDocument();
+  });
+
+  it('AC-73/Show more cannot add a page of the last search while a new one loads', async () => {
+    const later = pending();
+    const asked = people((q) => {
+      if (q.get('q') === 'ma') return later.reply;
+      return q.get('after') ? json({ people: [mana] }) : json({ people: [somchai], next: 'all-1' });
+    });
+    renderAt(<PeopleScreen />, '/admin/people');
+    await screen.findByRole('cell', { name: 'N001' });
+    expect(screen.getByRole('button', { name: 'Show more' })).toBeEnabled();
+    await find('ma');
+    await waitFor(() => {
+      expect(asked.some((q) => q.get('q') === 'ma')).toBe(true);
+    });
+    // Somchai's page stays on screen while 'ma' loads, but it offers no Show more.
+    expect(screen.getByRole('cell', { name: 'N001' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+    expect(asked.filter((q) => q.get('after') !== null)).toHaveLength(0);
+    act(() => {
+      later.answer(json({ people: [malee] }));
+    });
+    expect(await screen.findByRole('cell', { name: 'N002' })).toBeInTheDocument();
+    expect(screen.queryByRole('cell', { name: 'N001' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('cell', { name: 'N003' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+    expect(asked.filter((q) => q.get('after') !== null)).toHaveLength(0);
+  });
+
+  it('AC-73/Show more cannot add a stale page while two loaded pages reload after a switch-off', async () => {
+    const all = ['N001', 'N002', 'N003', 'N004', 'N005'].map((staffId, i) => ({
+      ...somchai,
+      id: `00000000-0000-4000-8000-00000000005${String(i)}`,
+      staffId,
+      name: `Person ${staffId}`,
+    }));
+    let held = all;
+    let armed = false;
+    let release = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const asked: string[] = [];
+    const replies: Parameters<typeof serve>[0] = {
+      'GET /api/v1/people': async (r) => {
+        const after = new URL(r.url).searchParams.get('after') ?? '';
+        asked.push(after);
+        if (after === '' && armed) await gate;
+        const rest = held.filter((p) => p.staffId > after);
+        const page = rest.slice(0, 2);
+        const last = page.at(-1);
+        return json(
+          rest.length > 2 && last ? { people: page, next: last.staffId } : { people: page },
+        );
+      },
+      'GET /api/v1/tracks': () => json([nursing]),
+      'GET /api/v1/units': () => json(units),
+    };
+    for (const p of all) {
+      replies[`PUT /api/v1/people/${p.id}/active`] = async (r) => {
+        const body = (await r.json()) as { active: boolean };
+        held = held.map((x) => (x.id === p.id ? { ...x, active: body.active } : x));
+        return json(held.find((x) => x.id === p.id));
+      };
+    }
+    serve(replies);
+    const ids = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => within(r).queryAllByRole('cell')[0]?.textContent ?? '')
+        .filter((t) => /^N00\d$/.test(t));
+    renderAt(<PeopleScreen />, '/admin/people');
+    await userEvent.click(await screen.findByRole('button', { name: 'Show more' }));
+    await screen.findByRole('cell', { name: 'N004' });
+    expect(asked).toEqual(['', 'N002']);
+    armed = true;
+    await userEvent.click(screen.getByRole('button', { name: 'Switch off Person N003' }));
+    await waitFor(() => {
+      expect(asked).toEqual(['', 'N002', '']);
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Show more' })).toBeDisabled();
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(asked).toEqual(['', 'N002', '']);
+    act(() => {
+      release();
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Show more' })).toBeEnabled();
+    });
+    // The refetch read the two loaded pages again, and nothing past them.
+    expect(asked).toEqual(['', 'N002', '', 'N002']);
+    expect(ids()).toEqual(['N001', 'N002', 'N003', 'N004']);
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await screen.findByRole('cell', { name: 'N005' });
+    expect(ids()).toEqual(['N001', 'N002', 'N003', 'N004', 'N005']);
+    expect(asked).toEqual(['', 'N002', '', 'N002', 'N004']);
   });
 });
