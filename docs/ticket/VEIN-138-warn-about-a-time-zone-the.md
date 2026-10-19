@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 7)
 acs: [AC-66]
 deferred: []
 depends_on: [VEIN-137]
-status: dev
+status: qa
 ---
 
 # VEIN-138 — Warn about a time zone the server cannot load
@@ -43,6 +43,16 @@ The sweep and the digest each log a warning naming the organisation and the zone
 **Deviations:** (1) 0027's due-zone check and `notice.SpendDigestDay` treat `localtime` and `posixrules` as unknown, matching VEIN-137 round 2, so the 0027 pin differs from the plan's. (2) The AC-66 tests run over `Mars/Olympus_Mons`, `posixrules` and `localtime`; `notice_work_test.go` adds a `posixrules` organisation. (3) Comment and README wording ("once a UTC day").
 
 **Open:** a zone Go loads but PostgreSQL does not know is visited once per UTC day at an arbitrary hour, so its digest can be missed that day; 0026 refuses writing such zones, so only an older stored zone can hit this.
+
+### Round 2 — 2026-10-19 (developer)
+
+**Commit:** `2b71d6f` VEIN-138 fix: warn about an unloadable digest zone once a spent day.
+
+Fixes feedback round 1: `trade.digestDue` keeps `notice.SpendDigestDay`'s row count and returns the `*ZoneError` only when it spent the day; on later calls that day it returns `0, nil`. Doc comments updated. New regression test `TestAC66DigestDueReturnsAZoneErrorOnceASpentDay` (first call errors, later call nil, next day errors again); QA's notifier test now passes unchanged.
+
+**Files:** `internal/trade/digest.go`, `internal/trade/zone_warning_test.go`.
+
+**Checks:** both tests red first; `gofmt`, `go vet`, `go test -race -count=1 ./...` exit 0.
 
 ## QA
 
