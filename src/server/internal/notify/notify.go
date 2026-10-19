@@ -111,20 +111,30 @@ func orgRound(ctx context.Context, pool *db.AppPool, orgID string, cfg Config, c
 // one transaction (AC-49), and returns how many it gave. Digests that fail
 // on their own (trade.ErrNotDigested) leave the others' to be committed,
 // counted and pushed, and are returned as the error; any other failure
-// rolls the transaction back and gives none. A panic is returned as its
-// error, its stack with it.
+// rolls the transaction back and gives none. An organisation whose time
+// zone cannot be loaded (*trade.ZoneError) gives none, and is logged as a
+// warning naming it and the zone, not returned as a failure: its spent day
+// is committed, so that comes once a day (AC-66). A panic is returned as
+// its error, its stack with it.
 func digestOrgSafe(ctx context.Context, pool *db.AppPool, orgID string, clock func() time.Time) (n int, err error) {
 	defer recovered("digest organisation "+orgID, &n, &err)
 	var failed error
+	var zone *trade.ZoneError
 	err = db.InOrg(ctx, pool, orgID, func(tx pgx.Tx) error {
 		var err error
 		n, err = digestDue(ctx, tx, clock())
-		if errors.Is(err, trade.ErrNotDigested) {
+		switch {
+		case errors.As(err, &zone):
+			return nil
+		case errors.Is(err, trade.ErrNotDigested):
 			failed = err
 			return nil
 		}
 		return err
 	})
+	if zone != nil {
+		logging.Warn(ctx, "notify: digest: time zone cannot be loaded", logging.Org(orgID), logging.TimeZone(zone.Zone))
+	}
 	if err != nil {
 		return 0, fmt.Errorf("digest organisation %s: %w", orgID, err)
 	}

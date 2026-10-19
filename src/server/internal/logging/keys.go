@@ -15,6 +15,12 @@ func Route(path string) slog.Attr { return slog.String("route", path) }
 // Method is an HTTP request's method.
 func Method(m string) slog.Attr { return slog.String("method", m) }
 
+// Org is an organisation's ID, under the key a request's lines carry it.
+func Org(id string) slog.Attr { return slog.String(OrgKey, id) }
+
+// TimeZone is a time zone's name as stored, such as Asia/Bangkok.
+func TimeZone(zone string) slog.Attr { return slog.String("time_zone", zone) }
+
 // Person is a person's internal ID: the only way a line names a person.
 func Person(id string) slog.Attr { return slog.String("person", id) }
 

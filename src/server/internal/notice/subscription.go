@@ -133,6 +133,31 @@ func LockDueDigests(ctx context.Context, tx pgx.Tx, date, clock string) ([]DueDi
 	return due, nil
 }
 
+// SpendDigestDay records, for every subscription of the organisation tx is
+// scoped to, that its digest of the day it is at now was had, though none
+// was given, and returns how many it changed: the day is local where
+// PostgreSQL knows the organisation's time zone, and UTC where it does not
+// or where the zone is localtime or posixrules, which the server refuses
+// by name, as orgs_with_notice_work reads it (migration 0027). The digest
+// of an organisation whose zone the server cannot load is never given
+// (AC-66), and a spent day keeps the notifier from meeting it again that
+// day. What the last digest covered is kept, so the next one given lists
+// everything since.
+func SpendDigestDay(ctx context.Context, tx pgx.Tx, now time.Time) (int, error) {
+	tag, err := tx.Exec(ctx, `
+		UPDATE digest_subscriptions d SET last_sent_on = s.day
+		FROM (SELECT CASE WHEN o.time_zone NOT IN ('localtime', 'posixrules')
+		                       AND o.time_zone IN (SELECT z.name FROM pg_catalog.pg_timezone_names z)
+		                  THEN ($1::timestamptz AT TIME ZONE o.time_zone)::date
+		                  ELSE ($1::timestamptz AT TIME ZONE 'UTC')::date END AS day
+		      FROM orgs o WHERE o.id = current_org_id()) s
+		WHERE d.last_sent_on IS NULL OR d.last_sent_on < s.day`, now)
+	if err != nil {
+		return 0, fmt.Errorf("spend digest day: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 // DigestSent records that person personID's digest of date, YYYY-MM-DD
 // local, looked at listings up to until, whether or not it listed any.
 // Recording a digest that listed nothing matters as much: until the day

@@ -33,6 +33,21 @@ const digestSettle = time.Minute
 // and what it would have listed comes in its next digest.
 var ErrNotDigested = errors.New("trade: some digests could not be given")
 
+// ZoneError is DigestDue's error for an organisation whose stored time
+// zone, Zone, cannot be loaded (AC-66): it gave no digest, and spent the
+// day (notice.SpendDigestDay), which the caller commits, so the notifier
+// meets the organisation, and warns about it, once a day.
+type ZoneError struct {
+	Zone string
+	Err  error
+}
+
+func (e *ZoneError) Error() string {
+	return fmt.Sprintf("time zone %q cannot be loaded: %v", e.Zone, e.Err)
+}
+
+func (e *ZoneError) Unwrap() error { return e.Err }
+
 // digestWindow is what every digest of one DigestDue looks at: the local
 // day, from today to last, both YYYY-MM-DD, the instant until which a
 // listing must have been created, and now, at which the rules run.
@@ -62,8 +77,10 @@ type digestWindow struct {
 // window it would have covered left where it was, so a subscription that
 // keeps failing is tried once a day, not at every tick, and its listings
 // roll into its next digest. The error then wraps ErrNotDigested and every
-// person's error, and the count is of the digests that stand. Any other
-// error leaves tx to be rolled back.
+// person's error, and the count is of the digests that stand. An
+// organisation whose time zone cannot be loaded gives none and returns a
+// *ZoneError, its day spent in tx, to be committed. Any other error leaves
+// tx to be rolled back.
 func DigestDue(ctx context.Context, tx pgx.Tx, now time.Time) (int, error) {
 	return digestDue(ctx, tx, now, digest)
 }
@@ -80,7 +97,12 @@ func digestDue(ctx context.Context, tx pgx.Tx, now time.Time, one digestFunc) (i
 	}
 	loc, err := roster.Location(o.TimeZone)
 	if err != nil {
-		return 0, err
+		// The local time is unknown, so no digest is due; the day is spent
+		// so that the notifier meets the organisation once a day (AC-66).
+		if _, serr := notice.SpendDigestDay(ctx, tx, now); serr != nil {
+			return 0, errors.Join(err, serr)
+		}
+		return 0, &ZoneError{Zone: o.TimeZone, Err: err}
 	}
 	local := now.In(loc)
 	w := digestWindow{today: local.Format(time.DateOnly), last: local.AddDate(0, 0, digestDays-1).Format(time.DateOnly),

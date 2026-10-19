@@ -155,7 +155,10 @@ func Sweep(ctx context.Context, pool *db.AppPool, now time.Time) (int, error) {
 // SweepOrgs expires the due listings of each organisation in orgs at now,
 // each in its own transaction, so that one organisation's failure leaves
 // the others' expiries. It stops before the next organisation once ctx
-// ends. It returns how many it expired and every failure.
+// ends. It returns how many it expired and every failure. An organisation
+// whose stored time zone cannot be loaded has its listings expired all the
+// same, as the cutoff is an instant, and is logged as a warning naming it
+// and the zone (AC-66).
 func SweepOrgs(ctx context.Context, pool *db.AppPool, now time.Time, orgs []string) (int, error) {
 	total := 0
 	var errs []error
@@ -165,8 +168,16 @@ func SweepOrgs(ctx context.Context, pool *db.AppPool, now time.Time, orgs []stri
 		}
 		n := 0
 		var failed error
+		var zone string
+		var unloadable bool
 		err := db.InOrg(ctx, pool, id, func(tx pgx.Tx) error {
-			var err error
+			o, err := org.Get(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if _, err := roster.Location(o.TimeZone); err != nil {
+				zone, unloadable = o.TimeZone, true
+			}
 			n, err = ExpireDue(ctx, tx, now)
 			if errors.Is(err, ErrListingsFailed) {
 				// The rest expired: commit them.
@@ -174,6 +185,9 @@ func SweepOrgs(ctx context.Context, pool *db.AppPool, now time.Time, orgs []stri
 			}
 			return err
 		})
+		if unloadable {
+			logging.Warn(ctx, "trade: sweep: time zone cannot be loaded", logging.Org(id), logging.TimeZone(zone))
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("sweep organisation %s: %w", id, err))
 			continue
