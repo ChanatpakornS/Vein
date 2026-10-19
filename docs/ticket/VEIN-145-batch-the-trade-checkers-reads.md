@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 1)
 acs: []
 deferred: []
 depends_on: []
-status: dev
+status: qa
 ---
 
 # VEIN-145 — Batch the trade checker's reads
@@ -28,6 +28,15 @@ None — enabler for VEIN-146 and VEIN-147.
 - Full steps: the plan, Task 1 (re-checked 2026-10-19).
 
 ## Implementation
+
+### Round 1 — 2026-10-19
+
+Commit `744fcec` VEIN-145 perf(server): batch the trade checker's reads. Base `308d2b1`.
+
+- `roster/schedule.go`: `ScheduledIn`, `SchedulesOf`. `rules/check.go`: `PreloadSchedules` (`Preload` calls it), `PreloadShifts`, `PreloadPeople`, `Person`, `rulesOf`. `trade/check.go`: `TradesOf`, `PendingTakesOf`, `preloadTrades`, `takesOf`, `preloadTakes`, `checker.prepare`; `trade/export_test.go` exports `Prepare`.
+- New tests: `TestScheduledInAndSchedulesOfReadManyAtOnce`, `TestACheckerPreloadsManyTakersInAFixedNumberOfReads`, `TestTradesOfAndPendingTakesOfReadManyPeopleAsOneDoes`, `TestAPreparedCheckerChecksManyTakersReadingNothingMore`.
+- `.github/workflows/ci.yml`: `coverage done docs/stories/2026-10-18-hospital-scale.md || status=1`.
+- Red first; gofmt, go vet, `go test -race ./...` pass; CI guard tests (`VEIN069|VEIN132|VEIN139|VEIN144`) pass. No plan deviations.
 
 ## QA
 
