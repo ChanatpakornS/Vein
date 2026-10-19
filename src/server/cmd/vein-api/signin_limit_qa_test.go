@@ -53,3 +53,29 @@ func TestAC68QATheSignInSettingsAtTheirLimits(t *testing.T) {
 		}
 	})
 }
+
+// TestAC68QAAnIPv4MappedProxyIsRefusedAtStartup (round 2): an IPv4-mapped
+// prefix in VEIN_TRUSTED_PROXIES would trust no proxy, so serverDeps
+// refuses it by the variable's name and the item's position, never
+// quoting it; a bare mapped address is still read as its IPv4 address.
+func TestAC68QAAnIPv4MappedProxyIsRefusedAtStartup(t *testing.T) {
+	t.Run("AC-68/a mapped prefix is refused by name and position", func(t *testing.T) {
+		for _, tc := range []struct{ list, pos string }{
+			{"::ffff:10.0.0.0/104", "item 1"},
+			{"10.0.0.1, ::ffff:0.0.0.0/96", "item 2"},
+		} {
+			_, err := serverDeps(nil, envOf(map[string]string{"VEIN_TRUSTED_PROXIES": tc.list}))
+			if err == nil || !strings.HasPrefix(err.Error(), "VEIN_TRUSTED_PROXIES") ||
+				!strings.Contains(err.Error(), tc.pos) || strings.Contains(err.Error(), "ffff") {
+				t.Errorf("%q: serverDeps = %v, want an error naming VEIN_TRUSTED_PROXIES and %s, never the value", tc.list, err, tc.pos)
+			}
+		}
+	})
+	t.Run("AC-68/a bare mapped address is its IPv4 address", func(t *testing.T) {
+		d, err := serverDeps(nil, envOf(map[string]string{"VEIN_TRUSTED_PROXIES": "::ffff:192.0.2.11"}))
+		want := []netip.Prefix{netip.MustParsePrefix("192.0.2.11/32")}
+		if err != nil || !slices.Equal(d.TrustedProxies, want) {
+			t.Errorf("serverDeps = proxies %v, error %v; want %v", d.TrustedProxies, err, want)
+		}
+	})
+}

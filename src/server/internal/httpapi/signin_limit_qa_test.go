@@ -167,3 +167,58 @@ func TestAC68QAReachingTheLimitLogsTheRoute(t *testing.T) {
 		}
 	}
 }
+
+// TestAC68QAOneClockReadingPerSignIn (round 2): a sign-in reads the clock
+// once, so the window a failure opens starts at the same moment its
+// refusal check ran, on both routes, whether it fails, succeeds or is
+// refused.
+func TestAC68QAOneClockReadingPerSignIn(t *testing.T) {
+	pool := testdb.New(t)
+	f := newOrgFixture(t, pool, nil)
+	ann := f.addPerson(t, "N0001", "Ann", f.ward.ID)
+	f.signedIn(t, ann)
+	start := f.clock.Now()
+	var reads int
+	stepping := func() time.Time {
+		reads++
+		now := f.clock.Now()
+		f.clock.advance(10 * time.Minute)
+		return now
+	}
+	f.srv = newServer(Deps{Pool: f.pool, BaseDomain: testBaseDomain, Hasher: fastHasher, Now: stepping,
+		SignInLimit: 1, SignInWindow: 15 * time.Minute}, routes)
+
+	t.Run("AC-68/a success reads the clock once", func(t *testing.T) {
+		reads = 0
+		f.clientAt(t, "198.51.100.9:40000").mustDo(http.MethodPost, "/api/v1/session",
+			map[string]string{"staffId": "N0001", "password": testPassword}, http.StatusOK)
+		if reads != 1 {
+			t.Errorf("clock read %d times, want 1", reads)
+		}
+	})
+	ward := f.clientAt(t, "203.0.113.7:50000")
+	failedAt := f.clock.Now()
+	t.Run("AC-68/a failure on the code route reads the clock once", func(t *testing.T) {
+		reads = 0
+		expectError(t, ward.do(http.MethodPost, "/api/v1/session/code", map[string]string{"staffId": "NOBODY", "code": "00000-00000"}),
+			http.StatusUnauthorized, "invalid_credentials")
+		if reads != 1 {
+			t.Errorf("clock read %d times, want 1", reads)
+		}
+	})
+	t.Run("AC-68/the refusal's until is the window from the failure's one reading", func(t *testing.T) {
+		reads = 0
+		want := failedAt.Add(15 * time.Minute).UTC().Format(time.RFC3339)
+		d := expectError(t, ward.do(http.MethodPost, "/api/v1/session", map[string]string{"staffId": "N0001", "password": testPassword}),
+			http.StatusTooManyRequests, "locked")
+		if d.Params["until"] != want {
+			t.Errorf("until = %v, want %s (start %s)", d.Params["until"], want, start.UTC().Format(time.RFC3339))
+		}
+		if reads != 1 {
+			t.Errorf("refused sign-in read the clock %d times, want 1", reads)
+		}
+	})
+	if n := f.failedAttempts(t, ann.ID); n != 0 {
+		t.Errorf("AC-68: Ann's own failed count = %d after an address refusal, want 0", n)
+	}
+}
