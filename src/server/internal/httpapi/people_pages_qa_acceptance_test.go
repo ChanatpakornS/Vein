@@ -245,4 +245,31 @@ func TestAC73QAThePeopleListOverTheAPI(t *testing.T) {
 			t.Errorf("a cursor of this organisation's reads the other's people %v", got)
 		}
 	})
+	t.Run("AC-73/round 2: text Postgres cannot hold is a 400 for every caller, and q is trimmed", func(t *testing.T) {
+		for _, q := range []string{
+			"q=%20%00%20", "q=%C0%80", "q=%E0%B8", "q=%ED%A0%80", "q=a%00&limit=1",
+			"q=a&after=" + pageCursor("A\x00", s.adminID), "after=" + pageCursor("\x00", s.adminID),
+		} {
+			for _, c := range []*client{s.admin, nokC} {
+				expectError(t, c.do(http.MethodGet, "/api/v1/people?"+q, nil), http.StatusBadRequest, "bad_request")
+			}
+		}
+		// Raw invalid UTF-8 in a cursor's staff ID is read as U+FFFD by
+		// encoding/json: it may read on or be refused, but never fail.
+		raw := base64.RawURLEncoding.EncodeToString([]byte("[\"A\xff\",\"" + s.adminID + "\"]"))
+		r := s.admin.do(http.MethodGet, "/api/v1/people?after="+raw, nil)
+		_ = r.Body.Close()
+		if r.StatusCode >= 500 {
+			t.Errorf("a cursor with invalid UTF-8 = %d, want no server error", r.StatusCode)
+		}
+		if got := ids(get(t, s.admin, "q="+url.QueryEscape(" \u00a0สมศรี\n "))); !slices.Equal(got, []string{"W6001"}) {
+			t.Errorf("a Thai search with spaces around it = %v, want [W6001]", got)
+		}
+		if got := ids(get(t, nokC, "q="+url.QueryEscape("  nok  "))); !slices.Equal(got, []string{"M0001"}) {
+			t.Errorf("the ward manager's ' nok ' = %v, want [M0001]", got)
+		}
+		if got := ids(get(t, s.admin, "q="+url.QueryEscape("100% pat"))); !slices.Equal(got, []string{"Q%001"}) {
+			t.Errorf("an inner space is kept: '100%% pat' = %v, want [Q%%001]", got)
+		}
+	})
 }
