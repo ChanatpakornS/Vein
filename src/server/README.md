@@ -329,12 +329,17 @@ client programs, `psql`, `pg_dump` and `pg_restore`, from the directory
 those tests skip; with `VEIN_TEST_REQUIRE_PG_TOOLS=1`, as CI sets, they
 fail instead.
 
-Some tests create databases and roles named `vein_scratch_…`, superuser
-and `BYPASSRLS` roles among them, and drop each when the test ends. A
-killed run leaves them behind, and its own `vein_test_` database: the
-`cmd/vein-api` tests drop their own scratch databases once over an hour
-old, if the `VEIN_TEST_ADMIN_URL` role owns them, but nothing drops the
-others or the roles. Run the tests only on a server you can lose.
+Some tests create databases and roles of their own, superuser and
+`BYPASSRLS` roles among them, named by `testdb.ScratchName`:
+`vein_scratch_`, the run ID, a kind such as `db` or `role`, and 12 random
+hex digits. Each test drops its own when it ends. A run killed before then
+leaves its database and these behind; while a binary runs it holds an
+advisory lock on its run ID, and the next binary to start drops every
+`vein_test_` database and `vein_scratch_` database and role whose run no
+binary holds. Older names, `vein_scratch_` and 12 hex digits or a Unix
+time, are from before `testdb.Run`: the `cmd/vein-api` tests drop such
+databases of their own once over an hour old; drop the rest by hand, or
+reset everything as below. Run the tests only on a server you can lose.
 
 To start again from an empty test database:
 

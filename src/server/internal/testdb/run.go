@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -30,28 +31,38 @@ const (
 
 // runEnv carries a run's ID to the test binaries its tests start, such as
 // their own binary run again with -test.run. Such a binary uses the run's
-// database and does not drop it.
+// database, holds the run's lock while it runs, and drops neither.
 const runEnv = "VEIN_TESTDB_RUN"
 
-// templateLock is the first key of the advisory lock testdb takes on the
-// maintenance database for the template; the second is 0. Building or
+// The advisory locks testdb takes on the maintenance database, by their first
+// key. A run's lock has the run's ID, as an int32, for its second key: every
+// binary of a live run holds it shared, so another binary can take it alone
+// only once the run has ended. The template's lock has 0: building or
 // dropping a template takes it alone, copying one takes it shared.
-const templateLock int32 = 0x76656974 // "veit"
+const (
+	runLock      int32 = 0x7665696e // "vein"
+	templateLock int32 = 0x76656974 // "veit"
+)
 
 // templatePrefix starts the template's name; the first 12 hex digits of
 // db.MigrationsSum end it, so a change to the migrations gets a new one.
 const templatePrefix = "vein_test_template_"
 
-// A run's ID is 8 hex digits, and its database is vein_test_ and the ID.
+// A run's database is vein_test_ and the run's ID. Every other database and
+// role a run makes, and every name ScratchName gives, starts vein_scratch_
+// and the run's ID.
 var (
 	runDatabaseName = regexp.MustCompile(`^vein_test_([0-9a-f]{8})$`)
+	runScratchName  = regexp.MustCompile(`^vein_scratch_([0-9a-f]{8})_`)
 	runID           = regexp.MustCompile(`^[0-9a-f]{8}$`)
+	scratchKind     = regexp.MustCompile(`^[a-z]{1,12}$`)
 )
 
 // finishTimeout bounds dropping the run's database once the tests end.
 const finishTimeout = 30 * time.Second
 
-// A run is this test binary's use of the server: the database its tests use.
+// A run is this test binary's use of the server: the database its tests use,
+// and the session whose lock tells other binaries the run is live.
 type run struct {
 	id       string        // 8 hex digits
 	database string        // vein_test_<id>
@@ -60,6 +71,7 @@ type run struct {
 	app      *url.URL      // VEIN_TEST_APP_URL
 	template string        // vein_test_template_<12 hex digits>
 	server   *pgxpool.Pool // the schema owner on the maintenance database
+	lock     *pgx.Conn     // holds the run's lock until the binary ends
 }
 
 var (
@@ -76,7 +88,9 @@ var (
 //
 //	func TestMain(m *testing.M) { os.Exit(testdb.Run(m)) }
 //
-// A binary killed before Run returns leaves its database behind.
+// A binary killed before Run returns leaves its database, and the scratch
+// databases and roles its tests had not dropped yet; the next binary to
+// start drops them.
 func Run(m *testing.M) int {
 	wrapped.Store(true)
 	code := m.Run()
@@ -89,7 +103,8 @@ func Run(m *testing.M) int {
 	return code
 }
 
-// finish drops the run's database, if this binary made it.
+// finish drops the run's database, if this binary made it, and ends the
+// session that holds the run's lock.
 func finish() error {
 	r := current.Load()
 	if r == nil {
@@ -104,6 +119,9 @@ func finish() error {
 		}
 	}
 	r.server.Close()
+	// Ending the session releases the run's lock; the server ends it even
+	// when Close reports an error.
+	_ = r.lock.Close(ctx)
 	return err
 }
 
@@ -141,32 +159,143 @@ func start(ctx context.Context) (*run, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &run{admin: admin, app: app, template: templatePrefix + db.MigrationsSum()[:12], server: server}
+	lock, err := pgx.Connect(ctx, admin.String())
+	if err != nil {
+		server.Close()
+		return nil, err
+	}
+	r := &run{admin: admin, app: app, template: templatePrefix + db.MigrationsSum()[:12], server: server, lock: lock}
 	if err := r.begin(ctx); err != nil {
 		server.Close()
+		_ = lock.Close(ctx) // the error above is the one to report
 		return nil, err
 	}
 	return r, nil
 }
 
 // begin joins the run that started this binary, if one did; otherwise it
-// picks a run ID and makes the run's database from the template.
+// claims a run ID, drops what ended runs left, and makes the run's database
+// from the template.
 func (r *run) begin(ctx context.Context) error {
 	if id := os.Getenv(runEnv); runID.MatchString(id) {
+		if _, err := r.lock.Exec(ctx, "SELECT pg_advisory_lock_shared($1, $2)", runLock, runKey(id)); err != nil {
+			return fmt.Errorf("join run %s: %w", id, err)
+		}
 		r.id, r.database = id, "vein_test_"+id
 		return nil
 	}
-	b := make([]byte, 4)
-	if _, err := rand.Read(b); err != nil {
+	if err := r.claim(ctx); err != nil {
 		return err
 	}
-	r.id = hex.EncodeToString(b)
+	r.dropLeftovers(ctx)
 	r.database, r.own = "vein_test_"+r.id, true
 	if err := r.clone(ctx, r.database); err != nil {
 		return err
 	}
 	// The binaries this run's tests start share it (see runEnv).
 	return os.Setenv(runEnv, r.id)
+}
+
+// claim picks a run ID no live run holds and holds its lock, shared, as
+// every binary of a run does.
+func (r *run) claim(ctx context.Context) error {
+	for range 10 {
+		b := make([]byte, 4)
+		if _, err := rand.Read(b); err != nil {
+			return err
+		}
+		id := hex.EncodeToString(b)
+		var free bool
+		if err := r.lock.QueryRow(ctx, "SELECT pg_try_advisory_lock($1, $2)", runLock, runKey(id)).Scan(&free); err != nil {
+			return fmt.Errorf("claim a run ID: %w", err)
+		}
+		if !free {
+			continue // a live run has it
+		}
+		if _, err := r.lock.Exec(ctx, "SELECT pg_advisory_lock_shared($1, $2)", runLock, runKey(id)); err != nil {
+			return fmt.Errorf("claim a run ID: %w", err)
+		}
+		if _, err := r.lock.Exec(ctx, "SELECT pg_advisory_unlock($1, $2)", runLock, runKey(id)); err != nil {
+			return fmt.Errorf("claim a run ID: %w", err)
+		}
+		r.id = id
+		return nil
+	}
+	return errors.New("claim a run ID: 10 tries found none free")
+}
+
+// dropLeftovers drops the databases and roles named for a run whose lock no
+// binary holds: a run killed before Run could drop them. A name of this
+// run's own ID counts too: the ID was free, so they are an ended run's. It
+// writes a failure to stderr and goes on, since a leftover takes room but
+// changes no test.
+func (r *run) dropLeftovers(ctx context.Context) {
+	databases, err := namesByRun(ctx, r.server, "SELECT datname FROM pg_database WHERE NOT datistemplate", true)
+	if err != nil {
+		warn("list databases: %v", err)
+		return
+	}
+	roles, err := namesByRun(ctx, r.server, "SELECT rolname FROM pg_roles", false)
+	if err != nil {
+		warn("list roles: %v", err)
+		return
+	}
+	ids := map[string]bool{}
+	for id := range databases {
+		ids[id] = true
+	}
+	for id := range roles {
+		ids[id] = true
+	}
+	for id := range ids {
+		var ended bool
+		if err := r.lock.QueryRow(ctx, "SELECT pg_try_advisory_lock($1, $2)", runLock, runKey(id)).Scan(&ended); err != nil {
+			warn("check run %s: %v", id, err)
+			continue
+		}
+		if !ended {
+			continue
+		}
+		// Databases first: a role cannot be dropped while it owns one.
+		for _, name := range databases[id] {
+			if _, err := r.server.Exec(ctx, "DROP DATABASE IF EXISTS "+ident(name)+" WITH (FORCE)"); err != nil {
+				warn("drop database %s, left by an ended run: %v", name, err)
+			}
+		}
+		for _, name := range roles[id] {
+			if _, err := r.server.Exec(ctx, "DROP ROLE IF EXISTS "+ident(name)); err != nil {
+				warn("drop role %s, left by an ended run: %v", name, err)
+			}
+		}
+		if _, err := r.lock.Exec(ctx, "SELECT pg_advisory_unlock($1, $2)", runLock, runKey(id)); err != nil {
+			warn("release run %s: %v", id, err)
+		}
+	}
+}
+
+// namesByRun runs query, which selects names, and returns those named for a
+// run, by the run's ID: scratch names, and with runDatabases a run's
+// database too.
+func namesByRun(ctx context.Context, pool *pgxpool.Pool, query string, runDatabases bool) (map[string][]string, error) {
+	rows, err := pool.Query(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	byRun := map[string][]string{}
+	for _, name := range names {
+		m := runScratchName.FindStringSubmatch(name)
+		if m == nil && runDatabases {
+			m = runDatabaseName.FindStringSubmatch(name)
+		}
+		if m != nil {
+			byRun[m[1]] = append(byRun[m[1]], name)
+		}
+	}
+	return byRun, nil
 }
 
 // clone makes the database name, a copy of the template, building the
@@ -273,6 +402,23 @@ func (r *run) build(ctx context.Context, conn *pgx.Conn) error {
 	return nil
 }
 
+// ScratchName returns a fresh name for a database or role a test makes and
+// drops itself: vein_scratch_, the run's ID, kind, and 12 random hex digits.
+// If the run is killed before the test drops it, the next run to start drops
+// it. kind is 1 to 12 lower-case letters, such as db or role.
+func ScratchName(t *testing.T, kind string) string {
+	t.Helper()
+	if !scratchKind.MatchString(kind) {
+		t.Fatalf("ScratchName(%q): the kind must be 1 to 12 lower-case letters", kind)
+	}
+	r := started(t)
+	b := make([]byte, 6)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return "vein_scratch_" + r.id + "_" + kind + "_" + hex.EncodeToString(b)
+}
+
 // testURL returns the URL in the environment variable key, or fallback if it
 // is unset. It must be a postgres:// URL with a user; the error does not
 // repeat it, as it may hold a password.
@@ -289,6 +435,12 @@ func at(base *url.URL, name string) string {
 	u := *base
 	u.Path, u.RawPath = "/"+name, ""
 	return u.String()
+}
+
+// runKey is the second key of run id's lock: its 8 hex digits as an int32.
+func runKey(id string) int32 {
+	v, _ := strconv.ParseUint(id, 16, 32) // runID matched it, or rand made it
+	return int32(uint32(v))
 }
 
 // ident quotes name as an SQL identifier.

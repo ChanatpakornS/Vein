@@ -57,13 +57,14 @@ const (
 	childStopsAtOnce = "stop"
 )
 
-// scratchName matches the names scratchDatabase gives:
-// vein_scratch_<unix seconds>_<12 hex digits>. internal/db names its own
-// scratch databases vein_scratch_<12 hex digits>, which never match.
+// scratchName matches the names scratchDatabase gave before testdb named
+// scratch databases for their run: vein_scratch_<unix seconds>_<12 hex
+// digits>. testdb's names, vein_scratch_<run>_<kind>_<12 hex digits>, never
+// match.
 var scratchName = regexp.MustCompile(`^vein_scratch_([0-9]+)_[0-9a-f]{12}$`)
 
-// scratchMaxAge is the age past which a scratch database counts as left
-// behind by a run killed before its cleanup.
+// scratchMaxAge is the age past which a scratch database of the old form
+// counts as left behind by a run killed before its cleanup.
 const scratchMaxAge = time.Hour
 
 // sigintIgnoredAtStart reports whether the test binary started with SIGINT
@@ -1151,20 +1152,16 @@ func appliedVersions(t *testing.T, pool *pgxpool.Pool) []string {
 	return versions
 }
 
-// scratchDatabase creates an empty database named
-// vein_scratch_<unix seconds>_<random hex>, drops it when the test ends, and
-// returns its name. It first drops the scratch databases runs killed before
-// their cleanup left behind over scratchMaxAge ago.
+// scratchDatabase creates an empty database with a scratch name
+// (testdb.ScratchName), drops it when the test ends, and returns its name. It
+// first drops the scratch databases of the old form that runs killed before
+// their cleanup left behind over scratchMaxAge ago; testdb drops those of
+// the new form at the next start.
 func scratchDatabase(t *testing.T, admin *pgxpool.Pool) string {
 	t.Helper()
-	now := time.Now()
-	dropStaleScratchDatabases(t, admin, now)
-	b := make([]byte, 6)
-	if _, err := rand.Read(b); err != nil {
-		t.Fatal(err)
-	}
-	name := fmt.Sprintf("vein_scratch_%d_%s", now.Unix(), hex.EncodeToString(b))
-	// CREATE DATABASE takes no parameters; the name is digits and hex.
+	dropStaleScratchDatabases(t, admin, time.Now())
+	name := testdb.ScratchName(t, "db")
+	// CREATE DATABASE takes no parameters; the name is letters, digits and '_'.
 	if _, err := admin.Exec(context.Background(), "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}

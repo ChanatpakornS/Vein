@@ -179,12 +179,12 @@ func expectRefused(t *testing.T, rawURL, reason string) {
 	}
 }
 
-// scratchRole creates a role with a random name and the given attributes,
-// drops it when the test ends, and returns its name.
+// scratchRole creates a role with a scratch name (testdb.ScratchName) and
+// the given attributes, drops it when the test ends, and returns its name.
 func scratchRole(t *testing.T, admin *pgxpool.Pool, attributes string) string {
 	t.Helper()
-	role := "vein_scratch_" + randomSuffix(t)
-	// CREATE ROLE takes no parameters; the name is random hex.
+	role := testdb.ScratchName(t, "role")
+	// CREATE ROLE takes no parameters; the name is letters, digits and '_'.
 	if _, err := admin.Exec(context.Background(), "CREATE ROLE "+role+" "+attributes); err != nil {
 		t.Fatal(err)
 	}
@@ -196,15 +196,16 @@ func scratchRole(t *testing.T, admin *pgxpool.Pool, attributes string) string {
 	return role
 }
 
-// scratchDatabase creates an empty database with a random name and returns
-// a pool connected to it as admin's role and a URL like base for it. When
-// the test ends it closes the pool and drops the database, so register the
-// roles that own objects in it first: cleanup runs last-in, first-out.
+// scratchDatabase creates an empty database with a scratch name
+// (testdb.ScratchName) and returns a pool connected to it as admin's role
+// and a URL like base for it. When the test ends it closes the pool and
+// drops the database, so register the roles that own objects in it first:
+// cleanup runs last-in, first-out.
 func scratchDatabase(t *testing.T, admin *pgxpool.Pool, base *url.URL) (*pgxpool.Pool, *url.URL) {
 	t.Helper()
 	ctx := context.Background()
-	name := "vein_scratch_" + randomSuffix(t)
-	// CREATE DATABASE takes no parameters; the name is random hex.
+	name := testdb.ScratchName(t, "db")
+	// CREATE DATABASE takes no parameters; the name is letters, digits and '_'.
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
 		t.Fatal(err)
 	}
@@ -235,15 +236,17 @@ func parseURL(t *testing.T, raw string) *url.URL {
 	return u
 }
 
-// scratchLoginRole creates a login role with a random name and password and
-// the given attributes, drops it when the test ends, and returns its name and
-// a URL like base that connects as it.
+// scratchLoginRole creates a login role with a scratch name
+// (testdb.ScratchName), a random password and the given attributes, drops it
+// when the test ends, and returns its name and a URL like base that connects
+// as it.
 func scratchLoginRole(t *testing.T, admin *pgxpool.Pool, base *url.URL, attributes string) (role, roleURL string) {
 	t.Helper()
 	ctx := context.Background()
-	role = "vein_scratch_" + randomSuffix(t)
+	role = testdb.ScratchName(t, "login")
 	password := randomSuffix(t)
-	// CREATE ROLE takes no parameters; both values are random hex.
+	// CREATE ROLE takes no parameters; the name is letters, digits and '_',
+	// the password random hex.
 	if _, err := admin.Exec(ctx, "CREATE ROLE "+role+" LOGIN PASSWORD '"+password+"' "+attributes); err != nil {
 		t.Fatal(err)
 	}

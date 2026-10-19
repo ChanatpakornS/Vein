@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
@@ -342,6 +343,16 @@ func seed(t *testing.T, pool *db.AppPool) hospital {
 			WHERE n % $2 = 1`, first, releaseEvery)
 		return err
 	})
+	// Fresh statistics, as autovacuum keeps them on a running server: a new
+	// database has none, and the planner then guesses at every read timed.
+	// Only the tables' owner may analyse them, not the application role.
+	owner, ok := owners.Load(pool)
+	if !ok {
+		t.Fatal("seed: open the pool with appPool, which knows the database's owner")
+	}
+	if _, err := owner.(*pgxpool.Pool).Exec(ctx, "VACUUM ANALYZE"); err != nil {
+		t.Fatal(err)
+	}
 	t.Logf("seeded %d staff in %d units, with %d months kept, in %v", staffCount, unitCount, historyMonths,
 		time.Since(start).Round(time.Millisecond))
 	return h

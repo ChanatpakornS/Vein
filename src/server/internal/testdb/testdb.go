@@ -10,8 +10,6 @@ package testdb
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"testing"
@@ -53,18 +51,14 @@ func Admin(t *testing.T) *pgxpool.Pool {
 }
 
 // Scratch returns a pool connected as the schema owner to a migrated
-// database of the test's own, a copy of the template named vein_scratch_ and
-// 12 hex digits, which is dropped when the test ends. A test that changes the schema, even
+// database of the test's own, a copy of the template named by ScratchName,
+// which is dropped when the test ends. A test that changes the schema, even
 // in a transaction it rolls back, uses it: an ALTER TABLE holds its table
 // against every other test of the binary until the transaction ends.
 func Scratch(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	r := started(t)
-	b := make([]byte, 6)
-	if _, err := rand.Read(b); err != nil {
-		t.Fatal(err)
-	}
-	name := "vein_scratch_" + hex.EncodeToString(b)
+	name := ScratchName(t, "db")
 	if err := r.clone(context.Background(), name); err != nil {
 		t.Fatalf("create scratch database: %v", err)
 	}

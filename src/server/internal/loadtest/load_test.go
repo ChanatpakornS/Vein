@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -102,14 +103,9 @@ func TestAC75LoadAtHospitalScale(t *testing.T) {
 	if os.Getenv("VEIN_LOAD_TEST") == "" {
 		t.Skip("set VEIN_LOAD_TEST=1 to run the load test")
 	}
-	ctx := context.Background()
 	owner := testdb.Scratch(t)
 	pool := appPool(t, owner)
 	h := seed(t, pool)
-	// Fresh statistics, as autovacuum keeps them on a running server.
-	if _, err := owner.Exec(ctx, "VACUUM ANALYZE"); err != nil {
-		t.Fatal(err)
-	}
 	api := httpapi.NewServer(httpapi.Deps{Pool: pool, BaseDomain: "vein.test", Hasher: hasher,
 		Now: func() time.Time { return now }})
 	// Each answer is held until the handler returns, so its header carries
@@ -182,8 +178,14 @@ func appPool(t *testing.T, owner *pgxpool.Pool) *db.AppPool {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	owners.Store(pool, owner)
+	t.Cleanup(func() { owners.Delete(pool) })
 	return pool
 }
+
+// owners holds, for each pool appPool opened, the owner's pool it was opened
+// from, so seed can analyse what it seeded.
+var owners sync.Map // *db.AppPool → *pgxpool.Pool
 
 // browser sends requests to the test server as one organisation's host,
 // keeping the cookies it sets, whatever their names.

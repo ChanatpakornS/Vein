@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
+	"github.com/ChanatpakornS/Vein/src/server/internal/testdb"
 )
 
 // requirePGToolsEnv, set to 1, makes a test that needs PostgreSQL's client
@@ -151,15 +152,15 @@ func (p *production) appURL(database string) string {
 	return u.String()
 }
 
-// freshName returns a fresh name vein_scratch_<kind>_<hex>, and a random
-// password.
+// freshName returns a fresh scratch name of kind (testdb.ScratchName), and a
+// random password.
 func freshName(t *testing.T, kind string) (name, password string) {
 	t.Helper()
-	b := make([]byte, 12)
+	b := make([]byte, 6)
 	if _, err := rand.Read(b); err != nil {
 		t.Fatal(err)
 	}
-	return "vein_scratch_" + kind + "_" + hex.EncodeToString(b[:6]), hex.EncodeToString(b[6:])
+	return testdb.ScratchName(t, kind), hex.EncodeToString(b)
 }
 
 // scratchRole creates, as admin, a login role with a name from freshName
