@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 4)
 acs: [AC-72]
 deferred: []
 depends_on: []
-status: feedback
+status: qa
 ---
 
 # VEIN-148 — Page the approvals queue
@@ -39,6 +39,17 @@ Commit `7527420` VEIN-148 feat(approvals): page the approvals queue. Base `7fedf
 - Tests: `TestAC72TheApprovalsQueueComesAPageAtATime` (4 subtests), `TestAC72TheApprovalsQueueIsPagedOverTheAPI`, `ApprovalsLink.test.tsx`, and the AC-72 block in `Approvals.test.tsx` (as Task 4 prescribes).
 - Red first; gofmt, go vet, `go test -race ./...`; web format:check, lint, typecheck, check:api, vitest (83 files, 1,586 tests) pass. Playwright not run (no browser).
 - Deviation: README rule 8 does not name `call.unitsAllowing`, which arrives in VEIN-149.
+
+### Round 2 — 2026-10-19
+
+Commit `b5dc071` VEIN-148 fix: count every loaded approvals page, key the queue from its ordering read, hold Show more while reloading.
+
+- Feedback 1: `ApprovalsLink` sums every loaded page and keeps "+" while another follows. Test "AC-72 counts every loaded page, without a plus once the last is in".
+- Feedback 2: `Queued` carries an unexported key from the ordering read; new `queuedOf` leaves out a listing whose shift the second read no longer finds. Test `TestAC72QueueKeysComeFromTheReadThatOrderedThem` (no database).
+- Feedback 3: "Show more" is disabled while `queue.isFetching`. Test "AC-72 offers no more while the queue reloads, as after a decision".
+- Ride-alongs: unused `l.closed_at` dropped; `pageCursor` uses `raw, _ := json.Marshal(key)`.
+- Deviation: if leaving rows out empties a page while more follow, `QueuePage` reads on past it (prevents an index panic in `listApprovals`); untested, as it needs a shift to vanish between two reads in one transaction.
+- gofmt, go vet, `go test -race ./...`; web format:check, lint, typecheck, check:api, vitest (1,593) pass.
 
 ## QA
 
