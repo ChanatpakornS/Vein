@@ -44,4 +44,18 @@ After an erasure every reason the person wrote reads "(erased)": listings, rejec
 
 ## QA
 
+### Round 1 — 2026-10-19 (qa-tester): PASS
+
+AC-65 proven; AC-61 has not regressed.
+
+**Tests added** (`901d873`): `TestAC65Migration0025Cases`, 40 subtests (39 SQL cases from the sql-tester plus forward-only in Go), in `internal/db/migration0025_qa_acceptance_test.go` and `testdata/migration0025_{before,cases}.sql`. It covers the 0024 baseline, a data-free apply, the owner's 12 refused changes and the one allowed one, wrong-scope and not-erased calls, search_path hijacks, what is cleared and kept, idempotency, the trigger on lookalike tables, `vein_app`'s privileges, and the function and trigger catalog.
+
+**Suites:** `go vet` and `go test -race -count=1 ./...` exit 0, 0 skips. Web not run (server-only AC).
+
+**Coverage check:** `ac_coverage.py --story docs/stories/2026-10-18-data-safety.md --ticket VEIN-136 --check` → Check: PASS; AC-65 61 tests pass.
+
+**Blocking:** none. **Regressions:** none.
+
+**Optional:** the ticket clears approved, rejected and reassigned reasons too, beyond the story's wording (as the design gate decided); people erased before 0025 are not cleaned up (decided).
+
 ## Feedback
