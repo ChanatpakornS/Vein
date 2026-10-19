@@ -19,27 +19,32 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/org"
 	"github.com/ChanatpakornS/Vein/src/server/internal/people"
 	"github.com/ChanatpakornS/Vein/src/server/internal/rbac"
+	"github.com/ChanatpakornS/Vein/src/server/internal/roster"
 	"github.com/ChanatpakornS/Vein/src/server/internal/track"
 )
 
 // createOrgFlags are the settings of create-org.
 type createOrgFlags struct {
-	name, slug, adminStaffID, adminName, track, rank string
+	name, slug, adminStaffID, adminName, track, rank, timeZone string
 }
 
 // errCreateOrgUsage is create-org's error for flags it cannot read. It names
 // the flags, never what was typed, which may be a pasted secret.
 var errCreateOrgUsage = errors.New("create-org: unknown flag, a flag without its value, or an extra argument; " +
-	"the flags are -name, -slug, -admin-staff-id, -admin-name, -track and -rank")
+	"the flags are -name, -slug, -admin-staff-id, -admin-name, -track, -rank and -time-zone")
 
 // errCreateOrgHelp is create-org's answer to -h or -help: its usage line.
 // It is an error, as every answer but a created organisation is, so it goes
 // to stderr with exit status 1 and stdout carries only a one-time code.
 var errCreateOrgHelp = errors.New("create-org: usage: vein-api create-org " +
-	"-name N -slug S -admin-staff-id ID -admin-name A [-track T] [-rank R]")
+	"-name N -slug S -admin-staff-id ID -admin-name A [-track T] [-rank R] [-time-zone Z]")
 
-// parseCreateOrg reads create-org's flags. Every flag but -track and -rank
-// is required. It returns errCreateOrgHelp for -h or -help.
+// errCreateOrgTimeZone is create-org's refusal of a -time-zone that is not
+// an IANA zone, from the server or the database (AC-66).
+var errCreateOrgTimeZone = errors.New("create-org: -time-zone must be an IANA time zone, such as Asia/Bangkok")
+
+// parseCreateOrg reads create-org's flags. Every flag but -track, -rank
+// and -time-zone is required. It returns errCreateOrgHelp for -h or -help.
 func parseCreateOrg(args []string) (createOrgFlags, error) {
 	var f createOrgFlags
 	fs := flag.NewFlagSet("create-org", flag.ContinueOnError)
@@ -50,6 +55,7 @@ func parseCreateOrg(args []string) (createOrgFlags, error) {
 	fs.StringVar(&f.adminName, "admin-name", "", "the first Org Admin's name")
 	fs.StringVar(&f.track, "track", "Administration", "the first Org Admin's track")
 	fs.StringVar(&f.rank, "rank", "Administrator", "the first Org Admin's rank in that track")
+	fs.StringVar(&f.timeZone, "time-zone", org.DefaultTimeZone, "the organisation's IANA time zone")
 	err := fs.Parse(args)
 	if errors.Is(err, flag.ErrHelp) {
 		return createOrgFlags{}, errCreateOrgHelp
@@ -84,6 +90,11 @@ func createOrg(ctx context.Context, args []string, getenv func(string) string, o
 		return errors.New("create-org: -slug must be 3 to 40 lower-case letters, digits and hyphens, " +
 			"start with a letter, end with a letter or digit, have no \"--\", and not be reserved")
 	}
+	// The server must load the zone too; the database refuses one it does
+	// not know (migration 0026).
+	if _, err := roster.Location(f.timeZone); err != nil {
+		return errCreateOrgTimeZone
+	}
 	domain, err := baseDomain(getenv)
 	if err != nil {
 		return fmt.Errorf("create-org: %w", err)
@@ -108,7 +119,7 @@ func createOrg(ctx context.Context, args []string, getenv func(string) string, o
 	var expires time.Time
 	err = db.InOrg(ctx, pool, id, func(tx pgx.Tx) error {
 		var err error
-		if o, err = org.Insert(ctx, tx, org.NewOrg{Name: f.name, Slug: f.slug}); err != nil {
+		if o, err = org.Insert(ctx, tx, org.NewOrg{Name: f.name, Slug: f.slug, TimeZone: f.timeZone}); err != nil {
 			return err
 		}
 		tr, err := track.Create(ctx, tx, f.track, []string{f.rank})
@@ -130,7 +141,7 @@ func createOrg(ctx context.Context, args []string, getenv func(string) string, o
 		}
 		for _, ev := range []audit.Event{
 			{Action: "org.created", TargetType: "org", TargetID: o.ID, TargetLabel: o.Name, ScopeUnitID: o.RootUnitID,
-				After: map[string]string{"name": o.Name, "slug": o.Slug}},
+				After: map[string]string{"name": o.Name, "slug": o.Slug, "timeZone": o.TimeZone}},
 			{Action: "track.created", TargetType: "track", TargetID: tr.ID, TargetLabel: tr.Name, ScopeUnitID: o.RootUnitID,
 				After: map[string]string{"name": tr.Name, "ranks": rankNames(tr)}},
 			{Action: "person.created", TargetType: "person", TargetID: admin.ID, TargetLabel: admin.Name, ScopeUnitID: o.RootUnitID,
@@ -178,6 +189,8 @@ func createOrgError(err error) error {
 	switch {
 	case errors.Is(err, org.ErrSlugTaken):
 		return errors.New("create-org: -slug is already used by another organisation")
+	case errors.Is(err, org.ErrInvalidTimeZone):
+		return errCreateOrgTimeZone
 	case errors.Is(err, names.ErrEmpty), errors.Is(err, names.ErrInvalid):
 		return errors.New("create-org: -name, -admin-name, -track and -rank need a visible character and at most 200 characters")
 	case errors.Is(err, people.ErrMissingField), errors.Is(err, people.ErrInvalidStaffID):

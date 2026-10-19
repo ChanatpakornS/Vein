@@ -19,7 +19,10 @@ var errUndo = errors.New("undo")
 // has no digest due, and orgs_with_notice_work still finds every other
 // organisation's work, its own pushes included, rather than failing for
 // all of them. It runs in a scratch database, so the stray organisation
-// never reaches another test's orgs_with_notice_work.
+// never reaches another test's orgs_with_notice_work, and it switches
+// orgs_time_zone_known off there: since migration 0026 no zone PostgreSQL
+// does not know can be written, but one stored before it, or dropped by a
+// later tz database, can still be met (AC-66).
 func TestAC47AC49ABadTimeZoneStopsNoOneElsesNotices(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.Scratch(t)
@@ -32,6 +35,7 @@ func TestAC47AC49ABadTimeZoneStopsNoOneElsesNotices(t *testing.T) {
 	var due []string
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		for _, q := range []string{
+			`ALTER TABLE orgs DISABLE TRIGGER orgs_time_zone_known`,
 			`INSERT INTO orgs (id, name, time_zone) VALUES
 				('` + good + `', 'good', 'Asia/Bangkok'), ('` + bad + `', 'bad', 'Mars/Olympus_Mons'),
 				('` + pushing + `', 'pushing', 'Not a zone')`,

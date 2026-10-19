@@ -198,6 +198,10 @@ func TestCreateOrgRefusesBeforeItCreatesAnything(t *testing.T) {
 		{"a taken slug", []string{"-name", "X", "-slug", taken, "-admin-staff-id", "A1", "-admin-name", "Ann"}, "create-org: -slug is already used by another organisation"},
 		{"a blank name", []string{"-name", "​", "-slug", fresh, "-admin-staff-id", "A1", "-admin-name", "Ann"}, "create-org: -name, -admin-name"},
 		{"a staff ID of two words", []string{"-name", "X", "-slug", fresh, "-admin-staff-id", "A 1", "-admin-name", "Ann"}, "create-org: -admin-staff-id must be"},
+		{"AC-66/a time zone that is not an IANA zone", []string{"-name", "X", "-slug", fresh, "-admin-staff-id", "A1", "-admin-name", "Ann",
+			"-time-zone", "Mars/Olympus_Mons"}, "create-org: -time-zone must be an IANA time zone"},
+		{"AC-66/a POSIX rule rather than a zone", []string{"-name", "X", "-slug", fresh, "-admin-staff-id", "A1", "-admin-name", "Ann",
+			"-time-zone", "UTC+7"}, "create-org: -time-zone must be an IANA time zone"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -212,6 +216,41 @@ func TestCreateOrgRefusesBeforeItCreatesAnything(t *testing.T) {
 			if _, err := org.IDBySlug(ctx, pool, fresh); !errors.Is(err, db.ErrNotFound) {
 				t.Errorf("an organisation at %s exists after the refusal (%v)", fresh, err)
 			}
+		})
+	}
+}
+
+// AC-66: create-org creates the organisation in the IANA zone it is given,
+// and in Asia/Bangkok without one.
+func TestAC66CreateOrgTakesAnIANATimeZone(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	env := envOf(map[string]string{"VEIN_DATABASE_URL": pool.Config().ConnString()})
+	for _, c := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"AC-66/the zone given", []string{"-time-zone", "Asia/Tokyo"}, "Asia/Tokyo"},
+		{"AC-66/Asia/Bangkok without one", nil, "Asia/Bangkok"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			slug := "co-" + randomHexString(t, 5)
+			args := append([]string{"-name", "Zoned Hospital", "-slug", slug, "-admin-staff-id", "A1", "-admin-name", "Ann"}, c.args...)
+			if err := createOrg(ctx, args, env, new(bytes.Buffer), createdAt); err != nil {
+				t.Fatalf("create-org: %v", err)
+			}
+			orgID, err := org.IDBySlug(ctx, pool, slug)
+			if err != nil {
+				t.Fatal(err)
+			}
+			testdb.InOrg(t, pool, orgID, func(tx pgx.Tx) error {
+				o, err := org.Get(ctx, tx)
+				if err == nil && o.TimeZone != c.want {
+					t.Errorf("time zone = %q, want %q", o.TimeZone, c.want)
+				}
+				return err
+			})
 		})
 	}
 }
@@ -270,7 +309,7 @@ func TestAC09CreateOrgSaysTheCodeIsLostWhenItCannotPrintIt(t *testing.T) {
 }
 
 func TestCreateOrgAnswersHelpWithItsUsage(t *testing.T) {
-	want := "create-org: usage: vein-api create-org -name N -slug S -admin-staff-id ID -admin-name A [-track T] [-rank R]"
+	want := "create-org: usage: vein-api create-org -name N -slug S -admin-staff-id ID -admin-name A [-track T] [-rank R] [-time-zone Z]"
 	for _, arg := range []string{"-h", "-help", "--help"} {
 		t.Run(arg, func(t *testing.T) {
 			var out bytes.Buffer

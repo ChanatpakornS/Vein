@@ -28,7 +28,7 @@
 //	vein-api migrate  apply the database migrations, connecting as the
 //	                  schema owner from VEIN_MIGRATE_URL
 //	vein-api version  print the build's version
-//	vein-api create-org -name N -slug S -admin-staff-id ID -admin-name A [-track T] [-rank R]
+//	vein-api create-org -name N -slug S -admin-staff-id ID -admin-name A [-track T] [-rank R] [-time-zone Z]
 //	                  create an organisation at <S>.<VEIN_BASE_DOMAIN> with its
 //	                  first Org Admin, and print their one-time code; connects
 //	                  as the application role from VEIN_DATABASE_URL

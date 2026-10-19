@@ -155,7 +155,11 @@ and refuses to start on a bad one:
 
 Create an organisation with its first Org Admin, who gets a one-time code
 to sign in with (valid 72 hours). Like serving, `create-org` connects as
-the application role from `VEIN_DATABASE_URL`, on a migrated database:
+the application role from `VEIN_DATABASE_URL`, on a migrated database. The
+organisation's time zone is `Asia/Bangkok` unless `-time-zone` names
+another IANA zone, such as `Asia/Tokyo`; a name that is not one is refused,
+and the database refuses it too, however it is written (migration 0026,
+AC-66):
 
 ```sh
 go run ./cmd/vein-api create-org -name 'Wattana Hospital' -slug wattana -admin-staff-id A0001 -admin-name 'Somchai Jaidee'

@@ -31,6 +31,14 @@ var ErrEmptyName = names.ErrEmpty
 // It is names.ErrInvalid, which every store returns for such a name.
 var ErrInvalidName = names.ErrInvalid
 
+// DefaultTimeZone is the time zone of an organisation created without one:
+// migration 0001's default.
+const DefaultTimeZone = "Asia/Bangkok"
+
+// ErrInvalidTimeZone reports a time zone that is not an IANA zone
+// PostgreSQL knows (migration 0026, AC-66).
+var ErrInvalidTimeZone = errors.New("the time zone is not an IANA time zone")
+
 // MaxNameLength is the most characters (Unicode code points) an organisation
 // or unit name may have once trimmed. Migration 0002 caps orgs.name and
 // units.name at the same number, in orgs_name_length and units_name_length.
@@ -56,12 +64,16 @@ type NewOrg struct {
 	// Slug is the organisation's subdomain (see ValidSlug); Create requires
 	// one, and Insert stores none if it is empty.
 	Slug string
+	// TimeZone is its IANA time zone, such as Asia/Bangkok; empty is
+	// DefaultTimeZone.
+	TimeZone string
 }
 
 // Create creates an organisation with its address and its root unit, as
 // CreateOrg does, in one transaction of its own. A slug ValidSlug refuses
-// returns an error wrapping ErrInvalidSlug, and one another organisation has,
-// one wrapping ErrSlugTaken.
+// returns an error wrapping ErrInvalidSlug, one another organisation has,
+// one wrapping ErrSlugTaken, and a time zone the database does not know,
+// one wrapping ErrInvalidTimeZone.
 func Create(ctx context.Context, pool *db.AppPool, in NewOrg) (Org, error) {
 	return create(ctx, pool, in, true)
 }
@@ -97,10 +109,12 @@ func create(ctx context.Context, pool *db.AppPool, in NewOrg, needSlug bool) (Or
 // Insert creates the organisation tx is scoped to, with its root unit, and
 // returns it. Its ID is the one db.InOrg scoped tx to. The name is cleaned as
 // CreateOrg cleans it. An empty slug stores none; any other is checked as
-// Create checks it. A refusal returns the package's error, never the
-// database's: ErrEmptyName, ErrInvalidName, ErrInvalidSlug, ErrSlugTaken, or
-// one wrapping db.ErrNotFound when no organisation scopes tx. Insert writes
-// in a savepoint, so a refusal leaves tx usable.
+// Create checks it. A time zone the database does not know (migration
+// 0026) is refused; an empty one is DefaultTimeZone. A refusal returns the
+// package's error, never the database's: ErrEmptyName, ErrInvalidName,
+// ErrInvalidSlug, ErrSlugTaken, ErrInvalidTimeZone, or one wrapping
+// db.ErrNotFound when no organisation scopes tx. Insert writes in a
+// savepoint, so a refusal leaves tx usable.
 func Insert(ctx context.Context, tx pgx.Tx, in NewOrg) (Org, error) {
 	name, err := names.Clean(in.Name)
 	if err != nil {
@@ -109,11 +123,16 @@ func Insert(ctx context.Context, tx pgx.Tx, in NewOrg) (Org, error) {
 	if in.Slug != "" && !ValidSlug(in.Slug) {
 		return Org{}, fmt.Errorf("insert organisation: %w", ErrInvalidSlug)
 	}
+	zone := in.TimeZone
+	if zone == "" {
+		zone = DefaultTimeZone
+	}
 	o := Org{Name: name, Slug: in.Slug}
 	err = db.InSavepoint(ctx, tx, func(sp pgx.Tx) error {
-		err := sp.QueryRow(ctx,
-			"INSERT INTO orgs (id, name, slug) SELECT current_org_id(), $1, NULLIF($2, '') WHERE current_org_id() IS NOT NULL RETURNING id::text, time_zone",
-			name, in.Slug,
+		err := sp.QueryRow(ctx, `
+			INSERT INTO orgs (id, name, slug, time_zone) SELECT current_org_id(), $1, NULLIF($2, ''), $3
+			WHERE current_org_id() IS NOT NULL RETURNING id::text, time_zone`,
+			name, in.Slug, zone,
 		).Scan(&o.ID, &o.TimeZone)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("organisation: %w", db.ErrNotFound)
@@ -148,6 +167,8 @@ func orgWriteError(err error) error {
 		return ErrEmptyName
 	case db.ConstraintViolated(err, "orgs_name_length"), db.ConstraintViolated(err, "units_name_length"):
 		return ErrInvalidName
+	case db.ConstraintViolated(err, "orgs_time_zone_check"):
+		return ErrInvalidTimeZone
 	}
 	return err
 }
