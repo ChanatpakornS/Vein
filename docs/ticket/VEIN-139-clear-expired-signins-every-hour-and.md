@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 8)
 acs: [AC-67]
 deferred: []
 depends_on: [VEIN-132, VEIN-133, VEIN-134, VEIN-135, VEIN-136, VEIN-137, VEIN-138]
-status: todo
+status: dev
 ---
 
 # VEIN-139 — Clear expired sign-ins every hour and check the story in CI
