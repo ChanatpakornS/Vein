@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-4-test-suite-upkeep.md (Task 2)
 acs: [AC-76]
 deferred: [AC-76]
 depends_on: [VEIN-152]
-status: qa
+status: dev
 ---
 
 # VEIN-153 — Name scratch databases for their run and drop what killed runs left
@@ -41,4 +41,43 @@ Commit `ece4a3d` VEIN-153 feat(testdb): name scratch databases for their run and
 
 ## QA
 
+## QA — round 1 — 2026-10-19
+
+**Verdict: PASS.** Tests committed in 6786bfc.
+
+- gofmt clean; `go vet ./...` exit 0; CI Go step verbatim (PG 17 tools required) exit 0 twice, 29 packages, no skips.
+- CI load step twice: exit 0, both AC-75 tests pass, slowest median 120–121 ms.
+- `ac_coverage.py --ticket VEIN-153 --check`: exit 0, AC-76 17 pass.
+- By hand: a SIGKILLed run's `vein_test_<id>`, scratch database and scratch role were dropped by the next start; a live run kept all three while two full `internal/db` suites ran beside it, and lost them only after it was killed. Old-format leftovers untouched; server state otherwise as before.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-76 | `TestAC76WhatAKilledRunLeftIsDroppedAtTheNextStart` (drops a killed run's things; keeps a live run's) | pass |
+| AC-76 | `TestAC76WhatAPanickedOrTimedOutRunLeftIsDroppedAtTheNextStart` (panic in test, in goroutine, timeout) | pass |
+| AC-76 | `TestAC76ScratchNamesCarryTheRunAndTheirKind`; VEIN-152's AC-76 tests | pass |
+| AC-76 | `TestAC76QAConcurrentLiveRunsKeepTheirDatabasesAndRoles` (live run's scratch role kept; concurrent live run kept; dropped once killed) | pass |
+
+Blocking: none. Regressions: none.
+
 ## Feedback
+
+### Round 1 — 2026-10-19
+
+code-improver on ece4a3d (read only; ran nothing). The claim order (try-exclusive, shared, unlock exclusive) leaves no gap, nothing is created before the shared lock is held, and every try-lock runs on the lock connection. The load test's owner map is correct.
+
+**Blocking**
+- run.go:162, 252: advisory locks are per database, but the sweep lists databases and roles cluster-wide. Two runs with different maintenance databases in `VEIN_TEST_ADMIN_URL` cannot see each other's lock and drop each other's live `vein_test_<id>` database and scratch roles. Fix: before the try-lock, skip an ID with a granted advisory lock for it in `pg_locks` held by another backend (pg_locks spans databases); keep the try-lock.
+- run.go:253-255, 168-173: a try-lock error is only warned about, and `begin` creates the run's database even if the lock connection is closed, so the next binary would sweep this live run. Fix: ping the lock connection after the sweep and fail `begin` if it is gone; warn in `finish` if it was lost.
+- run.go:56, 233: `runScratchName` is `^vein_scratch_([0-9a-f]{8})_` with no end anchor and the database query has no owner filter, so any `vein_scratch_<8hex>_…` database or role on the server matches. Fix: anchor the full scratch form and filter databases by `datdba = current_user`.
+- run_internal_test.go:296-308: `endRun` checks what the child left after its lock is released; under `go test ./...` another binary's sweep can drop the leftovers first and fail the test by race. Fix: hold a shared lock on the child's run ID from the test until the premise check passes.
+- run_internal_test.go:315: the `pg_locks` poll has no `granted` filter, so a waiting joiner counts as a holder. Add `AND granted`.
+
+**Non-blocking**
+- run.go:180-185: a joining binary trusts `VEIN_TESTDB_RUN` without checking the database exists (also VEIN-152); `finish` drops with FORCE even while a joined child holds the shared lock.
+- run.go:265-269: roles are dropped in one pass in list order; a role that granted memberships (pgtools_test's CREATEROLE admin, PG16+) may fail and warn every start. Retry failed roles a few passes and warn once.
+- run_internal_test.go:50, 247-258: the 8 s child timeout also covers connect, sweep and clones and may fire early under a loaded `-race` run; child stderr is discarded; the cleanup kills without `Wait`. Capture stderr, wait after kill, and arm the timeout later or raise it.
+- load_test.go:181-188, hospital_test.go:349-353: pass the owner pool to `seed` explicitly instead of a global map (needs a QA-file edit to answers_test.go).
+- main_test.go: the legacy time-based scratch sweeper is transitional; remove once old leftovers are gone (plan open question 1).
+- load_test.go:170: `vein_app` is hard-coded, ignoring `VEIN_TEST_APP_URL`.
+- run.go:279: the bool parameter of `namesByRun` is opaque; run.go:138: `start` waits with `context.Background()`.
+
