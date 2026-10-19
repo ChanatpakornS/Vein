@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 7)
 acs: [AC-75]
 deferred: []
 depends_on: [VEIN-146, VEIN-147, VEIN-148, VEIN-149, VEIN-150]
-status: qa
+status: dev
 ---
 
 # VEIN-151 — Load-test hospital scale in CI
@@ -47,4 +47,45 @@ Not run: the GitHub Actions run and Playwright. Possible follow-up: the approval
 
 ## QA
 
+## QA — round 1 — 2026-10-19
+
+**Verdict: PASS.** Tests committed in b690328.
+
+- `go vet ./...` exit 0; CI Go step (`-skip '^(TestAC60InstallSh|TestAC75)'`) exit 0: 10,514 pass, 0 fail, 0 skipped. install.sh step as root exit 0.
+- CI load step as bash: exit 0, `load.json` written; medians 95–100 ms Open for me (21 stmts), 121–122 dashboard (22), 80–83 approvals (13), 7–8 People (8), 10–11 search (8), 6–7 role assignments (8).
+- src/web: format:check, lint, typecheck, check:api, test:json exit 0; Vitest 1,643 pass. Playwright not run; `playwright.json` is stale from 2026-10-18.
+- CI AC coverage step as bash: exit 0, all 4 stories Check: PASS, hospital scale with `coverage all` (AC-72 53, AC-73 102, AC-74 20, AC-75 13 pass).
+- Negative checks: `load.json` missing → step exits 1; a failing AC-75 subtest → Check: FAIL, exit 1; AC-75 skipped → Check: FAIL; a passed limit fails `go test` and the step.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-75 | `TestAC75LoadAtHospitalScale` (6 subtests: timing and statement caps) | pass |
+| AC-75 | `TestAC75TheTimedReadsAnswerHospitalScaleData` (5 subtests: 5,000 staff, 200 units, 50-person unit; Open for me and dashboard return rule results; approvals and People first pages full with a cursor) | pass |
+| whole story | CI coverage step, `coverage all` | pass |
+| CI pin | `TestVEIN151TheCheckJobChecksTheWholeHospitalScaleStory` | pass |
+
+Limit is `time.Second`, unpadded, failing at `median >= limit`. Not blocking: the median of 9 lets a single request over 1 s pass; the first cold approvals request took 0.89 s. Blocking findings: none. Regressions: none.
+
 ## Feedback
+
+### Round 1 — 2026-10-19
+
+code-improver on faf1372 (read only; ran nothing). A failing or skipped AC-75 test fails the workflow, and the coverage step cannot pass without `load.json`.
+
+**Blocking**
+- load_test.go:134, 141: the statement cap checks only the last sample, passes a count of 0, and `last.Store` after ServeHTTP can race the client reading it. Fix: keep the maximum over all samples, require it above zero, and read it race-free (for example a response header from the wrapper).
+- ci.yml:114-119: a failing load test exits before test2json, so no `load.json` is written and the coverage step reports "cannot read results" instead of the failing test. Fix: convert first, then exit on the test's status.
+- load_test.go:54-65: subtest names carry "(AC-72)", "(AC-73)", "(AC-59)", so the coverage script credits those ACs with timing tests and warns that AC-59 is not in the story. Fix: drop the ids from the names.
+- ci.yml:78: `-skip '^(TestAC60InstallSh|TestAC75)'` would silently drop any future `TestAC75*` test from the race run. Fix: skip `TestAC75LoadAtHospitalScale$` exactly.
+
+**Resolved by QA**
+- Bodies never checked, and seed scale checked only by people count: QA's b690328 `TestAC75TheTimedReadsAnswerHospitalScaleData` asserts 5,000 staff, 200 units and a 50-person unit, rule results in Open for me and the dashboard, and full first pages with a cursor for approvals and People. No longer blocking; checking each timed body inside the timed loop remains a non-blocking refinement.
+
+**Non-blocking**
+- load_test.go:138: the median of nine is compared to the 1 s limit, so up to four samples may exceed it; AC-75 says "each answer in under 1 second". The plan chose the median on purpose; raise for the story review (or add a hard ceiling on the maximum).
+- hospital_story_line_test.go:21: the pin test does not pin the load step's guards (VEIN_LOAD_TEST, the SKIP and PASS greps, no -race, the -skip pattern).
+- hospital_test.go:208-211: `byWard` holds pointers into a slice still being appended to; works only because wards are contiguous. Store the index.
+- Approvals candidates query: ~43 of ~60 ms is JIT from an overestimated plan (developer's EXPLAIN); possible follow-up.
+- QA's answers test seeds its own hospital, so the CI load step grows from ~1.7 to ~2.5 min; sharing one seed would save it.
+- The first approvals request before warm-up took 0.89 s in QA's run (JIT; see above).
+
