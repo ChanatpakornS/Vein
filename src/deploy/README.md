@@ -161,6 +161,11 @@ runs by hand:
    `test-results/go.json`, with the output of every failed test and every
    build error printed; then the tests of `install.sh` again, as root
    (`sudo`), since they skip unless root: there a skip fails the run;
+   then the load test at hospital scale (AC-75,
+   [`src/server/README.md`](../server/README.md#load-test)), on its own and
+   without `-race`, with `VEIN_LOAD_TEST=1`: there too a skip fails the
+   run, and its results go to `test-results/load.json`, which only the
+   hospital-scale story's coverage check reads;
 3. `pnpm install --frozen-lockfile`, then `format:check`, `lint`,
    `typecheck`, `check:api`, `test:json` and `build`;
 4. Playwright on the build (`pnpm test:e2e`), with Chromium installed by

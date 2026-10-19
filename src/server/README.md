@@ -325,6 +325,22 @@ PGPASSWORD=vein psql -h 127.0.0.1 -p 55432 -U vein -d vein -c 'DROP DATABASE IF 
 
 With Docker, `docker compose down -v` resets everything.
 
+### Load test
+
+`internal/loadtest` holds AC-75's load test, which CI runs in a step of
+its own: it seeds an organisation of 5,000 staff in 200 units, with two
+published months and six kept, into a scratch database, and times Open
+for me, the dashboard's open shifts and the first pages of the approvals
+queue, People and the role assignments through the API. Each read's
+median of nine, after two warm-ups, must be under a second, and its
+statements within the read's cap. It skips unless `VEIN_LOAD_TEST` is
+set, and takes a minute or two; run it without `-race`, which would time
+the race detector rather than Vein:
+
+```sh
+VEIN_LOAD_TEST=1 go test -count=1 -v -run '^TestAC75' ./internal/loadtest/
+```
+
 ## Layout
 
 | Path | Holds |
@@ -354,6 +370,7 @@ With Docker, `docker compose down -v` resets everything.
 | `internal/eligibility` | Who may book a shift (structural checks) |
 | `internal/config` | Reading settings from a YAML file and an env file under the environment (see [Settings in a YAML file](#settings-in-a-yaml-file)) |
 | `internal/testdb` | Test helpers: pools on the migrated test database, and error assertions |
+| `internal/loadtest` | AC-75's load test at hospital scale (see [Load test](#load-test)): tests only |
 | `compose.yaml`, `dev/initdb` | Local PostgreSQL: the Docker service and the role script |
 
 ## Tenancy rules

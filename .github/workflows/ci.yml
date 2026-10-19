@@ -72,9 +72,10 @@ jobs:
         run: |
           mkdir -p ../../test-results
           status=0
-          # install.sh's tests need root: the next step runs them, so they
-          # are left out here rather than recorded as skipped.
-          go test -race -count=1 -json ./... -skip '^TestAC60InstallSh' > ../../test-results/go.json || status=$?
+          # install.sh's tests need root, and the load test a runner of its
+          # own: the next steps run them, so they are left out here rather
+          # than recorded as skipped.
+          go test -race -count=1 -json ./... -skip '^(TestAC60InstallSh|TestAC75)' > ../../test-results/go.json || status=$?
           # Print the output of every failed test and package, as go test
           # would, and every build error, which has no package.
           jq -js '[.[] | select(.Action == "fail") | [.Package, .Test]] as $failed
@@ -97,6 +98,25 @@ jobs:
           if grep -q -- '--- SKIP' "$out"; then echo "::error::an install.sh test skipped"; exit 1; fi
           if ! grep -q '^--- PASS: TestAC60InstallSh' "$out"; then echo "::error::no install.sh test ran"; exit 1; fi
           go tool test2json -p github.com/ChanatpakornS/Vein/src/server/cmd/vein-api < "$out" > ../../test-results/install-sh.json
+      - name: Go load test at hospital scale (AC-75)
+        # 5,000 staff in 200 units, with six months kept, seeded into a
+        # scratch database; each read must answer in under a second, the
+        # median of nine after two warm-ups, within its statement cap.
+        # Without -race, which would time the race detector rather than
+        # Vein. The step above leaves the test out; here a skip fails the
+        # step. The verbose output, with each read's margin, becomes JSON
+        # for the AC coverage step.
+        working-directory: src/server
+        env:
+          VEIN_LOAD_TEST: '1'
+        run: |
+          out=../../test-results/load.txt
+          if go test -count=1 -v -run '^TestAC75' ./internal/loadtest/ > "$out" 2>&1; then status=0; else status=$?; fi
+          cat "$out"
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
+          if grep -q -- '--- SKIP' "$out"; then echo "::error::the load test skipped"; exit 1; fi
+          if ! grep -q '^--- PASS: TestAC75' "$out"; then echo "::error::the load test did not run"; exit 1; fi
+          go tool test2json -p github.com/ChanatpakornS/Vein/src/server/internal/loadtest < "$out" > ../../test-results/load.json
 
       - name: Web dependencies
         working-directory: src/web
@@ -158,6 +178,11 @@ jobs:
               done <<< "$finished"
               if [ $# -eq 0 ]; then echo "::error::no done ticket of $story found in docs/ticket"; return 1; fi
             fi
+            # The load test's results only the hospital-scale story reads
+            # (AC-75): no other story's check fails for want of them.
+            if [ "$story" = docs/stories/2026-10-18-hospital-scale.md ]; then
+              set -- "$@" --results "$PWD/test-results/load.json"
+            fi
             python3 .claude/scripts/ac_coverage.py --story "$story" \
               --results "$PWD/test-results/go.json" \
               --results "$PWD/test-results/install-sh.json" \
@@ -174,7 +199,7 @@ jobs:
           coverage done docs/stories/2026-10-03-vein-m1-design.md || status=1
           coverage all docs/stories/2026-10-18-data-safety.md || status=1
           coverage all docs/stories/2026-10-18-security-hardening.md || status=1
-          coverage done docs/stories/2026-10-18-hospital-scale.md || status=1
+          coverage all docs/stories/2026-10-18-hospital-scale.md || status=1
           exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
