@@ -39,6 +39,16 @@ const runEnv = "VEIN_TESTDB_RUN"
 // binary of a live run holds it shared, so another binary can take it alone
 // only once the run has ended. The template's lock has 0: building or
 // dropping a template takes it alone, copying one takes it shared.
+//
+// Advisory locks are each database's own, and testdb does not look for the
+// template's lock in pg_locks as it does for a run's: the template's lock is
+// per maintenance database. Runs on the same maintenance database never build,
+// drop and copy a template at once; runs on different ones can. Once the
+// template exists, every run only copies it, which is safe. But two runs on
+// different maintenance databases that find it missing may both build it, and
+// one fails to create it; and a run built for other migrations may drop the
+// template another run copies. Give every run of a server, of one build's
+// migrations, the same maintenance database.
 const (
 	runLock      int32 = 0x7665696e // "vein"
 	templateLock int32 = 0x76656974 // "veit"
@@ -236,10 +246,8 @@ func (r *run) claim(ctx context.Context) error {
 // its maintenance database's, so a lock on any database counts: pg_locks
 // shows them all.
 func (r *run) free(ctx context.Context, id string) (bool, error) {
-	var held bool
-	if err := r.lock.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
-		AND classid::int8 = $1 AND objid::int8 = $2 AND objsubid = 2 AND pid <> pg_backend_pid())`,
-		int64(uint32(runLock)), int64(uint32(runKey(id)))).Scan(&held); err != nil {
+	held, err := runLockHeld(ctx, r.lock, id, r.lock.PgConn().PID())
+	if err != nil {
 		return false, err
 	}
 	if held {
@@ -252,6 +260,18 @@ func (r *run) free(ctx context.Context, id string) (bool, error) {
 		return false, err
 	}
 	return free, nil
+}
+
+// runLockHeld reports whether a session other than backend except holds run
+// id's lock, shared or alone, on any database; an except of 0 excepts none.
+// pg_locks shows an advisory lock's two int32 keys as the unsigned halves of
+// classid and objid, and objsubid 2 marks a lock taken with two keys.
+func runLockHeld(ctx context.Context, q Querier, id string, except uint32) (bool, error) {
+	var held bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
+		AND classid::int8 = $1 AND objid::int8 = $2 AND objsubid = 2 AND pid <> $3)`,
+		int64(uint32(runLock)), int64(uint32(runKey(id))), int64(except)).Scan(&held)
+	return held, err
 }
 
 // dropLeftovers drops the databases and roles named for a run whose lock no
@@ -310,17 +330,13 @@ func (r *run) sweep(ctx context.Context) {
 	}
 }
 
-// rolePasses bounds the passes dropRoles makes over the roles it has not
-// dropped yet.
-const rolePasses = 3
-
 // dropRoles drops the roles names, an ended run's. A role that granted
 // another a membership cannot be dropped before it, so it tries the roles
-// that failed again, up to rolePasses passes, and warns once of each role
-// still left.
+// that failed again, pass after pass, until all are dropped or a pass drops
+// none, and warns once of each role still left.
 func dropRoles(ctx context.Context, pool *pgxpool.Pool, names []string) {
 	failed := map[string]error{}
-	for range rolePasses {
+	for len(names) > 0 {
 		left := names
 		names, failed = nil, map[string]error{}
 		for _, name := range left {
@@ -328,8 +344,8 @@ func dropRoles(ctx context.Context, pool *pgxpool.Pool, names []string) {
 				names, failed[name] = append(names, name), err
 			}
 		}
-		if len(names) == 0 || len(names) == len(left) {
-			break // all dropped, or a pass dropped none
+		if len(names) == len(left) {
+			break // a pass dropped none: another pass would not either
 		}
 	}
 	for _, name := range names {

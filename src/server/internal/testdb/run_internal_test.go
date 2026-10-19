@@ -239,17 +239,32 @@ type leftovers struct {
 	database, scratch, role string
 }
 
-// gone fails the test if any of l is still there.
+// gone fails the test if any of l is still there once waitLimit has passed.
+// It waits, as the next start may skip the ended run while another binary's
+// start, holding the run's lock alone, drops what it left.
 func (l leftovers) gone(t *testing.T) {
 	t.Helper()
 	for _, name := range []string{l.database, l.scratch} {
-		if exists(t, "pg_database", "datname", name) {
-			t.Errorf("the database %s the ended run left is still there", name)
+		if !eventually(t, func() bool { return !exists(t, "pg_database", "datname", name) }) {
+			t.Errorf("the database %s the ended run left is still there after %v", name, waitLimit)
 		}
 	}
-	if exists(t, "pg_roles", "rolname", l.role) {
-		t.Errorf("the role %s the ended run left is still there", l.role)
+	if !eventually(t, func() bool { return !exists(t, "pg_roles", "rolname", l.role) }) {
+		t.Errorf("the role %s the ended run left is still there after %v", l.role, waitLimit)
 	}
+}
+
+// eventually reports whether cond holds within waitLimit, asking every 20 ms.
+func eventually(t *testing.T, cond func() bool) bool {
+	t.Helper()
+	deadline := time.Now().Add(waitLimit)
+	for !cond() {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return true
 }
 
 // childOutput collects what a child writes to stdout and stderr, and hands
@@ -358,10 +373,8 @@ func hold(t *testing.T, id string) *pgx.Conn {
 // lock.
 func heldByOthers(t *testing.T, conn *pgx.Conn, id string) bool {
 	t.Helper()
-	var held bool
-	if err := conn.QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
-		AND classid::int8 = $1 AND objid::int8 = $2 AND objsubid = 2 AND pid <> pg_backend_pid())`,
-		int64(uint32(runLock)), int64(uint32(runKey(id)))).Scan(&held); err != nil {
+	held, err := runLockHeld(context.Background(), conn, id, conn.PgConn().PID())
+	if err != nil {
 		t.Fatal(err)
 	}
 	return held
@@ -391,9 +404,12 @@ func endRun(t *testing.T, test, mode string) leftovers {
 		if err := c.cmd.Process.Kill(); err != nil {
 			t.Fatal(err)
 		}
-	} else if _, err := io.WriteString(c.stdin, "go\n"); err != nil {
+	} else if _, err := io.WriteString(c.stdin, "go\n"); err != nil && mode != childWaitsForTimeout {
 		t.Fatalf("let the child in mode %s go on: %v\n%s", mode, err, c.out)
 	}
+	// The child's -test.timeout clock runs from its start, so it may end it
+	// before the test lets it go on, and the write above fail: what it left
+	// stays held all the same, by the test's session.
 	select {
 	case err := <-c.ended:
 		c.ended <- err
@@ -402,6 +418,9 @@ func endRun(t *testing.T, test, mode string) leftovers {
 		}
 	case <-time.After(childTimeout + waitLimit):
 		t.Fatalf("the child in mode %s did not end within %v:\n%s", mode, childTimeout+waitLimit, c.out)
+	}
+	if mode == childWaitsForTimeout && !strings.Contains(c.out.String(), "panic: test timed out after "+childTimeout.String()) {
+		t.Fatalf("premise: the child in mode %s ended other than by its -test.timeout:\n%s", mode, c.out)
 	}
 	premise := map[string][]string{"pg_database": {l.database, l.scratch}, "pg_roles": {l.role}}
 	if mode == childPanics {
@@ -421,22 +440,21 @@ func endRun(t *testing.T, test, mode string) leftovers {
 	}
 	// The server ends the child's session and the test's, and so their
 	// locks, once it sees their connections close.
-	deadline := time.Now().Add(waitLimit)
-	for {
-		var held bool
-		if err := current.Load().server.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
-			AND classid::int8 = $1 AND objid::int8 = $2 AND objsubid = 2)`,
-			int64(uint32(runLock)), int64(uint32(runKey(id)))).Scan(&held); err != nil {
-			t.Fatal(err)
-		}
-		if !held {
-			return l
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the ended run's lock is still held after %v", waitLimit)
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !eventually(t, func() bool { return !lockHeld(t, id, 0) }) {
+		t.Fatalf("the ended run's lock is still held after %v", waitLimit)
 	}
+	return l
+}
+
+// lockHeld reports whether a session other than backend except holds run
+// id's lock; an except of 0 excepts none.
+func lockHeld(t *testing.T, id string, except uint32) bool {
+	t.Helper()
+	held, err := runLockHeld(context.Background(), current.Load().server, id, except)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return held
 }
 
 // nextStart starts another child run of test, with env (see startChild),
@@ -459,6 +477,13 @@ func TestAC76RunsOnDifferentMaintenanceDatabasesKeepWhatTheOtherMade(t *testing.
 	}
 	ctx := context.Background()
 	r := started(t)
+	var super bool
+	if err := r.server.QueryRow(ctx, "SELECT rolsuper FROM pg_roles WHERE rolname = current_user").Scan(&super); err != nil {
+		t.Fatal(err)
+	}
+	if !super {
+		t.Skip("the admin role is not a superuser, so it may not connect to another maintenance database or drop what a run there made")
+	}
 	other := "postgres"
 	if strings.TrimPrefix(r.admin.Path, "/") == other {
 		other = "template1"
@@ -509,6 +534,69 @@ func TestAC76RunsOnDifferentMaintenanceDatabasesKeepWhatTheOtherMade(t *testing.
 		}
 		if !exists(t, "pg_roles", "rolname", theirs.role) {
 			t.Errorf("the other live run's role %s was dropped", theirs.role)
+		}
+	})
+}
+
+// A run ID of 80000000 or more is a negative int32 key, which pg_locks shows
+// as its unsigned value: a start still sees such a run's lock held, on
+// another maintenance database too.
+func TestAC76AStartSeesTheLockOfARunWhoseKeyIsNegative(t *testing.T) {
+	ctx := context.Background()
+	live := started(t)
+	const id = "ffffffff"
+	if runKey(id) != -1 {
+		t.Fatalf("premise: run %s's key is %d, want -1", id, runKey(id))
+	}
+	other := "postgres"
+	if strings.TrimPrefix(live.admin.Path, "/") == other {
+		other = "template1"
+	}
+	connect := func(database string) *pgx.Conn {
+		conn, err := pgx.Connect(ctx, at(live.admin, database))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close(context.Background()) }) // ending the session releases its locks
+		return conn
+	}
+	holder := connect(other)
+	if _, err := holder.Exec(ctx, "SELECT pg_advisory_lock_shared($1, $2)", runLock, runKey(id)); err != nil {
+		t.Fatal(err)
+	}
+	lock := connect(strings.TrimPrefix(live.admin.Path, "/"))
+	r := &run{admin: live.admin, app: live.app, template: live.template, server: live.server, lock: lock}
+
+	t.Run("AC-76/pg_locks shows the run's lock held, by the session that holds it", func(t *testing.T) {
+		if !lockHeld(t, id, 0) {
+			t.Errorf("no session holds run %s's lock, want the test's", id)
+		}
+		if lockHeld(t, id, holder.PgConn().PID()) {
+			t.Errorf("a session other than the test's holds run %s's lock", id)
+		}
+	})
+	t.Run("AC-76/a start on another maintenance database does not take the run for ended", func(t *testing.T) {
+		free, err := r.free(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if free {
+			t.Errorf("run %s reads as ended while a session on %s holds its lock", id, other)
+		}
+	})
+	t.Run("AC-76/once its lock is released, a start takes the run for ended", func(t *testing.T) {
+		if _, err := holder.Exec(ctx, "SELECT pg_advisory_unlock_shared($1, $2)", runLock, runKey(id)); err != nil {
+			t.Fatal(err)
+		}
+		free, err := r.free(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !free {
+			t.Fatalf("run %s reads as live once no session holds its lock", id)
+		}
+		if _, err := lock.Exec(ctx, "SELECT pg_advisory_unlock($1, $2)", runLock, runKey(id)); err != nil {
+			t.Fatal(err)
 		}
 	})
 }
@@ -636,11 +724,13 @@ func TestAC76AStartDropsOnlyTheDatabasesARunOwns(t *testing.T) {
 		}
 	})
 	t.Run("AC-76/a start drops an ended run's database that the run's own role owns, and the role", func(t *testing.T) {
-		if exists(t, "pg_database", "datname", runs) {
-			t.Errorf("the database %s, owned by the ended run's role %s, is still there", runs, runsRole)
+		// Waited for: another binary's start may drop them while the next
+		// start skips the run it holds alone.
+		if !eventually(t, func() bool { return !exists(t, "pg_database", "datname", runs) }) {
+			t.Errorf("the database %s, owned by the ended run's role %s, is still there after %v", runs, runsRole, waitLimit)
 		}
-		if exists(t, "pg_roles", "rolname", runsRole) {
-			t.Errorf("the ended run's role %s is still there", runsRole)
+		if !eventually(t, func() bool { return !exists(t, "pg_roles", "rolname", runsRole) }) {
+			t.Errorf("the ended run's role %s is still there after %v", runsRole, waitLimit)
 		}
 	})
 }
@@ -659,8 +749,23 @@ func TestAC76AStartThatLosesItsLockSessionFails(t *testing.T) {
 	if err := r.claim(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := live.server.Exec(ctx, "SELECT pg_terminate_backend($1)", lock.PgConn().PID()); err != nil {
+	pid := lock.PgConn().PID()
+	var signalled bool
+	if err := live.server.QueryRow(ctx, "SELECT pg_terminate_backend($1)", pid).Scan(&signalled); err != nil {
 		t.Fatal(err)
+	}
+	if !signalled {
+		t.Fatalf("premise: pg_terminate_backend(%d) found no backend to end", pid)
+	}
+	// It only signals the backend: wait until it has ended.
+	if !eventually(t, func() bool {
+		var alive bool
+		if err := live.server.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1)", pid).Scan(&alive); err != nil {
+			t.Fatal(err)
+		}
+		return !alive
+	}) {
+		t.Fatalf("premise: the lock session's backend %d is still there %v after it was ended", pid, waitLimit)
 	}
 	if err := r.dropLeftovers(ctx); err == nil || !strings.Contains(err.Error(), "lock was lost") {
 		t.Errorf("dropLeftovers after the lock session ended = %v, want it to fail as the lock was lost", err)
