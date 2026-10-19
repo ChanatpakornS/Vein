@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-2-security-hardening.md (Task 3)
 acs: [AC-68]
 deferred: []
 depends_on: [VEIN-141]
-status: feedback
+status: qa
 ---
 
 # VEIN-142 — Refuse sign-in from an address past the limit
@@ -49,6 +49,14 @@ Commit `b4f4b88` VEIN-142 fix: read the clock once per sign-in and refuse IPv4-m
 - Feedback 3: `Refused`'s doc comment says a burst in flight can pass the limit by its size.
 - Ride-alongs: the serve comment now says the check runs after the organisation lookup and the count spans organisations; `NewServer` panics on a negative `SignInLimit` or `SignInWindow` (`TestAC68ANegativeSignInLimitOrWindowPanics`).
 - Deviation: `c.now` is now read before the body is read on every route, so non-sign-in routes take the request time up to the body-read time earlier (bounded by `BodyTimeout`).
+- gofmt, go vet, `go test -race ./...` pass.
+
+### Round 3 — 2026-10-19
+
+Commit `0a34f97` VEIN-142 fix: read the clock early only on sign-in routes.
+
+- Feedback round 2 item 1: `serve` builds the call without `now`. Limited routes read `c.now` before the limit check; every other route reads it after the body and prepare, just before `db.InOrg`. One reading per request. Test `TestAC68OtherRoutesReadTheClockAfterTheBody` (order `[body clock]`). Round 2's deviation is withdrawn.
+- `TestAC68ASignInIsCheckedAndCountedAtOneMoment` now covers `/session` and `/session/code`.
 - gofmt, go vet, `go test -race ./...` pass.
 
 ## QA
