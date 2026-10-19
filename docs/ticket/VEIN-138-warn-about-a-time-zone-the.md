@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 7)
 acs: [AC-66]
 deferred: []
 depends_on: [VEIN-137]
-status: qa
+status: dev
 ---
 
 # VEIN-138 — Warn about a time zone the server cannot load
@@ -60,3 +60,19 @@ The sweep and the digest each log a warning naming the organisation and the zone
 **Optional:** the sweep warns on every hourly sweep (nothing promises once a day for it); a zone Go loads but PostgreSQL does not know is visited at UTC midnight (only zones stored before 0026).
 
 ## Feedback
+
+### Round 1 — 2026-10-19
+
+Reviewed: `838a746` (code-improver) and QA round 1 (FAIL).
+
+**Blocking:**
+1. (QA) The digest's zone warning repeats on every notifier round instead of once a UTC day. Suggested fix (code-improver): in `trade.digestDue`, return the `*ZoneError` only when `notice.SpendDigestDay` changed a row; when it changed none, the day is already spent and there is nothing new to warn about. Update the `ZoneError` and `DigestDue` doc comments.
+
+**Non-blocking (for the story review):**
+1. The zone test (`localtime`/`posixrules`/`pg_timezone_names`) is written in both 0027 and `SpendDigestDay`; a comment already ties them.
+2. A zone Go loads but PostgreSQL does not know is visited at UTC midnight (only zones stored before 0026).
+
+The reviewer traced the sweep: `ExpireDue` clears the due listings, so its warning does not repeat each sweep.
+
+Next: round 2 for the developer.
+
