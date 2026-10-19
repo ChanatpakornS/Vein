@@ -46,4 +46,17 @@ The sweep and the digest each log a warning naming the organisation and the zone
 
 ## QA
 
+### Round 1 — 2026-10-19 (qa-tester): FAIL
+
+**Blocking:**
+1. **AC-66 / ticket goal "the digest's once a day"** — the digest logs its zone warning on every notifier round that visits the organisation (every 30 s by default), not once a UTC day. `notify.digestOrgSafe` logs whenever `trade.digestDue` returns `*ZoneError`, and `digestDue` returns it on every call even when `notice.SpendDigestDay` changed 0 rows; `orgRound` always runs the digest step, so an org visited for pushes or reminders warns every round, with or without a digest subscription. Failing test: `TestAC66TheDigestWarnsAboutAZoneOnceADayWhenTheOrganisationIsMetAgain` (`internal/notify/zone_warning_qa_acceptance_test.go`).
+
+**Passing:** `TestAC66Migration0027Cases` (44 SQL cases from the sql-tester, plus body and forward-only checks) and `TestAC66SpendDigestDay`, commit `5f5b13c`; the developer's digest and sweep warning tests; `TestAC47AC49ABadTimeZoneStopsNoOneElsesNotices`. The change to that M1 test keeps AC-51's intent: only the bad-zone digest expectation changed, as AC-66 requires.
+
+**Suites:** `go vet` exit 0; `go test -race -count=1 ./...` exit 1, only the new notify test fails.
+
+**Coverage check:** `Check: FAIL (VEIN-138 AC-66 fail)`; AC-66 630 pass, 2 fail.
+
+**Optional:** the sweep warns on every hourly sweep (nothing promises once a day for it); a zone Go loads but PostgreSQL does not know is visited at UTC midnight (only zones stored before 0026).
+
 ## Feedback
