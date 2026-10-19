@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-4-test-suite-upkeep.md (Task 2)
 acs: [AC-76]
 deferred: [AC-76]
 depends_on: [VEIN-152]
-status: qa
+status: dev
 ---
 
 # VEIN-153 — Name scratch databases for their run and drop what killed runs left
@@ -53,6 +53,25 @@ Commit `966efd3` VEIN-153 fix: see runs on every maintenance database, fail on a
 
 ## QA
 
+## QA — round 2 — 2026-10-19
+
+**Verdict: PASS.** QA's test gains `AND granted` in its pg_locks poll (c87de6b); no tests added.
+
+- gofmt clean; `go vet ./...` exit 0; CI Go step verbatim twice exit 0, 29 packages, no skips.
+- `go test -race -count=3 ./internal/testdb/` alongside a full `go test ./...`: both exit 0.
+- CI load step exit 0.
+- By hand across two maintenance databases (A, B on vein_test; C on postgres): each SIGKILLed run's database, scratch database and role were dropped by the next start on either maintenance database, and live runs were kept. Decoys kept (other owner, non-anchored names, `vein_test_deadbeef_old`). Old-format leftovers untouched; server identical to the snapshot afterwards.
+- `ac_coverage.py --ticket VEIN-153 --check`: exit 0, AC-76 25 pass.
+
+| AC | Tests | Result |
+|---|---|---|
+| AC-76 | `TestAC76WhatAKilledRunLeftIsDroppedAtTheNextStart`, `…APanickedOrTimedOutRun…` | pass |
+| AC-76 | `TestAC76RunsOnDifferentMaintenanceDatabasesKeepWhatTheOtherMade`, `TestAC76AStartThatLosesItsLockSessionFails` | pass |
+| AC-76 | `TestAC76OnlyAWholeScratchNameReadsAsARuns`, `TestAC76AStartDropsOnlyTheDatabasesARunOwns` | pass |
+| AC-76 | `TestAC76QAConcurrentLiveRunsKeepTheirDatabasesAndRoles`; VEIN-152's AC-76 tests | pass |
+
+Blocking: none. Regressions: none.
+
 ## QA — round 1 — 2026-10-19
 
 **Verdict: PASS.** Tests committed in 6786bfc.
@@ -72,6 +91,24 @@ Commit `966efd3` VEIN-153 fix: see runs on every maintenance database, fail on a
 Blocking: none. Regressions: none.
 
 ## Feedback
+
+### Round 2 — 2026-10-19
+
+code-improver on 966efd3 (read only; ran nothing). The pg_locks encoding (`int64(uint32(key))` against `::int8`, objsubid 2) is right for negative keys; the check-then-try-lock window is immaterial; the lost-session check, anchored names and `AND granted` are correct; the widened owner filter matches only scratch-shaped names.
+
+**Blocking** (the new tests would flake under `go test ./...`, the case this round set out to make reliable)
+- run_internal_test.go:243-253, 202-204, 231-232, 631-645: "dropped by the next start" is checked once; a foreign binary's sweep holding the ID's exclusive try-lock makes `nextStart` skip it, and the test checks before that sweep finishes. Poll until gone, bounded by `waitLimit`.
+- run_internal_test.go:662-665: `pg_terminate_backend` only signals; the following ping can still succeed. Check it returned true and wait for the backend to leave `pg_stat_activity` (with a deadline).
+- run_internal_test.go:59, 394-396: the timeout child's `-test.timeout=15s` clock now also covers the stdin handshake; under load it can fire before "go" is written, failing with a broken pipe. Treat the write error as expected once the child has ended, or time the child out from its own deadline.
+
+**Non-blocking**
+- run.go:403-414: the template lock is still per maintenance database, so runs on different maintenance databases could build or drop the same template at once (safe today only when the template exists). Fix or document next to `templateLock`.
+- run.go:240 duplicated in run_internal_test.go:362, 427: one helper for the pg_locks query, and a deterministic test for a negative run key (`ffffffff`).
+- run.go:315-333: `rolePasses = 3` stops a 4-deep membership chain; loop until a pass drops nothing.
+- run.go:186-190: a joining child does not check the run's database still exists (also VEIN-152, round 1).
+- run.go:225-228, 307: an exclusive lock can leak on a session that `start` then closes; comment it.
+- run_internal_test.go:454-514, 617: the different-maintenance-database test assumes a superuser admin; skip with a reason when `rolsuper` is false.
+- Carried from round 1: load test's global owner map; legacy time-based sweeper; hard-coded `vein_app`; opaque `namesByRun` bool; `start` waits with `context.Background()`.
 
 ### Round 1 — 2026-10-19
 
