@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-2-security-hardening.md (Task 3)
 acs: [AC-68]
 deferred: []
 depends_on: [VEIN-141]
-status: feedback
+status: qa
 ---
 
 # VEIN-142 — Refuse sign-in from an address past the limit
@@ -39,6 +39,17 @@ Commit `563b680` VEIN-142 feat(server): refuse sign-in from an address past the 
 - Settings: `VEIN_SIGNIN_ADDRESS_LIMIT` (100), `VEIN_SIGNIN_ADDRESS_WINDOW` (15m, 1m–24h), `VEIN_TRUSTED_PROXIES` (none). Bad values are refused by name.
 - Docs: server README, deploy README, `vein.env.example`, `config.example.yaml`.
 - Tests: 6 `TestAC68*` in `internal/httpapi/signin_limit_test.go` and `cmd/vein-api/signin_limit_test.go`. gofmt, go vet and `go test -race ./...` pass. No plan deviations.
+
+### Round 2 — 2026-10-19
+
+Commit `b4f4b88` VEIN-142 fix: read the clock once per sign-in and refuse IPv4-mapped trusted prefixes.
+
+- Feedback 1: `c.now` is read once when the call is built, before the limit check; `Refused` and the count both use it. Test `TestAC68ASignInIsCheckedAndCountedAtOneMoment`.
+- Feedback 2: `ParseTrusted` refuses an IPv4-mapped prefix (including `/128`) with "item N is an IPv4-mapped prefix; write the IPv4 prefix"; a bare mapped address is still unmapped. Test `TestAC68AnIPv4MappedTrustedPrefixIsRefused`.
+- Feedback 3: `Refused`'s doc comment says a burst in flight can pass the limit by its size.
+- Ride-alongs: the serve comment now says the check runs after the organisation lookup and the count spans organisations; `NewServer` panics on a negative `SignInLimit` or `SignInWindow` (`TestAC68ANegativeSignInLimitOrWindowPanics`).
+- Deviation: `c.now` is now read before the body is read on every route, so non-sign-in routes take the request time up to the body-read time earlier (bounded by `BodyTimeout`).
+- gofmt, go vet, `go test -race ./...` pass.
 
 ## QA
 
