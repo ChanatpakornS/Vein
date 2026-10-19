@@ -86,3 +86,17 @@ func TestAC68TheTrustedProxiesAreAddressesAndPrefixes(t *testing.T) {
 		}
 	}
 }
+
+// AC-68: an IPv4-mapped prefix would never match a hop, which is read as
+// its IPv4 address, so it is refused rather than silently trusting none.
+func TestAC68AnIPv4MappedTrustedPrefixIsRefused(t *testing.T) {
+	for _, tc := range []struct{ list, want string }{
+		{"::ffff:10.0.0.0/104", "item 1 is an IPv4-mapped prefix; write the IPv4 prefix"},
+		{"192.0.2.1, ::ffff:192.0.2.0/120", "item 2 is an IPv4-mapped prefix; write the IPv4 prefix"},
+		{"::ffff:192.0.2.11/128", "item 1 is an IPv4-mapped prefix; write the IPv4 prefix"},
+	} {
+		if _, err := addrlimit.ParseTrusted(tc.list); err == nil || err.Error() != tc.want {
+			t.Errorf("ParseTrusted(%q) = %v, want %q", tc.list, err, tc.want)
+		}
+	}
+}

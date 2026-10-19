@@ -131,6 +131,9 @@ func newServer(d Deps, table []route) *server {
 	if d.NewLINE == nil {
 		d.NewLINE = func(id, secret string) line.Provider { return &line.LoginClient{ChannelID: id, ChannelSecret: secret} }
 	}
+	if d.SignInLimit < 0 || d.SignInWindow < 0 {
+		panic("httpapi.NewServer: SignInLimit and SignInWindow must not be negative")
+	}
 	if d.SignInLimit == 0 {
 		d.SignInLimit = addrlimit.DefaultLimit
 	}
@@ -251,12 +254,16 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
 	if orgID != "" {
 		logging.Set(ctx, logging.OrgKey, orgID)
 	}
-	c := &call{ctx: ctx, w: w, r: r, srv: s, route: rt, orgID: orgID, host: host}
+	// One reading of the clock serves the whole request, so the sign-in
+	// limit is checked and counted at the same moment.
+	c := &call{ctx: ctx, w: w, r: r, srv: s, route: rt, orgID: orgID, host: host, now: s.Now()}
 	if rt.limited {
-		// Before the body and the database: a refused address costs
-		// neither, and its answer cannot depend on the staff ID it sent.
+		// After the organisation lookup, before the body and the
+		// transaction: a refused address costs neither, and its answer
+		// cannot depend on the staff ID it sent. The count is per address
+		// across all organisations.
 		c.addr = addrlimit.ClientAddr(r, s.TrustedProxies)
-		if until, refused := s.signInLimit.Refused(c.addr, s.Now()); refused {
+		if until, refused := s.signInLimit.Refused(c.addr, c.now); refused {
 			s.fail(ctx, w, r, rt, &auth.LockedError{Until: until})
 			return
 		}
@@ -289,7 +296,6 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
 			}
 		}
 	}
-	c.now = s.Now()
 	var status int
 	var body any
 	var refusal error // a refusal kept with a committed transaction

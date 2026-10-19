@@ -80,7 +80,9 @@ func isTrusted(a netip.Addr, trusted []netip.Prefix) bool {
 // believes: IP addresses and CIDR prefixes, such as 10.0.0.0/8, separated
 // by commas, with any spaces around each. An empty list trusts none. An
 // item that is neither returns an error naming its position, never the
-// item.
+// item. An IPv4-mapped address is read as its IPv4 address, as hops are;
+// an IPv4-mapped prefix, such as ::ffff:10.0.0.0/104, would match no hop,
+// so it is refused the same way.
 func ParseTrusted(list string) ([]netip.Prefix, error) {
 	if strings.TrimSpace(list) == "" {
 		return nil, nil
@@ -89,6 +91,9 @@ func ParseTrusted(list string) ([]netip.Prefix, error) {
 	for i, item := range strings.Split(list, ",") {
 		item = strings.TrimSpace(item)
 		p, err := netip.ParsePrefix(item)
+		if err == nil && p.Addr().Is4In6() {
+			return nil, fmt.Errorf("item %d is an IPv4-mapped prefix; write the IPv4 prefix", i+1)
+		}
 		if err != nil {
 			a, aerr := netip.ParseAddr(item)
 			if aerr != nil || a.Zone() != "" {

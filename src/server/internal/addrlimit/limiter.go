@@ -58,7 +58,9 @@ func New(limit int, window time.Duration) *Limiter {
 }
 
 // Refused reports whether a sign-in from addr is refused at now, and if so
-// until when.
+// until when. It does not count: Fail does, later. Sign-ins from addr in
+// flight together are all checked before any of them is counted, so a
+// burst can pass the limit by the number of them.
 func (l *Limiter) Refused(addr netip.Addr, now time.Time) (until time.Time, refused bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

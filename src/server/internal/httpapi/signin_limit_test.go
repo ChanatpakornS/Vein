@@ -211,3 +211,47 @@ func TestAC68ReachingTheLimitIsLoggedOnce(t *testing.T) {
 		}
 	}
 }
+
+// AC-68: a sign-in reads the clock once, so the limit check and the count
+// fall in the same window even when time moves during the request.
+func TestAC68ASignInIsCheckedAndCountedAtOneMoment(t *testing.T) {
+	pool := testdb.New(t)
+	f := newOrgFixture(t, pool, nil)
+	start := f.clock.Now()
+	stepping := func() time.Time {
+		now := f.clock.Now()
+		f.clock.advance(10 * time.Minute)
+		return now
+	}
+	f.srv = newServer(Deps{Pool: f.pool, BaseDomain: testBaseDomain, Hasher: fastHasher, Now: stepping,
+		SignInLimit: 1, SignInWindow: 15 * time.Minute}, routes)
+	logs := recordJSONLog(t)
+	f.clientAt(t, "203.0.113.7:50000").do(http.MethodPost, "/api/v1/session",
+		map[string]string{"staffId": "NOBODY", "password": "guess"})
+	until := start.Add(15 * time.Minute).UTC().Format(time.RFC3339)
+	var got []any
+	for _, line := range logs() {
+		if strings.HasPrefix(line["msg"].(string), "api: too many failed sign-ins") {
+			got = append(got, line["until"])
+		}
+	}
+	if len(got) != 1 || got[0] != until {
+		t.Fatalf("AC-68: until = %v, want one line until %s, the window from the one reading of the clock", got, until)
+	}
+}
+
+// AC-68: a negative limit or window given to NewServer is refused by name.
+func TestAC68ANegativeSignInLimitOrWindowPanics(t *testing.T) {
+	for _, d := range []Deps{{SignInLimit: -1}, {SignInWindow: -time.Minute}} {
+		func() {
+			defer func() {
+				msg := fmt.Sprint(recover())
+				if !strings.Contains(msg, "httpapi.NewServer: SignInLimit and SignInWindow must not be negative") {
+					t.Errorf("SignInLimit %d, SignInWindow %v: panic = %q, want it to name both", d.SignInLimit, d.SignInWindow, msg)
+				}
+			}()
+			d.Pool, d.BaseDomain = testdb.New(t), testBaseDomain
+			newServer(d, routes)
+		}()
+	}
+}
