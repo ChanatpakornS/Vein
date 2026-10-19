@@ -102,7 +102,7 @@ Accept. All five ACs pass with Check: PASS, every user story is met, and no tick
 
 ## Decision (human gate)
 
-- **Decision:** Accepted / Rejected
-- **By:** name
-- **Date:** YYYY-MM-DD
-- **Notes:** ...conditions, or the follow-up tickets created from a rejection
+- **Decision:** Accepted
+- **By:** csap
+- **Date:** 2026-10-19
+- **Notes:** Accepted as delivered on the story-gate card, with the deviations above (an import keeps a traded shift; backward-compatible IANA aliases are refused under Debian 13 tzdata). The non-blocking follow-ups go to the small-change lane.
