@@ -46,9 +46,6 @@ func (c *call) pageOf(n int) (int, []string, error) {
 // so the next page starts where this one ended, whatever happens to that
 // item in between.
 func pageCursor(key ...string) string {
-	raw, err := json.Marshal(key)
-	if err != nil {
-		panic(err) // a []string always marshals
-	}
+	raw, _ := json.Marshal(key) // a []string always marshals
 	return base64.RawURLEncoding.EncodeToString(raw)
 }

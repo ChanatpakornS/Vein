@@ -32,10 +32,14 @@ type Queued struct {
 	Shift    roster.Listed
 	Picked   *people.Person
 	Requests int
+	// key is where the read that ordered the page put it.
+	key QueueKey
 }
 
-// Key returns where q sorts in the queue.
-func (q Queued) Key() QueueKey { return QueueKey{StartsAt: q.Shift.StartsAt, ListingID: q.Listing.ID} }
+// Key returns where q sorts in the queue: where the read that ordered its
+// page put it, so the next page starts after it even if its shift has
+// moved since.
+func (q Queued) Key() QueueKey { return q.key }
 
 // maxQueueChunk bounds how many candidates QueuePage reads in one
 // statement.
@@ -111,7 +115,17 @@ func QueuePage(ctx context.Context, tx pgx.Tx, approverID string, after *QueueKe
 	more := len(routed) > limit
 	routed = routed[:min(len(routed), limit)]
 	out, err := queued(ctx, tx, routed)
-	return out, more, err
+	if err != nil {
+		return nil, false, err
+	}
+	if len(out) == 0 && more {
+		// Every listing of the page lost its shift between the reads: the
+		// page starts after them instead, as an empty page cannot say
+		// where the next one starts.
+		last := routed[len(routed)-1]
+		return QueuePage(ctx, tx, approverID, &QueueKey{StartsAt: last.startsAt, ListingID: last.l.ID}, limit)
+	}
+	return out, more, nil
 }
 
 // approverUnits returns the units a decision may be routed from to
@@ -187,7 +201,7 @@ func candidatesAfter(ctx context.Context, tx pgx.Tx, units []string, after *Queu
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT l.id::text, l.shift_id::text, l.kind, l.listed_by::text, coalesce(l.on_top, 0), coalesce(l.reason, ''), l.state,
-		       coalesce(l.picked_request_id::text, ''), l.created_at, l.closed_at,
+		       coalesce(l.picked_request_id::text, ''), l.created_at,
 		       s.starts_at, s.unit_id::text, coalesce(s.holder_id::text, ''),
 		       CASE WHEN l.kind = 'vacancy' THEN ARRAY(
 		           SELECT q.requester_id::text FROM trade_requests q
@@ -211,9 +225,8 @@ func candidatesAfter(ctx context.Context, tx pgx.Tx, units []string, after *Queu
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (candidate, error) {
 		var d candidate
-		var closed *time.Time // an active listing has none
 		err := row.Scan(&d.l.ID, &d.l.ShiftID, &d.l.Kind, &d.l.ListedBy, &d.l.OnTop, &d.l.Reason, &d.l.State,
-			&d.l.PickedRequestID, &d.l.CreatedAt, &closed, &d.startsAt, &d.unitID, &d.holder, &d.takers)
+			&d.l.PickedRequestID, &d.l.CreatedAt, &d.startsAt, &d.unitID, &d.holder, &d.takers)
 		return d, err
 	})
 	if err != nil {
@@ -224,7 +237,7 @@ func candidatesAfter(ctx context.Context, tx pgx.Tx, units []string, after *Queu
 
 // queued returns routed as the queue shows them, reading their shifts,
 // live requests and picked requesters at once: three statements for any
-// page.
+// page (queuedOf).
 func queued(ctx context.Context, tx pgx.Tx, routed []candidate) ([]Queued, error) {
 	if len(routed) == 0 {
 		return nil, nil
@@ -256,9 +269,22 @@ func queued(ctx context.Context, tx pgx.Tx, routed []candidate) ([]Queued, error
 	for _, p := range picked {
 		persons[strings.ToLower(p.ID)] = p
 	}
+	return queuedOf(routed, shifts, live, persons), nil
+}
+
+// queuedOf returns routed as the queue shows them, given their shifts, live
+// request counts and picked requesters, keyed by lower-case ID, each keyed
+// where routed's read ordered it. A listing whose shift is not among
+// shifts, as when it went between the reads, is left out.
+func queuedOf(routed []candidate, shifts map[string]roster.Listed, live map[string]int, persons map[string]people.Person) []Queued {
 	out := make([]Queued, 0, len(routed))
 	for _, d := range routed {
-		q := Queued{Listing: d.l, Shift: shifts[strings.ToLower(d.l.ShiftID)], Requests: live[strings.ToLower(d.l.ID)]}
+		s, ok := shifts[strings.ToLower(d.l.ShiftID)]
+		if !ok {
+			continue
+		}
+		q := Queued{Listing: d.l, Shift: s, Requests: live[strings.ToLower(d.l.ID)],
+			key: QueueKey{StartsAt: d.startsAt, ListingID: d.l.ID}}
 		if d.l.Kind == KindRelease && len(d.takers) > 0 {
 			if p, ok := persons[strings.ToLower(d.takers[0])]; ok {
 				q.Picked = &p
@@ -266,5 +292,5 @@ func queued(ctx context.Context, tx pgx.Tx, routed []candidate) ([]Queued, error
 		}
 		out = append(out, q)
 	}
-	return out, nil
+	return out
 }

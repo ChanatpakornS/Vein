@@ -2,6 +2,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Approval, Decision, Report, ShiftType } from '@/lib/api/types';
 import type { Session } from '@/lib/api/client';
+import { useApprovals } from '@/lib/api/trades';
 import { setLanguage } from '@/lib/i18n';
 import { medicine, morning, nursing, root, units, ward } from '@/test/admin';
 import { apiError, json, type Reply } from '@/test/fetch';
@@ -213,6 +214,52 @@ describe('AC-72 a paged approvals queue', () => {
     expect(screen.getByText(`Ward 5 · ${ann.name} → Cat`)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
     expect(seen.filter((r) => r.path === '/api/v1/approvals')).toHaveLength(2);
+  });
+
+  it('AC-72 offers no more while the queue reloads, as after a decision', async () => {
+    let calls = 0;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    as(['trade.approve'], {
+      'GET /api/v1/approvals': async () => {
+        calls += 1;
+        if (calls > 1) {
+          await held;
+        }
+        return json({
+          timeZone: 'Asia/Bangkok',
+          approvals: [{ listing: pending, shift: annMorning, picked: cat, requests: 1 }],
+          next: 'cursor-1',
+        });
+      },
+    });
+    // Reload reloads the queue the screen shows, as a decision does.
+    function Reload() {
+      const queue = useApprovals();
+      return (
+        <button type="button" onClick={() => void queue.refetch()}>
+          reload
+        </button>
+      );
+    }
+    renderAt(
+      <>
+        <ApprovalsScreen />
+        <Reload />
+      </>,
+      '/approvals',
+    );
+    expect(await screen.findByRole('button', { name: 'Show more' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'reload' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Show more' })).toBeDisabled();
+    });
+    release();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Show more' })).toBeEnabled();
+    });
   });
 
   it('AC-72 offers no more when the first page is the last', async () => {

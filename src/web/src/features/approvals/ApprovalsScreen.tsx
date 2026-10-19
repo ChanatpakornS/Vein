@@ -52,6 +52,8 @@ export function ApprovalsScreen() {
 // Queue is the approver's queue, which only an approver asks for: one card
 // of rows, each a whole tappable link to its decision, a page at a time,
 // with a button that adds the next page below while one follows (AC-72).
+// The button waits out any read of the queue, such as the reload after a
+// decision, which a click would otherwise cancel, leaving a decided row.
 function Queue() {
   const { t, i18n } = useTranslation();
   const queue = useApprovals();
@@ -113,7 +115,7 @@ function Queue() {
         <Button
           variant="outline"
           className="self-start"
-          disabled={queue.isFetchingNextPage}
+          disabled={queue.isFetching}
           onClick={() => {
             void queue.fetchNextPage();
           }}
