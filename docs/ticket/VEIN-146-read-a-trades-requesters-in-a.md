@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 2)
 acs: [AC-74]
 deferred: []
 depends_on: [VEIN-145]
-status: todo
+status: dev
 ---
 
 # VEIN-146 — Read a trade's requesters in a fixed number of statements
