@@ -3,6 +3,7 @@ package trade
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,32 +23,77 @@ import (
 // An exceptID of "" leaves nothing out. A person or listing ID that is
 // not a UUID returns an error wrapping db.ErrNotFound.
 func Trades(ctx context.Context, tx pgx.Tx, personID string, from, to time.Time, exceptID string) (int, error) {
-	if err := db.CheckID(personID); err != nil {
-		return 0, fmt.Errorf("trades: person: %w", err)
+	n, err := TradesOf(ctx, tx, []string{personID}, from, to, exceptID)
+	if err != nil {
+		return 0, err
+	}
+	return n[strings.ToLower(personID)], nil
+}
+
+// TradesOf returns Trades for each of personIDs, by lower-cased person ID,
+// in one statement (AC-74); a person with none is not in it. Each side of
+// a trade is found through its own index (the decisions' holder and taker,
+// the shifts' holder and time, the requests' requester), so the read grows
+// with the people asked about, not with the organisation's trades.
+func TradesOf(ctx context.Context, tx pgx.Tx, personIDs []string, from, to time.Time, exceptID string) (map[string]int, error) {
+	for _, id := range personIDs {
+		if err := db.CheckID(id); err != nil {
+			return nil, fmt.Errorf("trades: person: %w", err)
+		}
 	}
 	except, err := listingParam(exceptID)
 	if err != nil {
-		return 0, fmt.Errorf("trades: listing: %w", err)
+		return nil, fmt.Errorf("trades: listing: %w", err)
 	}
-	var n int
-	err = tx.QueryRow(ctx, `
-		SELECT (SELECT count(*)
-		        FROM trade_decisions d
-		        JOIN listings l ON l.org_id = d.org_id AND l.id = d.listing_id AND l.kind = 'release'
-		        JOIN shifts s ON s.org_id = d.org_id AND s.id = d.shift_id
-		        WHERE d.outcome = 'approved' AND (d.holder_id = $1 OR d.taker_id = $1)
-		          AND s.starts_at >= $2 AND s.starts_at < $3 AND l.id IS DISTINCT FROM $4::uuid)
-		     + (SELECT count(*)
-		        FROM listings l
-		        JOIN shifts s ON s.org_id = l.org_id AND s.id = l.shift_id
-		        JOIN trade_requests r ON r.org_id = l.org_id AND r.id = l.picked_request_id
-		        WHERE l.state = 'pending' AND l.kind = 'release' AND (s.holder_id = $1 OR r.requester_id = $1)
-		          AND s.starts_at >= $2 AND s.starts_at < $3 AND l.id IS DISTINCT FROM $4::uuid)`,
-		personID, from, to, except).Scan(&n)
+	out := map[string]int{}
+	if len(personIDs) == 0 {
+		return out, nil
+	}
+	// what is the decision or the listing a trade is, so that a trade a
+	// person is on both sides of counts once.
+	rows, err := tx.Query(ctx, `
+		SELECT who::text, count(DISTINCT what)
+		FROM (
+		    SELECT d.holder_id AS who, d.id AS what
+		    FROM trade_decisions d
+		    JOIN listings l ON l.org_id = d.org_id AND l.id = d.listing_id AND l.kind = 'release'
+		    JOIN shifts s ON s.org_id = d.org_id AND s.id = d.shift_id
+		    WHERE d.outcome = 'approved' AND d.holder_id = ANY ($1::uuid[])
+		      AND s.starts_at >= $2 AND s.starts_at < $3 AND l.id IS DISTINCT FROM $4::uuid
+		    UNION ALL
+		    SELECT d.taker_id, d.id
+		    FROM trade_decisions d
+		    JOIN listings l ON l.org_id = d.org_id AND l.id = d.listing_id AND l.kind = 'release'
+		    JOIN shifts s ON s.org_id = d.org_id AND s.id = d.shift_id
+		    WHERE d.outcome = 'approved' AND d.taker_id = ANY ($1::uuid[])
+		      AND s.starts_at >= $2 AND s.starts_at < $3 AND l.id IS DISTINCT FROM $4::uuid
+		    UNION ALL
+		    SELECT s.holder_id, l.id
+		    FROM shifts s
+		    JOIN listings l ON l.org_id = s.org_id AND l.shift_id = s.id AND l.state = 'pending' AND l.kind = 'release'
+		    WHERE s.holder_id = ANY ($1::uuid[]) AND s.starts_at >= $2 AND s.starts_at < $3 AND l.id IS DISTINCT FROM $4::uuid
+		    UNION ALL
+		    SELECT r.requester_id, l.id
+		    FROM trade_requests r
+		    JOIN listings l ON l.org_id = r.org_id AND l.id = r.listing_id AND l.picked_request_id = r.id
+		         AND l.state = 'pending' AND l.kind = 'release'
+		    JOIN shifts s ON s.org_id = l.org_id AND s.id = l.shift_id
+		    WHERE r.requester_id = ANY ($1::uuid[]) AND s.starts_at >= $2 AND s.starts_at < $3
+		      AND l.id IS DISTINCT FROM $4::uuid
+		) t
+		GROUP BY who`, personIDs, from, to, except)
 	if err != nil {
-		return 0, fmt.Errorf("trades: %w", err)
+		return nil, fmt.Errorf("trades: %w", err)
 	}
-	return n, nil
+	var who string
+	var n int
+	if _, err := pgx.ForEachRow(rows, []any{&who, &n}, func() error {
+		out[strings.ToLower(who)] = n
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("trades: %w", err)
+	}
+	return out, nil
 }
 
 // PendingTakes returns the shifts person personID is taking in trades
@@ -58,29 +104,50 @@ func Trades(ctx context.Context, tx pgx.Tx, personID string, from, to time.Time,
 // schedule. An exceptID of "" leaves nothing out. A person or listing ID
 // that is not a UUID returns an error wrapping db.ErrNotFound.
 func PendingTakes(ctx context.Context, tx pgx.Tx, personID, exceptID string) ([]string, error) {
-	if err := db.CheckID(personID); err != nil {
-		return nil, fmt.Errorf("pending takes: person: %w", err)
+	takes, err := PendingTakesOf(ctx, tx, []string{personID}, exceptID)
+	if err != nil {
+		return nil, err
+	}
+	return takes[strings.ToLower(personID)], nil
+}
+
+// PendingTakesOf returns PendingTakes for each of personIDs, by lower-cased
+// person ID, each by shift ID, in one statement (AC-74); a person taking
+// none is not in it.
+func PendingTakesOf(ctx context.Context, tx pgx.Tx, personIDs []string, exceptID string) (map[string][]string, error) {
+	for _, id := range personIDs {
+		if err := db.CheckID(id); err != nil {
+			return nil, fmt.Errorf("pending takes: person: %w", err)
+		}
 	}
 	except, err := listingParam(exceptID)
 	if err != nil {
 		return nil, fmt.Errorf("pending takes: listing: %w", err)
 	}
+	out := map[string][]string{}
+	if len(personIDs) == 0 {
+		return out, nil
+	}
 	rows, err := tx.Query(ctx, `
-		SELECT l.shift_id::text
-		FROM listings l
-		JOIN trade_requests r ON r.org_id = l.org_id AND r.id = l.picked_request_id
+		SELECT r.requester_id::text, l.shift_id::text
+		FROM trade_requests r
+		JOIN listings l ON l.org_id = r.org_id AND l.id = r.listing_id AND l.picked_request_id = r.id AND l.state = 'pending'
 		JOIN shifts s ON s.org_id = l.org_id AND s.id = l.shift_id
 		JOIN rosters ro ON ro.org_id = s.org_id AND ro.id = s.roster_id AND ro.status = 'published'
-		WHERE l.state = 'pending' AND r.requester_id = $1 AND l.id IS DISTINCT FROM $2::uuid
-		ORDER BY l.shift_id`, personID, except)
+		WHERE r.requester_id = ANY ($1::uuid[]) AND l.id IS DISTINCT FROM $2::uuid
+		ORDER BY l.shift_id`, personIDs, except)
 	if err != nil {
 		return nil, fmt.Errorf("pending takes: %w", err)
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
+	var who, shift string
+	if _, err := pgx.ForEachRow(rows, []any{&who, &shift}, func() error {
+		k := strings.ToLower(who)
+		out[k] = append(out[k], shift)
+		return nil
+	}); err != nil {
 		return nil, fmt.Errorf("pending takes: %w", err)
 	}
-	return ids, nil
+	return out, nil
 }
 
 // listingParam returns listing ID id as the query's parameter: nil for
@@ -137,14 +204,104 @@ func (c *checker) trades(ctx context.Context, personID string, m roster.Month, e
 	if n, ok := c.counts[k]; ok {
 		return n, nil
 	}
-	loc := c.rules.Zone()
-	from := time.Date(m.Year, m.Month, 1, 0, 0, 0, 0, loc)
-	n, err := Trades(ctx, c.tx, personID, from, from.AddDate(0, 1, 0), exceptID)
-	if err != nil {
+	if err := c.preloadTrades(ctx, []string{personID}, m, exceptID); err != nil {
 		return 0, err
 	}
-	c.counts[k] = n
-	return n, nil
+	return c.counts[k], nil
+}
+
+// preloadTrades reads, in one statement, Trades in month m for those of
+// personIDs whose count the checker has not read (AC-74).
+func (c *checker) preloadTrades(ctx context.Context, personIDs []string, m roster.Month, exceptID string) error {
+	var want []string
+	for _, id := range personIDs {
+		k := countKey{personID: strings.ToLower(id), exceptID: strings.ToLower(exceptID), month: m}
+		if _, ok := c.counts[k]; !ok && !slices.Contains(want, k.personID) {
+			want = append(want, k.personID)
+		}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	loc := c.rules.Zone()
+	from := time.Date(m.Year, m.Month, 1, 0, 0, 0, 0, loc)
+	n, err := TradesOf(ctx, c.tx, want, from, from.AddDate(0, 1, 0), exceptID)
+	if err != nil {
+		return err
+	}
+	for _, id := range want {
+		c.counts[countKey{personID: id, exceptID: strings.ToLower(exceptID), month: m}] = n[id]
+	}
+	return nil
+}
+
+// takesOf returns PendingTakes for personID other than listing exceptID's,
+// read once.
+func (c *checker) takesOf(ctx context.Context, personID, exceptID string) ([]string, error) {
+	key := strings.ToLower(personID) + " " + strings.ToLower(exceptID)
+	if takes, ok := c.takes[key]; ok {
+		return takes, nil
+	}
+	if _, err := c.preloadTakes(ctx, []string{personID}, exceptID); err != nil {
+		return nil, err
+	}
+	return c.takes[key], nil
+}
+
+// preloadTakes reads, in one statement, PendingTakes other than listing
+// exceptID's for those of personIDs whose takes the checker has not read,
+// and returns every shift they take that it read (AC-74).
+func (c *checker) preloadTakes(ctx context.Context, personIDs []string, exceptID string) ([]string, error) {
+	var want []string
+	for _, id := range personIDs {
+		key := strings.ToLower(id) + " " + strings.ToLower(exceptID)
+		if _, ok := c.takes[key]; !ok && !slices.Contains(want, strings.ToLower(id)) {
+			want = append(want, strings.ToLower(id))
+		}
+	}
+	if len(want) == 0 {
+		return nil, nil
+	}
+	got, err := PendingTakesOf(ctx, c.tx, want, exceptID)
+	if err != nil {
+		return nil, err
+	}
+	var all []string
+	for _, id := range want {
+		c.takes[id+" "+strings.ToLower(exceptID)] = got[id]
+		all = append(all, got[id]...)
+	}
+	return all, nil
+}
+
+// prepare reads at once what checking takerIDs as takers of shift s, of
+// listing listingID ("" for none), needs (AC-74): the takers and the
+// holder, their tracks' rules and trades in s's month, the takers'
+// pending takes and those shifts, s itself, and the takers' schedules
+// around s. The checks that follow read nothing more, so a listing's
+// requesters cost a fixed number of statements, however many they are.
+func (c *checker) prepare(ctx context.Context, s roster.Shift, takerIDs []string, listingID string) error {
+	if len(takerIDs) == 0 {
+		return nil
+	}
+	parties := takerIDs
+	if s.HolderID != "" {
+		parties = append([]string{s.HolderID}, takerIDs...)
+	}
+	if err := c.rules.PreloadPeople(ctx, parties); err != nil {
+		return err
+	}
+	if err := c.preloadTrades(ctx, parties, roster.MonthAt(s.StartsAt, c.rules.Zone()), listingID); err != nil {
+		return err
+	}
+	takes, err := c.preloadTakes(ctx, takerIDs, listingID)
+	if err != nil {
+		return err
+	}
+	if err := c.rules.PreloadShifts(ctx, append([]string{s.ID}, takes...)); err != nil {
+		return err
+	}
+	return c.rules.PreloadSchedules(ctx, takerIDs, s.StartsAt, s.EndsAt)
 }
 
 // check runs the rules for takerID taking shift s, of listing listingID
@@ -162,14 +319,8 @@ func (c *checker) check(ctx context.Context, s roster.Shift, takerID, listingID 
 			return rules.Report{}, err
 		}
 	}
-	key := strings.ToLower(takerID) + " " + strings.ToLower(listingID)
-	takes, ok := c.takes[key]
-	if !ok {
-		if takes, err = PendingTakes(ctx, c.tx, takerID, listingID); err != nil {
-			return rules.Report{}, err
-		}
-		c.takes[key] = takes
+	if req.Adds, err = c.takesOf(ctx, takerID, listingID); err != nil {
+		return rules.Report{}, err
 	}
-	req.Adds = takes
 	return c.rules.Check(ctx, req)
 }

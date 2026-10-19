@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -71,6 +72,65 @@ func ScheduleOf(ctx context.Context, tx pgx.Tx, personID string, from, to time.T
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Scheduled, error) { return scanScheduled(row) })
 	if err != nil {
 		return nil, fmt.Errorf("schedule: %w", err)
+	}
+	return out, nil
+}
+
+// ScheduledIn returns those of shifts ids that are in published rosters, by
+// lower-cased ID, in one read: the shifts a check of many reads at once
+// (AC-74). A shift of a Draft or of another organisation, and an unknown
+// ID, is left out, as GetScheduled finds none; an ID that is not a UUID
+// returns an error wrapping db.ErrNotFound.
+func ScheduledIn(ctx context.Context, tx pgx.Tx, ids []string) (map[string]Scheduled, error) {
+	for _, id := range ids {
+		if err := db.CheckID(id); err != nil {
+			return nil, fmt.Errorf("scheduled shifts: %w", err)
+		}
+	}
+	out := make(map[string]Scheduled, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := tx.Query(ctx, scheduled+"WHERE id = ANY ($1::uuid[])", ids)
+	if err != nil {
+		return nil, fmt.Errorf("scheduled shifts: %w", err)
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Scheduled, error) { return scanScheduled(row) })
+	if err != nil {
+		return nil, fmt.Errorf("scheduled shifts: %w", err)
+	}
+	for _, s := range list {
+		out[strings.ToLower(s.ID)] = s
+	}
+	return out, nil
+}
+
+// SchedulesOf returns ScheduleOf for each of personIDs, by lower-cased
+// person ID, in one read (AC-74): a person with no shift in [from, to) is
+// not in it. A person ID that is not a UUID returns an error wrapping
+// db.ErrNotFound.
+func SchedulesOf(ctx context.Context, tx pgx.Tx, personIDs []string, from, to time.Time) (map[string][]Scheduled, error) {
+	for _, id := range personIDs {
+		if err := db.CheckID(id); err != nil {
+			return nil, fmt.Errorf("schedules: person: %w", err)
+		}
+	}
+	out := map[string][]Scheduled{}
+	if len(personIDs) == 0 {
+		return out, nil
+	}
+	rows, err := tx.Query(ctx, scheduled+`WHERE holder_id = ANY ($1::uuid[]) AND starts_at < $3 AND ends_at > $2
+		ORDER BY starts_at, id`, personIDs, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("schedules: %w", err)
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Scheduled, error) { return scanScheduled(row) })
+	if err != nil {
+		return nil, fmt.Errorf("schedules: %w", err)
+	}
+	for _, s := range list {
+		k := strings.ToLower(s.HolderID)
+		out[k] = append(out[k], s)
 	}
 	return out, nil
 }

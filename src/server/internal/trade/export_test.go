@@ -125,3 +125,9 @@ func DigestDueFailing(ctx context.Context, tx pgx.Tx, now time.Time, failID stri
 		return given, err
 	})
 }
+
+// Prepare runs the checker's prepare for takerIDs taking shift s of
+// listing listingID.
+func (c *Checker) Prepare(ctx context.Context, s roster.Shift, takerIDs []string, listingID string) error {
+	return c.c.prepare(ctx, s, takerIDs, listingID)
+}

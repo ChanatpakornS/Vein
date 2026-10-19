@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -271,11 +273,116 @@ func later(a, b time.Time) time.Time {
 // Lookaround either side, so that the checks of every shift starting in
 // it, such as a month of open shifts (AC-59), read it once.
 func (c *Checker) Preload(ctx context.Context, personID string, from, to time.Time) error {
-	if err := db.CheckID(personID); err != nil {
-		return fmt.Errorf("preload: person: %w", err)
+	return c.PreloadSchedules(ctx, []string{personID}, from, to)
+}
+
+// PreloadSchedules reads, in one statement, the published schedules for
+// [from, to), with Lookaround either side, of those of personIDs whose
+// schedules the Checker has not read that far, so that the checks of many
+// takers of the shifts starting in it, such as a listing's requesters
+// (AC-74), read none again. An ID that is not a UUID returns an error
+// wrapping db.ErrNotFound.
+func (c *Checker) PreloadSchedules(ctx context.Context, personIDs []string, from, to time.Time) error {
+	from, to = from.Add(-Lookaround), to.Add(Lookaround)
+	lo, hi := from.Add(-margin), to.Add(margin)
+	var want []string
+	for _, id := range personIDs {
+		if err := db.CheckID(id); err != nil {
+			return fmt.Errorf("preload: person: %w", err)
+		}
+		key := strings.ToLower(id)
+		have, ok := c.schedules[key]
+		if (ok && !from.Before(have.from) && !to.After(have.to)) || slices.Contains(want, key) {
+			continue
+		}
+		if ok {
+			lo, hi = earlier(lo, have.from), later(hi, have.to)
+		}
+		want = append(want, key)
 	}
-	_, err := c.scheduleOf(ctx, personID, from.Add(-Lookaround), to.Add(Lookaround))
-	return err
+	if len(want) == 0 {
+		return nil
+	}
+	got, err := roster.SchedulesOf(ctx, c.tx, want, lo, hi)
+	if err != nil {
+		return err
+	}
+	for _, key := range want {
+		c.schedules[key] = schedule{from: lo, to: hi, shifts: got[key]}
+	}
+	return nil
+}
+
+// PreloadShifts reads, in one statement, those of shifts ids the Checker
+// has not read, so that checks of them read none again (AC-74). A shift
+// that is not a published one of the organisation is left for its check to
+// find missing; an ID that is not a UUID returns an error wrapping
+// db.ErrNotFound.
+func (c *Checker) PreloadShifts(ctx context.Context, ids []string) error {
+	var want []string
+	for _, id := range ids {
+		if _, ok := c.shifts[strings.ToLower(id)]; !ok {
+			want = append(want, id)
+		}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	got, err := roster.ScheduledIn(ctx, c.tx, want)
+	if err != nil {
+		return err
+	}
+	maps.Copy(c.shifts, got)
+	return nil
+}
+
+// PreloadPeople reads, in one statement, those of people ids the Checker
+// has not read, then the rules of each of their tracks it has not read, so
+// that checks with them as taker or holder read none again (AC-74). An ID
+// that is no one's is left for its check to find missing; one that is not
+// a UUID returns an error wrapping db.ErrNotFound.
+func (c *Checker) PreloadPeople(ctx context.Context, ids []string) error {
+	var want []string
+	for _, id := range ids {
+		if _, ok := c.persons[strings.ToLower(id)]; !ok {
+			want = append(want, id)
+		}
+	}
+	if len(want) > 0 {
+		list, err := people.ByIDs(ctx, c.tx, want)
+		if err != nil {
+			return err
+		}
+		for _, p := range list {
+			c.persons[strings.ToLower(p.ID)] = p
+		}
+	}
+	for _, id := range ids {
+		if p, ok := c.persons[strings.ToLower(id)]; ok {
+			if _, err := c.rulesOf(ctx, p.TrackID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Person returns person id as the Checker read them, reading them first if
+// it has not: a caller that checks a taker also asks whether they are
+// active, which Check does not. A person of another organisation, an
+// unknown ID and one that is not a UUID return an error wrapping
+// db.ErrNotFound.
+func (c *Checker) Person(ctx context.Context, id string) (people.Person, error) {
+	key := strings.ToLower(id)
+	if p, ok := c.persons[key]; ok {
+		return p, nil
+	}
+	p, err := people.Get(ctx, c.tx, id)
+	if err != nil {
+		return people.Person{}, err
+	}
+	c.persons[key] = p
+	return p, nil
 }
 
 // shiftOf returns the part of s the rules need. The quotas and Days take
@@ -302,27 +409,13 @@ func shiftOf(s roster.Scheduled) Shift {
 // that leaves one without, and memberships_unit_fk keeps a unit with
 // members from being deleted.
 func (c *Checker) party(ctx context.Context, personID, shiftUnitID string, trades int) (Party, error) {
-	key := strings.ToLower(personID)
-	p, ok := c.persons[key]
-	if !ok {
-		var err error
-		if p, err = people.Get(ctx, c.tx, personID); err != nil {
-			return Party{}, err
-		}
-		c.persons[key] = p
+	p, err := c.Person(ctx, personID)
+	if err != nil {
+		return Party{}, err
 	}
-	tr, ok := c.tracks[p.TrackID]
-	if !ok {
-		profile, err := TrackProfile(ctx, c.tx, p.TrackID)
-		if err != nil {
-			return Party{}, err
-		}
-		rows, err := Rows(ctx, c.tx, p.TrackID)
-		if err != nil {
-			return Party{}, err
-		}
-		tr = trackRules{profile: profile, rows: rows}
-		c.tracks[p.TrackID] = tr
+	tr, err := c.rulesOf(ctx, p.TrackID)
+	if err != nil {
+		return Party{}, err
 	}
 	settings, err := ForParty(c.tree, tr.profile, tr.rows, shiftUnitID, p.HomeUnitID)
 	if err != nil {
@@ -330,4 +423,22 @@ func (c *Checker) party(ctx context.Context, personID, shiftUnitID string, trade
 	}
 	return Party{Person: eligibility.Person{TrackID: p.TrackID, RankLevel: p.RankLevel, UnitIDs: p.UnitIDs()},
 		Trades: trades, Settings: settings}, nil
+}
+
+// rulesOf returns track trackID's defaults and rows, read once.
+func (c *Checker) rulesOf(ctx context.Context, trackID string) (trackRules, error) {
+	if tr, ok := c.tracks[trackID]; ok {
+		return tr, nil
+	}
+	profile, err := TrackProfile(ctx, c.tx, trackID)
+	if err != nil {
+		return trackRules{}, err
+	}
+	rows, err := Rows(ctx, c.tx, trackID)
+	if err != nil {
+		return trackRules{}, err
+	}
+	tr := trackRules{profile: profile, rows: rows}
+	c.tracks[trackID] = tr
+	return tr, nil
 }
