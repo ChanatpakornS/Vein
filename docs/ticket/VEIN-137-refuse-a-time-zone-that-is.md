@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 6)
 acs: [AC-66]
 deferred: [AC-66]
 depends_on: [VEIN-136]
-status: qa
+status: feedback
 ---
 
 # VEIN-137 — Refuse a time zone that is not an IANA zone
@@ -58,3 +58,18 @@ status: qa
 **Optional:** the accepted set depends on the image's tzdata packaging. Debian 13 moved backward-compatible names (EST5EDT, US/Eastern, Asia/Saigon, Asia/Calcutta) to `tzdata-legacy`, so they are refused here though Go loads them; canonical names work.
 
 ## Feedback
+
+### Round 1 — 2026-10-19
+
+Reviewed: `6bb7146` (code-improver) and QA round 1 (FAIL).
+
+**Blocking:**
+1. (QA) `localtime` and `posixrules` are accepted by the trigger and by `create-org -time-zone`; refuse both on both sides. The code-improver agrees and found nothing else blocking.
+
+**Non-blocking (for the story review):**
+1. The "about 10 ms per insert" figure is unmeasured; org creation is not a hot path.
+2. The server-side load check lives only in `create-org`; `org.Insert` relies on the database alone.
+3. The accepted set depends on the database image's tzdata packaging (Debian 13 `tzdata-legacy`). Deployment note.
+
+Next: round 2 for the developer.
+
