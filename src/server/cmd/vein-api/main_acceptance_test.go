@@ -181,11 +181,11 @@ func TestTheProcessExitsOneWithTheReasonOnStderrWhenItRefuses(t *testing.T) {
 		vars map[string]string
 		want string
 	}{
-		{"an unknown command", []string{"bogus"}, nil, `vein-api: unknown command "bogus"` + "\n"},
-		{"an argument after migrate", []string{"migrate", "now"}, nil, `vein-api: unexpected argument "now" after migrate` + "\n"},
-		{"VEIN-015/a connection URL pasted as the command", []string{"postgres://vein:s3cret@db.example/vein"}, nil, "vein-api: unknown command (not shown)\n"},
-		{"VEIN-015/a connection URL pasted after migrate", []string{"migrate", "postgresql://vein:s3cret@db.example/vein"}, nil, "vein-api: unexpected argument (not shown) after migrate\n"},
-		{"VEIN-015/a user and password without a scheme", []string{"vein:s3cret@db.example"}, nil, "vein-api: unknown command (not shown)\n"},
+		{"an unknown command", []string{"bogus"}, nil, "vein-api: argument 1 is not a command; the commands are create-org, migrate and version, and no argument serves\n"},
+		{"an argument after migrate", []string{"migrate", "now"}, nil, "vein-api: migrate: argument 2 is unexpected; migrate takes no arguments\n"},
+		{"VEIN-015/a connection URL pasted as the command", []string{"postgres://vein:s3cret@db.example/vein"}, nil, "vein-api: argument 1 is not a command; the commands are create-org, migrate and version, and no argument serves\n"},
+		{"VEIN-015/a connection URL pasted after migrate", []string{"migrate", "postgresql://vein:s3cret@db.example/vein"}, nil, "vein-api: migrate: argument 2 is unexpected; migrate takes no arguments\n"},
+		{"VEIN-015/a user and password without a scheme", []string{"vein:s3cret@db.example"}, nil, "vein-api: argument 1 is not a command; the commands are create-org, migrate and version, and no argument serves\n"},
 		{"serving with no VEIN_DATABASE_URL", nil, nil, "vein-api: VEIN_DATABASE_URL is required\n"},
 		{"migrating with no VEIN_MIGRATE_URL", []string{"migrate"}, nil, "vein-api: VEIN_MIGRATE_URL is required\n"},
 		{"serving as the schema owner", nil, map[string]string{"VEIN_DATABASE_URL": ownerURL, "VEIN_ADDR": "127.0.0.1:0"}, "database role bypasses row-level security\n"},

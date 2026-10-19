@@ -69,8 +69,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"regexp"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -191,39 +189,26 @@ func notifyContextWith(sigc chan os.Signal, release func(chan<- os.Signal)) (con
 // argument serves; "migrate" migrates; "create-org" creates an organisation
 // (see createOrg); "version" prints the build's version. It refuses any
 // other command, and any argument after "migrate" or "version", before it
-// reads a setting.
+// reads a setting, naming the argument's position and never the argument
+// (AC-71).
 func run(ctx context.Context, args []string, getenv func(string) string) error {
 	if len(args) == 0 {
 		return serve(ctx, getenv, new(net.ListenConfig).Listen, nil)
 	}
-	if args[0] == "create-org" {
+	switch args[0] {
+	case "create-org":
 		return createOrg(ctx, args[1:], getenv, os.Stdout, time.Now())
-	}
-	if args[0] != "migrate" && args[0] != "version" {
-		return fmt.Errorf("unknown command %s", shown(args[0]))
+	case "migrate", "version":
+	default:
+		return errors.New("argument 1 is not a command; the commands are create-org, migrate and version, and no argument serves")
 	}
 	if len(args) > 1 {
-		return fmt.Errorf("unexpected argument %s after %s", shown(args[1]), args[0])
+		return unexpectedArg(args[0], 2, "is unexpected; "+args[0]+" takes no arguments")
 	}
 	if args[0] == "version" {
 		return printVersion(os.Stdout)
 	}
 	return migrate(ctx, getenv)
-}
-
-// plainArgument matches an argument that cannot be a connection URL or carry
-// its password: letters, digits, '_', '.', '=' and '-' only, so no ':', '/'
-// or '@'.
-var plainArgument = regexp.MustCompile(`^[A-Za-z0-9_.=-]{0,40}$`)
-
-// shown returns arg quoted for an error message if it matches plainArgument,
-// and "(not shown)" otherwise: an argument pasted by mistake may be a
-// connection URL with a password, and errors go to logs.
-func shown(arg string) string {
-	if plainArgument.MatchString(arg) {
-		return strconv.Quote(arg)
-	}
-	return "(not shown)"
 }
 
 // listenFunc opens a listener, as net.ListenConfig.Listen does. serve takes

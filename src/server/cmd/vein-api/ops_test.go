@@ -16,7 +16,7 @@ func TestVersionPrintsTheBuildsVersion(t *testing.T) {
 		t.Errorf("printVersion = %q, %v; want the version line", out.String(), err)
 	}
 	if err := runBounded(t, []string{"version", "now"}, noEnv(t)); err == nil ||
-		err.Error() != `unexpected argument "now" after version` {
+		err.Error() != "version: argument 2 is unexpected; version takes no arguments" {
 		t.Errorf("run(version now) = %v, want the extra argument refused", err)
 	}
 }

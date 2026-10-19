@@ -188,9 +188,10 @@ func TestCreateOrgRefusesBeforeItCreatesAnything(t *testing.T) {
 		want string
 	}{
 		{"an unknown flag, not echoed", []string{"-name", "X", "-postgres://vein:secret@host", "-slug", fresh},
-			"create-org: unknown flag, a flag without its value, or an extra argument"},
-		{"a flag without its value", []string{"-name"}, "create-org: unknown flag"},
-		{"an extra argument", []string{"-name", "X", "-slug", fresh, "-admin-staff-id", "A1", "-admin-name", "Ann", "now"}, "create-org: unknown flag"},
+			"create-org: argument 4 is not one of its flags"},
+		{"a flag without its value", []string{"-name"}, "create-org: argument 2 is a flag with no value after it"},
+		{"an extra argument", []string{"-name", "X", "-slug", fresh, "-admin-staff-id", "A1", "-admin-name", "Ann", "now"},
+			"create-org: argument 10 is unexpected; create-org takes flags only"},
 		{"no slug", []string{"-name", "X", "-admin-staff-id", "A1", "-admin-name", "Ann"}, "create-org: -slug is required"},
 		{"no admin", []string{"-name", "X", "-slug", fresh}, "create-org: -admin-staff-id is required"},
 		{"a slug that is not a DNS label", []string{"-name", "X", "-slug", "Not_A_Label", "-admin-staff-id", "A1", "-admin-name", "Ann"}, "create-org: -slug must be"},

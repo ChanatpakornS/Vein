@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -42,6 +43,21 @@ func coverageStepScript(t *testing.T) string {
 		script = append(script, strings.TrimPrefix(line, indent))
 	}
 	return strings.Join(script, "\n") + "\n"
+}
+
+// scratchStepScript returns the coverage step's script with only the
+// coverage lines of the two stories vein132Repo writes, M1 and data
+// safety: a later story's line would find no story file, or no done ticket
+// of its own, in the scratch repository and fail every run.
+func scratchStepScript(t *testing.T) string {
+	t.Helper()
+	line := regexp.MustCompile(`(?m)^coverage (?:done|all) (\S+) \|\| status=1\n`)
+	return line.ReplaceAllStringFunc(coverageStepScript(t), func(l string) string {
+		if story := line.FindStringSubmatch(l)[1]; story == vein132M1Story || story == vein132SafeStory {
+			return l
+		}
+		return ""
+	})
 }
 
 type vein132Ticket struct{ id, story, status, acs string }
@@ -129,7 +145,7 @@ func runCoverageStep(t *testing.T, root, script string) (int, string) {
 // tickets. M1 keeps today's check (its own done tickets), and a done
 // ticket of another story no longer makes ac_coverage.py exit 2.
 func TestVEIN132QATheCoverageStepChecksEachStoryOnItsOwnTickets(t *testing.T) {
-	script := coverageStepScript(t)
+	script := scratchStepScript(t)
 	tickets := []vein132Ticket{
 		{"VEIN-001", vein132M1Story, "done", "AC-01"},
 		{"VEIN-002", vein132M1Story, "qa", "AC-02"},
@@ -243,7 +259,7 @@ func TestVEIN132QATheCoverageStepChecksEachStoryOnItsOwnTickets(t *testing.T) {
 // front matter is ignored, and a done ticket's quoted, \r-ended and
 // commented values reach its own story's line.
 func TestVEIN132QARound2NoDoneTicketIsDroppedSilently(t *testing.T) {
-	script := coverageStepScript(t)
+	script := scratchStepScript(t)
 	m1Done := []vein132Ticket{{"VEIN-001", vein132M1Story, "done", "AC-01"}}
 	put := func(t *testing.T, root, name, content string) {
 		t.Helper()

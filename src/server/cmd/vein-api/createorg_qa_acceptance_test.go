@@ -155,11 +155,11 @@ func TestAC09TheCreateOrgProcessRefusesWithoutEchoingTheConnectionURL(t *testing
 		{"no VEIN_DATABASE_URL", ok, nil, "VEIN_DATABASE_URL is required\n"},
 		{"a wrong database password", ok, map[string]string{"VEIN_DATABASE_URL": wrongPassword}, "open app database: "},
 		{"a pasted URL as a flag", []string{"create-org", "-postgres://vein:s3cret-qa@db.example/vein"},
-			map[string]string{"VEIN_DATABASE_URL": appURL}, "create-org: unknown flag, a flag without its value, or an extra argument; "},
+			map[string]string{"VEIN_DATABASE_URL": appURL}, "create-org: argument 2 is not one of its flags, which are "},
 		{"a pasted URL as the slug", []string{"create-org", "-name", "X", "-slug", "postgres://vein:s3cret-qa@db.example/vein", "-admin-staff-id", "A1", "-admin-name", "Ann"},
 			map[string]string{"VEIN_DATABASE_URL": appURL}, "create-org: -slug must be "},
 		{"a pasted URL as an extra argument", append(append([]string{}, ok...), "postgres://vein:s3cret-qa@db.example/vein"),
-			map[string]string{"VEIN_DATABASE_URL": appURL}, "create-org: unknown flag"},
+			map[string]string{"VEIN_DATABASE_URL": appURL}, "create-org: argument 10 is unexpected; create-org takes flags only"},
 		{"-h", []string{"create-org", "-h"}, map[string]string{"VEIN_DATABASE_URL": appURL}, "create-org: usage: "},
 	}
 	for _, tc := range tests {

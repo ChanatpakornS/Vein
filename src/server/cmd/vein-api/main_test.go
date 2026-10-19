@@ -87,20 +87,21 @@ func TestMain(m *testing.M) {
 }
 
 func TestRunRefusesUnknownCommandsAndExtraArguments(t *testing.T) {
+	const notACommand = "argument 1 is not a command; the commands are create-org, migrate and version, and no argument serves"
 	tests := []struct {
 		name string
 		args []string
 		want string
 	}{
-		{"an unknown command", []string{"bogus"}, `unknown command "bogus"`},
-		{"serve spelled out, which serving takes no argument for", []string{"serve"}, `unknown command "serve"`},
-		{"a flag, which serving takes none of", []string{"--addr=9090"}, `unknown command "--addr=9090"`},
-		{"a connection URL, which is not shown", []string{"postgres://vein:secret@localhost/vein"}, "unknown command (not shown)"},
-		{"a URL after migrate, which is not shown", []string{"migrate", "postgres://vein:secret@localhost/vein"}, "unexpected argument (not shown) after migrate"},
-		{"an empty argument", []string{""}, `unknown command ""`},
-		{"migrate in another case", []string{"Migrate"}, `unknown command "Migrate"`},
-		{"an argument after migrate", []string{"migrate", "now"}, `unexpected argument "now" after migrate`},
-		{"several arguments after migrate", []string{"migrate", "up", "--all"}, `unexpected argument "up" after migrate`},
+		{"an unknown command", []string{"bogus"}, notACommand},
+		{"serve spelled out, which serving takes no argument for", []string{"serve"}, notACommand},
+		{"a flag, which serving takes none of", []string{"--addr=9090"}, notACommand},
+		{"a connection URL, which is not shown", []string{"postgres://vein:secret@localhost/vein"}, notACommand},
+		{"a URL after migrate, which is not shown", []string{"migrate", "postgres://vein:secret@localhost/vein"}, "migrate: argument 2 is unexpected; migrate takes no arguments"},
+		{"an empty argument", []string{""}, notACommand},
+		{"migrate in another case", []string{"Migrate"}, notACommand},
+		{"an argument after migrate", []string{"migrate", "now"}, "migrate: argument 2 is unexpected; migrate takes no arguments"},
+		{"several arguments after migrate", []string{"migrate", "up", "--all"}, "migrate: argument 2 is unexpected; migrate takes no arguments"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

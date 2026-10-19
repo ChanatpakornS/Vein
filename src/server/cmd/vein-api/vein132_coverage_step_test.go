@@ -12,7 +12,7 @@ import (
 // whose story is no file, never takes a body --- for front matter, and
 // says when it cannot read the tickets.
 func TestVEIN132TheCoverageStepReadsEveryDoneTicket(t *testing.T) {
-	script := coverageStepScript(t)
+	script := scratchStepScript(t)
 	m1Done := vein132Ticket{"VEIN-001", vein132M1Story, "done", "AC-01"}
 	// Every story with a done ticket has its own line in the step, so a
 	// case that wants exit 0 needs data safety's done ticket passing too.

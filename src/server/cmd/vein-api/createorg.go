@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"strings"
@@ -28,11 +27,6 @@ type createOrgFlags struct {
 	name, slug, adminStaffID, adminName, track, rank, timeZone string
 }
 
-// errCreateOrgUsage is create-org's error for flags it cannot read. It names
-// the flags, never what was typed, which may be a pasted secret.
-var errCreateOrgUsage = errors.New("create-org: unknown flag, a flag without its value, or an extra argument; " +
-	"the flags are -name, -slug, -admin-staff-id, -admin-name, -track, -rank and -time-zone")
-
 // errCreateOrgHelp is create-org's answer to -h or -help: its usage line.
 // It is an error, as every answer but a created organisation is, so it goes
 // to stderr with exit status 1 and stdout carries only a one-time code.
@@ -43,25 +37,23 @@ var errCreateOrgHelp = errors.New("create-org: usage: vein-api create-org " +
 // an IANA zone, from the server or the database (AC-66).
 var errCreateOrgTimeZone = errors.New("create-org: -time-zone must be an IANA time zone, such as Asia/Bangkok")
 
-// parseCreateOrg reads create-org's flags. Every flag but -track, -rank
-// and -time-zone is required. It returns errCreateOrgHelp for -h or -help.
+// parseCreateOrg reads create-org's flags, args, the words after
+// "create-org", which is argument 1. Every flag but -track, -rank and
+// -time-zone is required. It returns errCreateOrgHelp for -h or -help, and
+// refuses a word it does not expect by its position, never quoting it (see
+// parseFlags).
 func parseCreateOrg(args []string) (createOrgFlags, error) {
-	var f createOrgFlags
-	fs := flag.NewFlagSet("create-org", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	fs.StringVar(&f.name, "name", "", "the organisation's name")
-	fs.StringVar(&f.slug, "slug", "", "its subdomain")
-	fs.StringVar(&f.adminStaffID, "admin-staff-id", "", "the first Org Admin's staff ID")
-	fs.StringVar(&f.adminName, "admin-name", "", "the first Org Admin's name")
-	fs.StringVar(&f.track, "track", "Administration", "the first Org Admin's track")
-	fs.StringVar(&f.rank, "rank", "Administrator", "the first Org Admin's rank in that track")
-	fs.StringVar(&f.timeZone, "time-zone", org.DefaultTimeZone, "the organisation's IANA time zone")
-	err := fs.Parse(args)
-	if errors.Is(err, flag.ErrHelp) {
+	f := createOrgFlags{track: "Administration", rank: "Administrator", timeZone: org.DefaultTimeZone}
+	err := parseFlags("create-org", args, 2, []stringFlag{
+		{"name", &f.name}, {"slug", &f.slug}, {"admin-staff-id", &f.adminStaffID},
+		{"admin-name", &f.adminName}, {"track", &f.track}, {"rank", &f.rank},
+		{"time-zone", &f.timeZone},
+	})
+	if errors.Is(err, errHelp) {
 		return createOrgFlags{}, errCreateOrgHelp
 	}
-	if err != nil || fs.NArg() > 0 {
-		return createOrgFlags{}, errCreateOrgUsage
+	if err != nil {
+		return createOrgFlags{}, err
 	}
 	for _, req := range []struct{ flag, value string }{
 		{"-name", f.name}, {"-slug", f.slug}, {"-admin-staff-id", f.adminStaffID}, {"-admin-name", f.adminName},

@@ -66,7 +66,10 @@ git (`.gitignore` ignores them in `src/server/`).
 `vein-api create-org` creates an organisation (see
 [Organisations and sign-in](#organisations-and-sign-in)), and
 `vein-api version` prints the build's version (`dev` unless the build set
-it, as `src/deploy/build-release.sh` does); it refuses any other command.
+it, as `src/deploy/build-release.sh` does); it refuses any other command,
+and any argument or flag a command does not take, by its position (the
+first word after `vein-api` is argument 1), never quoting it: a word
+pasted by mistake may be a connection URL with its password (AC-71).
 Every command logs to stderr, as text lines, or as one JSON object per
 line with `VEIN_LOG_FORMAT=json`; serving logs its version and address
 when it starts. The error a command exits 1 on is, with

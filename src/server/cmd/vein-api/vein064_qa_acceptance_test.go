@@ -70,13 +70,13 @@ func TestVEIN064QAVersionProcess(t *testing.T) {
 	}
 	t.Run("VEIN-064/an argument after version exits 1", func(t *testing.T) {
 		stdout, stderr, code := runVein064Process(t, []string{"version", "now"}, nil)
-		if code != 1 || stdout != "" || stderr != `vein-api: unexpected argument "now" after version`+"\n" {
+		if code != 1 || stdout != "" || stderr != "vein-api: version: argument 2 is unexpected; version takes no arguments\n" {
 			t.Errorf("vein-api version now = exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 	})
 	t.Run("VEIN-064/a connection URL after version is not shown", func(t *testing.T) {
 		stdout, stderr, code := runVein064Process(t, []string{"version", "postgres://vein:s3cret@db.example/vein"}, nil)
-		if code != 1 || stdout != "" || stderr != "vein-api: unexpected argument (not shown) after version\n" {
+		if code != 1 || stdout != "" || stderr != "vein-api: version: argument 2 is unexpected; version takes no arguments\n" {
 			t.Errorf("vein-api version <url> = exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 	})
