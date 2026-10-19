@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-1-data-safety.md (Task 6)
 acs: [AC-66]
 deferred: [AC-66]
 depends_on: [VEIN-136]
-status: dev
+status: qa
 ---
 
 # VEIN-137 — Refuse a time zone that is not an IANA zone
@@ -41,6 +41,18 @@ status: dev
 **Checks:** red first as planned; `gofmt`, `go vet`, `go test -race -count=1 ./...` exit 0.
 
 **ACs:** AC-66 for writes; the warning for an unloadable stored zone is VEIN-138. **Deviations:** `Insert`'s doc comment also says an empty zone means the default.
+
+### Round 2 — 2026-10-19 (developer)
+
+**Commit:** `c1eab48` VEIN-137 fix: refuse localtime and posixrules as organisation time zones (committed by the orchestrator after QA's `d285713` removed the contradiction below).
+
+Fixes feedback round 1: the trigger in 0026 (amended in place; it has not reached `main`) refuses `localtime` and `posixrules` before the `pg_timezone_names` lookup, and `roster.Location` refuses `""`, `Local`, `localtime` and `posixrules` by name. New pin `f76c40b9…1148`. New regression subtests in `roster/roster_test.go`.
+
+QA's `TestAC66EveryZoneTheDatabaseAcceptsLoadsInTheServer` inserted every `pg_timezone_names` name, which contradicted cases 37/38; QA narrowed it to skip the two non-zones (`d285713`).
+
+**Checks:** `gofmt`, `go vet` exit 0; the AC-66 tests in db, vein-api and roster pass; full run before the QA adjustment failed only on that contradiction.
+
+**Note:** a stored org zone of `localtime` or `posixrules` will now fail to load, so VEIN-138's warnings cover it.
 
 ## QA
 
