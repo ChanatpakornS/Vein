@@ -645,4 +645,43 @@ describe('AC-73 a paged, searched people list', () => {
     expect(await screen.findByRole('cell', { name: 'N002' })).toBeInTheDocument();
     expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
   });
+
+  it('AC-73 offers no Show more click while a change reloads the list, so no stale page is added', async () => {
+    let held = false;
+    let release = () => {};
+    const asked: string[] = [];
+    staffed({
+      'GET /api/v1/people': async (r) => {
+        asked.push(new URL(r.url).searchParams.toString());
+        if (held) {
+          await new Promise<void>((done) => {
+            release = done;
+          });
+        }
+        return json({ people: [somchai], next: 'cursor-1' });
+      },
+      [`PUT /api/v1/people/${somchai.id}/active`]: () => {
+        held = true;
+        return json({ ...somchai, active: false });
+      },
+    });
+    renderAt(<PeopleScreen />, '/admin/people');
+    const row = (await screen.findByRole('cell', { name: 'N001' })).closest('tr');
+    if (!row) throw new Error('no row');
+    expect(screen.getByRole('button', { name: 'Show more' })).toBeEnabled();
+    await userEvent.click(within(row).getByRole('button', { name: 'Switch off Somchai' }));
+    await waitFor(() => {
+      expect(asked).toEqual(['', '']);
+    });
+    expect(screen.getByRole('button', { name: 'Show more' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(asked).toEqual(['', '']);
+    act(() => {
+      release();
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Show more' })).toBeEnabled();
+    });
+    expect(asked).toEqual(['', '']);
+  });
 });

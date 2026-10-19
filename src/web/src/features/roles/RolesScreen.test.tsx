@@ -586,4 +586,46 @@ describe('AC-73 paged role assignments', () => {
     expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
     expect(asked).toEqual(['', 'cursor-1']);
   });
+
+  it('AC-73 offers no Show more click while a removal reloads the list, so no stale page is added', async () => {
+    let held = false;
+    let release = () => {};
+    const asked: string[] = [];
+    rolesApi({
+      'GET /api/v1/role-assignments': async (r) => {
+        asked.push(new URL(r.url).searchParams.get('after') ?? '');
+        if (held) {
+          await new Promise<void>((done) => {
+            release = done;
+          });
+        }
+        return json({ assignments: [assignment], next: 'cursor-1' });
+      },
+      [`DELETE /api/v1/role-assignments/${assignment.id}`]: () => {
+        held = true;
+        return new Response(null, { status: 204 });
+      },
+    });
+    renderAt(<RolesScreen />, '/admin/roles');
+    const row = (await screen.findByRole('cell', { name: 'N001 Somchai' })).closest('tr');
+    if (!row) throw new Error('no row');
+    const more = screen.getByRole('button', { name: 'Show more' });
+    expect(more).toBeEnabled();
+    await userEvent.click(
+      within(row).getByRole('button', { name: 'Remove Approver from Somchai' }),
+    );
+    await waitFor(() => {
+      expect(asked).toEqual(['', '']);
+    });
+    expect(screen.getByRole('button', { name: 'Show more' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(asked).toEqual(['', '']);
+    act(() => {
+      release();
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Show more' })).toBeEnabled();
+    });
+    expect(asked).toEqual(['', '']);
+  });
 });

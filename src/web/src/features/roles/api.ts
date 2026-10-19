@@ -72,14 +72,11 @@ export function useRoles() {
 }
 
 // useAddRole creates a custom role (AC-06); the API refuses one that
-// bundles a permission the caller does not hold at the root. The
-// assignments are reloaded too, so one naming the new role finds its name.
+// bundles a permission the caller does not hold at the root. A new role
+// has no assignments yet, so only the roles are reloaded.
 export function useAddRole() {
-  return useChange(
-    roleKeys.roles,
-    async (body: { name: string; permissions: Permission[] }) =>
-      unwrap(await api.POST('/roles', { body })),
-    [roleKeys.assignments],
+  return useChange(roleKeys.roles, async (body: { name: string; permissions: Permission[] }) =>
+    unwrap(await api.POST('/roles', { body })),
   );
 }
 
@@ -115,7 +112,9 @@ export function useAssign() {
 }
 
 // useUnassign removes an assignment; the API refuses the last Org Admin's.
-// Like useAssign, it reloads the session.
+// Like useAssign, it reloads the session. It leaves the people alone: the
+// API removes an inactive person's assignment as readily as an active
+// one's, so neither a removal nor a refusal says anything new about them.
 export function useUnassign() {
   return useChange(
     roleKeys.assignments,

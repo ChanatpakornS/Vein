@@ -160,7 +160,7 @@ export function RolesScreen() {
         <Button
           variant="outline"
           className="self-start"
-          disabled={assignments.isFetchingNextPage}
+          disabled={assignments.isFetching}
           onClick={() => {
             void assignments.fetchNextPage();
           }}

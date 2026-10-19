@@ -454,8 +454,8 @@ type AssignmentKey struct {
 // ID, then ID, each with its person's staff ID and name, and whether more
 // follow (AC-06, AC-73). It reads the page in one statement, after a key
 // rather than at an offset. A limit below 1, or no units, returns none; a
-// unit or key ID that is not a UUID returns an error wrapping
-// db.ErrNotFound.
+// unit or key ID that is not a UUID, or the nil UUID, returns an error
+// wrapping db.ErrNotFound.
 func AssignmentPage(ctx context.Context, tx pgx.Tx, units []string, after *AssignmentKey, limit int) ([]Listed, bool, error) {
 	for _, id := range units {
 		if err := db.CheckID(id); err != nil {

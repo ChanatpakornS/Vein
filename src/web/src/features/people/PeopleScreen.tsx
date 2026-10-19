@@ -144,7 +144,7 @@ export function PeopleScreen() {
         <Button
           variant="outline"
           className="self-start"
-          disabled={people.isFetchingNextPage}
+          disabled={people.isFetching}
           onClick={() => {
             void people.fetchNextPage();
           }}
