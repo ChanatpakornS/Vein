@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 3)
 acs: []
 deferred: []
 depends_on: [VEIN-145]
-status: qa
+status: feedback
 ---
 
 # VEIN-147 — Read Open for me in a fixed number of statements
@@ -38,4 +38,27 @@ Commit `3c93c7b` VEIN-147 perf(server): read Open for me in a fixed number of st
 
 ## QA
 
+### Round 1 — 2026-10-19
+
+**Verdict: PASS.** Commit `4f4501e` added `TestVEIN147QAOpenForMeListsWhatItListedBefore` (16 subtests, `internal/trade/open_vein147_qa_acceptance_test.go`): month and time-zone edges (31 Oct night, a night into 1 Dec, a 00:00 shift that is 30 Nov in UTC), a draft December roster, an out-of-reach listing, the viewer's own shift, an already-requested listing, a pending trade, another organisation's listing, and per-month trade quotas; four viewers over several ranges; each listing's results match `Preview`. The same test passes on the base commit and the listing printouts are identical at base and head. Full suite passes, nothing skipped; gofmt and go vet clean. `--ticket VEIN-147 --check`: Check: PASS (enabler).
+
 ## Feedback
+
+### Round 1 — 2026-10-19
+
+Reviewed: `3c93c7b` (code-improver) and QA round 1. By reading, the new listing query keeps the old set: `shifts_date_in_month` ties shift dates to the roster month so the month filter only prunes; own shifts are left out with `IS DISTINCT FROM` (vacancies stay); reach comes from `InReach`; already-requested listings are unchanged; RLS scopes every table. `prepareOpen`'s month keys and schedule window match `check`.
+
+**Blocking (for round 2; each a few lines, none wrong today):**
+1. `trade/open.go:104` the query has no `ro.status = 'published'` predicate; drafts are dropped only later in `roster.ListedIn`. Add it to the query.
+2. `trade/open.go:146` `first` is `reached[0].StartsAt`, correct only because `ListedIn` orders by `starts_at`; if that changes the schedule window starts too late. Compute both bounds from the shifts inside `prepareOpen` and drop the two parameters.
+3. `trade/open.go:122`, `:148`, `:164` `byShift[...]` is read without a presence check; a missing key gives an empty listing ID that would abort the transaction at the uuid cast. Check presence and return an error naming the shift.
+
+**Non-blocking (for the story review):**
+4. `trade/fixed_reads_test.go:65` the count test is one month, one ward; no month-crossing, draft, out-of-reach, own-shift or already-requested case. (Covered by QA in `4f4501e`.)
+5. `trade/open.go:104` query plan at hospital scale unmeasured (semi-join over all in-range shifts vs probing open listings); VEIN-151's load test will show it.
+6. `trade/open.go:132` the second `InReach` loop can never drop a shift (the query already restricts units); remove or comment.
+7. `trade/check.go:314` `parties` has one entry per shift, not per holder; de-duplicate.
+8. `trade/check.go:330` `append(ids, takes...)` relies on `ids` having no spare capacity; use `slices.Concat`.
+9. `trade/open.go:87` `InReach` runs per tree unit on every call; unmeasured.
+10. `trade/check.go:336` one `TradesOf` per month in range (at most 3 for 42 days): the count is fixed per month, not absolutely.
+
