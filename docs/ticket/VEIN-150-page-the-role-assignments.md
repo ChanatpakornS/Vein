@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 6)
 acs: [AC-73]
 deferred: []
 depends_on: [VEIN-149]
-status: todo
+status: dev
 ---
 
 # VEIN-150 — Page the role assignments
