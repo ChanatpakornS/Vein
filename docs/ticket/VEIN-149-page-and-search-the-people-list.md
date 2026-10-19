@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-3-hospital-scale.md (Task 5)
 acs: [AC-73]
 deferred: [AC-73]
 depends_on: [VEIN-148]
-status: qa
+status: feedback
 ---
 
 # VEIN-149 — Page and search the People list
@@ -43,4 +43,30 @@ Commit `54ae6aa` VEIN-149 feat(people): page and search the People list. Base `f
 
 ## QA
 
+### Round 1 — 2026-10-19
+
+**Verdict: PASS.** Commit `55be2db` added `TestAC73QAPageBoundaries` (11 subtests, people), `TestAC73QAThePeopleListOverTheAPI` (11 subtests, httpapi: a ward manager does not see a sibling ward's people, 400s for bad limits and cursors, `%`, `_` and Thai matched literally, an erased person's old name and staff ID no longer find them), `PeopleSearch.qa.test.tsx` (5) and `RolesFind.qa.test.tsx` (4). 46 AC-73 tests pass. Go suite 10,522 pass, 0 fail, 0 skip; web format, lint, typecheck, check:api pass; vitest 1,608 pass. Playwright not run. The earlier tests edited for the new shape keep every assertion.
+
+Coverage (`--ticket VEIN-149 --check` with vitest results): `Summary: pass 1 · partial 0 · untracked 0 · deferred 0 · fail 0 · skipped 0 · missing 0 · not started 0`, Check: PASS (AC-73 row: VEIN-149 (deferred), VEIN-150).
+
+Notes: the test database orders punctuation in staff IDs by its collation, not bytes (the README calls `vein_test` C); paging is still correct because order and cursor use the same collation.
+
 ## Feedback
+
+### Round 1 — 2026-10-19
+
+Reviewed: `54ae6aa` (code-improver) and QA round 1. Sound: the search uses `strpos(lower(..))`, so `%` and `_` are literal; the keyset `(staff_id, id)` matches the ORDER BY and stays valid across searches; `unitsAllowing` limits a unit manager to people homed in their units and an admin sees all; the search is part of the query key, so a slow old response cannot overwrite a newer search; `useDebounced` clears its timer.
+
+**Blocking (for round 2):**
+1. `web/src/features/roles/RolesScreen.tsx:263` the find box is inside the assign form, so Enter in it submits the form and assigns the role to the chosen person. Stop Enter submitting from the find box (or move it out of the form).
+2. `RolesScreen.tsx:213` the picker filters active people from page 1 only; if page 1 has none active but later pages do, it says no one matches. Fetch on until active people appear, or filter active people on the server.
+3. `web/src/features/roles/RolesScreen.tsx:243` when a new search errors, the whole form (find box included) unmounts and the user cannot change the search. Keep the find box mounted while the list loads or errors.
+4. `RolesScreen.tsx:217` a chosen person hidden by a narrower search stays selected and reappears when widened; a role could be given to someone out of view. Clear the choice when the person leaves the list (or show the choice outside it).
+5. `web/src/features/people/PeopleScreen.tsx:64`, `:136` with `reference.ts:62` while a new search loads, the old rows stay with the new search's wording ("No one matches '<new term>'" before it is searched) and "Show more" fetches under the new key. Treat `isPlaceholderData` as loading: hide the empty message and "Show more", mark the table busy.
+6. `server/internal/httpapi/people.go:186`, `:192` a NUL byte or invalid UTF-8 in `q` or the cursor's staff ID reaches Postgres and likely answers 500. Refuse it as a 400. Ride along: trim `q` on the server.
+
+**Non-blocking (for the story review):**
+7. `PeopleScreen.tsx:196` and `RolesScreen.tsx:272` results and the no-match text are not announced (no `role="status"`); clearing the search box with its × does not reload the list.
+8. `people/manage.go:104` the substring search cannot use an index (cost unmeasured; VEIN-151 times the People read). Thai names in a different Unicode normal form will not match. An erased person's anonymised name is still searchable while the UI shows "(erased)"; consider matching erased rows by staff ID only.
+9. `web/src/features/people/api.ts:14` a change invalidates every cached search, refetching all loaded pages in sequence; consider `maxPages` or invalidating the active search only.
+
