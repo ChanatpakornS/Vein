@@ -17,6 +17,9 @@ const MigrateLockID = migrateLockID
 // Migrations is the embedded migration files Migrate applies.
 var Migrations = migrations
 
+// MigrationsSumFS is MigrationsSum for the files under migrations/ in fsys.
+var MigrationsSumFS = migrationsSum
+
 // AppRoleCheck is the statement that selects the roles a session can act as,
 // which a test finds among the statements a connection runs.
 const AppRoleCheck = appRoleCheck

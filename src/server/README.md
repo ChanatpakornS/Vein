@@ -289,19 +289,38 @@ has the public passwords again.
 
 ### Test database
 
-The tests use the `vein_test` database, which each package's test binary
-migrates on first use. They connect as the schema owner through
-`VEIN_TEST_ADMIN_URL`, which defaults to
-`postgres://vein:vein@localhost:55432/vein_test?sslmode=disable`, and as
-the application role through `VEIN_TEST_APP_URL`, which defaults to
+Each package's test binary runs its tests in a database of its own,
+`vein_test_` and a run ID of 8 hex digits, which `internal/testdb` copies
+from a migrated template when the first test needs it and drops when the
+tests end. Every package whose tests use `internal/testdb` runs them
+through `testdb.Run`, which `New`, `Admin` and `Scratch` require:
+
+```go
+func TestMain(m *testing.M) { os.Exit(testdb.Run(m)) }
+```
+
+The template is `vein_test_template_` and the first 12 hex digits of the
+migrations' SHA-256 (`db.MigrationsSum`): UTF8 with the C locale, as
+`dev/initdb` makes `vein_test`, migrated, and closed to connections. The
+first binary to find it missing builds it, under an advisory lock, so
+binaries that start together, as `go test ./...` starts them, wait for one
+build; later runs reuse it. A change to the migrations builds a new one
+and drops the old.
+
+The tests connect as the schema owner through `VEIN_TEST_ADMIN_URL`, which
+defaults to `postgres://vein:vein@localhost:55432/vein_test?sslmode=disable`,
+and as the application role through `VEIN_TEST_APP_URL`, which defaults to
 `postgres://vein_app:vein_app@localhost:55432/vein_test?sslmode=disable`.
 Both must be `postgres://` or `postgresql://` URLs with a user, and the
-owner must be a superuser. Under Docker, `vein` keeps the image's default
-locale, en_US.utf8, and only `vein_test` is C, so the tests cannot catch
-behaviour that differs under the image's locale, such as the order in
-which `track.List` returns tracks by name. Its tests' order assertions use
-ASCII names that sort the same under C and en_US, so none of them checks
-an order that depends on the locale.
+owner must be a superuser. The database they name, `vein_test`, is the
+maintenance database: `internal/testdb` connects to it to make and drop the
+test databases and to hold its locks, and writes nothing in it, so it
+stays empty. Under Docker, `vein` keeps the image's default locale,
+en_US.utf8, and only `vein_test` and the test databases are C, so the tests
+cannot catch behaviour that differs under the image's locale, such as the
+order in which `track.List` returns tracks by name. Its tests' order
+assertions use ASCII names that sort the same under C and en_US, so none of
+them checks an order that depends on the locale.
 
 The tests of the deployment scripts in `src/deploy` run PostgreSQL's
 client programs, `psql`, `pg_dump` and `pg_restore`, from the directory
@@ -312,10 +331,10 @@ fail instead.
 
 Some tests create databases and roles named `vein_scratch_…`, superuser
 and `BYPASSRLS` roles among them, and drop each when the test ends. A
-killed run leaves them behind: the `cmd/vein-api` tests drop their own
-scratch databases once over an hour old, if the `VEIN_TEST_ADMIN_URL` role
-owns them, but nothing drops the others or the roles. Run the tests only
-on a server you can lose.
+killed run leaves them behind, and its own `vein_test_` database: the
+`cmd/vein-api` tests drop their own scratch databases once over an hour
+old, if the `VEIN_TEST_ADMIN_URL` role owns them, but nothing drops the
+others or the roles. Run the tests only on a server you can lose.
 
 To start again from an empty test database:
 
@@ -369,7 +388,7 @@ VEIN_LOAD_TEST=1 go test -count=1 -v -run '^TestAC75' ./internal/loadtest/
 | `internal/notify` | The notification work no request does: the reminders before the cutoff, the daily digests, pushing the outbox's notices to LINE, and the loop that serve runs |
 | `internal/eligibility` | Who may book a shift (structural checks) |
 | `internal/config` | Reading settings from a YAML file and an env file under the environment (see [Settings in a YAML file](#settings-in-a-yaml-file)) |
-| `internal/testdb` | Test helpers: pools on the migrated test database, and error assertions |
+| `internal/testdb` | Test helpers: each test binary's own migrated database (`testdb.Run`), pools on it, and error assertions |
 | `internal/loadtest` | AC-75's load test at hospital scale (see [Load test](#load-test)): tests only |
 | `compose.yaml`, `dev/initdb` | Local PostgreSQL: the Docker service and the role script |
 

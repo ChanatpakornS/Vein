@@ -2,7 +2,9 @@ package db
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -45,6 +47,35 @@ func Versions() []string {
 		versions[i] = strings.TrimSuffix(path.Base(name), ".sql")
 	}
 	return versions
+}
+
+// MigrationsSum returns the SHA-256, in hex, of the embedded migrations'
+// names and contents, in the order Migrate applies them: two builds with the
+// same sum migrate a database to the same schema. The tests name their
+// migrated template database for it (see internal/testdb).
+func MigrationsSum() string {
+	return migrationsSum(migrations)
+}
+
+// migrationsSum is MigrationsSum for the files matching migrations/*.sql in
+// fsys. Each name and length goes in before the file, so no two lists of
+// files give the same input.
+func migrationsSum(fsys fs.FS) string {
+	// The pattern is a constant and well formed, so Glob cannot fail.
+	names, _ := fs.Glob(fsys, "migrations/*.sql")
+	sort.Strings(names)
+	h := sha256.New()
+	for _, name := range names {
+		body, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			// Unreadable, which an embedded file never is: the error's text
+			// stands in, so the sum still differs from a readable file's.
+			body = []byte(err.Error())
+		}
+		fmt.Fprintf(h, "%s\x00%d\x00", path.Base(name), len(body))
+		h.Write(body)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // migrate applies the files matching migrations/*.sql in fsys, holding the

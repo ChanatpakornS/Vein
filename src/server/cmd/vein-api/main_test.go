@@ -83,7 +83,9 @@ func TestMain(m *testing.M) {
 		main()
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	// The tests run in a database of their own, which testdb drops when
+	// they end.
+	os.Exit(testdb.Run(m))
 }
 
 func TestRunRefusesUnknownCommandsAndExtraArguments(t *testing.T) {

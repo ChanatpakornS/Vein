@@ -1,7 +1,11 @@
-// Package testdb gives tests a connection to a migrated PostgreSQL database.
+// Package testdb gives tests a migrated PostgreSQL database of their own.
 //
-// Tests share one database. They stay independent because each test creates
-// its own organisations, and row-level security hides every other tenant.
+// go test runs one test binary per package, several at once. Each binary
+// that needs the database gets a fresh one, vein_test_ and its run's ID,
+// copied from a template that the migrations built once, and drops it when
+// its tests end (see Run). Tests in one binary share that database. They
+// stay independent because each creates its own organisations, and
+// row-level security hides every other tenant.
 package testdb
 
 import (
@@ -10,9 +14,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/url"
-	"os"
-	"sync"
 	"testing"
 	"time"
 
@@ -23,27 +24,13 @@ import (
 	"github.com/ChanatpakornS/Vein/src/server/internal/db"
 )
 
-// Defaults match compose.yaml and dev/initdb/01-roles.sql.
-const (
-	defaultAdminURL = "postgres://vein:vein@localhost:55432/vein_test?sslmode=disable"
-	defaultAppURL   = "postgres://vein_app:vein_app@localhost:55432/vein_test?sslmode=disable"
-)
-
-var (
-	migrateOnce sync.Once
-	migrateErr  error
-)
-
-// New returns a pool connected as the application role to the test database,
-// migrating it first. It fails the test if row-level security would not
-// restrict that role (see db.OpenApp). Override the URLs with
-// VEIN_TEST_ADMIN_URL and VEIN_TEST_APP_URL.
+// New returns a pool connected as the application role to the run's
+// database. It fails the test if row-level security would not restrict that
+// role (see db.OpenApp). VEIN_TEST_APP_URL gives the role and the server.
 func New(t *testing.T) *db.AppPool {
 	t.Helper()
-	// db.OpenApp refuses a database that has not been migrated, since only
-	// then can it check the role against the tenant tables' owners.
-	migrated(t)
-	pool, err := db.OpenApp(context.Background(), env("VEIN_TEST_APP_URL", defaultAppURL))
+	r := started(t)
+	pool, err := db.OpenApp(context.Background(), at(r.app, r.database))
 	if err != nil {
 		t.Fatalf("test database: %v", err)
 	}
@@ -56,51 +43,39 @@ type Querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// Admin returns a pool connected as the schema owner, for tests of migrations.
-// Row-level security does not apply to it.
+// Admin returns a pool connected as the schema owner to the run's database,
+// for tests of migrations. Row-level security does not apply to it.
+// VEIN_TEST_ADMIN_URL gives the owner and the server.
 func Admin(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	migrated(t)
-	return open(t, db.Open, env("VEIN_TEST_ADMIN_URL", defaultAdminURL))
+	r := started(t)
+	return open(t, db.Open, at(r.admin, r.database))
 }
 
-// Scratch returns a pool connected as the schema owner to a migrated database
-// of the test's own, named vein_scratch_ and 12 hex digits, which is dropped
-// when the test ends. A test that changes the schema, even in a transaction
-// it rolls back, uses it: on the shared database an ALTER TABLE holds its
-// table against every other test binary's reads until the transaction ends,
-// for as long as the shared table, which grows with every run, takes to
-// rewrite.
+// Scratch returns a pool connected as the schema owner to a migrated
+// database of the test's own, a copy of the template named vein_scratch_ and
+// 12 hex digits, which is dropped when the test ends. A test that changes the schema, even
+// in a transaction it rolls back, uses it: an ALTER TABLE holds its table
+// against every other test of the binary until the transaction ends.
 func Scratch(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	ctx := context.Background()
-	admin := Admin(t)
-	suffix := make([]byte, 6)
-	if _, err := rand.Read(suffix); err != nil {
+	r := started(t)
+	b := make([]byte, 6)
+	if _, err := rand.Read(b); err != nil {
 		t.Fatal(err)
 	}
-	name := "vein_scratch_" + hex.EncodeToString(suffix)
-	// CREATE DATABASE takes no parameters; the name is random hex.
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+	name := "vein_scratch_" + hex.EncodeToString(b)
+	if err := r.clone(context.Background(), name); err != nil {
 		t.Fatalf("create scratch database: %v", err)
 	}
 	t.Cleanup(func() {
-		if _, err := admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); err != nil {
+		if _, err := r.server.Exec(context.Background(), "DROP DATABASE IF EXISTS "+ident(name)+" WITH (FORCE)"); err != nil {
 			t.Errorf("drop scratch database %s: %v", name, err)
 		}
 	})
-	u, err := url.Parse(env("VEIN_TEST_ADMIN_URL", defaultAdminURL))
-	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
-		t.Fatal("a scratch database needs VEIN_TEST_ADMIN_URL as a postgres:// URL")
-	}
-	u.Path = "/" + name
 	// Registered after the drop, so the pool closes before the database is
 	// dropped.
-	pool := open(t, db.Open, u.String())
-	if err := db.Migrate(ctx, pool); err != nil {
-		t.Fatalf("migrate scratch database: %v", err)
-	}
-	return pool
+	return open(t, db.Open, at(r.admin, name))
 }
 
 // InOrg runs fn with db.InOrg and fails the test if it returns an error.
@@ -380,16 +355,6 @@ type errRow struct{ err error }
 
 func (r errRow) Scan(...any) error { return r.err }
 
-// migrated migrates the test database once per test binary and fails the test
-// if that failed.
-func migrated(t *testing.T) {
-	t.Helper()
-	migrateOnce.Do(func() { migrateErr = migrate(context.Background()) })
-	if migrateErr != nil {
-		t.Fatalf("test database: %v (is PostgreSQL up on localhost:55432? see compose.yaml, or set VEIN_TEST_ADMIN_URL and VEIN_TEST_APP_URL)", migrateErr)
-	}
-}
-
 // open connects with openFn and closes the pool when the test ends.
 func open(t *testing.T, openFn func(context.Context, string) (*pgxpool.Pool, error), url string) *pgxpool.Pool {
 	t.Helper()
@@ -399,20 +364,4 @@ func open(t *testing.T, openFn func(context.Context, string) (*pgxpool.Pool, err
 	}
 	t.Cleanup(pool.Close)
 	return pool
-}
-
-func migrate(ctx context.Context) error {
-	admin, err := db.Open(ctx, env("VEIN_TEST_ADMIN_URL", defaultAdminURL))
-	if err != nil {
-		return err
-	}
-	defer admin.Close()
-	return db.Migrate(ctx, admin)
-}
-
-func env(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }

@@ -202,6 +202,7 @@ jobs:
           coverage all docs/stories/2026-10-18-data-safety.md || status=1
           coverage all docs/stories/2026-10-18-security-hardening.md || status=1
           coverage all docs/stories/2026-10-18-hospital-scale.md || status=1
+          coverage done docs/stories/2026-10-18-test-suite-upkeep.md || status=1
           exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
