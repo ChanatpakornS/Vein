@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-2-security-hardening.md (Task 3)
 acs: [AC-68]
 deferred: []
 depends_on: [VEIN-141]
-status: todo
+status: dev
 ---
 
 # VEIN-142 — Refuse sign-in from an address past the limit
