@@ -11,6 +11,41 @@ AC-59's scale, unproven past the 50-person unit, with the approvals queue
 42-day `/open-shifts` (VEIN-096) unpaged or unbounded, and the holder
 panel's per-requester reads (VEIN-091).
 
+> **Re-check 2026-10-19** (system designer, against `bd5e715`, Plans 1
+> and 2 done: VEIN-132 to VEIN-144). The design, its decisions D1–D11,
+> the seven tasks' scope and the ticket list are unchanged. Every block of
+> Tasks 1 to 6, and Task 7's new files and README hunks, apply to
+> `bd5e715` as written and pass (replayed, below); only CI's coverage step
+> changed under the plan:
+> 1. **CI's coverage step** is no longer Plan 2's planned `done_tickets`
+>    form but VEIN-132's `coverage done|all <story> || status=1`, and
+>    `TestVEIN132EveryDoneTicketsStoryHasACoverageLine` fails once any
+>    ticket of a story is done without its line. So **Task 1** (new Step 5)
+>    adds `coverage done docs/stories/2026-10-18-hospital-scale.md || status=1`,
+>    as VEIN-140 did for its story; VEIN-140's `scratchStepScript` already
+>    keeps the VEIN-132 scratch tests to M1's and data safety's lines, so
+>    they need no change. **Task 7**'s hunk is re-derived: it switches the
+>    line to `all`, and, since `TestVEIN069…` allows no extra arguments on
+>    a coverage line, reads `load.json` inside the `coverage` function for
+>    this story only; a new pin, `TestVEIN151…`
+>    (`cmd/vein-api/hospital_story_line_test.go`), mirrors `TestVEIN144…`
+>    (the name assumes Tasks 1 to 7 are VEIN-145 to VEIN-151). Its
+>    `src/deploy/README.md` hunk says only this story reads `load.json`.
+>    Open question 9 is resolved.
+> 2. **Migrations 0023–0028** need nothing from this plan, which adds
+>    none; the load test migrates its scratch database with all of them,
+>    the org time-zone trigger (0026) included, and passes.
+> 3. **`httpapi`:** `Deps` gained `SignInLimit`, `SignInWindow` and
+>    `TrustedProxies`; the load test's `NewServer` call leaves them zero,
+>    which `NewServer` defaults. Sign-in refusal per address counts only
+>    failures, and the load test's sign-ins succeed. The renamed session
+>    cookie (`vein_dev_session` over the test's plain HTTP) is kept by the
+>    load test's and `statements_test.go`'s clients unchanged. No Plan 1
+>    or 2 test reads `GET /people` or `GET /role-assignments` as a list.
+> 4. **Conventions, Read first, Verification, File structure, Step 4 of
+>    Task 7:** the base commit, the CI tests that pin `ci.yml`, the files
+>    above, and the Go step's `-skip` in Task 7's local coverage run.
+
 **Goal:** Vein answers a 5,000-person hospital as fast as a ward, and CI
 proves it on every push. After this plan:
 - `GET /api/v1/approvals` answers one page, 50 listings by default
@@ -125,9 +160,11 @@ package is added**: `go.mod`, `go.sum`, `package.json` and
 - `src/web/src/lib/api/trades.ts`, `reference.ts`,
   `src/web/src/features/approvals`, `people`, `roles`, `home/ApprovalsLink.tsx`;
   `pnpm gen:api` and `check:api`.
-- `.github/workflows/ci.yml` and
-  `src/server/cmd/vein-api/vein069_qa_acceptance_test.go`, which pins
-  parts of it.
+- `.github/workflows/ci.yml` (the `AC coverage` step and its `coverage`
+  function) and the tests in `src/server/cmd/vein-api` that pin it:
+  `vein069_qa_acceptance_test.go`, the `vein132_*_test.go` files
+  (`TestVEIN132EveryDoneTicketsStoryHasACoverageLine`,
+  `scratchStepScript`) and `security_story_line_test.go` (`TestVEIN144…`).
 
 **Conventions:**
 - Run Go commands in `src/server`, web commands in `src/web`. The
@@ -142,41 +179,26 @@ package is added**: `go.mod`, `go.sum`, `package.json` and
 - `src/web/src/lib/api/schema.ts` is generated: run `pnpm gen:api` after
   each `openapi.json` change; it is not given here.
 - New files are given in full; changed files as diffs that apply with
-  `git apply` from the repository root, task after task, on `095eff6`
-  (the code of `main` at `bd1329d`; later commits change only `docs/`),
-  except Task 7's `ci.yml` hunk, which applies on Plan 2's form of the
-  coverage step (Task 7, Step 3).
+  `git apply` from the repository root, task after task, on `bd5e715`
+  (Plans 1 and 2 done). They were written on `095eff6` (the code of
+  `main` at `bd1329d`) and keep its `index` lines and hunk positions; at
+  the re-check each applies to `bd5e715`, some at an offset.
 - Commit after every task; the subject starts with the ticket id.
 
 **Branch:** the roadmap's branch, which the session assigns. Never
 `main`.
 
-**Re-check before Task 1.** Plans 1 and 2 land first, on the same branch.
-Before Task 1, the system designer re-checks this plan against the code:
-- **`ci.yml`'s coverage step** must be in Plan 2's form (`done_tickets`,
-  the `results` array, `|| status=1`); Task 7 adds one line to it. If it
-  is not, stop: this story's tickets would fail CI the way Plan 2's open
-  question 6 describes.
-- **`httpapi.Deps`:** Plan 2 adds `SignInLimit`, `SignInWindow` and
-  `TrustedProxies`. The load test builds `Deps` with `Pool`,
-  `BaseDomain`, `Hasher` and `Now` only; their zero values must still
-  serve (Plan 2 defaults them in `newServer`). Plan 2 renames the session
-  cookie; the load test's `browser` keeps whatever cookie is set, so it
-  needs no change.
-- **Migrations:** Plans 1 and 2 may add some; this plan adds none, and
-  the load test migrates its scratch database with whatever exists.
-- **README hunks:** Plan 2 changes `src/server/README.md`'s settings and
-  layout tables and `src/deploy/README.md`'s CI item 5; Tasks 4 and 7
-  here change review rule 8, a new "Load test" section, a layout row and
-  CI item 2. Where a hunk does not apply for its context, apply it by
-  hand: none depends on Plan 2's text.
-- **`internal/trade`, `internal/httpapi`:** if Plan 1 changed `check.go`,
-  `request.go`, `open.go`, `queue.go`, `trades.go`, `decisions.go`,
-  `people.go` or `roles.go`, re-derive the hunks that no longer apply.
+**Re-check before Task 1:** done on 2026-10-19 against `bd5e715`, with
+Plans 1 and 2 landed (the note under Background). What it checked: CI's
+coverage step (now VEIN-132's `coverage` lines; Tasks 1 and 7 changed to
+fit), `httpapi.Deps` and the session cookie (the load test needs no
+change), migrations 0023–0028 (none needed), the README hunks (all
+apply), and every `internal/trade` and `internal/httpapi` hunk (all apply).
 
-**Verification:** every code block was written and run in a throwaway
-clone of `095eff6` (Go 1.25.14, PostgreSQL 17 from `compose.yaml`, Node
-22.22.0, pnpm 10.28.0), one commit per task, then replayed:
+**Verification:** at the design gate, every code block was written and
+run in a throwaway clone of `095eff6` (Go 1.25.14, PostgreSQL 17 from
+`compose.yaml`, Node 22.22.0, pnpm 10.28.0), one commit per task, then
+replayed:
 - **Red:** each task's tests, put on the tree before its code, fail as
   its Step 2 shows (quoted from the replay, shortened).
 - **Green:** after each task, `gofmt -l .` prints nothing, `go vet ./...`
@@ -184,13 +206,14 @@ clone of `095eff6` (Go 1.25.14, PostgreSQL 17 from `compose.yaml`, Node
   `format:check`, `lint`, `typecheck`, `check:api` and Vitest pass.
 - **Whole module after Task 7:** `go test -race -count=1 ./...
   -skip '^(TestAC60InstallSh|TestAC75)'`, CI's Go step, passes: 28
-  packages. `TestVEIN069…` passes against the new `ci.yml`, in Plan 2's
-  form. The web after Task 6: `format:check`, `lint`, `typecheck`,
-  `check:api`, and Vitest's 79 files and 1,170 tests pass.
+  packages. `TestVEIN069…` passes against the new `ci.yml`, in the form
+  Plan 2 then planned (superseded: see the re-check bullet). The web
+  after Task 6: `format:check`, `lint`, `typecheck`, `check:api`, and
+  Vitest's 79 files and 1,170 tests pass.
 - **The plan itself:** every block of this document, extracted and applied
   in order to a fresh copy of `095eff6` (diffs with `git apply`, new files
-  written, `schema.ts` as `pnpm gen:api` made it, Plan 2's coverage step
-  before Task 7's hunk), gives a tree identical to the verified one.
+  written, `schema.ts` as `pnpm gen:api` made it, Plan 2's then-planned coverage
+  step before Task 7's hunk), gives a tree identical to the verified one.
 - **The load test** passes after Task 7: seeded in 53 s on a quiet
   machine and up to 1 min 50 s on a loaded one (the six months of history
   are about 35 s of it); the numbers in the Goal's table. On `095eff6`,
@@ -201,13 +224,33 @@ clone of `095eff6` (Go 1.25.14, PostgreSQL 17 from `compose.yaml`, Node
   the Go, load and Vitest results above, the whole-story check of
   `2026-10-18-hospital-scale.md` gives `pass` for AC-72 to AC-75 and
   `Check: PASS`.
+- **Re-check, 2026-10-19, on `bd5e715`** (Go 1.25.14, PostgreSQL 17
+  from `compose.yaml`, Node 22, pnpm 10.28.0): every block of this
+  document, extracted and applied in order to a fresh copy of `bd5e715`
+  (diffs with `git apply`, new files written), gives the tree verified
+  task by task: after each task `gofmt -l .` prints nothing, `go vet ./...`
+  passes and the task's packages pass, with each task's `AC-…` tests run
+  and passing (not skipped); after Tasks 4 to 6, with `pnpm gen:api`,
+  the web's `format:check`, `lint`, `typecheck`, `check:api` and Vitest
+  pass (83 files, 1,591 tests). After Task 7: CI's Go step,
+  `go test -race -count=1 -json ./... -skip '^(TestAC60InstallSh|TestAC75)'`,
+  passes, 29 packages; the load test passes, seeded in 64 s to 1 min 42 s,
+  medians 107, 123, 68, 7, 10 and 6 ms in 21, 22, 13, 8, 8 and 8
+  statements; `TestVEIN069…`, the `TestVEIN132…` tests, `TestVEIN139…`,
+  `TestVEIN144…` and `TestVEIN151…` pass. Task 1's form of `ci.yml`
+  passes all of them but `TestVEIN151…`, which fails as Task 7's Step 3
+  shows; without Task 1's line, `TestVEIN132EveryDoneTicketsStoryHasACoverageLine`
+  fails once a stand-in VEIN-145 is done. CI's `AC coverage` step, its
+  `run:` block run with bash on the results above (stand-ins for
+  `install-sh.json` and `playwright.json`) and with only this story's
+  line: Task 1's form with only VEIN-145 done passes ("no ACs
+  (enablers)"), and with none done fails with `no done ticket`; Task 7's
+  form with VEIN-145 to VEIN-151 stand-ins gives `pass` for AC-72 to
+  AC-75 and `Check: PASS`, and fails without `load.json`.
 - **Unverified:** the GitHub Actions run itself, on a shared runner (the
   YAML parsed and `TestVEIN069…` passes; the runner's speed is the open
-  question 2 margin); the coverage line exactly as Task 7 writes it in
-  Plan 2's form (the same arguments ran as a plain command); Playwright
-  (no browser here; `e2e/phone.spec.ts`'s People reply changes shape
-  with the API and was type-checked only); applying the diffs after
-  Plans 1 and 2 land.
+  question 2 margin); Playwright (no browser here; `e2e/phone.spec.ts`'s
+  People reply changes shape with the API and was type-checked only).
 
 ## Decisions
 
@@ -258,7 +301,8 @@ changes them (open questions 1 to 9).
 | `src/web/src/lib/i18n/{en,th}.json` | 4, 5, 6 | the new texts |
 | `src/web/src/features/**/*.test.tsx`, `src/web/e2e/phone.spec.ts` | 4, 5, 6 | `AC-72`/`AC-73` tests; mocks in the new shapes |
 | `src/web/src/lib/api/schema.ts` | 4, 5, 6 | regenerated (`pnpm gen:api`) |
-| `.github/workflows/ci.yml` | 7 | the load step; the Go step skips it; this story's coverage line |
+| `.github/workflows/ci.yml` | 1, 7 | this story's `coverage done` line (1); the load step, the Go step skipping it, `load.json` read for this story, the line switched to `coverage all` (7) |
+| `src/server/cmd/vein-api/hospital_story_line_test.go` | 7 | new: `TestVEIN151…` pins the `coverage all` line and `load.json` |
 | `src/server/README.md`, `src/deploy/README.md` | 4, 7 | review rule 8 (4); "Load test", a layout row, CI item 2 (7) |
 
 | Task | Ticket title | ACs | Depends on |
@@ -275,10 +319,12 @@ changes them (open questions 1 to 9).
 
 ## Task 1: Batch the trade checker's reads
 
-**Delivers:** no AC; enables Task 2 (AC-74) and Task 3. **Files:**
+**Delivers:** no AC; enables Task 2 (AC-74) and Task 3; and this story's
+`coverage done` line in CI (Step 5). **Files:**
 `src/server/internal/roster/schedule.go`, `rules/check.go`,
 `trade/check.go`, `trade/export_test.go`; new tests
-`roster/schedule_test.go`, `rules/preload_test.go`, `trade/batch_test.go`.
+`roster/schedule_test.go`, `rules/preload_test.go`, `trade/batch_test.go`;
+`.github/workflows/ci.yml`.
 
 Each batched read is one statement for any number of IDs, keyed by
 lower-cased ID, and gives each ID what the single read gives it; a
@@ -1280,10 +1326,47 @@ Run: `gofmt -l .`, `go vet ./...`, then
 
 Expected: nothing from `gofmt`; `ok` for each package.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 5: Check this story's done tickets in CI**
+
+Once this ticket is done, `TestVEIN132EveryDoneTicketsStoryHasACoverageLine`
+(Plan 1, VEIN-132) wants a coverage line for this story in CI's
+`AC coverage` step, so this first ticket adds it in the `done` form, as
+VEIN-132 did for data safety and VEIN-140 for security hardening; Task 7,
+the plan's last, switches it to `all`. Until the orchestrator marks this
+ticket done, the line fails the step with
+`::error::no done ticket of docs/stories/2026-10-18-hospital-scale.md`,
+as security hardening's did between VEIN-140's commit and its `done`. With
+only this enabler done (`acs: []`), the line checks nothing more and
+passes, as data safety's did with only VEIN-132 done. The VEIN-132
+scratch-repository tests need no change: `scratchStepScript` (VEIN-140)
+already keeps only M1's and data safety's lines.
+
+`.github/workflows/ci.yml`:
+
+````diff
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -174,6 +174,7 @@ jobs:
+           coverage done docs/stories/2026-10-03-vein-m1-design.md || status=1
+           coverage all docs/stories/2026-10-18-data-safety.md || status=1
+           coverage all docs/stories/2026-10-18-security-hardening.md || status=1
++          coverage done docs/stories/2026-10-18-hospital-scale.md || status=1
+           exit "$status"
+       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+         if: ${{ !cancelled() }}
+````
+
+- [ ] **Step 6: Run the CI guards and see them pass**
+
+Run: `go test -count=1 -run 'VEIN069|VEIN132|VEIN139|VEIN144' ./cmd/vein-api/`
+
+Expected: `ok`.
+
+- [ ] **Step 7: Commit**
 
 ```bash
-git add src/server/internal/roster src/server/internal/rules src/server/internal/trade
+git add src/server/internal/roster src/server/internal/rules src/server/internal/trade .github/workflows/ci.yml
 git commit -m "VEIN-NNN perf(server): batch the trade checker's reads"
 ```
 
@@ -5383,8 +5466,9 @@ git commit -m "VEIN-NNN feat(roles): page the role assignments"
 ## Task 7: Load-test hospital scale in CI
 
 **Delivers:** AC-75 in full, and this story's line in CI's coverage step
-(the roadmap's rule for a plan's last ticket). **Files:** new
-`src/server/internal/loadtest/hospital_test.go`, `load_test.go`;
+switched to `all` (the roadmap's rule for a plan's last ticket). **Files:** new
+`src/server/internal/loadtest/hospital_test.go`, `load_test.go`,
+`src/server/cmd/vein-api/hospital_story_line_test.go`;
 `.github/workflows/ci.yml`; `src/server/README.md`, `src/deploy/README.md`.
 
 `seed` builds the hospital through Vein's own stores (units, people,
@@ -6027,19 +6111,65 @@ Open for me median 2.374 s in 412 statements, the dashboard 3.346 s in
 568, approvals 450 ms in 610: the first two fail the limit, all three
 their caps. After Task 6 it passes (Step 4).
 
-- [ ] **Step 3: Run it in CI, and check the story there**
+- [ ] **Step 3: Run it in CI, and check the story whole there**
 
 The Go step leaves `TestAC75` out, and a step of its own runs it without
-`-race`, failing on a skip. The coverage step gets this story's line; the
-hunk below applies on **Plan 2's form** of that step (Plan 2, Task 5,
-Step 5). If the step's form differs, keep it and add only the
-`2026-10-18-hospital-scale.md` line, with `load.json` among its results.
+`-race`, failing on a skip and writing `test-results/load.json`. Task 1
+gave CI's `AC coverage` step this story's line in the `done` form; as the
+plan's last ticket, this one switches it to `all`, so every AC of the
+story must have a passing test, as VEIN-139 and VEIN-144 did for their
+stories. The step's `coverage` function reads a fixed list of results and
+`TestVEIN069…` wants every coverage call in the one shape
+`coverage done|all docs/stories/<file>.md || status=1`, so the load
+test's results are added inside the function, for this story only: no
+other story's check fails for want of `load.json`, and the VEIN-132
+scratch-repository tests, which drop this story's line
+(`scratchStepScript`) and write only the four other result files, are
+unchanged. The pin, like VEIN-144's:
+
+`src/server/cmd/vein-api/hospital_story_line_test.go` (new):
+
+````go
+package main
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// VEIN-151: the hospital-scale plan's last ticket checks its story whole
+// in CI: one "coverage all" line for it, no "coverage done" line left, and
+// the load test's results among what that line reads (AC-75).
+func TestVEIN151TheCheckJobChecksTheWholeHospitalScaleStory(t *testing.T) {
+	check := ciJob(t, readCIWorkflow(t), "check")
+	const story = `docs/stories/2026-10-18-hospital-scale\.md`
+	if n := len(regexp.MustCompile(`(?m)^\s*coverage all `+story+` \|\| status=1$`).FindAllString(check, -1)); n != 1 {
+		t.Errorf("VEIN-151/%d coverage all lines for the hospital-scale story, want 1", n)
+	}
+	if regexp.MustCompile(`(?m)^\s*coverage done ` + story).MatchString(check) {
+		t.Error("VEIN-151/the hospital-scale story still has a coverage done line")
+	}
+	if !strings.Contains(coverageStepScript(t), `--results "$PWD/test-results/load.json"`) {
+		t.Error("VEIN-151/the AC coverage step does not read the load test's results")
+	}
+}
+````
+
+It fails until the step changes
+(`go test -count=1 -run VEIN151 ./cmd/vein-api/`, from the re-check, on
+Task 1's form of the step):
+
+```
+hospital_story_line_test.go:16: VEIN-151/0 coverage all lines for the hospital-scale story, want 1
+hospital_story_line_test.go:19: VEIN-151/the hospital-scale story still has a coverage done line
+hospital_story_line_test.go:22: VEIN-151/the AC coverage step does not read the load test's results
+```
 
 `.github/workflows/ci.yml`:
 
 ````diff
 diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
-index 03c3703..802ca92 100644
 --- a/.github/workflows/ci.yml
 +++ b/.github/workflows/ci.yml
 @@ -72,9 +72,10 @@ jobs:
@@ -6082,12 +6212,24 @@ index 03c3703..802ca92 100644
  
        - name: Web dependencies
          working-directory: src/web
-@@ -146,6 +166,8 @@ jobs:
-           status=0
-           python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-03-vein-m1-design.md "${results[@]}" --check "$@" || status=1
-           python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-18-security-hardening.md "${results[@]}" --check || status=1
-+          # The load test's results only this story reads (AC-75).
-+          python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-18-hospital-scale.md "${results[@]}" --results "$PWD/test-results/load.json" --check || status=1
+@@ -158,6 +178,11 @@ jobs:
+               done <<< "$finished"
+               if [ $# -eq 0 ]; then echo "::error::no done ticket of $story found in docs/ticket"; return 1; fi
+             fi
++            # The load test's results only the hospital-scale story reads
++            # (AC-75): no other story's check fails for want of them.
++            if [ "$story" = docs/stories/2026-10-18-hospital-scale.md ]; then
++              set -- "$@" --results "$PWD/test-results/load.json"
++            fi
+             python3 .claude/scripts/ac_coverage.py --story "$story" \
+               --results "$PWD/test-results/go.json" \
+               --results "$PWD/test-results/install-sh.json" \
+@@ -174,7 +199,7 @@ jobs:
+           coverage done docs/stories/2026-10-03-vein-m1-design.md || status=1
+           coverage all docs/stories/2026-10-18-data-safety.md || status=1
+           coverage all docs/stories/2026-10-18-security-hardening.md || status=1
+-          coverage done docs/stories/2026-10-18-hospital-scale.md || status=1
++          coverage all docs/stories/2026-10-18-hospital-scale.md || status=1
            exit "$status"
        - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
          if: ${{ !cancelled() }}
@@ -6100,14 +6242,15 @@ diff --git a/src/deploy/README.md b/src/deploy/README.md
 index 0097d69..680e450 100644
 --- a/src/deploy/README.md
 +++ b/src/deploy/README.md
-@@ -153,6 +153,10 @@ runs by hand:
+@@ -153,6 +153,11 @@ runs by hand:
     `test-results/go.json`, with the output of every failed test and every
     build error printed; then the tests of `install.sh` again, as root
     (`sudo`), since they skip unless root: there a skip fails the run;
 +   then the load test at hospital scale (AC-75,
 +   [`src/server/README.md`](../server/README.md#load-test)), on its own and
 +   without `-race`, with `VEIN_LOAD_TEST=1`: there too a skip fails the
-+   run, and its results go to `test-results/load.json`;
++   run, and its results go to `test-results/load.json`, which only the
++   hospital-scale story's coverage check reads;
  3. `pnpm install --frozen-lockfile`, then `format:check`, `lint`,
     `typecheck`, `check:api`, `test:json` and `build`;
  4. Playwright on the build (`pnpm test:e2e`), with Chromium installed by
@@ -6159,7 +6302,7 @@ Run, from `src/server`:
 
 ```bash
 VEIN_LOAD_TEST=1 go test -count=1 -v -run '^TestAC75' ./internal/loadtest/
-go test -count=1 -run TestVEIN069 ./cmd/vein-api/
+go test -count=1 -run 'VEIN069|VEIN132|VEIN139|VEIN144|VEIN151' ./cmd/vein-api/
 ```
 
 Expected: `--- PASS: TestAC75LoadAtHospitalScale`, with each read's line,
@@ -6168,7 +6311,7 @@ the limit`; `ok` for `cmd/vein-api`. Then the whole module as
 `developer.md` step 5 says, and this story's coverage:
 
 ```bash
-go test -count=1 -json ./... -skip '^TestAC60InstallSh' > /tmp/go.json
+go test -count=1 -json ./... -skip '^(TestAC60InstallSh|TestAC75)' > /tmp/go.json
 VEIN_LOAD_TEST=1 go test -count=1 -json -run '^TestAC75' ./internal/loadtest/ > /tmp/load.json
 cd ../web && pnpm test:json && cd ../..
 python3 .claude/scripts/ac_coverage.py --story docs/stories/2026-10-18-hospital-scale.md \
@@ -6180,7 +6323,7 @@ Expected: AC-72 to AC-75 `pass`, `Check: PASS`.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/server/internal/loadtest .github/workflows/ci.yml src/server/README.md src/deploy/README.md
+git add src/server/internal/loadtest src/server/cmd/vein-api/hospital_story_line_test.go .github/workflows/ci.yml src/server/README.md src/deploy/README.md
 git commit -m "VEIN-NNN test(server): load-test hospital scale in CI"
 ```
 
@@ -6208,10 +6351,18 @@ git commit -m "VEIN-NNN test(server): load-test hospital scale in CI"
 - **A total count of the approvals queue** (D11).
 - **Playwright e2e for paging:** Vitest covers the screens; the e2e
   phone test only gets the new People shape.
-- **Plan 4's journeys:** Plan 4 (test suite upkeep) rewrites the
-  `cmd/vein-api` journeys, whose people lookup reads `GET /people` as an
-  array. Task 5 changes those journeys to `{"people": [...]}`, so Plan 4
-  re-checks against it.
+- **Plan 4's journeys (cross-plan note):** Plan 4 (test suite upkeep)
+  rewrites the `cmd/vein-api` journeys, whose people lookup read
+  `GET /api/v1/people` as a bare array. After Task 5, `GET /people`
+  answers an object, `{"people": [...], "next": "<cursor>"}`, at most
+  `?limit=` people (50 by default, 1 to 100) by staff ID, with `next`
+  absent on the last page, `?after=<next>` for the page after, and `?q=`
+  to search name or staff ID; `GET /role-assignments` likewise answers
+  `{"assignments": [...], "next"}` after Task 6. Task 5 changes the
+  journeys to read the first page as `{"people": [...]}` (`journeyPeople`
+  in `trade_journey_test.go`; their few people fit on it), so Plan 4's
+  re-check must adopt that shape, not the array, and page with `next` or
+  search with `?q=` if a journey ever holds more than one page.
 
 ## Open questions
 
@@ -6250,6 +6401,7 @@ git commit -m "VEIN-NNN test(server): load-test hospital scale in CI"
    page of matches), not a select of everyone.** **Recommended:** accept;
    a select of 5,000 people is unusable, and the box finds by name or
    staff ID.
-9. **CI's coverage step depends on Plan 2's restructure** (Plan 2's open
-   question 6). **Recommended:** land Plan 2's form first, as the
-   roadmap orders; Task 7 then adds one line.
+9. ~~**CI's coverage step depends on Plan 2's restructure**~~ Resolved at
+   the re-check of 2026-10-19: VEIN-132 made each story's check a
+   `coverage done|all` line; Task 1 adds this story's `done` line and
+   Task 7 switches it to `all` and reads `load.json` for it.

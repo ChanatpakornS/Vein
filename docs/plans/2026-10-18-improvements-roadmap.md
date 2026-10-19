@@ -54,7 +54,7 @@ owner's request and the defaults chosen for it are in
 |---|---|---|---|---|
 | 1 | Data safety | [data safety](../stories/2026-10-18-data-safety.md) | AC-63–AC-67 | Done ([plan](2026-10-18-improvements-plan-1-data-safety.md), VEIN-132–VEIN-139) |
 | 2 | Security hardening | [security hardening](../stories/2026-10-18-security-hardening.md) | AC-68–AC-71 | Done ([plan](2026-10-18-improvements-plan-2-security-hardening.md), VEIN-140–VEIN-144) |
-| 3 | Hospital scale | [hospital scale](../stories/2026-10-18-hospital-scale.md) | AC-72–AC-75 | Approved |
+| 3 | Hospital scale | [hospital scale](../stories/2026-10-18-hospital-scale.md) | AC-72–AC-75 | In progress ([plan](2026-10-18-improvements-plan-3-hospital-scale.md), VEIN-145–VEIN-151) |
 | 4 | Test suite upkeep | [test suite upkeep](../stories/2026-10-18-test-suite-upkeep.md) | AC-76–AC-78 | Approved |
 | 5 | Slim refactor | [slim refactor](../stories/2026-10-18-slim-refactor.md) | AC-79–AC-83 | Approved |
 | 6 | Small-change lane | [small-change lane](../stories/2026-10-18-small-change-lane.md) | AC-84–AC-86 | Approved |
