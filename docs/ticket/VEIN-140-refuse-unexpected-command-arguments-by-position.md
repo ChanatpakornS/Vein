@@ -6,7 +6,7 @@ plan: docs/plans/2026-10-18-improvements-plan-2-security-hardening.md (Task 1)
 acs: [AC-71]
 deferred: []
 depends_on: []
-status: todo
+status: dev
 ---
 
 # VEIN-140 — Refuse unexpected command arguments by position
